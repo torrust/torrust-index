@@ -1,6 +1,6 @@
 # ADR-M-042: Depth-Derived Midpoints
 
-**Status:** Proposed
+**Status:** Decided
 **Date:** 2026-11-27
 **Relates to:** [Generic parameters](006-generic-parameters.md), [Span type](008-span-type.md), [Trait decomposition](009-trait-decomposition.md), [Point query and plateau semantics](026-point-query-and-plateau-semantics.md), [PEWEI reconstruction](023-pewei-reconstruction.md), [Depth-limited extraction](041-depth-limited-pewei-extraction.md)
 **Spec:** [Domain, geometric tree, contour and extraction](../docs/idea.md), [Binary partition as a code](../docs/theory.md)
@@ -196,7 +196,7 @@ The smallest honest scope therefore changes full-width integer geometry, exposes
 
 These are the initial witnesses, not a new battery. Update existing compile-time API uses and relevant expectations as part of migration. Broader fuzzing, exhaustive mutation histories, performance measurement, cross-format legacy adapters, exact-continuation testing and full consumer evidence regeneration are later work owned by their respective implementation packages. No new test is claimed as executed by this decision.
 
-The tagged public endpoint and refusal of old full-width stored geometry remain proposals requiring product acceptance; the affected API and persistence packages below depend on those choices. The treatment of downstream history is outside this geometry decision and remains an integration choice. Float limits and the designed sub-unit limitation are decided independently.
+The tagged exclusive endpoint is the public boundary form: it distinguishes the finite boundary above an unsigned maximum from the maximum coordinate itself. Older full-width stored geometry is refused and rebuilt from observations because its shifted seams cannot be repaired from regional sums; no approximate importer is supplied. Float graphs admit at most 24 levels for `f32` and 53 for `f64`, which keeps every boundary exact. Sub-unit refinement is a designed 2.0 limitation; a later minor release may restore it through an additive opt-in surface. The treatment of downstream history remains an integration choice.
 
 ### Implementation packages
 

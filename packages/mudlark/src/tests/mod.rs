@@ -29,6 +29,7 @@ pub mod split;
 pub mod structural;
 pub mod traits;
 pub mod view;
+pub mod endpoint;
 pub mod vnode;
 pub mod vtree;
 pub mod worked_example;
