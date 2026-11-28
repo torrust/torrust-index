@@ -198,6 +198,7 @@ seps
 serde
 setgroups
 sgxj
+significand
 singlepart
 slotmap
 solarisation

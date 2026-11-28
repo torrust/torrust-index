@@ -233,41 +233,133 @@ fn next_float_level_loses_the_rightmost_integer() {
     assert_eq!(last.to_bits(), <f32 as Coordinate>::from_u64(u64::from(end)).to_bits());
 }
 
+fn invalid_cell_cases_first() -> [(fn(), &'static str); 9] {
+    [
+        (
+            || {
+                let _ = <u8 as Coordinate>::cell_end(0, 0, 9);
+            },
+            "invalid cell resolution or depth",
+        ),
+        (
+            || {
+                let _ = <u8 as Coordinate>::midpoint(0, 9, 8);
+            },
+            "invalid cell resolution or depth",
+        ),
+        (
+            || {
+                let _ = <u8 as Coordinate>::cell_end(1, 0, 8);
+            },
+            "full-width root must start at zero",
+        ),
+        (
+            || {
+                let _ = <u8 as Coordinate>::cell_end(3, 2, 8);
+            },
+            "cell start is not aligned",
+        ),
+        (
+            || {
+                let _ = <f32 as Coordinate>::cell_end(0.0, 0, 25);
+            },
+            "invalid cell resolution or depth",
+        ),
+        (
+            || {
+                let _ = <u8 as Coordinate>::cell_end(16, 0, 4);
+            },
+            "cell start is outside the domain",
+        ),
+        (
+            || {
+                let _ = <f32 as Coordinate>::cell_end(1.5, 2, 4);
+            },
+            "invalid float cell start",
+        ),
+        (
+            || {
+                let _ = <f32 as Coordinate>::cell_end(-4.0, 2, 4);
+            },
+            "invalid float cell start",
+        ),
+        (
+            || {
+                let _ = <f32 as Coordinate>::cell_end(f32::NAN, 2, 4);
+            },
+            "invalid float cell start",
+        ),
+    ]
+}
+
+fn invalid_cell_cases_second() -> [(fn(), &'static str); 9] {
+    [
+        (
+            || {
+                let _ = <f64 as Coordinate>::cell_end(-0.0, 0, 4);
+            },
+            "invalid float cell start",
+        ),
+        (
+            || {
+                let _ = <f32 as Coordinate>::cell_end(-0.0, 4, 4);
+            },
+            "invalid float cell start",
+        ),
+        (
+            || {
+                let _ = <f64 as Coordinate>::cell_end(f64::INFINITY, 4, 4);
+            },
+            "invalid float cell start",
+        ),
+        (
+            || {
+                let _ = <f32 as Coordinate>::cell_end(f32::NEG_INFINITY, 4, 4);
+            },
+            "invalid float cell start",
+        ),
+        (
+            || {
+                let _ = <f64 as Coordinate>::cell_end(f64::from_bits(1), 4, 4);
+            },
+            "invalid float cell start",
+        ),
+        (
+            || {
+                let _ = <f32 as Coordinate>::cell_end(16.0, 4, 4);
+            },
+            "invalid float cell start",
+        ),
+        (
+            || {
+                let _ = <f64 as Coordinate>::cell_end(1.0, 0, 4);
+            },
+            "invalid float cell start",
+        ),
+        (
+            || {
+                let _ = <f64 as Coordinate>::midpoint(0.0, 5, 4);
+            },
+            "invalid cell resolution or depth",
+        ),
+        (
+            || {
+                let _ = <f64 as Coordinate>::cell_end(f64::NAN, 4, 4);
+            },
+            "invalid float cell start",
+        ),
+    ]
+}
+
 #[test]
 fn invalid_cell_identity_panics_in_every_profile() {
-    let cases: [fn(); 10] = [
-        || {
-            let _ = <u8 as Coordinate>::cell_end(0, 0, 9);
-        },
-        || {
-            let _ = <u8 as Coordinate>::midpoint(0, 9, 8);
-        },
-        || {
-            let _ = <u8 as Coordinate>::cell_end(1, 0, 8);
-        },
-        || {
-            let _ = <u8 as Coordinate>::cell_end(3, 2, 8);
-        },
-        || {
-            let _ = <f32 as Coordinate>::cell_end(0.0, 0, 25);
-        },
-        || {
-            let _ = <u8 as Coordinate>::cell_end(16, 0, 4);
-        },
-        || {
-            let _ = <f32 as Coordinate>::cell_end(1.5, 2, 4);
-        },
-        || {
-            let _ = <f32 as Coordinate>::cell_end(-4.0, 2, 4);
-        },
-        || {
-            let _ = <f32 as Coordinate>::cell_end(f32::NAN, 2, 4);
-        },
-        || {
-            let _ = <f64 as Coordinate>::cell_end(-0.0, 0, 4);
-        },
-    ];
-    for invalid in cases {
-        assert!(std::panic::catch_unwind(invalid).is_err());
+    for (invalid, expected) in invalid_cell_cases_first().into_iter().chain(invalid_cell_cases_second()) {
+        let panic = std::panic::catch_unwind(invalid).expect_err("invalid cell must panic");
+        let message = panic
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| panic.downcast_ref::<&str>().copied())
+            .expect("panic must carry a string message");
+        assert_eq!(message, expected);
     }
 }

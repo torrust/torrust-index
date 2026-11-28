@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Check float cell alignment from exponent and significand bits, avoiding runtime powers and remainders during geometry queries.
+
 ## [2.0.0] - 2026-11-27
 
 ### Changed

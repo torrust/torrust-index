@@ -251,20 +251,24 @@ macro_rules! impl_coordinate_float {
         impl Coordinate for $ty {
             const BITS: u32 = $bits;
 
+            #[inline]
             fn zero() -> Self {
                 0.0
             }
 
+            #[inline]
             fn midpoint(lo: Self, depth: u32, n: u32) -> Option<Self> {
                 let width = validate_float_cell(lo, depth, n, <Self as Coordinate>::BITS);
                 if depth == n { None } else { Some(lo + width / 2.0) }
             }
 
+            #[inline]
             fn cell_end(lo: Self, depth: u32, n: u32) -> crate::Endpoint<Self> {
                 let width = validate_float_cell(lo, depth, n, <Self as Coordinate>::BITS);
                 crate::Endpoint::Value(lo + width)
             }
 
+            #[inline]
             fn width(start: Self, end: crate::Endpoint<Self>) -> crate::Extent<Self> {
                 let crate::Endpoint::Value(end) = end else {
                     panic!("float endpoint cannot be AboveMax")
@@ -276,19 +280,24 @@ macro_rules! impl_coordinate_float {
                 crate::Extent::Value(end - start)
             }
 
+            #[inline]
             fn next_value(self) -> crate::Endpoint<Self> {
                 panic!("next_value is not supported for {}", stringify!($ty))
             }
 
+            #[inline]
             fn from_u64(v: u64) -> Self {
                 num_traits::cast(v).expect("unsigned integer converts to finite float")
             }
+            #[inline]
             fn to_f64(self) -> f64 {
                 f64::from(self)
             }
+            #[inline]
             fn is_nan(self) -> bool {
                 self.is_nan()
             }
+            #[inline]
             fn total_cmp(&self, other: &Self) -> std::cmp::Ordering {
                 Self::total_cmp(self, other)
             }
@@ -296,63 +305,201 @@ macro_rules! impl_coordinate_float {
     };
 }
 
+/// Panics unless `n <= BITS`, `depth <= n`, and `lo` is a positive-sign finite
+/// value in `[0, 2^n)` that is an integer multiple of `2^(n-depth)`.
+/// Positive zero is valid; negative zero, negatives, non-finite values,
+/// subnormals, starts at or beyond the domain end, and off-grid starts are
+/// invalid. Float graph resolutions stop at 24 (`f32`) or 53 (`f64`), so
+/// every width is at least one and every valid start and boundary is exact.
+#[inline]
 fn validate_float_cell<C>(lo: C, depth: u32, n: u32, bits: u32) -> C
 where
     C: FloatCell,
 {
     assert!(n <= bits && depth <= n, "invalid cell resolution or depth");
-    let width = C::power_of_two(n - depth);
-    let end = C::power_of_two(n);
-    assert!(
-        lo.is_finite() && lo.is_sign_positive() && lo >= C::zero() && lo < end && lo.remainder(width) == C::zero(),
-        "invalid float cell start"
-    );
-    width
+    let shift = n - depth;
+    assert!(valid_float_start(lo, shift, n), "invalid float cell start");
+    C::power_of_two(shift)
 }
 
-trait FloatCell: Copy + PartialOrd {
-    fn zero() -> Self;
-    fn power_of_two(exponent: u32) -> Self;
-    fn is_finite(self) -> bool;
-    fn is_sign_positive(self) -> bool;
-    fn remainder(self, rhs: Self) -> Self;
+#[inline]
+fn valid_float_start<C: FloatCell>(lo: C, shift: u32, n: u32) -> bool {
+    let bits = lo.to_bits();
+    let sign = 1_u64 << (C::MANTISSA_BITS + C::EXPONENT_BITS);
+    let exponent_mask = (1_u64 << C::EXPONENT_BITS) - 1;
+    let exponent = (bits >> C::MANTISSA_BITS) & exponent_mask;
+    if bits & sign != 0 || exponent >= u64::from(C::EXPONENT_BIAS + n) {
+        return false;
+    }
+    if bits == 0 {
+        return true;
+    }
+    if exponent == 0 {
+        return false;
+    }
+    let significand = (bits & ((1_u64 << C::MANTISSA_BITS) - 1)) | (1_u64 << C::MANTISSA_BITS);
+    let threshold = u64::from(shift + C::MANTISSA_BITS + C::EXPONENT_BIAS);
+    exponent >= threshold || u64::from(significand.trailing_zeros()) >= threshold - exponent
+}
+
+trait FloatCell: Copy {
+    const MANTISSA_BITS: u32;
+    const EXPONENT_BITS: u32;
+    const EXPONENT_BIAS: u32;
+    fn to_bits(self) -> u64;
+    fn from_bits(bits: u64) -> Self;
+
+    #[inline]
+    fn power_of_two(exponent: u32) -> Self {
+        Self::from_bits((u64::from(exponent) + u64::from(Self::EXPONENT_BIAS)) << Self::MANTISSA_BITS)
+    }
 }
 
 impl FloatCell for f32 {
-    fn zero() -> Self {
-        0.0
+    const MANTISSA_BITS: u32 = 23;
+    const EXPONENT_BITS: u32 = 8;
+    const EXPONENT_BIAS: u32 = 127;
+
+    #[inline]
+    fn to_bits(self) -> u64 {
+        u64::from(self.to_bits())
     }
-    fn power_of_two(exponent: u32) -> Self {
-        2.0_f32.powi(i32::try_from(exponent).expect("float exponent exceeds i32"))
-    }
-    fn is_finite(self) -> bool {
-        self.is_finite()
-    }
-    fn is_sign_positive(self) -> bool {
-        self.is_sign_positive()
-    }
-    fn remainder(self, rhs: Self) -> Self {
-        self % rhs
+    #[inline]
+    fn from_bits(bits: u64) -> Self {
+        Self::from_bits(u32::try_from(bits).expect("f32 bits fit"))
     }
 }
 
 impl FloatCell for f64 {
-    fn zero() -> Self {
-        0.0
+    const MANTISSA_BITS: u32 = 52;
+    const EXPONENT_BITS: u32 = 11;
+    const EXPONENT_BIAS: u32 = 1023;
+
+    #[inline]
+    fn to_bits(self) -> u64 {
+        self.to_bits()
     }
-    fn power_of_two(exponent: u32) -> Self {
-        2.0_f64.powi(i32::try_from(exponent).expect("float exponent exceeds i32"))
-    }
-    fn is_finite(self) -> bool {
-        self.is_finite()
-    }
-    fn is_sign_positive(self) -> bool {
-        self.is_sign_positive()
-    }
-    fn remainder(self, rhs: Self) -> Self {
-        self % rhs
+    #[inline]
+    fn from_bits(bits: u64) -> Self {
+        Self::from_bits(bits)
     }
 }
 
 impl_coordinate_float!(f32, 24);
 impl_coordinate_float!(f64, 53);
+
+#[cfg(test)]
+mod tests {
+    //! The remainder definition is the oracle for bit-level cell validation.
+    //!
+    //! # Test index
+    //!
+    //! | Test | Focus |
+    //! |------|-------|
+    //! | [`float_cell_bits_match_remainder_definition`] | every resolution, depth, and exponent boundary, with seeded samples |
+    //! | [`invalid_resolution_precedes_float_bit_construction`] | invalid resolution fails before float bit construction |
+
+    use super::{FloatCell, valid_float_start, validate_float_cell};
+
+    #[test]
+    fn float_cell_bits_match_remainder_definition() {
+        macro_rules! compare {
+            ($ty:ty, $max_n:expr, $samples:expr) => {{
+                let mut cases = 0_u64;
+                let samples = $samples;
+                for n in 0..=$max_n {
+                    let end = (2.0 as $ty).powi(i32::try_from(n).expect("resolution fits i32"));
+                    assert_eq!(<$ty as FloatCell>::power_of_two(n), end);
+                    for depth in 0..=n {
+                        let shift = n - depth;
+                        let width = (2.0 as $ty).powi(i32::try_from(shift).expect("cell width exponent fits i32"));
+                        let mut check = |lo: $ty| {
+                            let expected = lo.is_finite() && lo.is_sign_positive() && lo >= 0.0 && lo < end && lo % width == 0.0;
+                            assert_eq!(
+                                valid_float_start(lo, shift, n),
+                                expected,
+                                "n={n}, depth={depth}, bits={:x}",
+                                lo.to_bits()
+                            );
+                            cases += 1;
+                        };
+                        for lo in [
+                            0.0,
+                            -0.0,
+                            1.0,
+                            -1.0,
+                            width,
+                            -width,
+                            end,
+                            -end,
+                            <$ty>::INFINITY,
+                            <$ty>::NEG_INFINITY,
+                            <$ty>::NAN,
+                            -<$ty>::NAN,
+                            <$ty as FloatCell>::from_bits(1),
+                            <$ty as FloatCell>::from_bits((1 << <$ty as FloatCell>::MANTISSA_BITS) - 1),
+                            <$ty as FloatCell>::from_bits(1 << <$ty as FloatCell>::MANTISSA_BITS),
+                            <$ty as FloatCell>::from_bits(u64::from(end.to_bits()) - 1),
+                            <$ty as FloatCell>::from_bits(u64::from(end.to_bits()) + 1),
+                            <$ty as FloatCell>::from_bits(u64::from(width.to_bits()) - 1),
+                            <$ty as FloatCell>::from_bits(u64::from(width.to_bits()) + 1),
+                        ] {
+                            check(lo);
+                        }
+                        for exponent in shift..n {
+                            let mantissa_bits = <$ty as FloatCell>::MANTISSA_BITS;
+                            let required_zeros = shift + mantissa_bits - exponent;
+                            let exponent_bits =
+                                (u64::from(exponent) + u64::from(<$ty as FloatCell>::EXPONENT_BIAS)) << mantissa_bits;
+                            check(<$ty as FloatCell>::from_bits(exponent_bits));
+                            if required_zeros > 0 {
+                                check(<$ty as FloatCell>::from_bits(
+                                    exponent_bits | (1_u64 << (required_zeros - 1)),
+                                ));
+                            }
+                            if required_zeros < mantissa_bits {
+                                check(<$ty as FloatCell>::from_bits(exponent_bits | (1_u64 << required_zeros)));
+                            }
+                        }
+                        for &fraction in &samples {
+                            let mask = (1_u64 << <$ty as FloatCell>::MANTISSA_BITS) - 1;
+                            let high = fraction << (<$ty as FloatCell>::MANTISSA_BITS - 12);
+                            for field in [fraction, high] {
+                                for exponent in [shift, n.saturating_sub(1), n] {
+                                    let raw = ((u64::from(exponent) + u64::from(<$ty as FloatCell>::EXPONENT_BIAS))
+                                        << <$ty as FloatCell>::MANTISSA_BITS)
+                                        | (field & mask);
+                                    let lo = <$ty as FloatCell>::from_bits(raw);
+                                    check(lo);
+                                    check(-lo);
+                                }
+                            }
+                        }
+                    }
+                }
+                cases
+            }};
+        }
+
+        let f32_cases = compare!(f32, 24, (0..4096_u64).collect::<Vec<_>>());
+        let mut state = 0x4d59_5df4_d0f3_3173_u64;
+        let f64_samples = (0..256)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state & 4095
+            })
+            .collect::<Vec<_>>();
+        let f64_cases = compare!(f64, 53, f64_samples);
+        assert_eq!(f32_cases, 325 * (19 + 4096 * 12) + 7499);
+        assert_eq!(f64_cases, 1485 * (19 + 256 * 12) + 77273);
+    }
+
+    #[test]
+    fn invalid_resolution_precedes_float_bit_construction() {
+        let panic = std::panic::catch_unwind(|| validate_float_cell(0.0_f32, 0, u32::MAX, 24))
+            .expect_err("invalid resolution must panic");
+        assert_eq!(panic.downcast_ref::<&str>(), Some(&"invalid cell resolution or depth"));
+    }
+}
