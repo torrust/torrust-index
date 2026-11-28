@@ -12,7 +12,16 @@ mod bench_rng;
 use std::time::Duration;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+use torrust_mudlark::Config;
 use torrust_mudlark::testing::{Plan, default_config, f64_default_config};
+
+// Match the integer query topology while keeping the float value type.
+const fn f64_query_config() -> Config<f64> {
+    Config {
+        depth_evict: default_config().depth_evict,
+        ..f64_default_config()
+    }
+}
 
 // ── query/get ───────────────────────────────────────────────────
 
@@ -33,7 +42,7 @@ fn bench_query_get(c: &mut Criterion) {
 
 fn bench_query_get_f64(c: &mut Criterion) {
     let plan = Plan::<f64, f64>::new().spread(256, 6.0, 10_000);
-    let graph = torrust_mudlark::testing::run::<f64, f64, 8>(f64_default_config(), &plan);
+    let graph = torrust_mudlark::testing::run::<f64, f64, 8>(f64_query_config(), &plan);
     c.bench_function("query/get_f64/10000", |bench| bench.iter(|| graph.get(128.0)));
 }
 
@@ -61,7 +70,7 @@ fn bench_query_range_sum(c: &mut Criterion) {
 
 fn bench_query_range_sum_f64(c: &mut Criterion) {
     let plan = Plan::<f64, f64>::new().spread(256, 6.0, 10_000);
-    let graph = torrust_mudlark::testing::run::<f64, f64, 8>(f64_default_config(), &plan);
+    let graph = torrust_mudlark::testing::run::<f64, f64, 8>(f64_query_config(), &plan);
     c.bench_function("query/range_sum_f64/64", |bench| bench.iter(|| graph.range_sum(96.0..160.0)));
 }
 
