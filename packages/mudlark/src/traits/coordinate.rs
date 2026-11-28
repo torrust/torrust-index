@@ -8,165 +8,139 @@ use std::fmt::Debug;
 /// # Summary
 ///
 /// The `C` parameter in [`GvGraph<C, V, N>`](crate::GvGraph).
-/// Implementations provide dyadic midpoint arithmetic and domain
-/// bounds.  The trait requires `Send + Sync` for thread-safe use
-/// of `GvGraph` (ADR-M-007).
+/// It supplies exact dyadic cell geometry and domain bounds. `Send + Sync`
+/// permits a graph to be shared across threads.
 ///
 /// # Analogy
 ///
-/// In the silver halide model ([ADR-M-032]), `Coordinate` defines
-/// **where** on the film plane a grain sits — the spatial addressing
-/// scheme that the G-Tree uses to route observations and subdivide
-/// intervals.
+/// In the silver halide model, `Coordinate` defines where a grain sits on
+/// the film plane: the addressing scheme used to route observations.
 ///
 /// # Contract
 ///
-/// ## Seven structural properties (§IDEA M-3.1)
+/// A cell is identified by an aligned `lo` and `depth` in a domain of
+/// resolution `n <= BITS`. `midpoint` splits every nonfinal cell into
+/// two exact halves; `cell_end` returns its exclusive boundary; and
+/// `width` measures ordered boundaries. Every child has depth one above
+/// its parent, the left child starts at `lo`, and the right child starts
+/// at the midpoint. At `depth == n`, `midpoint` returns `None`.
+/// The root starts at zero and ends at `domain_end(n)`. Invalid resolution,
+/// depth, start, alignment, or interval order panics in every build profile.
+/// NaN is never a valid coordinate or boundary.
 ///
-/// The method contracts encode seven properties required by the
-/// spec: dyadic closure, width–depth coherence, total ordering,
-/// domain spanning, midpoint determinism, non-negative domain,
-/// and finality.
+/// | Property | Unsigned integer | Floating point |
+/// |----------|------------------|----------------|
+/// | `BITS` | Storage width | Exact integer precision: 24 for `f32`, 53 for `f64` |
+/// | Domain end | `Value(2^n)` when narrow; `AboveMax` at full width | Finite `Value(2^n)` |
+/// | Midpoint | `lo + 2^(n-depth-1)` | The same exactly represented dyadic value |
+/// | Finality | `depth == n`, a unit cell | `depth == n`, a unit cell; sub-unit refinement is unavailable |
+/// | Successor | Next representable coordinate or `AboveMax` | Panics |
+/// | Ordering | Native order | IEEE total order for map keys; NaN rejected at boundaries |
 ///
-/// ## Integer vs floating-point domains (§IDEA M-3.2)
+/// Built-in implementations are `u8`, `u16`, `u32`, `u64`, `u128`,
+/// `f32`, and `f64`. A custom implementation must preserve these laws.
 ///
-/// | Property | Integer | Floating-point |
-/// |----------|---------|----------------|
-/// | Domain maximum | `2^N` (or `MAX` at full bit-width) | `2^N` as a float |
-/// | Midpoint | `a + (b − a) / 2` (integer division) | `a + (b − a) / 2` (exact for dyadic widths) |
-/// | Finality | Natural: `width == 1` (unit cell) | Artificial: `depth >= N` |
-/// | Successor | `self + 1` | **Panics** — not meaningful in the dyadic context (§IDEA M-3.2.6) |
-/// | NaN | Impossible | Rejected at every entry point (§IDEA M-3.2.4) |
-/// | Total ordering | Native | Via `total_cmp` (IEEE 754 totalOrder) |
+/// # Panics
 ///
-/// # Implementations
-///
-/// Provided for `u8`, `u16`, `u32`, `u64`, `u128`, `f32`, `f64`.
-/// Choose a concrete type — typically `u64` for discrete domains or
-/// `f64` for continuous ones — and all capabilities are available
-/// immediately.
+/// Geometry operations panic on invalid identities or bounds as stated
+/// above; float `next_value` always panics.
 ///
 /// # Examples
 ///
 /// ```
-/// use torrust_mudlark::Coordinate;
-///
-/// fn interval_width<C: Coordinate>(start: C, end: C) -> C {
-///     C::width(start, end)
-/// }
-///
-/// // u64 coordinate: domain [0, 256) with N = 8.
-/// let w = interval_width(10u64, 42u64);
-/// assert_eq!(w, 32);
-///
-/// // Midpoint arithmetic.
-/// let mid = u64::midpoint(0, 256);
-/// assert_eq!(mid, 128);
-///
-/// // Domain bounds.
-/// assert_eq!(u64::zero(), 0);
-/// assert_eq!(u64::domain_max(8), 256);
+/// use torrust_mudlark::{Config, GvGraph};
+/// let mut graph = GvGraph::<u64, u64, 8>::new(Config {
+///     split_threshold: 5, depth_create: 3, depth_evict: 6,
+///     budget: None, alpha_relax: 0.75, bounded_eviction: true,
+/// });
+/// graph.observe(42, 10);
+/// assert!(graph.get(42).end.contains_from(graph.get(42).start, 42));
 /// ```
 ///
-/// In context — `Coordinate` is the spatial position type for
-/// `GvGraph`:
-///
 /// ```
-/// # use torrust_mudlark::{Config, GvGraph};
-/// # let cfg = Config {
-/// #     split_threshold: 5u64,
-/// #     depth_create: 3,
-/// #     depth_evict: 6,
-/// #     budget: None,
-/// #     alpha_relax: 0.75,
-/// #     bounded_eviction: true,
-/// # };
-/// // u64 as coordinate — discrete domain [0, 2^8).
-/// let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-/// g.observe(42, 10u64);
-/// let cell = g.get(42);
-/// assert!(cell.start <= 42 && 42 < cell.end);
+/// use torrust_mudlark::{Coordinate, Endpoint, Extent};
+/// let mid = <u64 as Coordinate>::midpoint(0, 0, 8);
+/// assert_eq!(mid, Some(128));
+/// assert_eq!(<u64 as Coordinate>::cell_end(0, 0, 8), Endpoint::Value(256));
+/// assert_eq!(<u64 as Coordinate>::width(0, Endpoint::Value(256)), Extent::Value(256));
+/// assert_eq!(<u64 as Coordinate>::domain_end(64), Endpoint::AboveMax);
 /// ```
 ///
-/// # References
+/// A float graph cannot request more levels than its exact dyadic
+/// resolution. These examples must fail during code generation:
 ///
-/// - [ADR-M-032] — Three-surface visibility model
+/// ```compile_fail
+/// use torrust_mudlark::{Config, GvGraph};
+/// let config = Config {
+///     split_threshold: 5u64, depth_create: 3, depth_evict: 6,
+///     budget: None, alpha_relax: 0.75, bounded_eviction: true,
+/// };
+/// let _graph = GvGraph::<f32, u64, 25>::new(config);
+/// ```
 ///
-/// [ADR-M-032]: https://github.com/torrust/torrust-index/blob/develop/packages/mudlark/adr/032-three-surface-model.md
+/// ```compile_fail
+/// use torrust_mudlark::{Config, GvGraph};
+/// let config = Config {
+///     split_threshold: 5u64, depth_create: 3, depth_evict: 6,
+///     budget: None, alpha_relax: 0.75, bounded_eviction: true,
+/// };
+/// let _graph = GvGraph::<f64, u64, 54>::new(config);
+/// ```
 pub trait Coordinate: Copy + PartialOrd + Debug + Default + Send + Sync + 'static {
-    /// Bit-width of this coordinate type (e.g. 64 for `u64`).
-    /// Used for compile-time validation: `N <= C::BITS`.
+    /// Maximum exact dyadic resolution admitted for this coordinate.
     const BITS: u32;
 
-    /// The zero value (domain origin).
+    /// The domain origin.
     fn zero() -> Self;
 
-    /// The exclusive upper bound of the domain: `2^n` in coordinate
-    /// space.
+    /// The exclusive upper boundary of `[0, 2^n)`.
     ///
-    /// For integer types where `n == Self::BITS`, returns `Self::MAX`.
-    fn domain_max(n: u32) -> Self;
-
-    /// Dyadic midpoint of the interval `[a, b)`.
+    /// # Panics
     ///
-    /// Uses the overflow-safe formula `a + (b − a) / 2` (§IDEA M-4.2.3).
-    /// For dyadic power-of-two intervals within the IEEE
-    /// 754 normal range, this is exact for floats (division by 2 is
-    /// an exponent decrement, no rounding).
-    fn midpoint(a: Self, b: Self) -> Self;
+    /// Panics if `n > BITS`.
+    #[must_use]
+    fn domain_end(n: u32) -> crate::Endpoint<Self> {
+        Self::cell_end(Self::zero(), 0, n)
+    }
 
-    /// Width of the interval `[start, end)`.
-    fn width(start: Self, end: Self) -> Self;
-
-    /// Whether the interval `[start, end)` is indivisible.
+    /// Midpoint of a valid cell, absent at final depth.
     ///
-    /// For integers: `width == 1` (the unit cell — subdivision
-    /// terminates naturally).
-    /// For floats: `depth >= n` (subdivision terminates at the
-    /// configured maximum resolution; see §IDEA M-3.2.1).
-    fn is_final(start: Self, end: Self, depth: u32, n: u32) -> bool;
-
-    /// Convert from a `u64` value.
+    /// # Panics
     ///
-    /// Used by plan builders and test harnesses to generate coordinate
-    /// sequences from integer counters.  The conversion may be lossy
-    /// for types narrower than `u64` (truncation) or for floats
-    /// (rounding).
+    /// Panics for invalid resolution, depth, start, or alignment.
+    fn midpoint(lo: Self, depth: u32, n: u32) -> Option<Self>;
+
+    /// Exclusive boundary of a valid cell.
+    ///
+    /// # Panics
+    ///
+    /// Panics for invalid resolution, depth, start, or alignment.
+    fn cell_end(lo: Self, depth: u32, n: u32) -> crate::Endpoint<Self>;
+
+    /// Exact distance between valid ordered boundaries.
+    ///
+    /// # Panics
+    ///
+    /// Panics for reversed boundaries or invalid float endpoints.
+    fn width(start: Self, end: crate::Endpoint<Self>) -> crate::Extent<Self>;
+
+    /// Successor boundary. Float implementations panic.
+    ///
+    /// # Panics
+    ///
+    /// Float implementations always panic.
+    fn next_value(self) -> crate::Endpoint<Self>;
+
+    /// Converts an integer counter to a coordinate.
     fn from_u64(v: u64) -> Self;
 
-    /// The next representable value after `self`.
-    ///
-    /// For integers: `self + 1` (panics on overflow).
-    /// For floats: **panics** — there is no "next dyadic boundary"
-    /// in continuous domains (§IDEA M-3.2.6).  Float range queries
-    /// should use `Included`/`Excluded` bounds directly.
-    ///
-    /// Used by `range_sum` bound resolution to convert `Excluded`
-    /// start bounds and `Included` end bounds to half-open form.
-    #[must_use]
-    fn next_value(self) -> Self;
-
-    /// Convert to `f64` for width ratio arithmetic in range queries.
-    ///
-    /// Integers may lose precision for values > 2^53.
+    /// Projects a coordinate to `f64` for numerical arithmetic.
     fn to_f64(self) -> f64;
 
-    /// Whether this value is NaN.
-    ///
-    /// Always `false` for integer types.  NaN coordinates are
-    /// rejected at every entry point — observation, point query,
-    /// range query — because NaN violates total ordering
-    /// (§IDEA M-3.2.4).
+    /// Reports whether this coordinate is NaN.
     fn is_nan(self) -> bool;
 
-    /// Total ordering for use as a `BTreeMap` key.
-    ///
-    /// Integers: delegates to `Ord::cmp` (zero overhead).
-    /// Floats: uses IEEE 754 `totalOrder` via `f{32,64}::total_cmp`
-    /// (stable since Rust 1.62).  NaN sorts deterministically
-    /// (after +∞), though NaN values never appear as map keys in
-    /// practice because they are rejected at entry points
-    /// (§IDEA M-3.2.7).
+    /// Total ordering for map keys.
     fn total_cmp(&self, other: &Self) -> std::cmp::Ordering;
 }
 
@@ -181,44 +155,51 @@ macro_rules! impl_coordinate_uint {
             fn zero() -> Self { 0 }
 
             #[inline]
-            fn domain_max(n: u32) -> Self {
-                if n == Self::BITS {
-                    <$ty>::MAX
-                } else {
-                    1 << n
+            fn midpoint(lo: Self, depth: u32, n: u32) -> Option<Self> {
+                let shift = validate_integer_cell(lo, depth, n, Self::BITS);
+                if depth == n { None } else {
+                    Some(lo + (1 << (shift - 1)))
                 }
             }
 
             #[inline]
-            fn midpoint(a: Self, b: Self) -> Self {
-                a + (b - a) / 2
+            fn cell_end(lo: Self, depth: u32, n: u32) -> crate::Endpoint<Self> {
+                let shift = validate_integer_cell(lo, depth, n, Self::BITS);
+                if shift == Self::BITS {
+                    crate::Endpoint::AboveMax
+                } else {
+                    match lo.checked_add(1 << shift) {
+                        Some(end) => crate::Endpoint::Value(end),
+                        None => crate::Endpoint::AboveMax,
+                    }
+                }
             }
 
             #[inline]
-            fn width(start: Self, end: Self) -> Self {
-                end - start
+            fn width(start: Self, end: crate::Endpoint<Self>) -> crate::Extent<Self> {
+                match end {
+                    crate::Endpoint::Value(end) => {
+                        assert!(end >= start, "interval boundaries are reversed");
+                        crate::Extent::Value(end - start)
+                    }
+                    crate::Endpoint::AboveMax if start == 0 => crate::Extent::Full,
+                    crate::Endpoint::AboveMax => crate::Extent::Value((<$ty>::MAX - start) + 1),
+                }
             }
 
             #[inline]
-            fn is_final(start: Self, end: Self, _depth: u32, _n: u32) -> bool {
-                end - start == 1
-            }
-
-            #[inline]
-            #[allow(clippy::cast_possible_truncation, clippy::cast_lossless)]
             fn from_u64(v: u64) -> Self {
-                v as Self
+                num_traits::AsPrimitive::<Self>::as_(v)
             }
 
             #[inline]
-            fn next_value(self) -> Self {
-                self + 1
+            fn next_value(self) -> crate::Endpoint<Self> {
+                self.checked_add(1).map_or(crate::Endpoint::AboveMax, crate::Endpoint::Value)
             }
 
             #[inline]
-            #[allow(clippy::cast_precision_loss, clippy::cast_lossless)]
             fn to_f64(self) -> f64 {
-                self as f64
+                num_traits::AsPrimitive::<f64>::as_(self)
             }
 
             #[inline]
@@ -234,118 +215,144 @@ macro_rules! impl_coordinate_uint {
     )+};
 }
 
+/// Checks the integer cell identity before deriving any boundary.
+fn validate_integer_cell<C>(lo: C, depth: u32, n: u32, bits: u32) -> u32
+where
+    C: Copy
+        + PartialEq
+        + PartialOrd
+        + std::ops::BitAnd<Output = C>
+        + std::ops::Sub<Output = C>
+        + From<u8>
+        + std::ops::Shl<u32, Output = C>,
+{
+    assert!(n <= bits && depth <= n, "invalid cell resolution or depth");
+    let shift = n - depth;
+    if shift == bits {
+        assert!(lo == C::from(0), "full-width root must start at zero");
+    } else {
+        let width = C::from(1) << shift;
+        let mask = width - C::from(1);
+        assert!(lo & mask == C::from(0), "cell start is not aligned");
+        if n < bits {
+            let domain_end = C::from(1) << n;
+            assert!(lo < domain_end, "cell start is outside the domain");
+        }
+    }
+    shift
+}
+
 impl_coordinate_uint!(u8, u16, u32, u64, u128);
 
 // ── Floating-point implementations ──────────────────────────────────
 
-impl Coordinate for f32 {
-    const BITS: u32 = 32;
+macro_rules! impl_coordinate_float {
+    ($ty:ty, $bits:expr) => {
+        impl Coordinate for $ty {
+            const BITS: u32 = $bits;
 
-    #[inline]
+            fn zero() -> Self {
+                0.0
+            }
+
+            fn midpoint(lo: Self, depth: u32, n: u32) -> Option<Self> {
+                let width = validate_float_cell(lo, depth, n, <Self as Coordinate>::BITS);
+                if depth == n { None } else { Some(lo + width / 2.0) }
+            }
+
+            fn cell_end(lo: Self, depth: u32, n: u32) -> crate::Endpoint<Self> {
+                let width = validate_float_cell(lo, depth, n, <Self as Coordinate>::BITS);
+                crate::Endpoint::Value(lo + width)
+            }
+
+            fn width(start: Self, end: crate::Endpoint<Self>) -> crate::Extent<Self> {
+                let crate::Endpoint::Value(end) = end else {
+                    panic!("float endpoint cannot be AboveMax")
+                };
+                assert!(
+                    start.is_finite() && end.is_finite() && end >= start,
+                    "invalid float interval"
+                );
+                crate::Extent::Value(end - start)
+            }
+
+            fn next_value(self) -> crate::Endpoint<Self> {
+                panic!("next_value is not supported for {}", stringify!($ty))
+            }
+
+            fn from_u64(v: u64) -> Self {
+                num_traits::cast(v).expect("unsigned integer converts to finite float")
+            }
+            fn to_f64(self) -> f64 {
+                f64::from(self)
+            }
+            fn is_nan(self) -> bool {
+                self.is_nan()
+            }
+            fn total_cmp(&self, other: &Self) -> std::cmp::Ordering {
+                Self::total_cmp(self, other)
+            }
+        }
+    };
+}
+
+fn validate_float_cell<C>(lo: C, depth: u32, n: u32, bits: u32) -> C
+where
+    C: FloatCell,
+{
+    assert!(n <= bits && depth <= n, "invalid cell resolution or depth");
+    let width = C::power_of_two(n - depth);
+    let end = C::power_of_two(n);
+    assert!(
+        lo.is_finite() && lo.is_sign_positive() && lo >= C::zero() && lo < end && lo.remainder(width) == C::zero(),
+        "invalid float cell start"
+    );
+    width
+}
+
+trait FloatCell: Copy + PartialOrd {
+    fn zero() -> Self;
+    fn power_of_two(exponent: u32) -> Self;
+    fn is_finite(self) -> bool;
+    fn is_sign_positive(self) -> bool;
+    fn remainder(self, rhs: Self) -> Self;
+}
+
+impl FloatCell for f32 {
     fn zero() -> Self {
         0.0
     }
-
-    #[inline]
-    #[allow(clippy::cast_possible_wrap)]
-    fn domain_max(n: u32) -> Self {
-        2.0_f32.powi(n as i32)
+    fn power_of_two(exponent: u32) -> Self {
+        2.0_f32.powi(i32::try_from(exponent).expect("float exponent exceeds i32"))
     }
-
-    #[inline]
-    fn midpoint(a: Self, b: Self) -> Self {
-        a + (b - a) / 2.0
+    fn is_finite(self) -> bool {
+        self.is_finite()
     }
-
-    #[inline]
-    fn width(start: Self, end: Self) -> Self {
-        end - start
+    fn is_sign_positive(self) -> bool {
+        self.is_sign_positive()
     }
-
-    #[inline]
-    fn is_final(_start: Self, _end: Self, depth: u32, n: u32) -> bool {
-        depth >= n
-    }
-
-    #[inline]
-    #[allow(clippy::cast_precision_loss)]
-    fn from_u64(v: u64) -> Self {
-        v as Self
-    }
-
-    #[inline]
-    fn next_value(self) -> Self {
-        panic!("next_value is not supported for f32 coordinates; use Excluded/Included bounds directly")
-    }
-
-    #[inline]
-    fn to_f64(self) -> f64 {
-        f64::from(self)
-    }
-
-    #[inline]
-    fn is_nan(self) -> bool {
-        self.is_nan()
-    }
-
-    #[inline]
-    fn total_cmp(&self, other: &Self) -> std::cmp::Ordering {
-        Self::total_cmp(self, other)
+    fn remainder(self, rhs: Self) -> Self {
+        self % rhs
     }
 }
 
-impl Coordinate for f64 {
-    const BITS: u32 = 64;
-
-    #[inline]
+impl FloatCell for f64 {
     fn zero() -> Self {
         0.0
     }
-
-    #[inline]
-    #[allow(clippy::cast_possible_wrap)]
-    fn domain_max(n: u32) -> Self {
-        2.0_f64.powi(n as i32)
+    fn power_of_two(exponent: u32) -> Self {
+        2.0_f64.powi(i32::try_from(exponent).expect("float exponent exceeds i32"))
     }
-
-    #[inline]
-    fn midpoint(a: Self, b: Self) -> Self {
-        a + (b - a) / 2.0
+    fn is_finite(self) -> bool {
+        self.is_finite()
     }
-
-    #[inline]
-    fn width(start: Self, end: Self) -> Self {
-        end - start
+    fn is_sign_positive(self) -> bool {
+        self.is_sign_positive()
     }
-
-    #[inline]
-    fn is_final(_start: Self, _end: Self, depth: u32, n: u32) -> bool {
-        depth >= n
-    }
-
-    #[inline]
-    #[allow(clippy::cast_precision_loss)]
-    fn from_u64(v: u64) -> Self {
-        v as Self
-    }
-
-    #[inline]
-    fn next_value(self) -> Self {
-        panic!("next_value is not supported for f64 coordinates; use Excluded/Included bounds directly")
-    }
-
-    #[inline]
-    fn to_f64(self) -> f64 {
-        self
-    }
-
-    #[inline]
-    fn is_nan(self) -> bool {
-        self.is_nan()
-    }
-
-    #[inline]
-    fn total_cmp(&self, other: &Self) -> std::cmp::Ordering {
-        Self::total_cmp(self, other)
+    fn remainder(self, rhs: Self) -> Self {
+        self % rhs
     }
 }
+
+impl_coordinate_float!(f32, 24);
+impl_coordinate_float!(f64, 53);

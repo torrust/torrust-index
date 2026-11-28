@@ -13,7 +13,6 @@ use crate::gnode::GState;
 use crate::graph::GvGraph;
 #[cfg(feature = "dynamic-contour-tracking")]
 use crate::graph::uniform_contour_depth_of;
-use crate::gtree::gnode_depth_from_interval;
 use crate::handle::{GSlotPointer, VSlotPointer};
 #[cfg(feature = "dynamic-contour-tracking")]
 use crate::plateau::BasisEdge;
@@ -161,7 +160,7 @@ pub fn dump_gtree<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(gra
     for (idx, g) in graph.gnodes().iter_occupied() {
         let gnode_id = GSlotPointer::from_index(idx);
         let state = state_label(g.state());
-        let depth = gnode_depth_from_interval(g.lo, g.hi, N);
+        let depth = g.depth;
         let parent_str = fmt_optional_gnode(g.parent, "None");
         let left_str = fmt_optional_gnode(g.left, "_");
         let right_str = fmt_optional_gnode(g.right, "_");
@@ -176,7 +175,7 @@ pub fn dump_gtree<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(gra
 
         writeln!(out,
             "  G({idx:>3}) {state} [{:>6.1}, {:>6.1})  d={depth}  par={parent_str}  L={left_str} R={right_str}  sum={:>8.1} own={:>8.1}  {basis_str}{lineage}",
-            g.lo.to_f64(), g.hi.to_f64(), g.sum.to_f64_approx(), g.own.to_f64_approx(),
+            g.lo.to_f64(), g.end(N).to_f64(), g.sum.to_f64_approx(), g.own.to_f64_approx(),
         ).unwrap();
     }
     out
@@ -242,7 +241,7 @@ pub fn dump_plateaus<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
             }
             let g = graph.gnodes().get(gid.index());
             let state = state_label(g.state());
-            let g_depth = gnode_depth_from_interval(g.lo, g.hi, N);
+            let g_depth = g.depth;
             let contour_depth = match g.state() {
                 GState::Terminal | GState::SemiInternal => g_depth,
                 GState::Internal => g_depth + 1,
@@ -254,7 +253,7 @@ pub fn dump_plateaus<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
 
             writeln!(out,
                 "    G({:>3}) {state} [{:>6.1}, {:>6.1})  d={g_depth} contour_d={contour_depth}  par={parent_str} L={left_str} R={right_str}  sum={:.1}{lineage}",
-                gid.index(), g.lo.to_f64(), g.hi.to_f64(), g.sum.to_f64_approx(),
+                gid.index(), g.lo.to_f64(), g.end(N).to_f64(), g.sum.to_f64_approx(),
             ).unwrap();
         }
     }
@@ -303,6 +302,7 @@ pub fn dump_plateaus<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
 pub fn check_all_invariants<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(graph: &GvGraph<C, V, N>) -> Vec<String> {
     let mut errors: Vec<String> = Vec::new();
 
+    check_g_geometry(graph, &mut errors);
     check_g_i1_summation(graph, &mut errors);
     check_g_i2_variable_fanout(graph, &mut errors);
     check_g_i4_entry_consistency(graph, &mut errors);
@@ -339,6 +339,53 @@ pub fn check_all_invariants<C: Coordinate, V: Accumulator + Inspectable, const N
 }
 
 // ── G-I1: Summation invariant ───────────────────────────────────────
+
+fn check_g_geometry<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
+    graph: &GvGraph<C, V, N>,
+    errors: &mut Vec<String>,
+) {
+    let root = graph.gnodes().get(graph.g_root().index());
+    if root.lo != C::zero() || root.depth != 0 || root.parent.is_some() {
+        errors.push(format!(
+            "G geometry: root has start {:?}, depth {}, parent {:?}",
+            root.lo, root.depth, root.parent
+        ));
+    }
+    for (index, parent) in graph.gnodes().iter_occupied() {
+        if parent.depth > N {
+            errors.push(format!("G geometry: node {index} has depth {} above {N}", parent.depth));
+            continue;
+        }
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| C::cell_end(parent.lo, parent.depth, N))).is_err() {
+            errors.push(format!(
+                "G geometry: node {index} has misaligned or invalid start {:?}",
+                parent.lo
+            ));
+            continue;
+        }
+        let Some(midpoint) = C::midpoint(parent.lo, parent.depth, N) else {
+            if parent.left.is_some() || parent.right.is_some() {
+                errors.push(format!("G geometry: final node {index} has children"));
+            }
+            continue;
+        };
+        for (side, child_id, expected_start) in [("left", parent.left, parent.lo), ("right", parent.right, midpoint)] {
+            if let Some(child_id) = child_id {
+                let child = graph.gnodes().get(child_id.index());
+                if child.depth != parent.depth + 1 || child.lo != expected_start {
+                    errors.push(format!(
+                        "G geometry: {side} child {} of {index} has start {:?}, depth {}; expected {:?}, {}",
+                        child_id.index(),
+                        child.lo,
+                        child.depth,
+                        expected_start,
+                        parent.depth + 1
+                    ));
+                }
+            }
+        }
+    }
+}
 
 #[allow(clippy::float_cmp)] // Intentional: ∞ == ∞ short-circuits before ∞ − ∞ = NaN.
 fn check_g_i1_summation<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
@@ -549,7 +596,7 @@ fn check_v_i6_exposed_flag<C: Coordinate, V: Accumulator + Inspectable, const N:
                 continue;
             }
             let g = graph.gnodes().get(gnode.index());
-            let expected = g.uncovered_range().is_some();
+            let expected = g.state() != GState::Internal;
             if *is_exposed != expected {
                 errors.push(format!(
                     "V-I6 violated at V-node {idx}: is_exposed={is_exposed}, \
@@ -955,11 +1002,11 @@ fn check_plateau_depth_consistency<C: Coordinate, V: Accumulator + Inspectable, 
                 continue; // Liveness already checked above.
             }
             let g = graph.gnodes().get(gid.index());
-            let g_depth = gnode_depth_from_interval(g.lo, g.hi, N);
+            let g_depth = g.depth;
             let expected_depth = match g.state() {
                 GState::Terminal | GState::SemiInternal => g_depth,
                 GState::Internal => {
-                    let Some(d) = crate::graph::uniform_contour_depth_of(graph.gnodes(), gid, N) else {
+                    let Some(d) = crate::graph::uniform_contour_depth_of(graph.gnodes(), gid) else {
                         errors.push(format!(
                             "Plateau depth: key {key:?}, basis element {gid:?} (Internal): \
                              uniform_contour_depth_of returned None — internal basis \
@@ -990,10 +1037,10 @@ fn check_plateau_depth_consistency<C: Coordinate, V: Accumulator + Inspectable, 
 /// - Terminal / balanced internal: full `[lo, hi)`.
 /// - Semi-internal: the uncovered half-interval.
 #[cfg(feature = "dynamic-contour-tracking")]
-fn tile_of<C: Coordinate, V: Accumulator>(g: &crate::gnode::GNode<C, V>) -> (C, C) {
+fn tile_of<C: Coordinate, V: Accumulator>(g: &crate::gnode::GNode<C, V>, n: u32) -> (C, crate::Endpoint<C>) {
     match g.state() {
-        GState::Terminal | GState::Internal => (g.lo, g.hi),
-        GState::SemiInternal => g.uncovered_range().expect("semi-internal must have uncovered range"),
+        GState::Terminal | GState::Internal => (g.lo, g.end(n)),
+        GState::SemiInternal => g.uncovered_range(n).expect("semi-internal must have uncovered range"),
     }
 }
 
@@ -1002,8 +1049,6 @@ fn tile_of<C: Coordinate, V: Accumulator>(g: &crate::gnode::GNode<C, V>) -> (C, 
 /// (domain start).
 #[cfg(feature = "dynamic-contour-tracking")]
 fn contour_steps<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(graph: &GvGraph<C, V, N>) -> Vec<(C, u32)> {
-    use crate::gtree::gnode_depth_from_interval;
-
     // Collect (lo, depth) for every contour cell (terminal or
     // null-child semi-internal half).
     let mut cells: Vec<(C, u32)> = Vec::new();
@@ -1012,13 +1057,13 @@ fn contour_steps<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(grap
         let g = graph.gnodes().get(gid.index());
         match g.state() {
             GState::Terminal => {
-                let d = gnode_depth_from_interval(g.lo, g.hi, N);
+                let d = g.depth;
                 cells.push((g.lo, d));
             }
             GState::SemiInternal => {
                 // The uncovered half is a contour cell.
-                let (ulo, _uhi) = g.uncovered_range().unwrap();
-                let d = gnode_depth_from_interval(g.lo, g.hi, N);
+                let (ulo, _uhi) = g.uncovered_range(N).unwrap();
+                let d = g.depth;
                 cells.push((ulo, d));
                 // Recurse into the surviving child.
                 if let Some(l) = g.left {
@@ -1068,7 +1113,10 @@ fn check_p_i1_i_keys_are_contour_steps<C: Coordinate, V: Accumulator + Inspectab
     }
 
     let steps = contour_steps(graph);
-    let btree_keys: Vec<C> = plateaus.keys().map(|k| k.0).collect();
+    let btree_keys: Vec<C> = plateaus
+        .keys()
+        .map(|k| k.0.value().expect("basis key must be finite"))
+        .collect();
     let step_coords: Vec<C> = steps.iter().map(|&(c, _)| c).collect();
 
     if btree_keys.len() != step_coords.len() {
@@ -1087,7 +1135,7 @@ fn check_p_i1_i_keys_are_contour_steps<C: Coordinate, V: Accumulator + Inspectab
             ));
         }
         // Also verify depth matches.
-        if let Some(plateau) = plateaus.get(&BasisEdge(coord))
+        if let Some(plateau) = plateaus.get(&BasisEdge(crate::Endpoint::Value(coord)))
             && plateau.depth != depth
         {
             errors.push(format!(
@@ -1126,7 +1174,7 @@ fn check_p_i1_ii_tile_contiguity<C: Coordinate, V: Accumulator + Inspectable, co
     let plateaus = &graph.plateaus;
     let pb = graph.plateau_basis();
     let keys: Vec<BasisEdge<C>> = plateaus.keys().copied().collect();
-    let domain_max = C::domain_max(N);
+    let domain_max = C::domain_end(N);
 
     for (i, &key) in keys.iter().enumerate() {
         let next_start = if i + 1 < keys.len() { keys[i + 1].0 } else { domain_max };
@@ -1138,20 +1186,20 @@ fn check_p_i1_ii_tile_contiguity<C: Coordinate, V: Accumulator + Inspectable, co
         }
 
         // Collect tile intervals and sort.
-        let mut tiles: Vec<(f64, f64)> = Vec::new();
+        let mut tiles: Vec<(C, crate::Endpoint<C>)> = Vec::new();
         for &gid in elements {
             if !graph.gnodes().is_occupied(gid.index()) {
                 continue;
             }
             let g = graph.gnodes().get(gid.index());
-            let (tlo, thi) = tile_of(g);
-            tiles.push((tlo.to_f64(), thi.to_f64()));
+            let (tlo, thi) = tile_of(g, N);
+            tiles.push((tlo, thi));
         }
         tiles.sort_by(|a, b| a.0.total_cmp(&b.0));
 
         // Union must be [key.0, next_start).
-        let expected_lo = key.0.to_f64();
-        let expected_hi = next_start.to_f64();
+        let expected_lo = key.0.value().expect("plateau keys are finite");
+        let expected_hi = next_start;
 
         if tiles.is_empty() {
             errors.push(format!("P-I1(ii): plateau {key:?}: no live basis tiles"));
@@ -1159,26 +1207,26 @@ fn check_p_i1_ii_tile_contiguity<C: Coordinate, V: Accumulator + Inspectable, co
         }
 
         // Check left boundary.
-        if (tiles[0].0 - expected_lo).abs() > 1e-12 {
+        if tiles[0].0 != expected_lo {
             errors.push(format!(
-                "P-I1(ii): plateau {key:?}: tile union starts at {}, expected {expected_lo}",
+                "P-I1(ii): plateau {key:?}: tile union starts at {:?}, expected {expected_lo:?}",
                 tiles[0].0
             ));
         }
 
         // Check right boundary.
         let last_hi = tiles.last().unwrap().1;
-        if (last_hi - expected_hi).abs() > 1e-12 {
+        if last_hi != expected_hi {
             errors.push(format!(
-                "P-I1(ii): plateau {key:?}: tile union ends at {last_hi}, expected {expected_hi}"
+                "P-I1(ii): plateau {key:?}: tile union ends at {last_hi:?}, expected {expected_hi:?}"
             ));
         }
 
         // Check no internal gaps (tiles must be contiguous).
         for w in tiles.windows(2) {
-            if w[1].0 - w[0].1 > 1e-12 {
+            if crate::Endpoint::Value(w[1].0) > w[0].1 {
                 errors.push(format!(
-                    "P-I1(ii): plateau {key:?}: gap in tiles between {} and {}",
+                    "P-I1(ii): plateau {key:?}: gap in tiles between {:?} and {:?}",
                     w[0].1, w[1].0
                 ));
             }
@@ -1198,7 +1246,7 @@ fn check_p_i1_iii_run_contains_tile<C: Coordinate, V: Accumulator + Inspectable,
     let plateaus = &graph.plateaus;
     let pb = graph.plateau_basis();
     let keys: Vec<BasisEdge<C>> = plateaus.keys().copied().collect();
-    let domain_max = C::domain_max(N);
+    let domain_max = C::domain_end(N);
 
     for (i, &key) in keys.iter().enumerate() {
         let plateau = &plateaus[&key];
@@ -1210,47 +1258,45 @@ fn check_p_i1_iii_run_contains_tile<C: Coordinate, V: Accumulator + Inspectable,
         }
 
         // Compute run from basis spans.
-        let mut min_lo = f64::INFINITY;
-        let mut max_hi = f64::NEG_INFINITY;
+        let mut min_lo: Option<C> = None;
+        let mut max_hi: Option<crate::Endpoint<C>> = None;
         for &gid in elements {
             if !graph.gnodes().is_occupied(gid.index()) {
                 continue;
             }
             let g = graph.gnodes().get(gid.index());
-            let lo = g.lo.to_f64();
-            let hi = g.hi.to_f64();
-            if lo < min_lo {
-                min_lo = lo;
-            }
-            if hi > max_hi {
-                max_hi = hi;
-            }
+            let lo = g.lo;
+            let hi = g.end(N);
+            min_lo = Some(min_lo.map_or(lo, |prior| if lo < prior { lo } else { prior }));
+            max_hi = Some(max_hi.map_or(hi, |prior| if hi > prior { hi } else { prior }));
         }
 
         // Verify plateau.start / plateau.end match basis span.
-        let p_start = plateau.start.to_f64();
-        let p_end = plateau.end.to_f64();
-        if (p_start - min_lo).abs() > 1e-12 {
+        let p_start = plateau.start;
+        let p_end = plateau.end;
+        if Some(p_start) != min_lo {
             errors.push(format!(
-                "P-I1(iii): plateau {key:?}: start={p_start}, expected min(basis.lo)={min_lo}"
+                "P-I1(iii): plateau {key:?}: start={p_start:?}, expected min(basis.lo)={min_lo:?}"
             ));
         }
-        if (p_end - max_hi).abs() > 1e-12 {
+        if Some(p_end) != max_hi {
             errors.push(format!(
-                "P-I1(iii): plateau {key:?}: end={p_end}, expected max(basis.hi)={max_hi}"
+                "P-I1(iii): plateau {key:?}: end={p_end:?}, expected max(basis.hi)={max_hi:?}"
             ));
         }
 
         // Verify run ⊇ tile range: [key, next_start).
-        let tile_lo = key.0.to_f64();
-        let tile_hi = next_start.to_f64();
-        if p_start - tile_lo > 1e-12 {
+        let tile_lo = key.0;
+        let tile_hi = next_start;
+        if crate::Endpoint::Value(p_start) > tile_lo {
             errors.push(format!(
-                "P-I1(iii): plateau {key:?}: run start {p_start} > tile start {tile_lo}"
+                "P-I1(iii): plateau {key:?}: run start {p_start:?} > tile start {tile_lo:?}"
             ));
         }
-        if tile_hi - p_end > 1e-12 {
-            errors.push(format!("P-I1(iii): plateau {key:?}: run end {p_end} < tile end {tile_hi}"));
+        if tile_hi > p_end {
+            errors.push(format!(
+                "P-I1(iii): plateau {key:?}: run end {p_end:?} < tile end {tile_hi:?}"
+            ));
         }
     }
 }
@@ -1294,7 +1340,7 @@ fn check_p_i2_basis_minimality<C: Coordinate, V: Accumulator + Inspectable, cons
             // expected_depth?  If so, R should have been consolidated
             // into the parent.
             if let Some(parent_id) = g.parent
-                && let Some(parent_depth) = uniform_contour_depth_of(graph.gnodes(), parent_id, N)
+                && let Some(parent_depth) = uniform_contour_depth_of(graph.gnodes(), parent_id)
                 && parent_depth == expected_depth
             {
                 errors.push(format!(
@@ -1325,15 +1371,15 @@ fn check_p_i3_basis_disjointness<C: Coordinate, V: Accumulator + Inspectable, co
 ) {
     // Collect (tile_lo, tile_hi, key) for all basis elements.
     let pb = graph.plateau_basis();
-    let mut tiles: Vec<(f64, f64, BasisEdge<C>)> = Vec::new();
+    let mut tiles: Vec<(C, crate::Endpoint<C>, BasisEdge<C>)> = Vec::new();
     for (&key, gnodes) in pb.iter() {
         for &gid in gnodes {
             if !graph.gnodes().is_occupied(gid.index()) {
                 continue;
             }
             let g = graph.gnodes().get(gid.index());
-            let (tlo, thi) = tile_of(g);
-            tiles.push((tlo.to_f64(), thi.to_f64(), key));
+            let (tlo, thi) = tile_of(g, N);
+            tiles.push((tlo, thi, key));
         }
     }
     tiles.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
@@ -1341,10 +1387,10 @@ fn check_p_i3_basis_disjointness<C: Coordinate, V: Accumulator + Inspectable, co
     for w in tiles.windows(2) {
         let (lo1, hi1, k1) = &w[0];
         let (lo2, _hi2, k2) = &w[1];
-        if k1 != k2 && *hi1 > *lo2 + 1e-12 {
+        if k1 != k2 && *hi1 > crate::Endpoint::Value(*lo2) {
             errors.push(format!(
-                "P-I3 tile disjointness: tile in plateau {k1:?} [{lo1}, {hi1}) \
-                 overlaps tile in plateau {k2:?} [{lo2}, ..)"
+                "P-I3 tile disjointness: tile in plateau {k1:?} [{lo1:?}, {hi1:?}) \
+                 overlaps tile in plateau {k2:?} [{lo2:?}, ..)"
             ));
         }
     }
@@ -1384,7 +1430,11 @@ fn check_p_i4_thatch_one_hop<C: Coordinate, V: Accumulator + Inspectable, const 
 
             // Route through the BTreeMap to find which plateau covers
             // child.lo.
-            let child_plateau_key = graph.plateaus.range(..=BasisEdge(child_lo)).next_back().map(|(&k, _)| k);
+            let child_plateau_key = graph
+                .plateaus
+                .range(..=BasisEdge(crate::Endpoint::Value(child_lo)))
+                .next_back()
+                .map(|(&k, _)| k);
 
             match child_plateau_key {
                 Some(ck) if ck == key => {
@@ -1440,7 +1490,8 @@ fn check_p_i5_thatch_depth<C: Coordinate, V: Accumulator + Inspectable, const N:
                     return false;
                 }
                 let g = graph.gnodes().get(gid.index());
-                g.lo.total_cmp(x) != std::cmp::Ordering::Greater && x.total_cmp(&g.hi) == std::cmp::Ordering::Less
+                g.lo.total_cmp(x) != std::cmp::Ordering::Greater
+                    && crate::Endpoint::Value(*x).total_cmp(&g.end(N)) == std::cmp::Ordering::Less
             });
             if covers {
                 thatch_count += 1;
@@ -1466,9 +1517,9 @@ fn route_to_depth<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(gra
     for _ in 0..=N + 1 {
         let g = graph.gnodes().get(cur.index());
         if g.is_terminal() {
-            return gnode_depth_from_interval(g.lo, g.hi, N);
+            return g.depth;
         }
-        let mid = C::midpoint(g.lo, g.hi);
+        let mid = g.midpoint(N);
         let next = if x.total_cmp(&mid) == std::cmp::Ordering::Less {
             g.left
         } else {
@@ -1476,9 +1527,9 @@ fn route_to_depth<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(gra
         };
         match next {
             Some(child) => cur = child,
-            None => return gnode_depth_from_interval(g.lo, g.hi, N),
+            None => return g.depth,
         }
     }
     let g = graph.gnodes().get(cur.index());
-    gnode_depth_from_interval(g.lo, g.hi, N)
+    g.depth
 }

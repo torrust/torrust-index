@@ -20,16 +20,16 @@
 //! | Test | Focus |
 //! |------|-------|
 //! | [`u64_zero`] | `zero()` returns 0 for `u64` and `u8` |
-//! | [`u64_domain_max`] | `domain_max` for `u64` at N=32 and N=64 |
-//! | [`u128_domain_max_full`] | `domain_max` for `u128` at N=128 and N=64 |
-//! | [`u64_midpoint`] | integer midpoint, including width-1 edge case |
+//! | [`u64_domain_end`] | tagged domain end for `u64` |
+//! | [`u128_domain_end_full`] | full-width `u128` boundary |
+//! | [`u64_midpoint`] | integer midpoint and final depth |
 //! | [`f64_midpoint`] | floating-point midpoint |
 //! | [`f32_midpoint`] | `f32` midpoint |
 //! | [`u64_width`] | `width(lo, hi)` for unsigned intervals |
 //! | [`f64_width`] | `width(lo, hi)` for `f64` |
-//! | [`u64_is_final`] | final-depth detection for integer coordinates |
-//! | [`f64_is_final`] | final-depth detection for `f64` (mantissa limit) |
-//! | [`f32_is_final`] | final-depth detection for `f32` (mantissa limit) |
+//! | [`u64_final_midpoint_absent`] | integer finality |
+//! | [`f64_final_midpoint_absent`] | float finality |
+//! | [`f32_final_midpoint_absent`] | float finality |
 //! | [`u64_from_u64`] | `from_u64` identity for `u64` and narrowing for `u8` |
 //! | [`f64_from_u64`] | `from_u64` conversion to `f64` |
 //! | [`u64_next_value`] | `next_value` increments by 1 |
@@ -53,6 +53,7 @@
 //! | [`f64_sub`] | floating-point subtraction |
 //! | [`f32_sub`] | `f32` subtraction |
 //! | [`sub_mirrors_add`] | `sub(add(a, b), b) == a` round-trip |
+//! | [`checked_sub_reports_integer_underflow_and_float_nan`] | checked subtraction matches each type's arithmetic |
 //! | [`u64_sub_underflow_panics`] | underflow panics in debug builds |
 //! | [`u64_add_overflow_panics`] | overflow panics in debug builds |
 //!
@@ -112,7 +113,9 @@
 
 use crate::testing::{FixedRng, SeqRng, TestLcgRng};
 use crate::traits::Coordinate;
-use crate::{Accumulator, Attenuatable, Inspectable, Observation, Proratable, Rng, ScalableObservation, Weighable};
+use crate::{
+    Accumulator, Attenuatable, Endpoint, Extent, Inspectable, Observation, Proratable, Rng, ScalableObservation, Weighable,
+};
 
 // ── Coordinate tests ────────────────────────────────────────
 
@@ -123,61 +126,58 @@ fn u64_zero() {
 }
 
 #[test]
-fn u64_domain_max() {
-    assert_eq!(u64::domain_max(32), 1u64 << 32);
-    assert_eq!(u64::domain_max(64), u64::MAX);
+fn u64_domain_end() {
+    assert_eq!(<u64 as Coordinate>::domain_end(32), Endpoint::Value(1u64 << 32));
+    assert_eq!(<u64 as Coordinate>::domain_end(64), Endpoint::AboveMax);
 }
 
 #[test]
-fn u128_domain_max_full() {
-    assert_eq!(u128::domain_max(128), u128::MAX);
-    assert_eq!(u128::domain_max(64), 1u128 << 64);
+fn u128_domain_end_full() {
+    assert_eq!(<u128 as Coordinate>::domain_end(128), Endpoint::AboveMax);
+    assert_eq!(<u128 as Coordinate>::domain_end(64), Endpoint::Value(1u128 << 64));
 }
 
 #[test]
 fn u64_midpoint() {
-    assert_eq!(u64::midpoint(0, 8), 4);
-    assert_eq!(u64::midpoint(4, 8), 6);
-    assert_eq!(u64::midpoint(0, 1), 0);
+    assert_eq!(<u64 as Coordinate>::midpoint(0, 0, 3), Some(4));
+    assert_eq!(<u64 as Coordinate>::midpoint(4, 1, 3), Some(6));
+    assert_eq!(<u64 as Coordinate>::midpoint(0, 3, 3), None);
 }
 
 #[test]
 fn f64_midpoint() {
-    assert!((f64::midpoint(0.0, 8.0) - 4.0).abs() < f64::EPSILON);
+    assert_eq!(<f64 as Coordinate>::midpoint(0.0, 0, 3), Some(4.0));
 }
 
 #[test]
 fn f32_midpoint() {
-    assert!((f32::midpoint(0.0, 8.0) - 4.0).abs() < f32::EPSILON);
+    assert_eq!(<f32 as Coordinate>::midpoint(0.0, 0, 3), Some(4.0));
 }
 
 #[test]
 fn u64_width() {
-    assert_eq!(u64::width(10, 42), 32);
-    assert_eq!(u64::width(0, 256), 256);
+    assert_eq!(<u64 as Coordinate>::width(10, Endpoint::Value(42)), Extent::Value(32));
+    assert_eq!(<u64 as Coordinate>::width(0, Endpoint::AboveMax), Extent::Full);
 }
 
 #[test]
 fn f64_width() {
-    assert!((f64::width(1.0, 5.0) - 4.0).abs() < f64::EPSILON);
+    assert_eq!(<f64 as Coordinate>::width(1.0, Endpoint::Value(5.0)), Extent::Value(4.0));
 }
 
 #[test]
-fn u64_is_final() {
-    assert!(u64::is_final(3, 4, 0, 0));
-    assert!(!u64::is_final(0, 4, 0, 0));
+fn u64_final_midpoint_absent() {
+    assert_eq!(<u64 as Coordinate>::midpoint(3, 4, 4), None);
 }
 
 #[test]
-fn f64_is_final() {
-    assert!(f64::is_final(0.0, 1.0, 52, 52));
-    assert!(!f64::is_final(0.0, 1.0, 10, 52));
+fn f64_final_midpoint_absent() {
+    assert_eq!(<f64 as Coordinate>::midpoint(0.0, 52, 52), None);
 }
 
 #[test]
-fn f32_is_final() {
-    assert!(f32::is_final(0.0, 1.0, 23, 23));
-    assert!(!f32::is_final(0.0, 1.0, 5, 23));
+fn f32_final_midpoint_absent() {
+    assert_eq!(<f32 as Coordinate>::midpoint(0.0, 23, 23), None);
 }
 
 #[test]
@@ -193,8 +193,8 @@ fn f64_from_u64() {
 
 #[test]
 fn u64_next_value() {
-    assert_eq!(0u64.next_value(), 1);
-    assert_eq!(41u64.next_value(), 42);
+    assert_eq!(0u64.next_value(), Endpoint::Value(1));
+    assert_eq!(41u64.next_value(), Endpoint::Value(42));
 }
 
 #[test]
@@ -290,6 +290,17 @@ fn sub_mirrors_add() {
     // For all types: add then sub recovers original.
     assert_eq!(u64::sub(u64::add(42, 8), 8), 42);
     assert!((f64::sub(f64::add(3.125, 2.0), 2.0) - 3.125).abs() < f64::EPSILON);
+}
+
+#[test]
+fn checked_sub_reports_integer_underflow_and_float_nan() {
+    assert_eq!(<u64 as Accumulator>::checked_sub(10, 3), Some(7));
+    assert_eq!(<u64 as Accumulator>::checked_sub(3, 10), None);
+    assert!(
+        <f64 as Accumulator>::checked_sub(f64::INFINITY, f64::INFINITY)
+            .expect("float subtraction is representable")
+            .is_nan()
+    );
 }
 
 #[test]

@@ -285,7 +285,7 @@ fn audit_violations_returns_empty_after_many_observes() {
 #[test]
 fn gn_display_for_root() {
     let g = make_graph(100);
-    let display = format!("{}", diagnostic::Gn(&g.gnodes, g.g_root));
+    let display = format!("{}", diagnostic::Gn::<_, _, 4>(&g.gnodes, g.g_root));
     // Root is a terminal: "G0(T,[0,16),sum=0)"
     assert!(display.starts_with("G0(T,"), "unexpected Gn display: {display}");
     assert!(display.contains("sum="), "Gn display should contain 'sum=': {display}");
@@ -300,7 +300,7 @@ fn gn_display_after_split() {
     .observe(3, 10) // triggers bootstrap split
     .build();
 
-    let root_display = format!("{}", diagnostic::Gn(&g.gnodes, g.g_root));
+    let root_display = format!("{}", diagnostic::Gn::<_, _, 4>(&g.gnodes, g.g_root));
     // Root should now be Internal (I) or SemiInternal (S).
     assert!(
         root_display.contains("(I,") || root_display.contains("(S,"),
@@ -313,7 +313,7 @@ fn gn_display_dead_node() {
     let g = make_graph(100);
     // Index 99 is not allocated.
     let dead_id = crate::handle::GSlotPointer::from_index(99);
-    let display = format!("{}", diagnostic::Gn(&g.gnodes, dead_id));
+    let display = format!("{}", diagnostic::Gn::<_, _, 4>(&g.gnodes, dead_id));
     assert_eq!(display, "G99(DEAD)");
 }
 
@@ -329,7 +329,7 @@ fn gn_display_semi_internal() {
     let mut seen_states = Vec::new();
     for (idx, _) in g.gnodes.iter_occupied() {
         let id = crate::handle::GSlotPointer::from_index(idx);
-        let display = format!("{}", diagnostic::Gn(&g.gnodes, id));
+        let display = format!("{}", diagnostic::Gn::<_, _, 4>(&g.gnodes, id));
         assert!(
             display.starts_with(&format!("G{idx}(")),
             "Gn display should start with index: {display}"

@@ -29,6 +29,19 @@
 //!
 //! # Test index
 //!
+//! ## Geometry validation
+//!
+//! | Test | Focus |
+//! |------|-------|
+//! | [`full_width_image_validates_and_reconstructs_to_above_max`] | full-width detached end |
+//! | [`full_width_invisible_half_carries_child_depth`] | extended end and inferred half depth |
+//! | [`reconstruction_refuses_invalid_geometry`] | reconstruction guard |
+//! | [`image_validation_rejects_misaligned_start_and_end`] | exact cell identity |
+//! | [`image_validation_rejects_entry_inside_terminal`] | terminal descendants refused |
+//! | [`image_validation_rejects_underfunded_visible_child`] | inconsistent transition energy refused |
+//! | [`non_dyadic_float_energy_validates_and_reconstructs`] | rounded float energy remains valid |
+//! | [`image_deserialization_refuses_missing_and_old_geometry_version`] | checked image import |
+//!
 //! ## `Transition::snr`
 //!
 //! | Test | Focus |
@@ -114,13 +127,192 @@ use crate::Pewei;
 use crate::pewei::{Layer, Terminal, Transition};
 use crate::testing::{GraphCreator, default_config, low_threshold_config};
 
+#[test]
+fn full_width_image_validates_and_reconstructs_to_above_max() {
+    let mut graph: crate::GvGraph<u8, u64, 8> = crate::GvGraph::new(default_config());
+    graph.observe(u8::MAX, 10u64);
+    let image = graph.extract();
+    image.validate().expect("extracted geometry is valid");
+    assert_eq!(image.domain_end, crate::Endpoint::AboveMax);
+    let spans = image.reconstruct(0);
+    assert_eq!(spans.first().unwrap().start, 0);
+    assert_eq!(spans.last().unwrap().end, crate::Endpoint::AboveMax);
+
+    let limited = graph.extract_to(0);
+    limited.validate().expect("limited geometry is valid");
+    assert_eq!(limited.domain_end, crate::Endpoint::AboveMax);
+    assert_eq!(limited.reconstruct(0).last().unwrap().end, crate::Endpoint::AboveMax);
+}
+
+#[test]
+fn full_width_invisible_half_carries_child_depth() {
+    let image = Pewei::<u8, u64> {
+        domain_start: 0,
+        domain_end: crate::Endpoint::AboveMax,
+        domain_bits: 8,
+        geometry_version: 2,
+        v_depth_limit: Some(1),
+        layers: vec![
+            Layer {
+                transitions: vec![Transition {
+                    start: 0,
+                    end: crate::Endpoint::AboveMax,
+                    baseline: 10,
+                    total: 50,
+                    refinement: 40,
+                    depth: 0,
+                    v_depth: 0,
+                }],
+                terminals: vec![],
+            },
+            Layer {
+                transitions: vec![],
+                terminals: vec![Terminal {
+                    start: 0,
+                    end: crate::Endpoint::Value(128),
+                    intensity: 25,
+                    depth: 1,
+                    v_depth: 1,
+                }],
+            },
+        ],
+    };
+    image.validate().expect("full-width limited image is valid");
+    let spans = image.reconstruct(1);
+    assert_eq!(spans.len(), 2);
+    assert_eq!(spans[0].depth, 1);
+    assert_eq!(spans[1].depth, 1);
+    assert_eq!(spans[1].start, 128);
+    assert_eq!(spans[1].end, crate::Endpoint::AboveMax);
+}
+
+#[test]
+fn reconstruction_refuses_invalid_geometry() {
+    let graph: crate::GvGraph<u8, u64, 8> = crate::GvGraph::new(default_config());
+    let mut image = graph.extract();
+    image.geometry_version = 1;
+    assert!(image.validate().is_err());
+    assert!(std::panic::catch_unwind(|| image.reconstruct(0)).is_err());
+}
+
+#[test]
+fn image_validation_rejects_misaligned_start_and_end() {
+    let graph: crate::GvGraph<u8, u64, 8> = crate::GvGraph::new(default_config());
+    let original = graph.extract();
+    let mut shifted = original.clone();
+    shifted.layers[0].terminals[0].start = 1;
+    assert!(shifted.validate().is_err());
+
+    let mut shortened = original;
+    shortened.layers[0].terminals[0].end = crate::Endpoint::Value(u8::MAX);
+    assert!(shortened.validate().is_err());
+
+    let float_graph: crate::GvGraph<f64, u64, 8> = crate::GvGraph::new(default_config());
+    let mut negative_zero = float_graph.extract();
+    negative_zero.layers[0].terminals[0].start = -0.0;
+    assert!(negative_zero.validate().is_err());
+}
+
+#[test]
+fn non_dyadic_float_energy_validates_and_reconstructs() {
+    // Earlier float image fixtures use only dyadic energies; these sums round.
+    let rounded = Pewei::<u8, f64> {
+        domain_start: 0,
+        domain_end: crate::Endpoint::AboveMax,
+        domain_bits: 8,
+        geometry_version: 2,
+        v_depth_limit: None,
+        layers: vec![
+            Layer {
+                transitions: vec![Transition {
+                    start: 0,
+                    end: crate::Endpoint::AboveMax,
+                    baseline: 0.7,
+                    total: 0.7 + 0.1,
+                    refinement: 0.1,
+                    depth: 0,
+                    v_depth: 0,
+                }],
+                terminals: vec![],
+            },
+            Layer {
+                transitions: vec![],
+                terminals: vec![Terminal {
+                    start: 0,
+                    end: crate::Endpoint::Value(128),
+                    intensity: 0.1,
+                    depth: 1,
+                    v_depth: 1,
+                }],
+            },
+        ],
+    };
+    rounded.validate().expect("rounded subtraction remains valid");
+    assert_eq!(rounded.reconstruct(1).len(), 2);
+
+    let mut config = crate::testing::f64_default_config();
+    config.split_threshold = 0.1;
+    let mut graph: crate::GvGraph<u8, f64, 8> = crate::GvGraph::new(config);
+    for (coord, weight) in [(0, 0.7), (128, 0.1)] {
+        graph.observe(coord, weight);
+    }
+    graph.decay(graph.g_root(), 0.9, 0.0);
+    let image = graph.extract();
+    assert!(image.layers.iter().any(|layer| !layer.transitions.is_empty()));
+    image.validate().expect("rounded float energy is representable");
+    let spans = image.reconstruct(image.layer_count().saturating_sub(1));
+    assert_eq!(spans.first().expect("reconstruction covers the domain").start, 0);
+}
+
+#[test]
+fn image_validation_rejects_entry_inside_terminal() {
+    let graph: crate::GvGraph<u8, u64, 8> = crate::GvGraph::new(default_config());
+    let mut image = graph.extract();
+    image.layers.push(Layer {
+        transitions: vec![],
+        terminals: vec![Terminal {
+            start: 0,
+            end: crate::Endpoint::Value(128),
+            intensity: 0,
+            depth: 1,
+            v_depth: 1,
+        }],
+    });
+    assert!(image.validate().unwrap_err().to_string().contains("inside a terminal"));
+}
+
+#[test]
+fn image_validation_rejects_underfunded_visible_child() {
+    let mut image = two_layer_pewei();
+    image.layers[0].transitions[0].total = 20;
+    assert!(image.validate().unwrap_err().to_string().contains("visible child energy"));
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn image_deserialization_refuses_missing_and_old_geometry_version() {
+    let graph: crate::GvGraph<u8, u64, 8> = crate::GvGraph::new(default_config());
+    let image = graph.extract();
+    let encoded = serde_json::to_value(&image).expect("serialize image");
+    let decoded: Pewei<u8, u64> = serde_json::from_value(encoded.clone()).expect("version 2 image");
+    assert_eq!(decoded, image);
+
+    let mut missing = encoded.clone();
+    missing.as_object_mut().expect("image object").remove("geometry_version");
+    assert!(serde_json::from_value::<Pewei<u8, u64>>(missing).is_err());
+
+    let mut old = encoded;
+    old["geometry_version"] = serde_json::json!(1);
+    assert!(serde_json::from_value::<Pewei<u8, u64>>(old).is_err());
+}
+
 // ── Transition::snr ─────────────────────────────────────────
 
 #[test]
 fn snr_nonzero_baseline() {
     let t = Transition::<u64, u64> {
         start: 0,
-        end: 128,
+        end: crate::Endpoint::Value(128),
         baseline: 10,
         total: 30,
         refinement: 20,
@@ -135,7 +327,7 @@ fn snr_nonzero_baseline() {
 fn snr_zero_baseline_returns_none() {
     let t = Transition::<u64, u64> {
         start: 0,
-        end: 128,
+        end: crate::Endpoint::Value(128),
         baseline: 0,
         total: 5,
         refinement: 5,
@@ -149,7 +341,7 @@ fn snr_zero_baseline_returns_none() {
 fn snr_float_types() {
     let t = Transition::<f64, f64> {
         start: 0.0,
-        end: 8.0,
+        end: crate::Endpoint::Value(8.0),
         baseline: 4.0,
         total: 10.0,
         refinement: 6.0,
@@ -166,26 +358,26 @@ fn snr_float_types() {
 fn transition_width() {
     let t = Transition::<u64, u64> {
         start: 64,
-        end: 192,
+        end: crate::Endpoint::Value(192),
         baseline: 0,
         total: 0,
         refinement: 0,
         depth: 1,
         v_depth: 0,
     };
-    assert_eq!(t.width(), 128);
+    assert_eq!(t.width(), crate::Extent::Value(128));
 }
 
 #[test]
 fn terminal_width() {
     let t = Terminal::<u64, u64> {
         start: 0,
-        end: 256,
+        end: crate::Endpoint::Value(256),
         intensity: 42,
         depth: 0,
         v_depth: 0,
     };
-    assert_eq!(t.width(), 256);
+    assert_eq!(t.width(), crate::Extent::Value(256));
 }
 
 // ── Pewei convenience methods ───────────────────────────────
@@ -194,7 +386,9 @@ fn terminal_width() {
 fn empty_pewei_counts() {
     let p = Pewei::<u64, u64> {
         domain_start: 0,
-        domain_end: 256,
+        domain_end: crate::Endpoint::Value(256),
+        domain_bits: 8,
+        geometry_version: 2,
         v_depth_limit: None,
         layers: vec![],
     };
@@ -207,13 +401,15 @@ fn empty_pewei_counts() {
 fn pewei_node_count_and_energy() {
     let p = Pewei::<u64, u64> {
         domain_start: 0,
-        domain_end: 256,
+        domain_end: crate::Endpoint::Value(256),
+        domain_bits: 8,
+        geometry_version: 2,
         v_depth_limit: None,
         layers: vec![
             Layer {
                 transitions: vec![Transition {
                     start: 0,
-                    end: 256,
+                    end: crate::Endpoint::Value(256),
                     baseline: 10,
                     total: 50,
                     refinement: 40,
@@ -227,14 +423,14 @@ fn pewei_node_count_and_energy() {
                 terminals: vec![
                     Terminal {
                         start: 0,
-                        end: 128,
+                        end: crate::Endpoint::Value(128),
                         intensity: 25,
                         depth: 1,
                         v_depth: 1,
                     },
                     Terminal {
                         start: 128,
-                        end: 256,
+                        end: crate::Endpoint::Value(256),
                         intensity: 15,
                         depth: 1,
                         v_depth: 1,
@@ -254,12 +450,14 @@ fn pewei_node_count_and_energy() {
 fn total_energy_f64() {
     let p = Pewei::<f64, f64> {
         domain_start: 0.0,
-        domain_end: 8.0,
+        domain_end: crate::Endpoint::Value(8.0),
+        domain_bits: 3,
+        geometry_version: 2,
         v_depth_limit: None,
         layers: vec![Layer {
             transitions: vec![Transition {
                 start: 0.0,
-                end: 8.0,
+                end: crate::Endpoint::Value(8.0),
                 baseline: 2.5,
                 total: 10.0,
                 refinement: 7.5,
@@ -268,7 +466,7 @@ fn total_energy_f64() {
             }],
             terminals: vec![Terminal {
                 start: 0.0,
-                end: 4.0,
+                end: crate::Endpoint::Value(4.0),
                 intensity: 4.0,
                 depth: 1,
                 v_depth: 1,
@@ -286,13 +484,15 @@ fn total_energy_f64() {
 fn serde_round_trip_json() {
     let original = Pewei::<u64, u64> {
         domain_start: 0,
-        domain_end: 256,
+        domain_end: crate::Endpoint::Value(256),
+        domain_bits: 8,
+        geometry_version: 2,
         v_depth_limit: None,
         layers: vec![Layer {
             transitions: vec![],
             terminals: vec![Terminal {
                 start: 0,
-                end: 256,
+                end: crate::Endpoint::Value(256),
                 intensity: 42,
                 depth: 0,
                 v_depth: 0,
@@ -309,7 +509,7 @@ fn serde_round_trip_json() {
 fn serde_round_trip_transition() {
     let t = Transition::<u64, u64> {
         start: 0,
-        end: 128,
+        end: crate::Endpoint::Value(128),
         baseline: 10,
         total: 30,
         refinement: 20,
@@ -326,7 +526,7 @@ fn serde_round_trip_transition() {
 fn serde_round_trip_terminal() {
     let t = Terminal::<u64, u64> {
         start: 64,
-        end: 192,
+        end: crate::Endpoint::Value(192),
         intensity: 99,
         depth: 2,
         v_depth: 1,
@@ -342,7 +542,7 @@ fn serde_round_trip_layer() {
     let layer = Layer::<u64, u64> {
         transitions: vec![Transition {
             start: 0,
-            end: 256,
+            end: crate::Endpoint::Value(256),
             baseline: 10,
             total: 50,
             refinement: 40,
@@ -351,7 +551,7 @@ fn serde_round_trip_layer() {
         }],
         terminals: vec![Terminal {
             start: 128,
-            end: 256,
+            end: crate::Endpoint::Value(256),
             intensity: 15,
             depth: 1,
             v_depth: 1,
@@ -373,14 +573,16 @@ fn span_total(spans: &[crate::view::Span<u64, u64>]) -> u64 {
 fn reconstruct_empty_pewei() {
     let p = Pewei::<u64, u64> {
         domain_start: 0,
-        domain_end: 256,
+        domain_end: crate::Endpoint::Value(256),
+        domain_bits: 8,
+        geometry_version: 2,
         v_depth_limit: None,
         layers: vec![],
     };
     let spans = p.reconstruct(0);
     assert_eq!(spans.len(), 1);
     assert_eq!(spans[0].start, 0);
-    assert_eq!(spans[0].end, 256);
+    assert_eq!(spans[0].end, crate::Endpoint::Value(256));
     assert_eq!(spans[0].intensity, 0);
 }
 
@@ -389,13 +591,15 @@ fn reconstruct_single_terminal() {
     // One terminal at root depth — the simplest non-empty PEWEI.
     let p = Pewei::<u64, u64> {
         domain_start: 0,
-        domain_end: 256,
+        domain_end: crate::Endpoint::Value(256),
+        domain_bits: 8,
+        geometry_version: 2,
         v_depth_limit: None,
         layers: vec![Layer {
             transitions: vec![],
             terminals: vec![Terminal {
                 start: 0,
-                end: 256,
+                end: crate::Endpoint::Value(256),
                 intensity: 42,
                 depth: 0,
                 v_depth: 0,
@@ -405,7 +609,7 @@ fn reconstruct_single_terminal() {
     let spans = p.reconstruct(0);
     assert_eq!(spans.len(), 1);
     assert_eq!(spans[0].start, 0);
-    assert_eq!(spans[0].end, 256);
+    assert_eq!(spans[0].end, crate::Endpoint::Value(256));
     assert_eq!(spans[0].intensity, 42);
 }
 
@@ -433,10 +637,11 @@ fn reconstruct_full_depth_matches_terminals() {
     let spans = p.reconstruct(1);
     assert_eq!(spans.len(), 2);
     assert_eq!(spans[0].start, 0);
-    assert_eq!(spans[0].end, 128);
+    assert_eq!(spans[0].end, crate::Endpoint::Value(128));
     assert_eq!(spans[0].intensity, 30); // half_bg(5) + 25
+    assert_eq!(spans[0].depth, 1);
     assert_eq!(spans[1].start, 128);
-    assert_eq!(spans[1].end, 256);
+    assert_eq!(spans[1].end, crate::Endpoint::Value(256));
     assert_eq!(spans[1].intensity, 20); // half_bg(5) + 15
 }
 
@@ -473,13 +678,15 @@ fn reconstruct_one_visible_one_invisible_remainder() {
     // total: 30 + 20 = 50 ✓
     let p = Pewei::<u64, u64> {
         domain_start: 0,
-        domain_end: 256,
+        domain_end: crate::Endpoint::Value(256),
+        domain_bits: 8,
+        geometry_version: 2,
         v_depth_limit: None,
         layers: vec![
             Layer {
                 transitions: vec![Transition {
                     start: 0,
-                    end: 256,
+                    end: crate::Endpoint::Value(256),
                     baseline: 10,
                     total: 50,
                     refinement: 40,
@@ -493,7 +700,7 @@ fn reconstruct_one_visible_one_invisible_remainder() {
                 terminals: vec![
                     Terminal {
                         start: 0,
-                        end: 128,
+                        end: crate::Endpoint::Value(128),
                         intensity: 25,
                         depth: 1,
                         v_depth: 1,
@@ -507,12 +714,13 @@ fn reconstruct_one_visible_one_invisible_remainder() {
     assert_eq!(spans.len(), 2);
     // Left: visible terminal.
     assert_eq!(spans[0].start, 0);
-    assert_eq!(spans[0].end, 128);
+    assert_eq!(spans[0].end, crate::Endpoint::Value(128));
     assert_eq!(spans[0].intensity, 30); // half_bg(5) + 25
     // Right: invisible sibling remainder.
     assert_eq!(spans[1].start, 128);
-    assert_eq!(spans[1].end, 256);
+    assert_eq!(spans[1].end, crate::Endpoint::Value(256));
     assert_eq!(spans[1].intensity, 20); // half_bg(5) + remainder(15)
+    assert_eq!(spans[1].depth, 1);
     assert_eq!(span_total(&spans), 50);
 }
 
@@ -521,13 +729,15 @@ fn reconstruct_right_visible_left_invisible() {
     // Same as above but mirrored — only right child visible.
     let p = Pewei::<u64, u64> {
         domain_start: 0,
-        domain_end: 256,
+        domain_end: crate::Endpoint::Value(256),
+        domain_bits: 8,
+        geometry_version: 2,
         v_depth_limit: None,
         layers: vec![
             Layer {
                 transitions: vec![Transition {
                     start: 0,
-                    end: 256,
+                    end: crate::Endpoint::Value(256),
                     baseline: 10,
                     total: 50,
                     refinement: 40,
@@ -540,7 +750,7 @@ fn reconstruct_right_visible_left_invisible() {
                 transitions: vec![],
                 terminals: vec![Terminal {
                     start: 128,
-                    end: 256,
+                    end: crate::Endpoint::Value(256),
                     intensity: 15,
                     depth: 1,
                     v_depth: 1,
@@ -552,11 +762,11 @@ fn reconstruct_right_visible_left_invisible() {
     assert_eq!(spans.len(), 2);
     // Left: invisible sibling. remainder = 40 - 15 = 25.
     assert_eq!(spans[0].start, 0);
-    assert_eq!(spans[0].end, 128);
+    assert_eq!(spans[0].end, crate::Endpoint::Value(128));
     assert_eq!(spans[0].intensity, 30); // half_bg(5) + 25
     // Right: visible terminal.
     assert_eq!(spans[1].start, 128);
-    assert_eq!(spans[1].end, 256);
+    assert_eq!(spans[1].end, crate::Endpoint::Value(256));
     assert_eq!(spans[1].intensity, 20); // half_bg(5) + 15
     assert_eq!(span_total(&spans), 50);
 }
@@ -584,14 +794,20 @@ fn reconstruct_no_gaps_no_overlaps() {
         assert_eq!(spans[0].start, 0, "layer {max_layer}: start");
 
         // Last span ends at domain_end.
-        assert_eq!(spans.last().unwrap().end, 256, "layer {max_layer}: end");
+        assert_eq!(
+            spans.last().unwrap().end,
+            crate::Endpoint::Value(256),
+            "layer {max_layer}: end"
+        );
 
         // Each span's end == next span's start.
         for w in spans.windows(2) {
             assert_eq!(
-                w[0].end, w[1].start,
-                "layer {max_layer}: gap between {} and {}",
-                w[0].end, w[1].start
+                w[0].end,
+                crate::Endpoint::Value(w[1].start),
+                "layer {max_layer}: gap between {:?} and {}",
+                w[0].end,
+                w[1].start
             );
         }
     }
@@ -603,13 +819,15 @@ fn reconstruct_integer_rounding() {
     // Each half gets 5 of background, losing 1 unit total.
     let p = Pewei::<u64, u64> {
         domain_start: 0,
-        domain_end: 256,
+        domain_end: crate::Endpoint::Value(256),
+        domain_bits: 8,
+        geometry_version: 2,
         v_depth_limit: None,
         layers: vec![
             Layer {
                 transitions: vec![Transition {
                     start: 0,
-                    end: 256,
+                    end: crate::Endpoint::Value(256),
                     baseline: 11,
                     total: 51,
                     refinement: 40,
@@ -623,14 +841,14 @@ fn reconstruct_integer_rounding() {
                 terminals: vec![
                     Terminal {
                         start: 0,
-                        end: 128,
+                        end: crate::Endpoint::Value(128),
                         intensity: 25,
                         depth: 1,
                         v_depth: 1,
                     },
                     Terminal {
                         start: 128,
-                        end: 256,
+                        end: crate::Endpoint::Value(256),
                         intensity: 15,
                         depth: 1,
                         v_depth: 1,
@@ -651,13 +869,15 @@ fn reconstruct_integer_rounding() {
 fn reconstruct_f64_coordinates() {
     let p = Pewei::<f64, f64> {
         domain_start: 0.0,
-        domain_end: 8.0,
+        domain_end: crate::Endpoint::Value(8.0),
+        domain_bits: 3,
+        geometry_version: 2,
         v_depth_limit: None,
         layers: vec![
             Layer {
                 transitions: vec![Transition {
                     start: 0.0,
-                    end: 8.0,
+                    end: crate::Endpoint::Value(8.0),
                     baseline: 2.0,
                     total: 10.0,
                     refinement: 8.0,
@@ -671,14 +891,14 @@ fn reconstruct_f64_coordinates() {
                 terminals: vec![
                     Terminal {
                         start: 0.0,
-                        end: 4.0,
+                        end: crate::Endpoint::Value(4.0),
                         intensity: 5.0,
                         depth: 1,
                         v_depth: 1,
                     },
                     Terminal {
                         start: 4.0,
-                        end: 8.0,
+                        end: crate::Endpoint::Value(8.0),
                         intensity: 3.0,
                         depth: 1,
                         v_depth: 1,
@@ -701,13 +921,15 @@ fn reconstruct_max_layer_clamped() {
     // max_layer beyond layer_count should behave like full depth.
     let p = Pewei::<u64, u64> {
         domain_start: 0,
-        domain_end: 256,
+        domain_end: crate::Endpoint::Value(256),
+        domain_bits: 8,
+        geometry_version: 2,
         v_depth_limit: None,
         layers: vec![Layer {
             transitions: vec![],
             terminals: vec![Terminal {
                 start: 0,
-                end: 256,
+                end: crate::Endpoint::Value(256),
                 intensity: 42,
                 depth: 0,
                 v_depth: 0,
@@ -791,7 +1013,7 @@ fn reconstruct_concentrated_observation() {
     assert_partitions_domain(&spans, 0, 256);
 
     // The span containing coordinate 128 should have nonzero intensity.
-    let hot_span = spans.iter().find(|s| s.start <= 128 && s.end > 128).unwrap();
+    let hot_span = spans.iter().find(|s| s.end.contains_from(s.start, 128)).unwrap();
     assert!(
         hot_span.intensity > 0,
         "span covering the observation point should have nonzero intensity",
@@ -936,12 +1158,12 @@ fn layer_terminals_have_positive_width() {
     for (li, layer) in pewei.layers.iter().enumerate() {
         for (ti, term) in layer.terminals.iter().enumerate() {
             assert!(
-                term.start < term.end,
-                "layer {li}, terminal {ti}: start ({}) >= end ({})",
+                crate::Endpoint::Value(term.start) < term.end,
+                "layer {li}, terminal {ti}: start ({}) >= end ({:?})",
                 term.start,
                 term.end,
             );
-            assert!(term.width() > 0, "layer {li}, terminal {ti}: zero width");
+            assert!(term.width().to_f64() > 0.0, "layer {li}, terminal {ti}: zero width");
         }
     }
 }
@@ -956,13 +1178,15 @@ fn layer_terminals_have_positive_width() {
 fn two_layer_pewei() -> Pewei<u64, u64> {
     Pewei {
         domain_start: 0,
-        domain_end: 256,
+        domain_end: crate::Endpoint::Value(256),
+        domain_bits: 8,
+        geometry_version: 2,
         v_depth_limit: None,
         layers: vec![
             Layer {
                 transitions: vec![Transition {
                     start: 0,
-                    end: 256,
+                    end: crate::Endpoint::Value(256),
                     baseline: 10,
                     total: 50,
                     refinement: 40,
@@ -976,14 +1200,14 @@ fn two_layer_pewei() -> Pewei<u64, u64> {
                 terminals: vec![
                     Terminal {
                         start: 0,
-                        end: 128,
+                        end: crate::Endpoint::Value(128),
                         intensity: 25,
                         depth: 1,
                         v_depth: 1,
                     },
                     Terminal {
                         start: 128,
-                        end: 256,
+                        end: crate::Endpoint::Value(256),
                         intensity: 15,
                         depth: 1,
                         v_depth: 1,
@@ -1004,13 +1228,15 @@ fn two_layer_pewei() -> Pewei<u64, u64> {
 fn three_layer_pewei() -> Pewei<u64, u64> {
     Pewei {
         domain_start: 0,
-        domain_end: 256,
+        domain_end: crate::Endpoint::Value(256),
+        domain_bits: 8,
+        geometry_version: 2,
         v_depth_limit: None,
         layers: vec![
             Layer {
                 transitions: vec![Transition {
                     start: 0,
-                    end: 256,
+                    end: crate::Endpoint::Value(256),
                     baseline: 20,
                     total: 100,
                     refinement: 80,
@@ -1022,7 +1248,7 @@ fn three_layer_pewei() -> Pewei<u64, u64> {
             Layer {
                 transitions: vec![Transition {
                     start: 0,
-                    end: 128,
+                    end: crate::Endpoint::Value(128),
                     baseline: 10,
                     total: 60,
                     refinement: 50,
@@ -1031,7 +1257,7 @@ fn three_layer_pewei() -> Pewei<u64, u64> {
                 }],
                 terminals: vec![Terminal {
                     start: 128,
-                    end: 256,
+                    end: crate::Endpoint::Value(256),
                     intensity: 20,
                     depth: 1,
                     v_depth: 1,
@@ -1042,14 +1268,14 @@ fn three_layer_pewei() -> Pewei<u64, u64> {
                 terminals: vec![
                     Terminal {
                         start: 0,
-                        end: 64,
+                        end: crate::Endpoint::Value(64),
                         intensity: 30,
                         depth: 2,
                         v_depth: 2,
                     },
                     Terminal {
                         start: 64,
-                        end: 128,
+                        end: crate::Endpoint::Value(128),
                         intensity: 20,
                         depth: 2,
                         v_depth: 2,
@@ -1064,9 +1290,19 @@ fn three_layer_pewei() -> Pewei<u64, u64> {
 fn assert_partitions_domain(spans: &[crate::view::Span<u64, u64>], lo: u64, hi: u64) {
     assert!(!spans.is_empty(), "no spans");
     assert_eq!(spans.first().unwrap().start, lo, "first span doesn't start at {lo}");
-    assert_eq!(spans.last().unwrap().end, hi, "last span doesn't end at {hi}");
+    assert_eq!(
+        spans.last().unwrap().end,
+        crate::Endpoint::Value(hi),
+        "last span doesn't end at {hi}"
+    );
     for w in spans.windows(2) {
-        assert_eq!(w[0].end, w[1].start, "gap/overlap between {} and {}", w[0].end, w[1].start);
+        assert_eq!(
+            w[0].end,
+            crate::Endpoint::Value(w[1].start),
+            "gap/overlap between {:?} and {}",
+            w[0].end,
+            w[1].start
+        );
     }
 }
 

@@ -23,11 +23,19 @@ use crate::traits::{Accumulator, Coordinate};
 ///
 /// See §IDEA M-5.2 `route_to_receiver`.
 #[must_use]
-pub fn route_to_receiver<C: Coordinate, V: Accumulator>(gnodes: &Arena<GNode<C, V>>, root: GSlotPointer, x: C) -> GSlotPointer {
+pub fn route_to_receiver<C: Coordinate, V: Accumulator>(
+    gnodes: &Arena<GNode<C, V>>,
+    root: GSlotPointer,
+    x: C,
+    n: u32,
+) -> GSlotPointer {
     let mut current = root;
     loop {
         let g = gnodes.get(current.index());
-        let mid = C::midpoint(g.lo, g.hi);
+        if g.is_terminal() {
+            return current;
+        }
+        let mid = g.midpoint(n);
         if x < mid {
             if let Some(left) = g.left {
                 current = left;
@@ -40,36 +48,6 @@ pub fn route_to_receiver<C: Coordinate, V: Accumulator>(gnodes: &Arena<GNode<C, 
             return current;
         }
     }
-}
-
-/// Compute the G-Tree depth of a dyadic interval `[lo, hi)`.
-///
-/// Depth = `n − log₂(width)`. For integer coordinates this uses
-/// `trailing_zeros` on the integer width; for float coordinates it
-/// uses `f64::log2`.
-///
-/// This is the free-function form (no `GvGraph` needed). The
-/// [`GvGraph::gnode_depth`] method wraps this with the const-generic
-/// `N` for convenience.
-///
-/// # Panics
-///
-/// Panics if `width` is zero (degenerate interval).
-#[must_use]
-#[inline]
-pub fn gnode_depth_from_interval<C: Coordinate>(lo: C, hi: C, n: u32) -> u32 {
-    let width_f64 = C::width(lo, hi).to_f64();
-    debug_assert!(width_f64 > 0.0, "gnode_depth_from_interval: zero-width interval");
-    // log2 of a power-of-two width. For integers this is exact;
-    // for floats f64::log2 returns an exact integer for 2^k inputs.
-    //
-    // Cast via i32 (not u32) so that sub-unit float widths
-    // (log2 < 0) produce depths > n instead of saturating to n.
-    #[allow(clippy::cast_possible_truncation)]
-    let log2_width = width_f64.log2() as i32;
-    #[allow(clippy::cast_possible_wrap, clippy::cast_sign_loss)]
-    let depth = (n as i32 - log2_width) as u32;
-    depth
 }
 
 /// Recompute `sum = own + left.sum + right.sum` from `start` upward

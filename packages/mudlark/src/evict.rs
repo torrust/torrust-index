@@ -128,7 +128,7 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(grap
     // Parent may transition Internal → SemiInternal or Terminal.
     {
         let p = graph.gnodes.get(parent_id.index());
-        let parent_is_exposed = p.uncovered_range().is_some();
+        let parent_is_exposed = p.state() != crate::gnode::GState::Internal;
         let parent_is_evictable = p.is_terminal();
         let p_entry_id = p.entry.expect("evict_tip: parent must have V-entry (has dependents)");
         if let VKind::Entry {
@@ -259,7 +259,7 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(grap
     #[cfg(feature = "dynamic-contour-tracking")]
     let parent_snapshot = {
         let pg = graph.gnodes.get(parent_id.index());
-        (pg.state(), pg.lo, pg.hi)
+        (pg.state(), pg.lo, pg.end(N))
     };
 
     graph.gnodes.dealloc(gnode_id.index());
@@ -321,7 +321,7 @@ fn plateau_after_evict<C: Coordinate, V: Accumulator + Inspectable, const N: u32
     parent_id: crate::handle::GSlotPointer,
     parent_state_after: GState,
     parent_lo: C,
-    parent_hi: C,
+    parent_hi: crate::Endpoint<C>,
 ) {
     let _span = tracing::debug_span!(
         "plateau_after_evict",
@@ -371,7 +371,7 @@ fn plateau_after_evict<C: Coordinate, V: Accumulator + Inspectable, const N: u32
         // The parent's plateau key (where it wants to live).
         let parent_key = {
             let pg = graph.gnodes.get(parent_id.index());
-            crate::plateau::basis_edge_of(pg)
+            crate::plateau::basis_edge_of(pg, N)
         };
 
         while let Some(anc) = cur {
@@ -460,14 +460,13 @@ fn plateau_after_evict<C: Coordinate, V: Accumulator + Inspectable, const N: u32
     // (which belong *between* them) have been placed — producing a
     // plateau that `build_plateaus`'s strict sorted sweep would
     // never create.
-    let parent_depth = match parent_state_after {
-        GState::Terminal | GState::SemiInternal => crate::gtree::gnode_depth_from_interval(parent_lo, parent_hi, N),
-        GState::Internal => {
-            unreachable!("evict_tip: parent cannot remain Internal after eviction")
-        }
-    };
+    assert!(
+        parent_state_after != GState::Internal,
+        "evicted parent cannot remain internal"
+    );
+    let parent_depth = graph.gnodes.get(parent_id.index()).depth;
 
-    let parent_be = crate::plateau::BasisEdge(parent_lo);
+    let parent_be = crate::plateau::BasisEdge(crate::Endpoint::Value(parent_lo));
 
     // Evacuate right-adjacent same-depth plateaus that could be
     // incorrectly merged with the parent during sorted placement.
@@ -477,7 +476,7 @@ fn plateau_after_evict<C: Coordinate, V: Accumulator + Inspectable, const N: u32
         let right_keys: Vec<crate::plateau::BasisEdge<C>> = graph
             .plateaus
             .range(crate::plateau::BasisEdge(parent_hi)..)
-            .take_while(|(_, p)| p.start.total_cmp(&parent_hi) != std::cmp::Ordering::Greater)
+            .take_while(|(_, p)| crate::Endpoint::Value(p.start).total_cmp(&parent_hi) != std::cmp::Ordering::Greater)
             .filter(|(_, p)| p.depth == parent_depth)
             .map(|(&k, _)| k)
             .collect();
@@ -505,7 +504,7 @@ fn plateau_after_evict<C: Coordinate, V: Accumulator + Inspectable, const N: u32
             .plateaus
             .range(..parent_be)
             .rev()
-            .take_while(|(_, p)| p.end.total_cmp(&parent_lo) != std::cmp::Ordering::Less)
+            .take_while(|(_, p)| p.end.total_cmp(&crate::Endpoint::Value(parent_lo)) != std::cmp::Ordering::Less)
             .filter(|(_, p)| p.depth == parent_depth)
             .map(|(&k, _)| k)
             .collect();

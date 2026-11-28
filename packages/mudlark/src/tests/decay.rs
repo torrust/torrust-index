@@ -434,7 +434,7 @@ fn decay_energy_conservation_selective() {
         .gnodes()
         .iter_occupied()
         .map(|(_, gn)| {
-            let depth = crate::gtree::gnode_depth_from_interval(gn.lo, gn.hi, 4);
+            let depth = gn.depth;
             gn.own.to_f64_approx() * factor(depth)
         })
         .sum();
@@ -723,12 +723,7 @@ fn decay_selective_two_level_per_depth() {
 
     // Compute expected factors per local depth.
     let d_root = 0u32;
-    let max_depth: u32 = g
-        .gnodes()
-        .iter_occupied()
-        .map(|(_, gn)| crate::gtree::gnode_depth_from_interval(gn.lo, gn.hi, 4))
-        .max()
-        .unwrap();
+    let max_depth: u32 = g.gnodes().iter_occupied().map(|(_, gn)| gn.depth).max().unwrap();
     let depth_range = max_depth - d_root;
     let ln_att = att.ln();
 
@@ -746,7 +741,7 @@ fn decay_selective_two_level_per_depth() {
         .gnodes()
         .iter_occupied()
         .map(|(idx, gn)| {
-            let d = crate::gtree::gnode_depth_from_interval(gn.lo, gn.hi, 4);
+            let d = gn.depth;
             (idx, d, gn.own)
         })
         .collect();
@@ -835,7 +830,7 @@ fn decay_selective_coarse_preserved_more_than_fine_per_node() {
         .iter_occupied()
         .filter(|(_, gn)| gn.own > 0)
         .map(|(idx, gn)| {
-            let d = crate::gtree::gnode_depth_from_interval(gn.lo, gn.hi, 4);
+            let d = gn.depth;
             (idx, d, gn.own.to_f64_approx())
         })
         .collect();
@@ -1016,14 +1011,9 @@ fn decay_infinite_selective_q1_f64_factor_table() {
 
     // Deepest nodes: factor = ∞ → nonzero own becomes ∞.
     let d_root = 0u32;
-    let max_depth: u32 = g
-        .gnodes()
-        .iter_occupied()
-        .map(|(_, gn)| crate::gtree::gnode_depth_from_interval(gn.lo, gn.hi, 4))
-        .max()
-        .unwrap();
+    let max_depth: u32 = g.gnodes().iter_occupied().map(|(_, gn)| gn.depth).max().unwrap();
     for (i, gn) in g.gnodes().iter_occupied() {
-        let d = crate::gtree::gnode_depth_from_interval(gn.lo, gn.hi, 4);
+        let d = gn.depth;
         if d == max_depth && d > d_root {
             // Deep node: exponent > 0 → ∞.
             if gn.own != 0.0 {

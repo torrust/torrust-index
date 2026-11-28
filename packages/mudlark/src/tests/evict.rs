@@ -127,7 +127,7 @@ fn graph_with_nested_split() -> GvGraph<u64, u64, 4> {
 /// Evict a V-entry, rebalance, and handle legacy promotes.
 fn evict_and_rebalance<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(g: &mut GvGraph<C, V, N>, v_id: VSlotPointer) {
     evict_tip(g, v_id);
-    let new_gnodes = crate::rebalance::rebalance(&mut g.vnodes, &mut g.gnodes, &mut g.violations, g.live_depth_evict);
+    let new_gnodes = crate::rebalance::rebalance(&mut g.vnodes, &mut g.gnodes, &mut g.violations, g.live_depth_evict, N);
     g.handle_legacy_promotes(&new_gnodes);
 }
 
@@ -362,6 +362,55 @@ fn terminal_count_unchanged_when_parent_becomes_terminal() {
 }
 
 #[test]
+fn full_width_u8_missing_half_and_restoration_route_exactly() {
+    let mut graph: GvGraph<u8, u64, 8> = GraphCreator::new(default_config()).observe(3, 10).check_every(1).build();
+    let root = graph.g_root();
+    let parent = graph.gnodes.get(root.index()).left.expect("root must have a left child");
+    let parent_entry = graph.gnodes.get(parent.index()).entry.expect("left child must have an entry");
+
+    graph.gnodes.get_mut(parent.index()).own = 10;
+    graph.gnodes.get_mut(parent.index()).sum = 10;
+    graph.vnodes.get_mut(parent_entry.index()).intensity = 10;
+    crate::gtree::recompute_g_sums(&mut graph.gnodes, parent);
+    crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, parent_entry, 10);
+    crate::vtree::propagate_v_sums(&mut graph.vnodes, parent_entry);
+    attempt_split(&mut graph, parent);
+
+    let child = graph
+        .gnodes
+        .get(parent.index())
+        .left
+        .expect("nested split must have a left child");
+    let child_entry = graph
+        .gnodes
+        .get(child.index())
+        .entry
+        .expect("nested child must have an entry");
+    evict_tip(&mut graph, child_entry);
+    assert_eq!(graph.structural_mutation_counts().evictions, 1);
+    for point in u8::MIN..=u8::MAX {
+        let cell = graph.get(point);
+        assert!(cell.end.contains_from(cell.start, point));
+        assert_eq!(cell.end, <u8 as Coordinate>::cell_end(cell.start, cell.depth, 8));
+    }
+
+    let parent_entry = graph
+        .gnodes
+        .get(parent.index())
+        .entry
+        .expect("semi-internal parent must retain its entry");
+    let restored_child = legacy_promote(&mut graph.vnodes, &mut graph.gnodes, parent_entry, 8);
+    graph.handle_legacy_promotes(&[restored_child]);
+    assert_eq!(graph.structural_mutation_counts().restorations, 1);
+    for point in u8::MIN..=u8::MAX {
+        let cell = graph.get(point);
+        assert!(cell.end.contains_from(cell.start, point));
+        assert_eq!(cell.end, <u8 as Coordinate>::cell_end(cell.start, cell.depth, 8));
+    }
+    assert_invariants(&graph);
+}
+
+#[test]
 fn legacy_promotion_records_a_restoration() {
     let mut graph = graph_with_nested_split();
     let root = graph.g_root();
@@ -389,7 +438,7 @@ fn legacy_promotion_records_a_restoration() {
         .get(parent.index())
         .entry
         .expect("semi-internal parent must retain its entry");
-    let restored_child = legacy_promote(&mut graph.vnodes, &mut graph.gnodes, parent_entry);
+    let restored_child = legacy_promote(&mut graph.vnodes, &mut graph.gnodes, parent_entry, 4);
     graph.handle_legacy_promotes(&[restored_child]);
 
     let after_restoration = graph.structural_mutation_counts();
@@ -446,7 +495,7 @@ fn semi_internal_count_returns_to_zero_on_restoration() {
         .get(parent.index())
         .entry
         .expect("semi-internal parent must retain its entry");
-    let restored_child = legacy_promote(&mut graph.vnodes, &mut graph.gnodes, parent_entry);
+    let restored_child = legacy_promote(&mut graph.vnodes, &mut graph.gnodes, parent_entry, 4);
     graph.handle_legacy_promotes(&[restored_child]);
 
     // Restoration is the transition that ends the semi-internal state
@@ -534,7 +583,7 @@ fn restorations_saturate_at_the_ceiling() {
         .get(parent.index())
         .entry
         .expect("semi-internal parent must retain its entry");
-    let restored_child = legacy_promote(&mut graph.vnodes, &mut graph.gnodes, parent_entry);
+    let restored_child = legacy_promote(&mut graph.vnodes, &mut graph.gnodes, parent_entry, 4);
     graph.handle_legacy_promotes(&[restored_child]);
 
     assert_eq!(graph.node_count(), 5, "the missing child is back");

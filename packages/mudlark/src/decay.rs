@@ -183,6 +183,7 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
             &mut self.gnodes,
             &mut self.violations,
             self.live_depth_evict,
+            N,
         );
         if !new_gnodes.is_empty() {
             self.handle_legacy_promotes(&new_gnodes);
@@ -216,9 +217,8 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
     /// # Implementation note (ADR-M-038)
     ///
     /// The depth range for the factor table is derived from the
-    /// *actual* maximum G-tree depth within the subtree, not from N.
-    /// For float coordinates, G-tree depth can exceed N because
-    /// `attempt_split` gates on V-tree depth, not `is_final`.
+    /// *actual* maximum G-tree depth within the subtree. Geometric
+    /// depth is bounded by N for integer and float coordinates.
     #[allow(clippy::too_many_lines)]
     fn decay_selective(&mut self, root: GSlotPointer, att: f64, q: f64, is_global: bool) {
         let _span = tracing::debug_span!("decay_selective", root = root.index(), att, q, is_global,).entered();
@@ -346,6 +346,7 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
             &mut self.gnodes,
             &mut self.violations,
             self.live_depth_evict,
+            N,
         );
         if !new_gnodes.is_empty() {
             self.handle_legacy_promotes(&new_gnodes);

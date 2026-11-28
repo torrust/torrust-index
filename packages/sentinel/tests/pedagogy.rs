@@ -216,7 +216,10 @@ fn assert_scores_are_measurements(scores: &AnomalyScores) {
 /// novelty/surprise/coherence, and the closed-tolerance `[0, 1]` bound
 /// for displacement.
 fn assert_member_polarity(member: &MemberScore<u128>) {
-    assert!(member.cell_start < member.cell_end, "member score identifies a real cell");
+    assert!(
+        member.cell_end.contains_from(member.cell_start, member.cell_start),
+        "member score identifies a real cell"
+    );
 
     for (name, value) in [
         ("novelty", member.novelty),
@@ -241,7 +244,10 @@ fn assert_member_polarity(member: &MemberScore<u128>) {
 }
 
 fn assert_cell_report_contract(cell: &CellReport<u128>, config: &SentinelConfig<u64>) {
-    assert!(cell.start < cell.end, "cell interval must be non-empty");
+    assert!(
+        cell.end.contains_from(cell.start, cell.start),
+        "cell interval must be non-empty"
+    );
     assert_eq!(
         cell.analysis_width,
         128 - cell.depth as usize,
@@ -282,7 +288,7 @@ fn assert_cell_report_contract(cell: &CellReport<u128>, config: &SentinelConfig<
 
 fn assert_coordination_contract(coordination: &CoordinationReport<u128>, config: &SentinelConfig<u64>) {
     assert!(
-        coordination.start < coordination.end,
+        coordination.end.contains_from(coordination.start, coordination.start),
         "coordination interval must be non-empty"
     );
     assert!(
@@ -644,7 +650,7 @@ fn step_3_multiscale_reports(sentinel: &mut Sentinel128) {
     subheading("Competitive reports");
     for cell in &report.cell_reports {
         println!(
-            "  GNode {:?}: [{:#034x}, {:#034x}) depth={} width={} samples={}",
+            "  GNode {:?}: [{:?}, {:?}) depth={} width={} samples={}",
             cell.gnode_id, cell.start, cell.end, cell.depth, cell.analysis_width, cell.sample_count
         );
     }
@@ -652,7 +658,7 @@ fn step_3_multiscale_reports(sentinel: &mut Sentinel128) {
     subheading("Ancestor reports");
     for cell in &report.ancestor_reports {
         println!(
-            "  GNode {:?}: [{:#034x}, {:#034x}) depth={} width={} samples={}",
+            "  GNode {:?}: [{:?}, {:?}) depth={} width={} samples={}",
             cell.gnode_id, cell.start, cell.end, cell.depth, cell.analysis_width, cell.sample_count
         );
     }

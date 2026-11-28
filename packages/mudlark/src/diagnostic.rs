@@ -308,9 +308,9 @@ fn is_ancestor<V: Accumulator>(vnodes: &Arena<VNode<V>>, ancestor: VSlotPointer,
 ///
 /// Shows the arena index, state (T/S/I for Terminal/SemiInternal/Internal),
 /// interval, and accumulated sum.
-pub struct Gn<'a, C: Coordinate, V: Accumulator + Inspectable>(pub &'a Arena<GNode<C, V>>, pub GSlotPointer);
+pub struct Gn<'a, C: Coordinate, V: Accumulator + Inspectable, const N: u32>(pub &'a Arena<GNode<C, V>>, pub GSlotPointer);
 
-impl<C: Coordinate, V: Accumulator + Inspectable> fmt::Display for Gn<'_, C, V> {
+impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> fmt::Display for Gn<'_, C, V, N> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let idx = self.1.index();
         if !self.0.is_occupied(idx) {
@@ -322,13 +322,11 @@ impl<C: Coordinate, V: Accumulator + Inspectable> fmt::Display for Gn<'_, C, V> 
             crate::gnode::GState::SemiInternal => "S",
             crate::gnode::GState::Internal => "I",
         };
-        write!(
-            f,
-            "G{idx}({state},[{},{}),sum={})",
-            g.lo.to_f64(),
-            g.hi.to_f64(),
-            g.sum.to_f64_approx()
-        )
+        let end = match g.end(N) {
+            crate::Endpoint::Value(value) => value.to_f64().to_string(),
+            crate::Endpoint::AboveMax => "AboveMax".to_owned(),
+        };
+        write!(f, "G{idx}({state},[{},{}),sum={})", g.lo.to_f64(), end, g.sum.to_f64_approx())
     }
 }
 

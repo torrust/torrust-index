@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Torrust project contributors
 
-//! Regression and correctness tests for **f64 depth computation** and
-//! **f64 decay**.
+//! Float depth ceiling and decay correctness tests.
 //!
-//! The depth tests were introduced to guard against a specific bug in
-//! `gnode_depth_from_interval`: when the interval width is sub-unit
-//! (i.e. `hi - lo < 1.0`), the `log2(width)` result is negative, and
-//! the original `as u32` cast saturated it to 0 — collapsing deep
-//! nodes onto the root level.  The fix casts via `as i32` first so
-//! that depths beyond *N* are represented correctly.
+//! Geometric depth stops at the configured unit resolution. Fractional
+//! refinement, including `[2.0, 2.5)` and `[2.0, 2.25)`, remains a
+//! requirement for a later opt-in refinement API.
 //!
 //! The decay tests verify the `GvGraph::decay` operation over f64
 //! trees: boundary attenuation values (0.0 and 1.0), selective decay
@@ -23,7 +19,7 @@
 //!
 //! | Test | Focus |
 //! |------|-------|
-//! | [`f64_depth_regression_sub_unit_intervals`] | `i32` cast fix for sub-unit widths (depth > *N*) |
+//! | [`f64_depth_ceiling_at_unit_cells`] | finality at depth *N* |
 //! | [`f64_depth_alternating_observations_invariants`] | alternating observations replay + post-decay invariants |
 //! | [`f64_depth_hotspot_deep_splits`] | deep-split stress via single-hotspot plan |
 //!
@@ -40,7 +36,6 @@
 //! | [`f64_decay_selective_q1_root_undecayed`] | at `q = 1.0`, subtree root's own energy is unchanged |
 
 use crate::graph::GvGraph;
-use crate::gtree::gnode_depth_from_interval;
 use crate::invariants::{assert_invariants, check_all_invariants, dump_gtree, dump_plateaus};
 use crate::testing::{Plan, f64_deep_config, f64_default_config, run, run_checked, run_soft_checked};
 use crate::tests::init_tracing;
@@ -64,43 +59,13 @@ fn make_f64_graph() -> GvGraph<f64, f64, 4> {
 
 // ── Depth computation regression ────────────────────────────────
 
-/// Verify that `gnode_depth_from_interval` returns correct depths
-/// for f64 intervals, including sub-unit widths that previously
-/// saturated at N due to an unsigned cast.
+/// A unit cell is final at the configured geometric depth.
 #[test]
-fn f64_depth_regression_sub_unit_intervals() {
+fn f64_depth_ceiling_at_unit_cells() {
     let _t = init_tracing();
-
-    // N = 4, domain [0, 16).  Width 2^k → depth N-k.
-    let cases: &[(f64, f64, u32)] = &[
-        (0.0, 16.0, 0), // width=16 → depth 0
-        (0.0, 8.0, 1),  // width=8  → depth 1
-        (0.0, 4.0, 2),  // width=4  → depth 2
-        (2.0, 4.0, 3),  // width=2  → depth 3
-        (2.0, 3.0, 4),  // width=1  → depth 4 (= N)
-        (2.0, 2.5, 5),  // width=0.5  → depth 5 (> N, was the bug)
-        (2.5, 3.0, 5),  // width=0.5  → depth 5
-        (2.0, 2.25, 6), // width=0.25 → depth 6
-    ];
-
-    for &(lo, hi, expected_depth) in cases {
-        let depth = gnode_depth_from_interval(lo, hi, 4);
-        assert_eq!(
-            depth,
-            expected_depth,
-            "[{lo}, {hi}) width={}: expected depth {expected_depth}, got {depth}",
-            hi - lo,
-        );
-    }
-
-    // Key regression check: parent and child must differ in depth.
-    let depth_parent = gnode_depth_from_interval(2.0_f64, 3.0_f64, 4);
-    let depth_child = gnode_depth_from_interval(2.0_f64, 2.5_f64, 4);
-    assert_ne!(
-        depth_parent, depth_child,
-        "parent [2.0, 3.0) and child [2.0, 2.5) must have different depths"
-    );
-    assert_eq!(depth_child, depth_parent + 1);
+    assert_eq!(<f64 as Coordinate>::cell_end(2.0, 4, 4), crate::Endpoint::Value(3.0));
+    assert_eq!(<f64 as Coordinate>::midpoint(2.0, 4, 4), None);
+    assert_eq!(<f64 as Coordinate>::cell_end(15.0, 4, 4), crate::Endpoint::Value(16.0));
 }
 
 // ── Invariant-checked f64 tree construction + decay ─────────────
@@ -127,15 +92,8 @@ fn f64_depth_alternating_observations_invariants() {
         tracing::debug!("\n{}", dump_gtree(&g));
         tracing::debug!("{}", dump_plateaus(&g));
 
-        // Extra diagnosis: flag sub-unit intervals.
         for (i, gn) in g.gnodes().iter_occupied() {
-            let lo_f = Coordinate::to_f64(gn.lo);
-            let hi_f = Coordinate::to_f64(gn.hi);
-            let w = hi_f - lo_f;
-            if w < 1.0 {
-                let d = gnode_depth_from_interval(gn.lo, gn.hi, 4);
-                tracing::debug!("  ⚠ Sub-unit: G({i}) [{lo_f:.3}, {hi_f:.3}) w={w:.4} depth={d}",);
-            }
+            tracing::debug!("  G({i}) start={:?} depth={}", gn.lo, gn.depth);
         }
 
         panic!("Invariant violations during observation: {} failing step(s)", errors.len());
@@ -152,9 +110,8 @@ fn f64_depth_alternating_observations_invariants() {
 
 // ── Deep-split hotspot ──────────────────────────────────────────
 
-/// Feeds 100 observations at a single f64 coordinate to force
-/// deep splits into sub-unit-width intervals.  Invariants are
-/// checked every step.
+/// Feeds repeated observations at one float coordinate and checks that
+/// the graph stops at the configured unit resolution.
 #[test]
 fn f64_depth_hotspot_deep_splits() {
     let _t = init_tracing();
@@ -167,6 +124,8 @@ fn f64_depth_hotspot_deep_splits() {
 
     // Verify the tree actually grew beyond the root.
     assert!(g.node_count() > 1, "hotspot should have triggered splits");
+    assert!(g.gnodes().iter_occupied().all(|(_, node)| node.depth <= 4));
+    assert!(g.gnodes().iter_occupied().any(|(_, node)| node.depth == 4));
 }
 
 // ── f64 decay noop ──────────────────────────────────────────────

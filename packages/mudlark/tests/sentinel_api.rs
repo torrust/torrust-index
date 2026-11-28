@@ -146,7 +146,7 @@ fn gnode_info_live_node() {
 
     let info = g.gnode_info(root).expect("root should be live");
     assert_eq!(info.start, 0);
-    assert_eq!(info.end, 256); // 2^8
+    assert_eq!(info.end, torrust_mudlark::Endpoint::Value(256)); // 2^8
     assert_eq!(info.depth, 0);
 }
 
@@ -164,7 +164,7 @@ fn gnode_info_children_consistent() {
     for (_layer, node) in g.layers() {
         let info = g.gnode_info(node.gnode_id).unwrap();
         let children = g.gnode_children(node.gnode_id).unwrap();
-        let midpoint = u64::midpoint(info.start, info.end);
+        let midpoint = <u64 as torrust_mudlark::Coordinate>::midpoint(info.start, info.depth, 8);
 
         // If there's a left child, its parent should point back.
         if let Some(left_id) = children.left {
@@ -178,7 +178,10 @@ fn gnode_info_children_consistent() {
             );
             // Left child's interval should be [start, midpoint).
             assert_eq!(left_info.start, info.start);
-            assert_eq!(left_info.end, midpoint);
+            assert_eq!(
+                left_info.end,
+                torrust_mudlark::Endpoint::Value(midpoint.expect("parent has a midpoint"))
+            );
         }
 
         // If there's a right child, its parent should point back.
@@ -192,7 +195,7 @@ fn gnode_info_children_consistent() {
                 right_info.parent,
             );
             // Right child's interval should be [midpoint, end).
-            assert_eq!(right_info.start, midpoint);
+            assert_eq!(right_info.start, midpoint.expect("parent has a midpoint"));
             assert_eq!(right_info.end, info.end);
         }
 

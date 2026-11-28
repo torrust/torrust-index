@@ -226,7 +226,7 @@ pub const fn f64_no_split_config() -> Config<f64> {
     }
 }
 
-/// Deep f64 config for depth-saturation testing: θ=5.0,
+/// Deep f64 config for depth-ceiling testing: θ=5.0,
 /// `D_create`=8, `D_evict`=16.
 #[must_use]
 pub const fn f64_deep_config() -> Config<f64> {

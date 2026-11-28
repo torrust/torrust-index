@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-11-27
+
+### Changed
+
+- Derive dyadic cell boundaries from each node's start and depth, including the full unsigned domain.
+- Publish tagged exclusive endpoints and exact extents for cells, snapshots and contour ranges.
+- Limit float graph resolution to exactly representable boundaries and stop subdivision at unit cells.
+- Validate detached image geometry and refuse older stored geometry; rebuild affected state from observations.
+- Refuse detached image entries under a terminal or with transition energy that cannot be subtracted safely during reconstruction.
+- Pass `(start, depth, resolution)` to `Coordinate::midpoint` and use `Endpoint` and `Extent` for public interval bounds and widths.
+- Reject not-a-number coordinates in `observe` and select infinite-weight children uniformly while preserving proportional sampling when finite weights overflow their sum.
+
+### Added
+
+- Add `Accumulator::checked_sub` so custom accumulator implementations can report unrepresentable subtraction without panicking; float implementations preserve IEEE infinity and NaN results.
+
+### Removed
+
+- Remove `Coordinate::domain_max` and `Coordinate::is_final`. Use `domain_end` and compare a validated cell's depth with the graph resolution. Float `BITS` is now 24 or 53, so callers must use unit-cell resolution or lower.
+
 ## [1.1.0] - 2026-09-18
 
 ### Added

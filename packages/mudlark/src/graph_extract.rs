@@ -52,7 +52,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// // Layers are significance-ordered: iterate from dominant to fine.
     /// for layer in &pewei.layers {
     ///     for t in &layer.terminals {
-    ///         assert!(t.start < t.end);
+    ///         assert!(t.end.contains_from(t.start, t.start));
     ///     }
     /// }
     /// ```
@@ -101,12 +101,14 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         use crate::vnode::VKind;
 
         let domain_start = C::zero();
-        let domain_end = C::domain_max(N);
+        let domain_end = C::domain_end(N);
 
         let Some(v_root) = self.v_root else {
             return Pewei {
                 domain_start,
                 domain_end,
+                domain_bits: N,
+                geometry_version: 2,
                 layers: vec![],
                 v_depth_limit: None,
             };
@@ -140,7 +142,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
                         GState::Terminal => {
                             layer.terminals.push(Terminal {
                                 start: g.lo,
-                                end: g.hi,
+                                end: g.end(N),
                                 intensity: g.own,
                                 depth: g_depth,
                                 v_depth: bfs_depth,
@@ -149,7 +151,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
                         GState::SemiInternal | GState::Internal => {
                             layer.transitions.push(Transition {
                                 start: g.lo,
-                                end: g.hi,
+                                end: g.end(N),
                                 baseline: g.own,
                                 total: g.sum,
                                 refinement: V::sub(g.sum, g.own),
@@ -177,6 +179,8 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         Pewei {
             domain_start,
             domain_end,
+            domain_bits: N,
+            geometry_version: 2,
             layers,
             v_depth_limit: if truncated { Some(v_depth_limit) } else { None },
         }
@@ -208,7 +212,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// let nodes: Vec<_> = g.layers().collect();
     /// assert!(!nodes.is_empty());
     /// for (layer, node) in &nodes {
-    ///     assert!(node.start < node.end);
+    ///     assert!(node.end.contains_from(node.start, node.start));
     /// }
     /// ```
     pub fn layers(&self) -> impl Iterator<Item = (usize, crate::view::Node<C, V>)> + '_ {
@@ -363,7 +367,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> Iterator for Layers<'_, C, V, 
                     let g_depth = self.graph.gnode_depth(*gnode);
                     let node = crate::view::Node {
                         start: g.lo,
-                        end: g.hi,
+                        end: g.end(N),
                         own: g.own,
                         sum: g.sum,
                         depth: g_depth,

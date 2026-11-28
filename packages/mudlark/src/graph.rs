@@ -289,20 +289,15 @@ impl<V: Accumulator> Config<V> {
 /// without borrowing the whole `GvGraph` — only needs
 /// `&Arena<GNode<C,V>>`.
 #[allow(dead_code)] // Used by recompute_plateau, invariant checks, and normalize_plateaus.
-pub fn uniform_contour_depth_of<C: Coordinate, V: Accumulator>(
-    gnodes: &Arena<GNode<C, V>>,
-    gid: GSlotPointer,
-    n: u32,
-) -> Option<u32> {
+pub fn uniform_contour_depth_of<C: Coordinate, V: Accumulator>(gnodes: &Arena<GNode<C, V>>, gid: GSlotPointer) -> Option<u32> {
     use crate::gnode::GState;
-    use crate::gtree::gnode_depth_from_interval;
     let g = gnodes.get(gid.index());
     match g.state() {
-        GState::Terminal => Some(gnode_depth_from_interval(g.lo, g.hi, n)),
+        GState::Terminal => Some(g.depth),
         GState::SemiInternal => None,
         GState::Internal => {
-            let ld = g.left.and_then(|l| uniform_contour_depth_of(gnodes, l, n))?;
-            let rd = g.right.and_then(|r| uniform_contour_depth_of(gnodes, r, n))?;
+            let ld = g.left.and_then(|l| uniform_contour_depth_of(gnodes, l))?;
+            let rd = g.right.and_then(|r| uniform_contour_depth_of(gnodes, r))?;
             if ld == rd { Some(ld) } else { None }
         }
     }
@@ -379,7 +374,7 @@ pub fn uniform_contour_depth_of<C: Coordinate, V: Accumulator>(
 ///
 /// // Point query — which cell owns coordinate 42?
 /// let cell = g.get(42);
-/// assert!(cell.start <= 42 && 42 < cell.end);
+/// assert!(cell.end.contains_from(cell.start, 42));
 ///
 /// // Spatial contour projection.
 /// let plateaus = g.plateaus();
@@ -541,7 +536,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
         // Create the root G-node covering [0, 2^N).
         let root_gnode = GNode {
             lo: C::zero(),
-            hi: C::domain_max(N),
+            depth: 0,
             sum: V::zero(),
             own: V::zero(),
             left: None,
@@ -587,9 +582,8 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
         // one plateau covering the full domain.
         #[cfg(feature = "dynamic-contour-tracking")]
         let (plateaus, plateau_basis) = {
-            use crate::gtree::gnode_depth_from_interval;
-            let root_key = BasisEdge(C::zero());
-            let root_depth = gnode_depth_from_interval(C::zero(), C::domain_max(N), N);
+            let root_key = BasisEdge(crate::Endpoint::Value(C::zero()));
+            let root_depth = 0;
             let mut pb = PlateauBasis::new();
             pb.insert(root_key, g_root_slot);
             let mut map = BTreeMap::new();
@@ -598,7 +592,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
                 Plateau {
                     basis_edge: root_key,
                     start: C::zero(),
-                    end: C::domain_max(N),
+                    end: C::domain_end(N),
                     depth: root_depth,
                     sum: V::zero(),
                 },
@@ -1142,16 +1136,12 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
 
     // ── Shared helpers (Phase 4) ────────────────────────────────
 
-    /// Compute the G-Tree depth of a node by its interval width.
-    ///
-    /// Thin wrapper around [`gtree::gnode_depth_from_interval`] that
-    /// captures the const-generic `N`.
+    /// Read the stored G-Tree depth of a node.
     #[must_use]
     #[inline]
-    #[allow(dead_code)] // used by Phase 4 steps 3 and 5 (extraction, decay)
     pub(crate) fn gnode_depth(&self, gid: GSlotPointer) -> u32 {
         let g = self.gnodes.get(gid.index());
-        crate::gtree::gnode_depth_from_interval(g.lo, g.hi, N)
+        g.depth
     }
 
     // Sampling, point query, and range query methods live in
@@ -1193,7 +1183,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     /// // Root is always live.
     /// let info = g.gnode_info(g.g_root()).unwrap();
     /// assert_eq!(info.start, 0);
-    /// assert_eq!(info.end, 256);
+    /// assert_eq!(info.end, torrust_mudlark::Endpoint::Value(256));
     /// ```
     #[must_use]
     pub fn gnode_info(&self, id: GNodeId) -> Option<Node<C, V>> {
@@ -1201,10 +1191,10 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
         let g = self.gnodes.get(slot.index());
         Some(Node {
             start: g.lo,
-            end: g.hi,
+            end: g.end(N),
             own: g.own,
             sum: g.sum,
-            depth: crate::gtree::gnode_depth_from_interval(g.lo, g.hi, N),
+            depth: g.depth,
             state: g.state(),
             gnode_id: id,
             parent: g.parent.map(|parent| self.gnode_id_from_slot(parent)),
@@ -1317,7 +1307,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
         };
         let a = self.gnodes.get(ancestor_slot.index());
         let d = self.gnodes.get(descendant_slot.index());
-        a.lo <= d.lo && a.hi >= d.hi && (a.lo != d.lo || a.hi != d.hi)
+        a.depth < d.depth && a.lo <= d.lo && a.end(N) >= d.end(N)
     }
 }
 

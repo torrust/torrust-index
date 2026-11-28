@@ -120,7 +120,7 @@ Each cell report carries the same four raw scoring axes. Higher values mean grea
 for cell in report.cell_reports.iter().chain(report.ancestor_reports.iter()) {
     let scores = &cell.scores;
     println!(
-        "depth {} [{:#034x}, {:#034x}) novelty z={:.2} displacement z={:.2}",
+        "depth {} [{:#034x}, {:?}) novelty z={:.2} displacement z={:.2}",
         cell.depth,
         cell.start,
         cell.end,

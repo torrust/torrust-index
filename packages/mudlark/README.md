@@ -142,7 +142,7 @@ sits at tournament layer 1; `[4,8)` sits deeper, shielded by its uncle.
 # g.observe(6, 8u64);
 // Point query — routes to the contour cell covering the coordinate
 let cell = g.get(3);
-assert_eq!((cell.start, cell.end, cell.depth), (2, 4, 2));
+assert_eq!((cell.start, cell.end, cell.depth), (2, torrust_mudlark::Endpoint::Value(4), 2));
 
 // Plateaus — the learned spatial shape, O(1) with default features
 let plateaus = g.plateaus();
@@ -196,7 +196,7 @@ g.observe(1, 6u64);   // modest hit on the left — accumulates quietly
 
 // Find [0,4) via V-Tree BFS, then decay that subtree by 90%
 let left = g.layers()
-    .find_map(|(_, n)| (n.start == 0 && n.end == 4).then_some(n.gnode_id))
+    .find_map(|(_, n)| (n.start == 0 && n.end == torrust_mudlark::Endpoint::Value(4)).then_some(n.gnode_id))
     .unwrap();
 g.decay(left, 0.1, 0.0);  // attenuation=0.1, uniform across depths (q=0)
 
@@ -280,7 +280,7 @@ assert_eq!((root.own, root.sum, root.state), (10, 59, GState::Internal));
 
 // Find [0,4) via the V-Tree BFS and inspect its lineage
 let left = g.layers()
-    .find_map(|(_, n)| (n.start == 0 && n.end == 4).then_some(n))
+    .find_map(|(_, n)| (n.start == 0 && n.end == torrust_mudlark::Endpoint::Value(4)).then_some(n))
     .unwrap();
 assert_eq!(left.own, 15);   // frozen at catalytic split time
 assert_eq!(left.sum, 21);   // 15 + children: [0,2) has own=6, [2,4) has own=0
@@ -310,7 +310,7 @@ individual plateau energies:
 #     [(3, 10u64), (3, 15), (6, 8), (5, 20), (1, 6)]);
 
 // Snap arbitrary coordinates to the endpoint lattice — (2,6) widens to (0,6)
-let (lo, hi) = g.select_plateaus(2, 6).unwrap();
+let (lo, hi) = g.select_plateaus(2, torrust_mudlark::Endpoint::Value(6)).unwrap();
 
 // Decompose into a basis set with energy fields
 let cr = g.contour_range(lo, hi).unwrap();
@@ -353,8 +353,8 @@ let coarse = pewei.reconstruct(2);    // first 3 layers only
 
 // Both tile [0, 8) perfectly — no gaps, no overlaps
 assert_eq!(full.first().unwrap().start, 0u64);
-assert_eq!(full.last().unwrap().end, 8u64);
-for w in full.windows(2) { assert_eq!(w[0].end, w[1].start); }
+assert_eq!(full.last().unwrap().end, torrust_mudlark::Endpoint::Value(8u64));
+for w in full.windows(2) { assert_eq!(w[0].end, torrust_mudlark::Endpoint::Value(w[1].start)); }
 
 // Coarser truncation → fewer spans, energy still conserved
 assert!(coarse.len() <= full.len());
@@ -436,7 +436,7 @@ serialisation, logging, or feeding a downstream system:
 # g.observe(3, 10u64);
 # g.observe(3, 15u64);
 # g.observe(6, 8u64);
-# fn emit(_s: u64, _e: u64, _d: u32, _v: u64) {}
+# fn emit(_s: u64, _e: torrust_mudlark::Endpoint<u64>, _d: u32, _v: u64) {}
 for plateau in g.plateaus().values() {
     emit(plateau.start, plateau.end, plateau.depth, plateau.sum);
 }

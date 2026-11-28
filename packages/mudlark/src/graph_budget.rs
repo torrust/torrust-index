@@ -219,6 +219,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
                 &mut self.gnodes,
                 &mut self.violations,
                 self.live_depth_evict,
+                N,
             );
             if !new_gnodes.is_empty() {
                 self.handle_legacy_promotes(&new_gnodes);

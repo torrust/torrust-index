@@ -23,7 +23,7 @@
 //! | Test | Focus |
 //! |------|-------|
 //! | [`extract_domain_bounds_n8`] | domain `[0, 256)` for `N=8` |
-//! | [`extract_domain_bounds_n64`] | domain `[0, u64::MAX)` for `N=64` |
+//! | [`extract_domain_bounds_n64`] | domain `[0, 2^64)` for `N=64` |
 //! | [`extract_f64_coordinates`] | domain `[0, 16)` for `f64, N=4` |
 //!
 //! ## Field correctness
@@ -79,7 +79,7 @@ fn extract_empty_tree_single_terminal_layer() {
     let g: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
     let p = g.extract();
     assert_eq!(p.domain_start, 0);
-    assert_eq!(p.domain_end, 256);
+    assert_eq!(p.domain_end, torrust_mudlark::Endpoint::Value(256));
     assert_eq!(p.layer_count(), 1);
     assert_eq!(p.node_count(), 1);
     // Single terminal at root.
@@ -87,7 +87,7 @@ fn extract_empty_tree_single_terminal_layer() {
     assert_eq!(p.layers[0].terminals.len(), 1);
     let t = &p.layers[0].terminals[0];
     assert_eq!(t.start, 0);
-    assert_eq!(t.end, 256);
+    assert_eq!(t.end, torrust_mudlark::Endpoint::Value(256));
     assert_eq!(t.intensity, 0);
     assert_eq!(t.depth, 0);
     assert_eq!(t.v_depth, 0);
@@ -119,7 +119,7 @@ fn extract_domain_bounds_n8() {
     let g: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
     let p = g.extract();
     assert_eq!(p.domain_start, 0);
-    assert_eq!(p.domain_end, 256); // 2^8
+    assert_eq!(p.domain_end, torrust_mudlark::Endpoint::Value(256)); // 2^8
 }
 
 #[test]
@@ -127,7 +127,7 @@ fn extract_domain_bounds_n64() {
     let g: GvGraph<u64, u64, 64> = GvGraph::new(default_config());
     let p = g.extract();
     assert_eq!(p.domain_start, 0);
-    assert_eq!(p.domain_end, u64::MAX); // domain_max(64)
+    assert_eq!(p.domain_end, torrust_mudlark::Endpoint::AboveMax); // full-width exclusive end
 }
 
 #[test]
@@ -140,7 +140,7 @@ fn extract_f64_coordinates() {
     assert!(p.layer_count() >= 1);
     assert!(p.node_count() >= 1);
     assert!((p.domain_start - 0.0).abs() < f64::EPSILON);
-    assert!((p.domain_end - 16.0).abs() < f64::EPSILON); // 2^4
+    assert!((p.domain_end.value().unwrap() - 16.0).abs() < f64::EPSILON); // 2^4
 }
 
 // ── Field correctness ───────────────────────────────────────────
@@ -154,7 +154,7 @@ fn extract_transitions_have_correct_fields() {
         for tr in &layer.transitions {
             assert_eq!(tr.refinement, Accumulator::sub(tr.total, tr.baseline));
             assert!(tr.total >= tr.baseline);
-            assert!(tr.start < tr.end);
+            assert!(torrust_mudlark::Endpoint::Value(tr.start) < tr.end);
         }
     }
 }
@@ -168,7 +168,7 @@ fn extract_terminals_have_correct_fields() {
         #[allow(clippy::cast_possible_truncation)]
         let expected_v_depth = layer_idx as u32;
         for term in &layer.terminals {
-            assert!(term.start < term.end);
+            assert!(torrust_mudlark::Endpoint::Value(term.start) < term.end);
             assert_eq!(term.v_depth, expected_v_depth);
         }
     }
@@ -274,9 +274,13 @@ fn extract_reconstruct_partitions_domain() {
 
     // Spans must tile [0, 256) with no gaps and no overlaps.
     assert_eq!(spans.first().unwrap().start, 0u64);
-    assert_eq!(spans.last().unwrap().end, 256u64);
+    assert_eq!(spans.last().unwrap().end, torrust_mudlark::Endpoint::Value(256u64));
     for w in spans.windows(2) {
-        assert_eq!(w[0].end, w[1].start, "gap or overlap between spans");
+        assert_eq!(
+            w[0].end,
+            torrust_mudlark::Endpoint::Value(w[1].start),
+            "gap or overlap between spans"
+        );
     }
 }
 
@@ -327,11 +331,11 @@ fn extract_multi_observation_tree() {
     // All nodes have valid regions.
     for layer in &p.layers {
         for tr in &layer.transitions {
-            assert!(tr.start < tr.end);
+            assert!(torrust_mudlark::Endpoint::Value(tr.start) < tr.end);
             assert!(tr.total >= tr.baseline);
         }
         for term in &layer.terminals {
-            assert!(term.start < term.end);
+            assert!(torrust_mudlark::Endpoint::Value(term.start) < term.end);
         }
     }
 }

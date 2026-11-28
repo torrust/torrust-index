@@ -595,7 +595,7 @@ mod tests {
             depth,
             width,
             start: 0,
-            end: u128::MAX >> depth,
+            end: torrust_mudlark::Endpoint::Value(u128::MAX >> depth),
             is_competitive: false,
         }
     }

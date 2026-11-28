@@ -7,12 +7,12 @@
 //! Extracted from `graph.rs` per ADR-M-030 Phase C.
 //! Contour range queries added per ADR-M-037 Phase 3.
 
+use crate::Endpoint;
 #[cfg(debug_assertions)]
 use crate::contour_range::debug_assert_contour_range_invariants;
 use crate::contour_range::{BasisElement, ContourRange, ContourRangeEnergy, compute_plateau_energy, validate_endpoints};
 use crate::gnode::GNode;
 use crate::graph::GvGraph;
-use crate::gtree::gnode_depth_from_interval;
 use crate::handle::{GSlotPointer, VSlotPointer};
 use crate::plateau::BasisEdge;
 use crate::traits::{Accumulator, Coordinate, Inspectable, Proratable, Weighable};
@@ -72,7 +72,7 @@ impl<C: Coordinate, V: Accumulator + Weighable, const N: u32> GvGraph<C, V, N> {
     ///
     /// g.observe(100, 20u64);
     /// let cell = g.sample(&mut rng).unwrap();
-    /// assert!(cell.start <= 100 && 100 < cell.end);
+    /// assert!(cell.end.contains_from(cell.start, 100));
     /// ```
     #[must_use]
     #[allow(clippy::doc_markdown)] // KaTeX math notation, not a code identifier
@@ -96,7 +96,7 @@ impl<C: Coordinate, V: Accumulator + Weighable, const N: u32> GvGraph<C, V, N> {
                         start,
                         end,
                         intensity: g.own,
-                        depth: crate::gtree::gnode_depth_from_interval(start, end, N),
+                        depth: g.depth + u32::from(g.is_semi_internal()),
                     });
                 }
                 VKind::Structural { children, .. } => {
@@ -109,17 +109,48 @@ impl<C: Coordinate, V: Accumulator + Weighable, const N: u32> GvGraph<C, V, N> {
     /// Weighted child selection via cumulative-sum scan over
     /// `PackedChildren::intensities`.
     ///
-    /// Picks a child with probability `child.intensity / total`.
+    /// For finite weights, picks a child with probability `child.intensity / total`.
+    /// When any weights are infinite, picks uniformly among those children.
     /// The hot loop touches only the contiguous `intensities` array
     /// (24 bytes for 3×`u64`) — SoA-optimised for this path.
     fn sample_child(children: &crate::vnode::PackedChildren<V>, rng: &mut impl crate::traits::Rng) -> VSlotPointer {
-        let total: f64 = children.intensities[..children.len()].iter().map(|v| v.weight()).sum();
-        debug_assert!(total > 0.0, "sample_child: zero-total children");
+        let weights: [f64; 3] = std::array::from_fn(|index| {
+            if index < children.len() {
+                children.intensities[index].weight()
+            } else {
+                0.0
+            }
+        });
+        let infinite_count = weights[..children.len()].iter().filter(|weight| weight.is_infinite()).count();
+        if infinite_count > 0 {
+            let threshold = rng.next_f64() * f64::from(u32::try_from(infinite_count).expect("at most three children"));
+            let mut seen = 0.0;
+            let mut last_infinite = None;
+            for (index, weight) in weights[..children.len()].iter().enumerate() {
+                if weight.is_infinite() {
+                    last_infinite = children.ids[index];
+                    seen += 1.0;
+                    if threshold < seen {
+                        return children.ids[index].expect("infinite child ID within len");
+                    }
+                }
+            }
+            return last_infinite.expect("at least one infinite child ID");
+        }
 
-        let threshold = rng.next_f64() * total;
+        let total: f64 = weights[..children.len()].iter().sum();
+        debug_assert!(total > 0.0, "sample_child: zero-total children");
+        let scale = if total.is_infinite() {
+            weights[..children.len()].iter().copied().fold(0.0_f64, f64::max)
+        } else {
+            1.0
+        };
+        let scaled_total: f64 = weights[..children.len()].iter().map(|weight| weight / scale).sum();
+
+        let threshold = rng.next_f64() * scaled_total;
         let mut cumulative = 0.0_f64;
         for i in 0..children.len() {
-            cumulative += children.intensities[i].weight();
+            cumulative += weights[i] / scale;
             if threshold < cumulative {
                 return children.ids[i].expect("child ID within len");
             }
@@ -166,7 +197,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     /// let mut g = GvGraph::<u64, u64, 8>::new(cfg);
     /// g.observe(42, 10u64);
     /// let cell = g.get(42);
-    /// assert!(cell.start <= 42 && 42 < cell.end);
+    /// assert!(cell.end.contains_from(cell.start, 42));
     /// assert_eq!(cell.intensity, 10);
     /// ```
     ///
@@ -180,7 +211,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
         let clamped = Self::clamp_to_domain(coord);
 
         // ── Route to receiver ───────────────────────────────────
-        let g_id = crate::gtree::route_to_receiver(&self.gnodes, self.g_root, clamped);
+        let g_id = crate::gtree::route_to_receiver(&self.gnodes, self.g_root, clamped, N);
         let g = self.gnodes.get(g_id.index());
 
         // ── Trim half-interval for semi-internals ───────────────
@@ -190,7 +221,8 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
         {
             // The returned cell's interval contains the (clamped) coord.
             debug_assert!(
-                start <= clamped && clamped < end || (clamped == C::domain_max(N) && start < end),
+                end.contains_from(start, clamped)
+                    || matches!(C::domain_end(N), Endpoint::Value(domain_end) if clamped >= domain_end),
                 "get(): returned cell [{start:?}, {end:?}) does not \
                  contain clamped coord {clamped:?}",
             );
@@ -200,7 +232,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
             start,
             end,
             intensity: g.own,
-            depth: crate::gtree::gnode_depth_from_interval(start, end, N),
+            depth: g.depth + u32::from(g.is_semi_internal()),
         }
     }
 
@@ -208,22 +240,21 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     ///
     /// Out-of-range coordinates are projected inward:
     /// - `coord < 0` (signed/float) → `C::zero()`
-    /// - `coord >= domain_max(N)` → `domain_max(N)` (routing handles
+    /// - `coord >= domain_end(N)` → its finite end (routing handles
     ///   this by always going right, landing in the rightmost terminal)
     /// - otherwise → `coord`
     ///
     /// Safe because `route_to_receiver` uses `x < mid` / else, so
-    /// `x == domain_max` always routes right, and the returned `Cell`
-    /// draws its interval from the arena node's `[lo, hi)` which is
+    /// `x == the finite domain end` always routes right, and the returned `Cell`
+    /// draws its interval from the arena node's derived `[lo, end)` which is
     /// always inside the domain.
     #[inline]
     fn clamp_to_domain(coord: C) -> C {
         let lo = C::zero();
-        let hi = C::domain_max(N);
         if coord < lo {
             lo
-        } else if coord >= hi {
-            hi
+        } else if let Endpoint::Value(hi) = C::domain_end(N) {
+            if coord >= hi { hi } else { coord }
         } else {
             coord
         }
@@ -231,7 +262,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
 
     /// Return the uncovered interval of a G-node.
     ///
-    /// - **Terminal / Internal:** `(g.lo, g.hi)` — the full range.
+    /// - **Terminal / Internal:** `(g.lo, g.end(N))` — the full range.
     /// - **Semi-internal (left child present):** uncovered right half `[mid, hi)`.
     /// - **Semi-internal (right child present):** uncovered left half `[lo, mid)`.
     ///
@@ -240,13 +271,17 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     /// assertions about routing direction — suitable for
     /// [`sample()`](Self::sample) where no query coordinate exists.
     #[inline]
-    fn uncovered_interval(g: &GNode<C, V>) -> (C, C) {
+    fn uncovered_interval(g: &GNode<C, V>) -> (C, Endpoint<C>) {
         use crate::gnode::GState;
         match g.state() {
-            GState::Terminal | GState::Internal => (g.lo, g.hi),
+            GState::Terminal | GState::Internal => (g.lo, g.end(N)),
             GState::SemiInternal => {
-                let mid = C::midpoint(g.lo, g.hi);
-                if g.left.is_some() { (mid, g.hi) } else { (g.lo, mid) }
+                let mid = g.midpoint(N);
+                if g.left.is_some() {
+                    (mid, g.end(N))
+                } else {
+                    (g.lo, Endpoint::Value(mid))
+                }
             }
         }
     }
@@ -254,19 +289,19 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     /// Trim a G-node's interval to the effective half for semi-internals,
     /// with a routing-direction assertion.
     ///
-    /// - **Terminal / Internal:** returns `(g.lo, g.hi)`.
+    /// - **Terminal / Internal:** returns `(g.lo, g.end(N))`.
     /// - **Semi-internal (left child):** uncovered right half `[mid, hi)`.
     /// - **Semi-internal (right child):** uncovered left half `[lo, mid)`.
     ///
     /// Routing guarantees `coord` falls in the uncovered half for
     /// semi-internals; `debug_assert` validates this.
     #[inline]
-    fn trimmed_interval(g: &GNode<C, V>, coord: C) -> (C, C) {
+    fn trimmed_interval(g: &GNode<C, V>, coord: C) -> (C, Endpoint<C>) {
         use crate::gnode::GState;
         match g.state() {
-            GState::Terminal | GState::Internal => (g.lo, g.hi),
+            GState::Terminal | GState::Internal => (g.lo, g.end(N)),
             GState::SemiInternal => {
-                let mid = C::midpoint(g.lo, g.hi);
+                let mid = g.midpoint(N);
                 if g.left.is_some() {
                     // Left child covers [lo, mid);
                     // uncovered half is [mid, hi).
@@ -276,7 +311,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
                          [lo={:?}, mid={mid:?}) of semi-internal",
                         g.lo,
                     );
-                    (mid, g.hi)
+                    (mid, g.end(N))
                 } else {
                     // Right child covers [mid, hi);
                     // uncovered half is [lo, mid).
@@ -284,9 +319,9 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
                         coord < mid,
                         "get(): coord {coord:?} in covered half \
                          [mid={mid:?}, hi={:?}) of semi-internal",
-                        g.hi,
+                        g.end(N),
                     );
-                    (g.lo, mid)
+                    (g.lo, Endpoint::Value(mid))
                 }
             }
         }
@@ -335,17 +370,16 @@ impl<C: Coordinate, V: Accumulator + Proratable, const N: u32> GvGraph<C, V, N> 
     pub fn range_sum<R: std::ops::RangeBounds<C>>(&self, range: R) -> V {
         use std::ops::Bound;
 
-        // ── Resolve to half-open [lo, hi) ───────────────────────
         let lo = match range.start_bound() {
             Bound::Included(&x) => {
                 assert!(!x.is_nan(), "range_sum: start bound is NaN");
-                x
+                Endpoint::Value(x)
             }
             Bound::Excluded(&x) => {
                 assert!(!x.is_nan(), "range_sum: start bound is NaN");
                 x.next_value()
             }
-            Bound::Unbounded => C::zero(),
+            Bound::Unbounded => Endpoint::Value(C::zero()),
         };
         let hi = match range.end_bound() {
             Bound::Included(&x) => {
@@ -354,23 +388,18 @@ impl<C: Coordinate, V: Accumulator + Proratable, const N: u32> GvGraph<C, V, N> 
             }
             Bound::Excluded(&x) => {
                 assert!(!x.is_nan(), "range_sum: end bound is NaN");
-                x
+                Endpoint::Value(x)
             }
-            Bound::Unbounded => C::domain_max(N),
+            Bound::Unbounded => C::domain_end(N),
         };
-
-        // ── Clamp to domain ─────────────────────────────────────
-        let domain_lo = C::zero();
-        let domain_hi = C::domain_max(N);
-
+        let domain_lo = Endpoint::Value(C::zero());
+        let domain_hi = C::domain_end(N);
         let lo = if lo < domain_lo { domain_lo } else { lo };
         let hi = if hi > domain_hi { domain_hi } else { hi };
-
-        // Empty range after clamping.
         if lo >= hi {
             return V::zero();
         }
-
+        let Endpoint::Value(lo) = lo else { return V::zero() };
         self.range_sum_inner(self.g_root, lo, hi)
     }
 
@@ -378,13 +407,13 @@ impl<C: Coordinate, V: Accumulator + Proratable, const N: u32> GvGraph<C, V, N> 
     ///
     /// `query_lo..query_hi` is the half-open query range (already
     /// clamped). `gid` is the current G-node.
-    fn range_sum_inner(&self, gid: crate::handle::GSlotPointer, query_lo: C, query_hi: C) -> V {
+    fn range_sum_inner(&self, gid: crate::handle::GSlotPointer, query_lo: C, query_hi: Endpoint<C>) -> V {
         let g = self.gnodes.get(gid.index());
         let node_lo = g.lo;
-        let node_hi = g.hi;
+        let node_hi = g.end(N);
 
         // Fully disjoint.
-        if query_lo >= node_hi || query_hi <= node_lo {
+        if Endpoint::Value(query_lo) >= node_hi || query_hi <= Endpoint::Value(node_lo) {
             return V::zero();
         }
 
@@ -429,6 +458,10 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
     /// Returns `None` if either endpoint is not in the endpoint lattice
     /// or `start >= end`.
     ///
+    /// # Panics
+    ///
+    /// Panics if validated plateau bounds fail to resolve to a finite start.
+    ///
     /// # Examples
     ///
     /// ```
@@ -450,7 +483,7 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
     ///
     /// let plateaus = g.plateaus();
     /// let first = *plateaus.keys().next().unwrap();
-    /// let end = BasisEdge(256u64);  // domain sentinel = 2^N
+    /// let end = BasisEdge(torrust_mudlark::Endpoint::Value(256u64));  // domain sentinel = 2^N
     ///
     /// let cr = g.contour_range(first, end).unwrap();
     /// assert!(!cr.basis.is_empty());
@@ -464,14 +497,15 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
         let plateaus = self.plateaus();
 
         // 2. Validate endpoints (CR-I1).
-        validate_endpoints(&plateaus, start, end, C::domain_max(N))?;
+        validate_endpoints(&plateaus, start, end, C::domain_end(N))?;
 
         // 3. Compute plateau energy.
         let (plateau_energy, plateau_count) = compute_plateau_energy(&plateaus, start, end);
 
         // 4. Collect basis set.
         let mut basis = Vec::new();
-        self.decompose_basis(self.g_root, start.0, end.0, &mut basis);
+        let query_start = start.0.value().expect("validated range start is finite");
+        self.decompose_basis(self.g_root, query_start, end.0, &mut basis);
 
         // 5. Compute energy fields.
         //
@@ -479,14 +513,14 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
         let energy = basis.iter().fold(V::zero(), |acc, b| V::add(acc, b.sum));
         //
         // §CR.13: exact energy = range_sum(start..end)
-        let exact_energy = self.range_sum(start.0..end.0);
+        let exact_energy = self.range_sum_inner(self.g_root, query_start, end.0);
         //
         // §CR.10.4: cross-plateau energy
         let cross_plateau_energy = V::sub(energy, plateau_energy);
 
         // 6. Assemble result.
         let result = ContourRange {
-            start: start.0,
+            start: query_start,
             end: end.0,
             basis,
             energy,
@@ -534,7 +568,7 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
     ///
     /// let plateaus = g.plateaus();
     /// let first = *plateaus.keys().next().unwrap();
-    /// let end = BasisEdge(256u64);  // domain sentinel = 2^N
+    /// let end = BasisEdge(torrust_mudlark::Endpoint::Value(256u64));  // domain sentinel = 2^N
     ///
     /// let e = g.contour_range_energy(first, end).unwrap();
     /// // Full-domain: energy == exact_energy (no boundary thatching).
@@ -558,30 +592,30 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
     /// Collects the minimal G-node cover of `[query_lo, query_hi)`.
     /// Semi-internal nodes with an uncovered half overlapping the
     /// range are flagged as boundary thatching elements (§CR.3.2).
-    fn decompose_basis(&self, gid: GSlotPointer, query_lo: C, query_hi: C, basis: &mut Vec<BasisElement<C, V>>) {
+    fn decompose_basis(&self, gid: GSlotPointer, query_lo: C, query_hi: Endpoint<C>, basis: &mut Vec<BasisElement<C, V>>) {
         let g = self.gnodes.get(gid.index());
 
         // 1. Disjoint — no overlap with query range.
-        if query_lo >= g.hi || query_hi <= g.lo {
+        if Endpoint::Value(query_lo) >= g.end(N) || query_hi <= Endpoint::Value(g.lo) {
             return;
         }
 
         // 2. Fully contained — this is a basis element (not thatching).
-        if query_lo <= g.lo && query_hi >= g.hi {
+        if query_lo <= g.lo && query_hi >= g.end(N) {
             basis.push(BasisElement {
                 gnode_id: self.gnode_id_from_slot(gid),
                 start: g.lo,
-                end: g.hi,
+                end: g.end(N),
                 own: g.own,
                 sum: g.sum,
-                depth: gnode_depth_from_interval(g.lo, g.hi, N),
+                depth: g.depth,
                 is_boundary_thatch: false,
             });
             return;
         }
 
         // 3. Partial overlap.
-        let mid = C::midpoint(g.lo, g.hi);
+        let mid = g.midpoint(N);
 
         // ── Semi-internal early selection guard (§CR.8.1, §CR.8.4) ──
         //
@@ -600,10 +634,14 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
             // Exactly one child absent ⇒ semi-internal.
             // Check if both halves overlap the query range.
             let l_lo = if query_lo > g.lo { query_lo } else { g.lo };
-            let l_hi = if query_hi < mid { query_hi } else { mid };
+            let l_hi = if query_hi < Endpoint::Value(mid) {
+                query_hi
+            } else {
+                Endpoint::Value(mid)
+            };
             let r_lo = if query_lo > mid { query_lo } else { mid };
-            let r_hi = if query_hi < g.hi { query_hi } else { g.hi };
-            if l_lo < l_hi && r_lo < r_hi {
+            let r_hi = if query_hi < g.end(N) { query_hi } else { g.end(N) };
+            if Endpoint::Value(l_lo) < l_hi && Endpoint::Value(r_lo) < r_hi {
                 // Both halves overlap — select the node directly.
                 // Coverage: g's interval clipped to the query range (§CR.2.2).
                 basis.push(BasisElement {
@@ -612,7 +650,7 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
                     end: r_hi,   // = min(g.hi, query_hi)
                     own: g.own,
                     sum: g.sum,
-                    depth: gnode_depth_from_interval(g.lo, g.hi, N),
+                    depth: g.depth,
                     is_boundary_thatch: true,
                 });
                 return;
@@ -626,15 +664,19 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
             // No left child — semi-internal.  Uncovered half is [g.lo, mid).
             // If this overlaps the query, it's a boundary thatching element.
             let tile_lo = if query_lo > g.lo { query_lo } else { g.lo };
-            let tile_hi = if query_hi < mid { query_hi } else { mid };
-            if tile_lo < tile_hi {
+            let tile_hi = if query_hi < Endpoint::Value(mid) {
+                query_hi
+            } else {
+                Endpoint::Value(mid)
+            };
+            if Endpoint::Value(tile_lo) < tile_hi {
                 basis.push(BasisElement {
                     gnode_id: self.gnode_id_from_slot(gid),
                     start: tile_lo,
                     end: tile_hi,
                     own: g.own,
                     sum: g.sum,
-                    depth: gnode_depth_from_interval(g.lo, g.hi, N),
+                    depth: g.depth,
                     is_boundary_thatch: true,
                 });
                 return; // §CR.3.2: node used as thatching, don't also check right
@@ -647,8 +689,8 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
         } else {
             // No right child — semi-internal.  Uncovered half is [mid, g.hi).
             let tile_lo = if query_lo > mid { query_lo } else { mid };
-            let tile_hi = if query_hi < g.hi { query_hi } else { g.hi };
-            if tile_lo < tile_hi {
+            let tile_hi = if query_hi < g.end(N) { query_hi } else { g.end(N) };
+            if Endpoint::Value(tile_lo) < tile_hi {
                 // Defensive: the return in the left-else branch prevents
                 // reaching here for nodes where both children are null AND
                 // was already pushed as boundary thatch.
@@ -662,10 +704,45 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
                     end: tile_hi,
                     own: g.own,
                     sum: g.sum,
-                    depth: gnode_depth_from_interval(g.lo, g.hi, N),
+                    depth: g.depth,
                     is_boundary_thatch: true,
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod sampling_tests {
+    use super::GvGraph;
+    use crate::handle::VSlotPointer;
+    use crate::testing::FixedRng;
+    use crate::vnode::PackedChildren;
+
+    #[test]
+    fn infinite_child_before_last_is_selected() {
+        let first = VSlotPointer::from_index(0);
+        let last = VSlotPointer::from_index(1);
+        let children = PackedChildren::new_2((first, f64::INFINITY), (last, 1.0));
+        assert_eq!(GvGraph::<u64, f64, 8>::sample_child(&children, &mut FixedRng(0.5)), first);
+    }
+
+    #[test]
+    fn infinite_children_share_probability() {
+        let first = VSlotPointer::from_index(0);
+        let middle = VSlotPointer::from_index(1);
+        let last = VSlotPointer::from_index(2);
+        let children = PackedChildren::new_3((first, f64::INFINITY), (middle, 1.0), (last, f64::INFINITY));
+        assert_eq!(GvGraph::<u64, f64, 8>::sample_child(&children, &mut FixedRng(0.25)), first);
+        assert_eq!(GvGraph::<u64, f64, 8>::sample_child(&children, &mut FixedRng(0.75)), last);
+    }
+
+    #[test]
+    fn overflowing_finite_total_keeps_proportions() {
+        let first = VSlotPointer::from_index(0);
+        let last = VSlotPointer::from_index(1);
+        let children = PackedChildren::new_2((first, f64::MAX), (last, f64::MAX));
+        assert_eq!(GvGraph::<u64, f64, 8>::sample_child(&children, &mut FixedRng(0.25)), first);
+        assert_eq!(GvGraph::<u64, f64, 8>::sample_child(&children, &mut FixedRng(0.75)), last);
     }
 }

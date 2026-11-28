@@ -242,7 +242,7 @@ fn vtree_insert<C: Coordinate, V: Accumulator>(
 fn make_gnode(gnodes: &mut Arena<GNode<u64, u64>>) -> GSlotPointer {
     let g = GNode {
         lo: 0,
-        hi: 8,
+        depth: 0,
         ..GNode::default()
     };
     GSlotPointer::from_index(gnodes.alloc(g).0)

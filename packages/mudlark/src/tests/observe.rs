@@ -221,8 +221,8 @@ fn observe_triggers_bootstrap_split() {
     // Children cover [0,8) and [8,16).
     let left = g.gnodes.get(root.left.unwrap().index());
     let right = g.gnodes.get(root.right.unwrap().index());
-    assert_eq!((left.lo, left.hi), (0, 8));
-    assert_eq!((right.lo, right.hi), (8, 16));
+    assert_eq!((left.lo, left.end(4)), (0, crate::Endpoint::Value(8)));
+    assert_eq!((right.lo, right.end(4)), (8, crate::Endpoint::Value(16)));
 
     assert_eq!(g.node_count(), 3);
     crate::invariants::assert_invariants(&g);
@@ -247,8 +247,8 @@ fn cascading_splits() {
 
     let ll = g.gnodes.get(left.left.unwrap().index());
     let lr = g.gnodes.get(left.right.unwrap().index());
-    assert_eq!((ll.lo, ll.hi), (0, 4));
-    assert_eq!((lr.lo, lr.hi), (4, 8));
+    assert_eq!((ll.lo, ll.end(4)), (0, crate::Endpoint::Value(4)));
+    assert_eq!((lr.lo, lr.end(4)), (4, crate::Endpoint::Value(8)));
     crate::invariants::assert_invariants(&g);
 }
 
@@ -430,11 +430,11 @@ fn observe_updates_plateau_sum() {
     crate::invariants::assert_invariants(&g);
 
     // Single plateau; its sum should equal root.sum.
-    let p = &g.plateaus()[&crate::plateau::BasisEdge(0u64)];
+    let p = &g.plateaus()[&crate::plateau::BasisEdge(crate::Endpoint::Value(0u64))];
     assert_eq!(p.sum, 7u64);
 
     g.observe(5u64, 3u64);
-    let p = &g.plateaus()[&crate::plateau::BasisEdge(0u64)];
+    let p = &g.plateaus()[&crate::plateau::BasisEdge(crate::Endpoint::Value(0u64))];
     assert_eq!(p.sum, 10u64);
 }
 

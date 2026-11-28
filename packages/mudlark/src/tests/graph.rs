@@ -50,7 +50,7 @@
 //!
 //! | Test | Focus |
 //! |------|-------|
-//! | [`gnode_depth_method_matches_free_function`] | method agrees with the free `gnode_depth_from_interval` function |
+//! | [`gnode_depth_reads_stored_depth`] | method reads stored geometric depth |
 //!
 //! ## Semi-internal `get` (needs `build_evictable_graph`)
 //!
@@ -260,7 +260,7 @@ fn check_evictions_noop_when_none_eligible() {
 // ── gnode_depth (pub(crate)) ────────────────────────────────
 
 #[test]
-fn gnode_depth_method_matches_free_function() {
+fn gnode_depth_reads_stored_depth() {
     let cfg = Config {
         split_threshold: 1,
         depth_create: 3,
@@ -278,10 +278,7 @@ fn gnode_depth_method_matches_free_function() {
     let root = g.gnodes.get(g.g_root().index());
     if let Some(left_id) = root.left {
         let left = g.gnodes.get(left_id.index());
-        assert_eq!(
-            g.gnode_depth(left_id),
-            crate::gtree::gnode_depth_from_interval(left.lo, left.hi, 8)
-        );
+        assert_eq!(g.gnode_depth(left_id), left.depth);
         assert_eq!(g.gnode_depth(left_id), 1);
     }
 }
@@ -297,10 +294,10 @@ fn get_semi_internal_left_child_trims_right() {
     let mut found = false;
     for (_idx, gn) in g.gnodes.iter_occupied() {
         if gn.state() == crate::gnode::GState::SemiInternal && gn.left.is_some() {
-            let mid = u64::midpoint(gn.lo, gn.hi);
+            let mid = gn.midpoint(8);
             let cell = g.get(mid);
             assert_eq!(cell.start, mid);
-            assert_eq!(cell.end, gn.hi);
+            assert_eq!(cell.end, gn.end(8));
             found = true;
             break;
         }
@@ -308,10 +305,10 @@ fn get_semi_internal_left_child_trims_right() {
     if !found {
         for (_idx, gn) in g.gnodes.iter_occupied() {
             if gn.state() == crate::gnode::GState::SemiInternal && gn.right.is_some() {
-                let mid = u64::midpoint(gn.lo, gn.hi);
+                let mid = gn.midpoint(8);
                 let cell = g.get(gn.lo);
                 assert_eq!(cell.start, gn.lo);
-                assert_eq!(cell.end, mid);
+                assert_eq!(cell.end, crate::Endpoint::Value(mid));
                 found = true;
                 break;
             }
@@ -329,10 +326,10 @@ fn get_semi_internal_right_child_trims_left() {
     let mut found = false;
     for (_idx, gn) in g.gnodes.iter_occupied() {
         if gn.state() == crate::gnode::GState::SemiInternal && gn.right.is_some() {
-            let mid = u64::midpoint(gn.lo, gn.hi);
+            let mid = gn.midpoint(8);
             let cell = g.get(gn.lo);
             assert_eq!(cell.start, gn.lo);
-            assert_eq!(cell.end, mid);
+            assert_eq!(cell.end, crate::Endpoint::Value(mid));
             found = true;
             break;
         }
@@ -340,10 +337,10 @@ fn get_semi_internal_right_child_trims_left() {
     if !found {
         for (_idx, gn) in g.gnodes.iter_occupied() {
             if gn.state() == crate::gnode::GState::SemiInternal && gn.left.is_some() {
-                let mid = u64::midpoint(gn.lo, gn.hi);
+                let mid = gn.midpoint(8);
                 let cell = g.get(mid);
                 assert_eq!(cell.start, mid);
-                assert_eq!(cell.end, gn.hi);
+                assert_eq!(cell.end, gn.end(8));
                 found = true;
                 break;
             }
@@ -360,8 +357,8 @@ fn get_semi_internal_depth_is_trimmed_depth() {
 
     for (_idx, gn) in g.gnodes.iter_occupied() {
         if gn.state() == crate::gnode::GState::SemiInternal {
-            let mid = u64::midpoint(gn.lo, gn.hi);
-            let arena_depth = crate::gtree::gnode_depth_from_interval(gn.lo, gn.hi, 8);
+            let mid = gn.midpoint(8);
+            let arena_depth = gn.depth;
             let trimmed_depth = arena_depth + 1;
             let coord = if gn.left.is_some() { mid } else { gn.lo };
             let cell = g.get(coord);

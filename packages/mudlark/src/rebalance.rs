@@ -538,6 +538,7 @@ pub fn legacy_promote<C: Coordinate, V: Accumulator>(
     vnodes: &mut Arena<VNode<V>>,
     gnodes: &mut Arena<GNode<C, V>>,
     c: VSlotPointer,
+    n: u32,
 ) -> GSlotPointer {
     let p = vnodes.get(c.index()).parent.expect("legacy_promote: c must have a parent");
     let g = vnodes
@@ -566,12 +567,12 @@ pub fn legacy_promote<C: Coordinate, V: Accumulator>(
 
     // ── G-Tree: create the missing child ────────────────────────
     let gn = gnodes.get(gnode_id.index());
-    let (new_lo, new_hi) = gn
-        .uncovered_range()
+    let (new_lo, _) = gn
+        .uncovered_range(n)
         .expect("legacy_promote: semi-internal must have uncovered range");
     let new_child = GNode {
         lo: new_lo,
-        hi: new_hi,
+        depth: gn.depth + 1,
         sum: V::zero(),
         own: V::zero(),
         left: None,
@@ -1220,6 +1221,7 @@ pub fn resolve<C: Coordinate, V: Accumulator>(
     c: VSlotPointer,
     violations: &mut Vec<VSlotPointer>,
     depth_evict: u32,
+    n: u32,
 ) -> Option<GSlotPointer> {
     let _span = tracing::debug_span!("resolve", node = c.index()).entered();
     tracing::debug!(ctx = %Ctx(vnodes, c), "begin");
@@ -1289,7 +1291,7 @@ pub fn resolve<C: Coordinate, V: Accumulator>(
 
             if is_semi && v_depth(vnodes, c) <= depth_evict {
                 tracing::debug!("phase 2: legacy promote (semi-internal entry)");
-                let new_g = legacy_promote(vnodes, gnodes, c);
+                let new_g = legacy_promote(vnodes, gnodes, c, n);
                 result = Some(new_g);
                 // Legacy promote replaces c (high intensity) with ne
                 // (zero intensity) inside p. This collapses the uncle
@@ -1356,6 +1358,7 @@ pub fn rebalance<C: Coordinate, V: Accumulator + Inspectable>(
     gnodes: &mut Arena<GNode<C, V>>,
     violations: &mut Vec<VSlotPointer>,
     depth_evict: u32,
+    n: u32,
 ) -> Vec<GSlotPointer> {
     let mut new_gnodes = Vec::new();
     // Safety-net ceiling — proportional to tree size so that large
@@ -1433,7 +1436,7 @@ pub fn rebalance<C: Coordinate, V: Accumulator + Inspectable>(
             node = %Ctx(vnodes, c),
             "resolving violation",
         );
-        if let Some(gid) = resolve(vnodes, gnodes, c, violations, depth_evict) {
+        if let Some(gid) = resolve(vnodes, gnodes, c, violations, depth_evict, n) {
             new_gnodes.push(gid);
         }
 

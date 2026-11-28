@@ -69,7 +69,7 @@ use std::time::Instant;
 use rand::rngs::SmallRng;
 use rand::{RngExt, SeedableRng};
 use rand_distr::{Distribution, Gamma};
-use torrust_mudlark::{Config as GvConfig, Coordinate, GNodeId, GvGraph, Inspectable, StructuralMutationCounts};
+use torrust_mudlark::{Config as GvConfig, Coordinate, Endpoint, GNodeId, GvGraph, Inspectable, StructuralMutationCounts};
 
 use self::tracker::SubspaceTracker;
 use crate::{
@@ -102,18 +102,11 @@ pub struct CellState<C: Coordinate> {
 
     /// Lower bound of the scoring interval (inclusive).
     ///
-    /// At full integer width, interior scoring bounds are the successors of
-    /// the backing G-node bounds so the routing prefix is constant.
+    /// This is the backing G-node's exact lower bound, including at full width.
     pub start: C,
 
-    /// Upper bound of the scoring interval, exclusive everywhere except at the
-    /// top of the domain: the topmost cell keeps `end` inside its interval
-    /// when `end` is the domain's final value. A coordinate type that cannot
-    /// represent `2^N` at its full width leaves the domain with such a final
-    /// value, its domain maximum standing in for the absent bound; one that
-    /// can represent `2^N` has no final value and excludes the bound at every
-    /// width.
-    pub end: C,
+    /// Tagged exclusive upper bound of the scoring interval.
+    pub end: Endpoint<C>,
 
     /// Whether this cell is competitively selected (vs ancestor-only).
     pub is_competitive: bool,
@@ -316,7 +309,7 @@ where
             depth: 0,
             width: N as usize,
             start: C::zero(),
-            end: C::domain_max(N),
+            end: C::domain_end(N),
             is_competitive: false,
         };
 
@@ -541,82 +534,15 @@ where
         }
     }
 
-    /// Whether the value [`Coordinate::domain_max`] names at this width is
-    /// itself a value of the domain rather than the first value above it
-    /// (§ALGO S-2.1).
+    /// Whether a coordinate belongs to the spatial domain.
     ///
-    /// `domain_max(n)` is documented as the exclusive upper bound `2^n`, with
-    /// one exception: for integer types at `n == Self::BITS` it returns the
-    /// type's maximum, because `2^BITS` is not representable there. At that
-    /// width the value it names is the last value of the domain — the
-    /// partition's topmost cell ends on it, and it must be admitted, routed
-    /// and delivered like any other observation. Every other implementor
-    /// keeps the bound exclusive at every width, the floats included: theirs
-    /// is `2^n` for every `n`, so at the full width `2^BITS` is a
-    /// representable value outside `[0, 2^N)`.
-    ///
-    /// The exception therefore belongs to the coordinate type and not to the
-    /// width, and `N == C::BITS` alone does not distinguish them: read that
-    /// way it admits a value the domain does not contain on a continuous type
-    /// and on any a host writes. The question is put to the trait rather than
-    /// to a list of types. The unit interval `[0, 1)` is indivisible at depth
-    /// zero for exactly the coordinates that subdivide down to single values,
-    /// which are the ones whose `domain_max` carries the substitution:
-    /// [`Coordinate::is_final`] is `width == 1` for the integers and
-    /// `depth >= n` for the continuous coordinates, which at depth zero is
-    /// false for every width a sentinel can be built at.
-    ///
-    /// The three layers that meet the top of the domain ask this one
-    /// question, so none of them can part from the others over it: the
-    /// boundary that admits a value, the interval scan that must then deliver
-    /// it, and the conversion from a spatial bound to a scoring bound.
-    fn domain_top_is_in_domain() -> bool {
-        N == C::BITS && C::is_final(C::zero(), C::from_u64(1), 0, N)
-    }
-
-    /// Whether `value` lies in the observation domain `[0, 2^N)` (§ALGO S-2.1).
-    ///
-    /// Membership is decided by comparison against the domain's own bounds and
-    /// never inferred from the coordinate width. [`Coordinate::BITS`] is
-    /// documented as the width `N` is validated against; it promises nothing
-    /// about which values the type can hold. The coordinates this crate
-    /// implements the bridge for are unsigned, so for them a full width does
-    /// leave nothing outside the domain — but
-    /// [`CentredBitSource`](crate::CentredBitSource) is public and its set of
-    /// implementations is open, and `Coordinate` is implemented for the floats
-    /// and carries `is_nan`, so a host's own coordinate type may be signed and
-    /// NaN-capable. Reading `N == C::BITS` as "every representable value is in
-    /// the domain" would admit a negative, a NaN or an infinity on such a type,
-    /// and a comparison against the upper bound alone would admit a negative at
-    /// every narrower width as well — which is the one thing this boundary
-    /// exists to refuse.
-    ///
-    /// The comparison is the root cell's own containment test. The root spans
-    /// [`Coordinate::zero`] to `domain_max(N)` and is permanent (§ALGO S-8.4),
-    /// so deciding membership by the test the routing applies is what keeps the
-    /// two layers agreed for every coordinate type: whatever this admits,
-    /// `route_and_score` matches in at least one cell, and the mandatory
-    /// delivery of §ALGO S-9.3 holds however the host spells its coordinates.
-    ///
-    /// The upper bound is exclusive, with the one exception the coordinate
-    /// type makes for itself: where `domain_max(N)` names a value of the
-    /// domain rather than the first value above it, the cell ending at the top
-    /// of the domain owns that value and this admits it — the same reading
-    /// `route_and_score` takes through `owns_domain_top`, and the same
-    /// question both put to `domain_top_is_in_domain`. That is the integer
-    /// case at a width that fills the type, where `2^N` is not representable
-    /// and the maximum stands in for it. Wherever the bound stays exclusive —
-    /// every narrower width, and a continuous or host-written type at any
-    /// width, the full one included — it is a representable value outside the
-    /// domain and is refused here, because admitting it would raise both
-    /// totals and hand the topmost cell an arrival its interval does not
-    /// contain.
-    ///
-    /// A NaN needs no arm of its own: every comparison with a NaN is false, so
-    /// it is neither at nor above the origin and both arms refuse it.
+    /// This single comparison is the admission decision for the graph,
+    /// encoder and tracker scan. Every admitted value reaches the graph,
+    /// belongs to the root's exact interval, and is delivered to each
+    /// selected containing cell. Rejecting a value here keeps the graph
+    /// total, lifetime count and tracker delivery in agreement.
     fn in_domain(value: C) -> bool {
-        let domain_top = C::domain_max(N);
-        value >= C::zero() && (value < domain_top || (Self::domain_top_is_in_domain() && value == domain_top))
+        C::domain_end(N).contains_from(C::zero(), value)
     }
 
     /// The batch restricted to the domain, or `None` when it is already the
@@ -1008,7 +934,7 @@ where
             depth: 0,
             width: N as usize,
             start: C::zero(),
-            end: C::domain_max(N),
+            end: C::domain_end(N),
             is_competitive: false,
         };
         if self.config.noise_schedule.rounds_for_depth(0) > 0 {
@@ -1209,26 +1135,6 @@ where
     //  Private implementation
     // ════════════════════════════════════════════════════════
 
-    /// Convert a spatial bound to the corresponding scoring bound.
-    fn scoring_bound(bound: C) -> C {
-        // At full integer width Mudlark ends the root at MAX, not 2^N.
-        // Repeated floor midpoints therefore put every interior depth-d
-        // boundary at q * 2^(N-d) - 1. Its successor restores the binary
-        // prefix boundary at every depth. Route that one boundary value to
-        // the lower scoring cell: otherwise the uppermost cell contains
-        // 2^(N-d) + 1 values, which cannot fit in N-d binary suffix bits.
-        // Preserve the root's endpoints and its inclusive MAX exception.
-        // That exception is the one `domain_top_is_in_domain` decides, and it
-        // is the integer case: a continuous coordinate keeps an exclusive
-        // bound at every width, so its bounds stay untouched and the successor
-        // it does not support is never asked for.
-        if Self::domain_top_is_in_domain() && bound != C::zero() && bound != C::domain_max(N) {
-            bound.next_value()
-        } else {
-            bound
-        }
-    }
-
     /// Reconcile the cells map with the current analysis set.
     ///
     /// Recomputes the analysis set from the V-Tree, creates trackers
@@ -1345,8 +1251,8 @@ where
                     tracker: SubspaceTracker::new(width, &self.config, self.config.cusum_slow_decay),
                     depth: entry.depth,
                     width,
-                    start: Self::scoring_bound(entry.start),
-                    end: Self::scoring_bound(entry.end),
+                    start: entry.start,
+                    end: entry.end,
                     is_competitive: entry.is_competitive,
                 };
 
@@ -1421,36 +1327,9 @@ where
         // producing set — staging cells are excluded by construction.
         let mut cell_obs: BTreeMap<GNodeId, Vec<usize>> = BTreeMap::new();
 
-        // Cell intervals are half-open, which needs one exception at the very
-        // top of the domain. Where `domain_max(N)` names a value of the domain
-        // rather than the first value above it — the integer case at a width
-        // that fills the type, where `2^N` is not representable — a half-open
-        // reading of the topmost interval excludes a coordinate that is
-        // genuinely inside the domain. That observation is still counted — it
-        // moves the spatial layer and it raises the lifetime total — so
-        // leaving it unrouted drops a real observation from every tracker
-        // while the totals go on including it. The cell ending at the top of
-        // the domain therefore owns its upper bound. Every other boundary
-        // stays half-open, so no coordinate can fall in two sibling cells, and
-        // wherever the bound stays exclusive — every narrower width, and a
-        // continuous or host-written type at any width — it names a value
-        // outside the domain that the boundary at ingestion has already
-        // refused, so nothing reaches this scan for the exception to admit.
-        //
-        // Every value that reaches this scan is in the domain, because
-        // `ingest` decides that before the spatial layer. That is what makes
-        // the flat containment test the ancestor walk it stands in for
-        // (ADR-S-010): the root's interval is the whole domain and the root
-        // tracker is permanent (§ALGO S-8.4), so an in-domain value is matched
-        // by at least one cell, and the mandatory delivery of §ALGO S-9.3
-        // holds. A value outside the domain would be matched by none.
-        let domain_top = C::domain_max(N);
-        let top_is_in_domain = Self::domain_top_is_in_domain();
-
         for (i, &value) in values.iter().enumerate() {
             for (&gnode, cell) in &self.cells {
-                let owns_domain_top = top_is_in_domain && cell.end == domain_top && value == domain_top;
-                if value >= cell.start && (value < cell.end || owns_domain_top) {
+                if cell.end.contains_from(cell.start, value) {
                     cell_obs.entry(gnode).or_default().push(i);
                 }
             }
@@ -1613,8 +1492,8 @@ where
             (Some(left), Some(right)) => Some(CoordNode::Internal {
                 gnode: root,
                 depth: info.depth,
-                start: Self::scoring_bound(info.start),
-                end: Self::scoring_bound(info.end),
+                start: info.start,
+                end: info.end,
                 is_competitive,
                 left: Box::new(left),
                 right: Box::new(right),
@@ -1709,7 +1588,7 @@ where
         gnode: GNodeId,
         depth: u32,
         start: C,
-        end: C,
+        end: Endpoint<C>,
         my_cells: &[(GNodeId, [f64; 4])],
         is_noise: bool,
     ) -> CoordinationReport<C> {
@@ -1788,7 +1667,7 @@ where
                         let (cell_start, cell_end, cell_depth) = self
                             .cells
                             .get(cell_gnode)
-                            .map_or_else(|| (C::zero(), C::zero(), 0), |c| (c.start, c.end, c.depth));
+                            .map_or_else(|| (C::zero(), Endpoint::Value(C::zero()), 0), |c| (c.start, c.end, c.depth));
                         MemberScore {
                             cell_start,
                             cell_end,
@@ -2151,7 +2030,7 @@ enum CoordNode<C: Coordinate> {
         gnode: GNodeId,
         depth: u32,
         start: C,
-        end: C,
+        end: Endpoint<C>,
         is_competitive: bool,
         left: Box<Self>,
         right: Box<Self>,

@@ -256,8 +256,8 @@ fn f32_f32_sampling() {
 
     let cell = g.sample(&mut support::FixedRng(0.5)).unwrap();
     assert!(cell.start >= 0.0f32);
-    assert!(cell.end <= 256.0f32);
-    assert!(cell.start < cell.end);
+    assert!(cell.end <= torrust_mudlark::Endpoint::Value(256.0f32));
+    assert!(torrust_mudlark::Endpoint::Value(cell.start) < cell.end);
     assert!(cell.intensity >= 0.0f32);
 }
 
@@ -269,8 +269,8 @@ fn f32_f32_point_query() {
 
     let cell = g.get(42.0f32);
     assert!(cell.start <= 42.0f32);
-    assert!(cell.end > 42.0f32);
-    assert!(cell.start < cell.end);
+    assert!(cell.end > torrust_mudlark::Endpoint::Value(42.0f32));
+    assert!(torrust_mudlark::Endpoint::Value(cell.start) < cell.end);
 }
 
 #[test]
@@ -307,10 +307,10 @@ fn f32_f32_extract_and_reconstruct() {
 
     // Partition check: spans tile [0, 256).
     assert!((spans.first().unwrap().start - 0.0f32).abs() < f32::EPSILON);
-    assert!((spans.last().unwrap().end - 256.0f32).abs() < f32::EPSILON);
+    assert!((spans.last().unwrap().end.value().unwrap() - 256.0f32).abs() < f32::EPSILON);
     for w in spans.windows(2) {
         assert!(
-            (w[0].end - w[1].start).abs() < f32::EPSILON,
+            (w[0].end.value().unwrap() - w[1].start).abs() < f32::EPSILON,
             "gap: {} vs {}",
             w[0].end,
             w[1].start,

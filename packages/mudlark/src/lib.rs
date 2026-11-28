@@ -104,6 +104,7 @@ fn required_headroom(structural_headroom: usize, convergence_steps: usize) -> us
 pub(crate) mod contour_range;
 mod endpoint;
 mod extent;
+mod geometry_error;
 pub(crate) mod gnode; // also hosts GNode (Surface 3) — see module header
 pub(crate) mod handle;
 pub(crate) mod pewei;
@@ -183,6 +184,7 @@ mod _readme {}
 pub use contour_range::{BasisElement, ContourRange, ContourRangeEnergy};
 pub use endpoint::Endpoint;
 pub use extent::Extent;
+pub use geometry_error::GeometryError;
 pub use gnode::GState;
 #[doc(hidden)]
 pub use graph::GNodeChildren;

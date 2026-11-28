@@ -46,8 +46,7 @@ pub fn attempt_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     }
 
     // Guard: interval must be divisible.
-    let mid = C::midpoint(g.lo, g.hi);
-    if mid.partial_cmp(&g.lo) != Some(std::cmp::Ordering::Greater) {
+    if g.depth == N {
         return;
     }
 
@@ -105,16 +104,16 @@ pub fn attempt_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
 ///
 /// See §IDEA M-10.3.
 fn bootstrap_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(graph: &mut GvGraph<C, V, N>, g_id: GSlotPointer) {
-    let (lo, hi, entry_id) = {
+    let (lo, depth, entry_id) = {
         let g = graph.gnodes.get(g_id.index());
-        (g.lo, g.hi, g.entry.expect("bootstrap_split: g must have an entry"))
+        (g.lo, g.depth, g.entry.expect("bootstrap_split: g must have an entry"))
     };
-    let mid = C::midpoint(lo, hi);
-    let _span = tracing::debug_span!("bootstrap_split", g_id = g_id.index(), ?lo, ?hi,).entered();
+    let mid = C::midpoint(lo, depth, N).expect("split cell is not final");
+    let _span = tracing::debug_span!("bootstrap_split", g_id = g_id.index(), ?lo, ?depth,).entered();
 
     // G-Tree: create children.
-    let left_id = alloc_g_child(&mut graph.gnodes, lo, mid, g_id);
-    let right_id = alloc_g_child(&mut graph.gnodes, mid, hi, g_id);
+    let left_id = alloc_g_child(&mut graph.gnodes, lo, depth + 1, g_id);
+    let right_id = alloc_g_child(&mut graph.gnodes, mid, depth + 1, g_id);
     graph.gnodes.get_mut(g_id.index()).left = Some(left_id);
     graph.gnodes.get_mut(g_id.index()).right = Some(right_id);
 
@@ -187,12 +186,12 @@ fn bootstrap_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(gr
 /// See §IDEA M-10.2.
 #[allow(clippy::too_many_lines)] // Plateau maintenance adds ~50 lines.
 fn catalytic_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(graph: &mut GvGraph<C, V, N>, g_id: GSlotPointer) {
-    let (lo, hi, entry_id) = {
+    let (lo, depth, entry_id) = {
         let g = graph.gnodes.get(g_id.index());
-        (g.lo, g.hi, g.entry.expect("catalytic_split: g must have an entry"))
+        (g.lo, g.depth, g.entry.expect("catalytic_split: g must have an entry"))
     };
-    let mid = C::midpoint(lo, hi);
-    let _span = tracing::debug_span!("catalytic_split", g_id = g_id.index(), ?lo, ?hi, ?mid,).entered();
+    let mid = C::midpoint(lo, depth, N).expect("split cell is not final");
+    let _span = tracing::debug_span!("catalytic_split", g_id = g_id.index(), ?lo, ?depth, ?mid,).entered();
     let p_id = graph
         .vnodes
         .get(entry_id.index())
@@ -200,8 +199,8 @@ fn catalytic_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(gr
         .expect("catalytic_split: entry must have a parent");
 
     // G-Tree: create children.
-    let left_id = alloc_g_child(&mut graph.gnodes, lo, mid, g_id);
-    let right_id = alloc_g_child(&mut graph.gnodes, mid, hi, g_id);
+    let left_id = alloc_g_child(&mut graph.gnodes, lo, depth + 1, g_id);
+    let right_id = alloc_g_child(&mut graph.gnodes, mid, depth + 1, g_id);
     graph.gnodes.get_mut(g_id.index()).left = Some(left_id);
     graph.gnodes.get_mut(g_id.index()).right = Some(right_id);
 
@@ -280,12 +279,12 @@ fn catalytic_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(gr
 fn alloc_g_child<C: Coordinate, V: Accumulator>(
     gnodes: &mut Arena<GNode<C, V>>,
     lo: C,
-    hi: C,
+    depth: u32,
     parent: GSlotPointer,
 ) -> GSlotPointer {
     let g = GNode {
         lo,
-        hi,
+        depth,
         sum: V::zero(),
         own: V::zero(),
         left: None,

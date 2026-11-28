@@ -140,7 +140,11 @@ fn plateaus_valid_after_budget_eviction() {
 
     // Domain for N=8 is [0, 256).
     let first_key = plateaus.keys().next().expect("at least one plateau");
-    assert_eq!(first_key.0, 0, "first plateau must start at domain origin");
+    assert_eq!(
+        first_key.0,
+        torrust_mudlark::Endpoint::Value(0),
+        "first plateau must start at domain origin"
+    );
 
     // All plateau sums must be non-negative.
     for p in plateaus.values() {
@@ -273,7 +277,7 @@ fn adversarial_zigzag_plateau_survives() {
     let plateaus = g.plateaus();
     assert!(!plateaus.is_empty());
     let first_key = plateaus.keys().next().unwrap();
-    assert_eq!(first_key.0, 0);
+    assert_eq!(first_key.0, torrust_mudlark::Endpoint::Value(0));
 }
 
 /// Oscillating hotspot: alternating bursts at opposite ends of the

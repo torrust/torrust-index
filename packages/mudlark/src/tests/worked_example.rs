@@ -127,8 +127,8 @@ fn step1_g_tree_structure() {
     let l = g.gnodes().get(l_id.index());
     let r = g.gnodes().get(r_id.index());
 
-    assert_eq!((l.lo, l.hi), (0, 4));
-    assert_eq!((r.lo, r.hi), (4, 8));
+    assert_eq!((l.lo, l.end(3)), (0, crate::Endpoint::Value(4)));
+    assert_eq!((r.lo, r.end(3)), (4, crate::Endpoint::Value(8)));
     assert_eq!((l.own, l.sum), (0, 0));
     assert_eq!((r.own, r.sum), (0, 0));
     assert_invariants(&g);
@@ -187,8 +187,8 @@ fn step2_g_tree_structure() {
     // L now has children LL=[0,2) and LR=[2,4).
     let ll = g.gnodes().get(l.left.expect("L should have left child").index());
     let lr = g.gnodes().get(l.right.expect("L should have right child").index());
-    assert_eq!((ll.lo, ll.hi), (0, 2));
-    assert_eq!((lr.lo, lr.hi), (2, 4));
+    assert_eq!((ll.lo, ll.end(3)), (0, crate::Endpoint::Value(2)));
+    assert_eq!((lr.lo, lr.end(3)), (2, crate::Endpoint::Value(4)));
     assert_eq!((ll.own, ll.sum), (0, 0));
     assert_eq!((lr.own, lr.sum), (0, 0));
 
@@ -267,8 +267,8 @@ fn step3_g_tree_structure() {
     // R now has children RL=[4,6) and RR=[6,8).
     let rl = g.gnodes().get(r.left.expect("R should have children").index());
     let rr = g.gnodes().get(r.right.unwrap().index());
-    assert_eq!((rl.lo, rl.hi), (4, 6));
-    assert_eq!((rr.lo, rr.hi), (6, 8));
+    assert_eq!((rl.lo, rl.end(3)), (4, crate::Endpoint::Value(6)));
+    assert_eq!((rr.lo, rr.end(3)), (6, crate::Endpoint::Value(8)));
     assert_eq!((rl.own, rl.sum), (0, 0));
     assert_eq!((rr.own, rr.sum), (0, 0));
     assert_invariants(&g);
@@ -421,8 +421,8 @@ fn step4_split_into_atomic_interval() {
     let right_child = ll.right.expect("LL should have split — right child missing");
     let lll = g.gnodes().get(left_child.index());
     let llr = g.gnodes().get(right_child.index());
-    assert_eq!((lll.lo, lll.hi), (0, 1));
-    assert_eq!((llr.lo, llr.hi), (1, 2));
+    assert_eq!((lll.lo, lll.end(3)), (0, crate::Endpoint::Value(1)));
+    assert_eq!((llr.lo, llr.end(3)), (1, crate::Endpoint::Value(2)));
     assert_eq!((lll.own, lll.sum), (0, 0));
     assert_eq!((llr.own, llr.sum), (0, 0));
     assert_eq!(g.node_count(), 9, "root + L + R + LL + LR + RL + RR + LLL + LLR");

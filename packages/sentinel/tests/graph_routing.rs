@@ -7,6 +7,7 @@
 //! |------|------|-------|
 //! | [`full_width_u64_cells_keep_distinct_encodings`] | routing | Distinct values routed into one full-width cell have distinct suffix encodings. |
 //! | [`full_width_u128_cells_keep_distinct_encodings`] | routing | The full-width routing correction also holds at the widest supported coordinate width. |
+//! | [`narrow_suffix_widths_follow_cell_depth`] | routing | Narrow-domain scoring keeps `N - depth` suffix widths. |
 //! | [`fresh_graph_has_one_node`] | routing | Before anything is observed the graph is a single cell spanning the whole coordinate domain. There is no partition worth choosing until traffic says where the boundaries should fall, so the sentinel starts with the one cell it can justify and refines outward from there. |
 //! | [`fresh_graph_has_one_terminal`] | routing | cites (´claim:routing:a-fresh-graph-is-one-root-cell-covering-the-whole-domain-with-nothing-accumulated´) |
 //! | [`fresh_graph_has_zero_total_sum`] | routing | cites (´claim:routing:a-fresh-graph-is-one-root-cell-covering-the-whole-domain-with-nothing-accumulated´) |
@@ -19,7 +20,7 @@
 //! | [`concentrated_traffic_grows_terminals`] | routing | cites (´claim:routing:concentrated-traffic-buys-resolution-by-splitting-the-range-it-lands-in´) |
 //! | [`diverse_traffic_respects_budget`] | routing | Traffic spread thinly over many well-separated ranges asks the graph to refine everywhere at once, and the node budget is what keeps that from being unbounded: however many ranges are busy and however low the split threshold is set, the graph holds no more cells than the budget allows. The cost of modelling is a configured ceiling rather than a function of how widely an adversary chooses to scatter. |
 //! | [`reset_restores_fresh_graph_state`] | routing | Reset discards the partition as well as the evidence: a graph that had split under load comes back as the single root cell of a fresh sentinel, with nothing accumulated and nothing to land in but the root. Structure is derived from observations, so once the observations are dropped there is no refinement left worth preserving, and a reset sentinel cannot be distinguished from a new one by what its graph holds. |
-//! | [`top_of_domain_coordinate_routes_to_a_cell`] | routing | The topmost coordinate of the domain reaches a tracker rather than falling through every cell. Cell intervals are half-open, which has no upper edge case while the coordinate width is narrower than the coordinate type — the bound is then a representable value outside the domain. At the full width the domain's maximum is the type's maximum, there is no value above it to be excluded, and a half-open reading of the topmost interval therefore excludes a coordinate that is genuinely inside the domain. The spatial layer counts that observation either way, so the two readings would disagree: the accumulated total records an arrival that no tracker was ever shown. |
+//! | [`top_of_domain_coordinate_routes_to_a_cell`] | routing | The full-width top coordinate is inside the root's tagged half-open interval and reaches a tracker. |
 //! | [`an_ordinary_coordinate_still_lands_in_one_cell`] | routing | cites (´claim:routing:the-domains-top-coordinate-reaches-a-tracker-rather-than-falling-through-every-cell´) |
 //! | [`values_outside_the_domain_are_counted_nowhere`] | routing | A coordinate the domain cannot name is not an observation of it, and the three layers that would each read it differently are not left to disagree about that. The spatial layer accumulates such a value in the topmost cell, whose interval does not contain it; the encoder reads the low bits of the configured width, so it would hand a tracker the vector of the in-domain value the arrival is congruent to; and the interval scan matches no cell at all, not even the root. Deciding membership once, before any of them, is what keeps the counts one count: the value raises no total, moves no partition and reaches no tracker. |
 //! | [`a_signed_coordinate_outside_the_domain_is_counted_nowhere_at_full_width`] | routing | Domain membership is decided by comparison against the domain's own bounds, so a coordinate type the crate does not ship is held to the same domain as the ones it does. The bridge into centred bits is public and nothing closes the set of its implementations, and the coordinate trait is implemented for the floats as well as the unsigned integers, so a host's coordinates may be signed and NaN-capable. Inferring from the bit width that every representable value is in the domain holds only for the unsigned types: at a width that fills a signed or floating type it would admit a value below the origin, a NaN and an infinity. The comparison is the root cell's own containment test and the root is permanent, so whatever the boundary admits the partition delivers, for any coordinate type a host may bring. |
@@ -55,7 +56,7 @@
 mod common;
 
 use common::{cell_values, test_config};
-use torrust_mudlark::Coordinate;
+use torrust_mudlark::{Coordinate, Endpoint, Extent};
 use torrust_sentinel::{CentredBitSource, CentredBits, Sentinel128, SentinelConfig, SpectralSentinel};
 
 // ── Fresh state ─────────────────────────────────────────────
@@ -321,16 +322,9 @@ fn reset_restores_fresh_graph_state() {
     assert_eq!(s.graph().terminal_count(), 1);
 }
 
-/// The topmost coordinate of the domain reaches a tracker rather than falling
-/// through every cell. Cell intervals are half-open, which has no upper edge
-/// case while the coordinate width is narrower than the coordinate type — the
-/// bound is then a representable value outside the domain. At the full width
-/// the domain's maximum is the type's maximum, there is no value above it to
-/// be excluded, and a half-open reading of the topmost interval therefore
-/// excludes a coordinate that is genuinely inside the domain. The spatial
-/// layer counts that observation either way, so the two readings would
-/// disagree: the accumulated total records an arrival that no tracker was ever
-/// shown.
+/// The topmost full-width unsigned coordinate belongs to the tagged root
+/// interval, and the observation reaches a tracker as well as the graph.
+/// The exclusive `AboveMax` boundary keeps that interval half-open.
 ///
 /// ´claim:routing:the-domains-top-coordinate-reaches-a-tracker-rather-than-falling-through-every-cell´
 /// ´test:integration:top-of-domain-coordinate-routes-to-a-cell´
@@ -342,6 +336,9 @@ fn top_of_domain_coordinate_routes_to_a_cell() {
     let report = s.ingest(&[u128::MAX]);
 
     assert_eq!(s.graph().total_sum(), 1, "the spatial layer counts the observation");
+    let top_cell = s.graph().get(u128::MAX);
+    assert!(top_cell.end.contains_from(top_cell.start, u128::MAX));
+    assert_eq!(top_cell.end, Endpoint::AboveMax);
 
     // Competitive and ancestor cells are reported separately, and a fresh
     // sentinel holds only the root, which is an ancestor by construction.
@@ -354,11 +351,8 @@ fn top_of_domain_coordinate_routes_to_a_cell() {
     assert_eq!(routed, 1, "and a tracker must be shown the same observation");
 }
 
-/// The inclusive reading is confined to the top of the domain, so an ordinary
-/// coordinate still lands in exactly one cell of the partition. Widening the
-/// upper bound everywhere would put each boundary value in two sibling cells
-/// at once and count it twice; widening it only where there is no successor
-/// leaves every other boundary exactly as it was.
+/// An ordinary coordinate still reaches exactly one cell of the dyadic
+/// partition. The tagged end keeps every interval half-open.
 ///
 /// (´claim:routing:the-domains-top-coordinate-reaches-a-tracker-rather-than-falling-through-every-cell´)
 /// ´test:integration:an-ordinary-coordinate-still-lands-in-one-cell´
@@ -445,26 +439,64 @@ fn values_outside_the_domain_are_counted_nowhere() {
 }
 
 /// Check the first full-width midpoint and the maximum in a fresh engine.
-fn assert_full_width_encodings<C: torrust_sentinel::CentredBitSource, const N: u32>() {
+fn assert_full_width_encodings<C: torrust_sentinel::CentredBitSource, const N: u32>(top: C) {
     let config = SentinelConfig::<u64> {
         split_threshold: 1,
-        d_create: 1,
-        d_evict: 2,
+        d_create: 2,
+        d_evict: 3,
         analysis_k: 16,
         max_rank: 1,
         noise_schedule: torrust_sentinel::NoiseSchedule::Explicit(Vec::new()),
         ..SentinelConfig::default()
     };
-    let top = C::domain_max(N);
-    let boundary = C::midpoint(C::zero(), top);
+    let boundary = C::midpoint(C::zero(), 0, N).expect("root has a midpoint");
+    let deeper_boundary = C::midpoint(boundary, 1, N).expect("right half has a midpoint");
     let mut sentinel = torrust_sentinel::SpectralSentinel::<C, u64, N>::new(config).unwrap();
-    let report = sentinel.ingest(&[boundary, top]);
+    for _ in 0..10 {
+        sentinel.ingest(&[boundary, deeper_boundary, top]);
+    }
+    let report = sentinel.ingest(&[boundary, deeper_boundary, top]);
+    let boundary_cell = sentinel.graph().get(boundary);
+    let top_cell = sentinel.graph().get(top);
+    assert!(boundary_cell.end.contains_from(boundary_cell.start, boundary));
+    assert!(top_cell.end.contains_from(top_cell.start, top));
+    assert_eq!(top_cell.end, Endpoint::AboveMax);
     let boundary_bits = boundary.to_centred_bits(N);
     let top_bits = top.to_centred_bits(N);
     let cells: Vec<_> = report.cell_reports.iter().chain(&report.ancestor_reports).collect();
-    assert!(cells.iter().any(|cell| cell.depth == 1), "the fixture must split the root");
+    assert!(
+        cells.iter().any(|cell| cell.depth >= 2),
+        "the fixture must split below the root"
+    );
+    for cell in &cells {
+        let node = sentinel.graph().gnode_info(cell.gnode_id).expect("reported node is live");
+        assert_eq!((cell.start, cell.end, cell.depth), (node.start, node.end, node.depth));
+        let expected = [boundary, deeper_boundary, top]
+            .iter()
+            .filter(|&&value| value >= cell.start && cell.end.contains_from(cell.start, value))
+            .count();
+        assert_eq!(
+            cell.sample_count, expected,
+            "reported cell must count exactly its batch interval"
+        );
+    }
+    assert!(
+        cells
+            .iter()
+            .any(|cell| cell.depth == 1 && cell.start == boundary && cell.sample_count > 0)
+    );
+    assert!(
+        cells
+            .iter()
+            .any(|cell| cell.depth == 2 && cell.start == deeper_boundary && cell.sample_count > 0)
+    );
+    assert!(
+        cells
+            .iter()
+            .any(|cell| cell.end == Endpoint::AboveMax && cell.sample_count > 0)
+    );
     for cell in cells {
-        if cell.sample_count == 2 {
+        if cell.end.contains_from(cell.start, boundary) && cell.end.contains_from(cell.start, top) {
             let depth = u8::try_from(cell.depth).unwrap();
             assert_ne!(
                 boundary_bits.suffix(depth),
@@ -481,7 +513,7 @@ fn assert_full_width_encodings<C: torrust_sentinel::CentredBitSource, const N: u
 /// ´test:integration:full-width-u64-cells-keep-distinct-encodings´
 #[test]
 fn full_width_u64_cells_keep_distinct_encodings() {
-    assert_full_width_encodings::<u64, 64>();
+    assert_full_width_encodings::<u64, 64>(u64::MAX);
 }
 
 /// The full-width routing correction also holds at the widest supported coordinate width.
@@ -489,7 +521,27 @@ fn full_width_u64_cells_keep_distinct_encodings() {
 /// ´test:integration:full-width-u128-cells-keep-distinct-encodings´
 #[test]
 fn full_width_u128_cells_keep_distinct_encodings() {
-    assert_full_width_encodings::<u128, 128>();
+    assert_full_width_encodings::<u128, 128>(u128::MAX);
+}
+
+#[test]
+fn narrow_suffix_widths_follow_cell_depth() {
+    let config = SentinelConfig::<u64> {
+        split_threshold: 1,
+        d_create: 1,
+        d_evict: 2,
+        analysis_k: 8,
+        max_rank: 1,
+        noise_schedule: torrust_sentinel::NoiseSchedule::Explicit(Vec::new()),
+        ..SentinelConfig::default()
+    };
+    let mut sentinel = SpectralSentinel::<u64, u64, 8>::new(config).unwrap();
+    let report = sentinel.ingest(&[0, 0, 255, 255]);
+    let cells: Vec<_> = report.cell_reports.iter().chain(&report.ancestor_reports).collect();
+    assert!(cells.iter().any(|cell| cell.depth > 0));
+    for cell in cells {
+        assert_eq!(cell.analysis_width, 8 - usize::try_from(cell.depth).unwrap());
+    }
 }
 
 // ── A host's own coordinate type ────────────────────────────
@@ -522,28 +574,37 @@ impl Coordinate for SignedCoordinate {
         Self(<f64 as Coordinate>::zero())
     }
 
-    fn domain_max(n: u32) -> Self {
-        Self(<f64 as Coordinate>::domain_max(n))
+    fn midpoint(lo: Self, depth: u32, n: u32) -> Option<Self> {
+        <f64 as Coordinate>::midpoint(lo.0, depth, n).map(Self)
     }
 
-    fn midpoint(a: Self, b: Self) -> Self {
-        Self(<f64 as Coordinate>::midpoint(a.0, b.0))
+    fn cell_end(lo: Self, depth: u32, n: u32) -> Endpoint<Self> {
+        match <f64 as Coordinate>::cell_end(lo.0, depth, n) {
+            Endpoint::Value(end) => Endpoint::Value(Self(end)),
+            Endpoint::AboveMax => panic!("float geometry cannot end above maximum"),
+        }
     }
 
-    fn width(start: Self, end: Self) -> Self {
-        Self(<f64 as Coordinate>::width(start.0, end.0))
-    }
-
-    fn is_final(start: Self, end: Self, depth: u32, n: u32) -> bool {
-        <f64 as Coordinate>::is_final(start.0, end.0, depth, n)
+    fn width(start: Self, end: Endpoint<Self>) -> Extent<Self> {
+        let end = match end {
+            Endpoint::Value(value) => Endpoint::Value(value.0),
+            Endpoint::AboveMax => panic!("float geometry cannot end above maximum"),
+        };
+        match <f64 as Coordinate>::width(start.0, end) {
+            Extent::Value(width) => Extent::Value(Self(width)),
+            Extent::Full => panic!("float geometry cannot have full unsigned extent"),
+        }
     }
 
     fn from_u64(v: u64) -> Self {
         Self(<f64 as Coordinate>::from_u64(v))
     }
 
-    fn next_value(self) -> Self {
-        Self(<f64 as Coordinate>::next_value(self.0))
+    fn next_value(self) -> Endpoint<Self> {
+        match <f64 as Coordinate>::next_value(self.0) {
+            Endpoint::Value(value) => Endpoint::Value(Self(value)),
+            Endpoint::AboveMax => panic!("float geometry cannot end above maximum"),
+        }
     }
 
     fn to_f64(self) -> f64 {
@@ -576,34 +637,18 @@ fn root_sample_count<C: Coordinate>(report: &torrust_sentinel::BatchReport<C>) -
         .sample_count
 }
 
-/// Domain membership is decided by comparison against the domain's own bounds,
-/// so a coordinate type the crate does not ship is held to the same domain as
-/// the ones it does. Inferring from the bit width that every representable
-/// value is in the domain holds only for the unsigned types: at a width that
-/// fills a signed or floating type it would admit a value below the origin, a
-/// NaN and an infinity, each of which the spatial layer, the encoder and the
-/// interval scan would then read differently. The comparison is the root cell's
-/// own containment test and the root is permanent, so whatever the boundary
-/// admits the partition delivers — which is the mandatory delivery holding for
-/// any coordinate type a host may bring, not only for the two shipped here.
-///
-/// A NaN needs no case of its own. Every comparison with a NaN is false, so it
-/// is neither at nor above the origin and both arms of the test refuse it.
-///
-/// ´claim:routing:domain-membership-is-decided-by-comparison-for-every-coordinate-type´
-/// ´test:integration:a-signed-coordinate-outside-the-domain-is-counted-nowhere-at-full-width´
+/// Domain membership follows the exact upper boundary even for a signed,
+/// NaN-capable coordinate at its maximum exact float resolution.
+/// Negative values, NaN and infinity remain outside the domain.
 #[test]
 fn a_signed_coordinate_outside_the_domain_is_counted_nowhere_at_full_width() {
-    // At N = 64 the width fills the coordinate type, which is the shape in
-    // which an unsigned coordinate has nothing outside the domain at all. This
-    // type has three: below the origin, comparable with nothing, and above
-    // every bound.
+    // N = 53 is the maximum exact dyadic resolution of the backing f64.
     let below = SignedCoordinate(-1.0);
     let nan = SignedCoordinate(f64::NAN);
     let above = SignedCoordinate(f64::INFINITY);
     let outside = [below, nan, above];
 
-    let mut s = SpectralSentinel::<SignedCoordinate, u64, 64>::new(test_config()).unwrap();
+    let mut s = SpectralSentinel::<SignedCoordinate, u64, 53>::new(test_config()).unwrap();
 
     let report = s.ingest(&[SignedCoordinate(42.0), below, nan, above]);
 
@@ -637,7 +682,7 @@ fn a_signed_coordinate_outside_the_domain_is_counted_nowhere_at_full_width() {
     // The domain's own values are untouched by the test that refuses those:
     // the origin is inside the domain and so is any finite value below the
     // upper bound the coordinate type names.
-    let accepted = s.ingest(&[SignedCoordinate(0.0), SignedCoordinate(1e18)]);
+    let accepted = s.ingest(&[SignedCoordinate(0.0), SignedCoordinate(9_007_199_254_740_991.0)]);
 
     assert_eq!(s.graph().total_sum(), 3, "the origin and an ordinary value are observations");
     assert_eq!(s.lifetime_observations(), 3, "and both are counted");
@@ -674,43 +719,22 @@ fn a_signed_coordinate_below_the_origin_is_counted_nowhere_at_a_narrow_width() {
     );
 }
 
-/// The inclusive reading of the domain's upper bound belongs to the integer
-/// coordinates, where `domain_max` substitutes the type's maximum because
-/// `2^N` is not representable: there the bound names the last value of the
-/// domain and the topmost cell has to own it. A continuous coordinate carries
-/// no such substitution — `2^N` is representable and `domain_max` returns it —
-/// so at the full width it is the first value above the domain exactly as it
-/// is at a narrow one. Taking the exception from the width alone does not tell
-/// the two apart: it would admit that value, raise both totals and hand the
-/// topmost cell an arrival its interval does not contain. Asking instead
-/// whether the unit interval is indivisible at depth zero separates them by
-/// the property that actually differs, so a type whose bound is exclusive
-/// keeps it exclusive at every width.
-///
-/// The integer half of the reading is unchanged and is held by two tests named
-/// elsewhere in this file: `top_of_domain_coordinate_routes_to_a_cell`, where
-/// the maximum of a full-width unsigned domain does reach a tracker, and
-/// `values_outside_the_domain_are_counted_nowhere`, where the first value
-/// above a narrower unsigned domain does not.
+/// A signed coordinate keeps a finite exclusive end even at its admitted
+/// maximum depth. It excludes that end just as a narrow domain does.
 ///
 /// (´claim:routing:domain-membership-is-decided-by-comparison-for-every-coordinate-type´)
 /// ´test:integration:a-signed-coordinate-at-the-exclusive-bound-is-counted-nowhere-at-full-width´
 #[test]
 fn a_signed_coordinate_at_the_exclusive_bound_is_counted_nowhere_at_full_width() {
-    // 18_446_744_073_709_551_616 is 2^64. A power of two is exact in a binary
-    // float whenever its exponent is in range, and 64 is far inside `f64`'s,
-    // so the literal is the bound itself rather than a neighbour of it and the
-    // equality the domain boundary tests is the exact one. The assertion below
-    // holds the literal to that: it is the same value the partition's topmost
-    // interval is built from.
-    let bound = SignedCoordinate(18_446_744_073_709_551_616.0);
+    // 2^53 is exactly representable and is the exclusive domain end.
+    let bound = SignedCoordinate(9_007_199_254_740_992.0);
     assert_eq!(
-        bound,
-        <SignedCoordinate as Coordinate>::domain_max(64),
+        Endpoint::Value(bound),
+        <SignedCoordinate as Coordinate>::domain_end(53),
         "the literal is the upper bound of the domain at the full width"
     );
 
-    let mut s = SpectralSentinel::<SignedCoordinate, u64, 64>::new(test_config()).unwrap();
+    let mut s = SpectralSentinel::<SignedCoordinate, u64, 53>::new(test_config()).unwrap();
 
     let report = s.ingest(&[SignedCoordinate(42.0), bound]);
 

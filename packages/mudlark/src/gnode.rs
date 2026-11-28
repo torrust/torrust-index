@@ -16,7 +16,9 @@
 //! - **Surface 3 (Emulsion):** [`GNode`] — the full spatial node with
 //!   `pub(crate)` fields. Internal machinery, not part of the public API.
 
+use crate::Endpoint;
 use crate::handle::{GSlotPointer, VSlotPointer};
+use crate::traits::Coordinate;
 
 /// A spatial node in the G-Tree.
 ///
@@ -31,8 +33,8 @@ use crate::handle::{GSlotPointer, VSlotPointer};
 pub struct GNode<C, V> {
     /// Lower bound of the dyadic range (inclusive).
     pub(crate) lo: C,
-    /// Upper bound of the dyadic range (exclusive).
-    pub(crate) hi: C,
+    /// Geometric depth of this cell.
+    pub(crate) depth: u32,
     /// Total value: `own + children.sum`. Maintained by G-Tree propagation.
     pub(crate) sum: V,
     /// Direct accumulation at this node (observations received here).
@@ -165,6 +167,22 @@ impl<C, V> GNode<C, V> {
         matches!(self.state(), GState::SemiInternal)
     }
 
+    /// Derives this cell's exclusive boundary.
+    pub(crate) fn end(&self, n: u32) -> Endpoint<C>
+    where
+        C: Coordinate,
+    {
+        C::cell_end(self.lo, self.depth, n)
+    }
+
+    /// Derives the midpoint of a nonfinal cell.
+    pub(crate) fn midpoint(&self, n: u32) -> C
+    where
+        C: Coordinate,
+    {
+        C::midpoint(self.lo, self.depth, n).expect("nonterminal cell must have a midpoint")
+    }
+
     /// Returns the uncovered half-interval, or `None` for internal nodes.
     ///
     /// - Terminal: entire range `(lo, hi)`.
@@ -172,19 +190,19 @@ impl<C, V> GNode<C, V> {
     /// - Semi-internal (right present): left half `(lo, mid)`.
     /// - Internal: `None`.
     #[must_use]
-    pub fn uncovered_range(&self) -> Option<(C, C)>
+    pub fn uncovered_range(&self, n: u32) -> Option<(C, Endpoint<C>)>
     where
-        C: crate::traits::Coordinate,
+        C: Coordinate,
     {
         match (self.left, self.right) {
-            (None, None) => Some((self.lo, self.hi)),
+            (None, None) => Some((self.lo, self.end(n))),
             (Some(_), None) => {
-                let mid = C::midpoint(self.lo, self.hi);
-                Some((mid, self.hi))
+                let mid = self.midpoint(n);
+                Some((mid, self.end(n)))
             }
             (None, Some(_)) => {
-                let mid = C::midpoint(self.lo, self.hi);
-                Some((self.lo, mid))
+                let mid = self.midpoint(n);
+                Some((self.lo, Endpoint::Value(mid)))
             }
             (Some(_), Some(_)) => None,
         }
@@ -195,7 +213,7 @@ impl<C: Default, V: Default> Default for GNode<C, V> {
     fn default() -> Self {
         Self {
             lo: C::default(),
-            hi: C::default(),
+            depth: 0,
             sum: V::default(),
             own: V::default(),
             left: None,

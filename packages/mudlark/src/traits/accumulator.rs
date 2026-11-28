@@ -219,6 +219,23 @@ pub trait Accumulator: Copy + PartialOrd + Debug + Default + Send + Sync + 'stat
     /// above.
     #[must_use]
     fn sub(self, other: Self) -> Self;
+
+    /// Subtracts without panicking, returning `None` if subtraction is not representable.
+    ///
+    /// Built-in unsigned types return `None` on underflow. Built-in floats always
+    /// return `Some`, including when IEEE arithmetic produces infinity or NaN.
+    /// Implementations must agree with `sub` wherever this returns `Some`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use torrust_mudlark::Accumulator;
+    /// assert_eq!(10u64.checked_sub(3), Some(7));
+    /// assert_eq!(3u64.checked_sub(10), None);
+    /// assert!(f64::INFINITY.checked_sub(f64::INFINITY).unwrap().is_nan());
+    /// ```
+    #[must_use]
+    fn checked_sub(self, other: Self) -> Option<Self>;
 }
 
 // ── Unsigned integer implementations ────────────────────────────────
@@ -237,6 +254,11 @@ macro_rules! impl_accumulator_uint {
             #[inline]
             fn sub(self, other: Self) -> Self {
                 self.checked_sub(other).expect("attempt to subtract with overflow")
+            }
+
+            #[inline]
+            fn checked_sub(self, other: Self) -> Option<Self> {
+                <$ty>::checked_sub(self, other)
             }
         }
     )+};
@@ -261,6 +283,11 @@ impl Accumulator for f32 {
     fn sub(self, other: Self) -> Self {
         self - other
     }
+
+    #[inline]
+    fn checked_sub(self, other: Self) -> Option<Self> {
+        Some(self - other)
+    }
 }
 
 impl Accumulator for f64 {
@@ -277,5 +304,10 @@ impl Accumulator for f64 {
     #[inline]
     fn sub(self, other: Self) -> Self {
         self - other
+    }
+
+    #[inline]
+    fn checked_sub(self, other: Self) -> Option<Self> {
+        Some(self - other)
     }
 }

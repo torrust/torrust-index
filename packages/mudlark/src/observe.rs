@@ -57,8 +57,10 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// assert_eq!(g.total_sum(), 15);
     /// ```
     pub fn observe<O: Observation<V>>(&mut self, coord: C, delta: O) {
+        assert!(!coord.is_nan(), "observe(): coordinate is NaN");
+
         // 1. Route to receiver.
-        let g_id = gtree::route_to_receiver(&self.gnodes, self.g_root, coord);
+        let g_id = gtree::route_to_receiver(&self.gnodes, self.g_root, coord, N);
         let _span = tracing::debug_span!("observe", g = g_id.index()).entered();
 
         // 2a. Accumulate into G-node own value.
@@ -129,6 +131,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
             &mut self.gnodes,
             &mut self.violations,
             self.live_depth_evict,
+            N,
         );
         if !new_gnodes.is_empty() {
             self.handle_legacy_promotes(&new_gnodes);

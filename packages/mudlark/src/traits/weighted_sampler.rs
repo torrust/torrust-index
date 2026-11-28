@@ -79,7 +79,7 @@ use super::{Rng, SpatialRead};
 /// # }
 /// let mut rng = SimpleRng(12345);
 /// let cell = draw(&g, &mut rng).unwrap();
-/// assert!(cell.start <= 42 && 42 < cell.end);
+/// assert!(cell.end.contains_from(cell.start, 42));
 /// ```
 ///
 /// # References
@@ -125,7 +125,7 @@ pub trait WeightedSampler: SpatialRead {
     ///
     /// g.observe(100, 20u64);
     /// let cell = WeightedSampler::sample(&g, &mut rng).unwrap();
-    /// assert!(cell.start <= 100 && 100 < cell.end);
+    /// assert!(cell.end.contains_from(cell.start, 100));
     /// ```
     fn sample(&self, rng: &mut impl Rng) -> Option<crate::view::Cell<Self::Coord, Self::Accum>>;
 }
