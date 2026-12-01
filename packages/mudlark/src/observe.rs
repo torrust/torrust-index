@@ -8,6 +8,7 @@
 //! public mutation entry-point for the `GvGraph`.
 
 use crate::graph::GvGraph;
+use crate::traits::consistency::private::SealedPolicy;
 use crate::traits::{Accumulator, Coordinate, Inspectable, Observation};
 use crate::{gtree, rebalance, split, vtree};
 
@@ -31,11 +32,11 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     ///
     /// # Panics
     ///
-    /// In debug builds, panics if the accumulated value drops below
-    /// `V::zero()` — i.e. if `delta` is negative enough to violate
-    /// P2 (Grounded).  Negative accumulations break sampling,
-    /// violation-free splits, ghost detection, and the Fibonacci
-    /// depth bound.  See ADR-M-033 for the full analysis.
+    /// In every build profile, panics before writing if the prospective
+    /// own value is unordered or, for a nonnegative domain, below zero.
+    /// Ordered infinity is admitted. Signed graphs admit negative own
+    /// values, but nonnegative sampling and governance guarantees do not
+    /// apply to them. See ADR-M-033 for the governance limits.
     ///
     /// # Examples
     ///
@@ -62,26 +63,21 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         // 1. Route to receiver.
         let g_id = gtree::route_to_receiver(&self.gnodes, self.g_root, coord, N);
         let _span = tracing::debug_span!("observe", g = g_id.index()).entered();
+        let count_scope = crate::rounding_count::Scope::begin();
 
         // 2a. Accumulate into G-node own value.
-        let g = self.gnodes.get_mut(g_id.index());
-        g.own = O::accumulate(g.own, delta);
-
-        // P2 guard: accumulated value must not drop below zero.
-        // Negative intensities violate P2 (Grounded) and silently
-        // corrupt sampling, splits, and the depth bound.  See
-        // ADR-M-033 and `tests/negative_f64.rs`.
-        debug_assert!(
-            g.own >= V::zero(),
-            "observe: P2 violation — accumulated own value {:?} < zero after delta; \
-             negative accumulations are not supported (ADR-M-033)",
-            g.own,
-        );
+        let old_own = self.gnodes.get(g_id.index()).own;
+        let prospective_own = crate::rounding_count::observation(O::ROUNDING_STAGES, || O::accumulate(old_own, delta));
+        crate::graph::validate_prospective_own(prospective_own);
+        let value_v = crate::rounding_count::observation(O::ROUNDING_STAGES, || O::accumulate(V::zero(), delta));
+        self.gnodes.get_mut(g_id.index()).own = prospective_own;
+        <V::Consistency as SealedPolicy<V>>::own(&mut self.consistency_evidence, prospective_own);
+        <V::Consistency as SealedPolicy<V>>::observation(&mut self.consistency_evidence, O::ROUNDING_STAGES, value_v);
 
         // 2b. Accumulate into V-entry intensity and propagate V-sums.
         if let Some(entry_id) = self.gnodes.get(g_id.index()).entry {
             let v = self.vnodes.get_mut(entry_id.index());
-            v.intensity = O::accumulate(v.intensity, delta);
+            v.intensity = crate::rounding_count::observation(O::ROUNDING_STAGES, || O::accumulate(v.intensity, delta));
             let new_intensity = v.intensity;
 
             vtree::update_parent_cached_intensity(&mut self.vnodes, entry_id, new_intensity);
@@ -110,7 +106,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         gtree::recompute_g_sums(&mut self.gnodes, g_id);
 
         // 4. Plateau sum maintenance (no-op without `plateau` feature).
-        self.plateau_after_observe::<O>(g_id, delta);
+        self.plateau_after_observe(g_id, value_v);
 
         // 5. Attempt split.
         split::attempt_split(self, g_id);
@@ -189,6 +185,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         if cfg!(debug_assertions) || tracing::enabled!(tracing::Level::DEBUG) {
             self.debug_assert_plateau_mirror_consistency("POST-OBSERVE");
         }
+        <V::Consistency as SealedPolicy<V>>::record(&mut self.consistency_evidence, count_scope.finish());
     }
 }
 

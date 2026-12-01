@@ -65,10 +65,12 @@ overflow, underflow, and narrowing policy each method embodies.
 ### Saturating accumulator
 
 ```rust
-#[derive(Clone, Copy, PartialEq, PartialOrd, Debug, Default)]
+#[derive(Clone, Copy, Eq, PartialEq, PartialOrd, Debug, Default)]
 pub struct Saturating<T>(pub T);
 
 impl Accumulator for Saturating<u64> {
+    type Consistency = Exact;
+    const DOMAIN: ValueDomain = ValueDomain::NonNegative;
     fn zero() -> Self { Saturating(0) }
     fn add(self, other: Self) -> Self {
         Saturating(self.0.saturating_add(other.0))
@@ -76,12 +78,8 @@ impl Accumulator for Saturating<u64> {
     fn sub(self, other: Self) -> Self {
         Saturating(self.0.saturating_sub(other.0))
     }
-    fn to_f64(self) -> f64 { self.0 as f64 }
-    fn from_f64(val: f64) -> Self { Saturating(val as u64) }
-    fn prorate(self, portion: u64, total: u64) -> Self {
-        if total == 0 { return Self::zero(); }
-        Saturating((self.0 as u128 * portion as u128 / total as u128) as u64)
-    }
+    fn checked_add(self, other: Self) -> Option<Self> { self.0.checked_add(other.0).map(Saturating) }
+    fn checked_sub(self, other: Self) -> Option<Self> { self.0.checked_sub(other.0).map(Saturating) }
 }
 
 let mut graph: GvGraph<u64, Saturating<u64>, 32> = GvGraph::new(config);
@@ -90,11 +88,17 @@ graph.observe(42, Saturating(10));
 
 ### Wrapping accumulator
 
+Wrapping arithmetic has native modular equality, but ordinary unsigned
+ordering is not compatible with modular addition. Selecting `Exact` for
+the representation does not supply the Standard governance laws.
+
 ```rust
-#[derive(Clone, Copy, PartialEq, PartialOrd, Debug, Default)]
+#[derive(Clone, Copy, Eq, PartialEq, PartialOrd, Debug, Default)]
 pub struct Wrapping<T>(pub T);
 
 impl Accumulator for Wrapping<u64> {
+    type Consistency = Exact;
+    const DOMAIN: ValueDomain = ValueDomain::NonNegative;
     fn zero() -> Self { Wrapping(0) }
     fn add(self, other: Self) -> Self {
         Wrapping(self.0.wrapping_add(other.0))
@@ -102,12 +106,8 @@ impl Accumulator for Wrapping<u64> {
     fn sub(self, other: Self) -> Self {
         Wrapping(self.0.wrapping_sub(other.0))
     }
-    fn to_f64(self) -> f64 { self.0 as f64 }
-    fn from_f64(val: f64) -> Self { Wrapping(val as u64) }
-    fn prorate(self, portion: u64, total: u64) -> Self {
-        if total == 0 { return Self::zero(); }
-        Wrapping((self.0 as u128 * portion as u128 / total as u128) as u64)
-    }
+    fn checked_add(self, other: Self) -> Option<Self> { Some(self.add(other)) }
+    fn checked_sub(self, other: Self) -> Option<Self> { Some(self.sub(other)) }
 }
 ```
 

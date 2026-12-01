@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-FileCopyrightText: 2026 Torrust project contributors
+
+//! Signed floating value carriers for graphs.
+
+use super::{Accumulator, Attenuatable, IeeeF32, IeeeF64, Inspectable, Proratable, ValueDomain, Weighable};
+
+/// A binary32 graph value admitting negative own values.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct SignedF32(pub f32);
+
+/// A binary64 graph value admitting negative own values.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct SignedF64(pub f64);
+
+macro_rules! signed_float {
+    ($wrapper:ident, $inner:ty, $policy:ty) => {
+        impl Accumulator for $wrapper {
+            type Consistency = $policy;
+            const DOMAIN: ValueDomain = ValueDomain::Signed;
+
+            fn zero() -> Self {
+                Self(0.0)
+            }
+            fn add(self, other: Self) -> Self {
+                crate::rounding_count::stage();
+                Self(self.0 + other.0)
+            }
+            fn checked_add(self, other: Self) -> Option<Self> {
+                Some(Self(self.0 + other.0))
+            }
+            fn sub(self, other: Self) -> Self {
+                Self(self.0 - other.0)
+            }
+            fn checked_sub(self, other: Self) -> Option<Self> {
+                Some(self.sub(other))
+            }
+        }
+
+        impl Inspectable for $wrapper {
+            fn to_f64_approx(self) -> f64 {
+                <$inner as Inspectable>::to_f64_approx(self.0)
+            }
+            fn from_f64(value: f64) -> Self {
+                Self(<$inner as Inspectable>::from_f64(value))
+            }
+        }
+
+        impl Weighable for $wrapper {
+            fn weight(self) -> f64 {
+                <$inner as Weighable>::weight(self.0)
+            }
+        }
+
+        impl Attenuatable for $wrapper {
+            fn attenuate(self, factor: f64) -> Self {
+                Self(<$inner as Attenuatable>::attenuate(self.0, factor))
+            }
+        }
+
+        impl Proratable for $wrapper {
+            fn prorate(self, portion: u64, total: u64) -> Self {
+                Self(<$inner as Proratable>::prorate(self.0, portion, total))
+            }
+            fn scale_by(self, ratio: f64) -> Self {
+                Self(<$inner as Proratable>::scale_by(self.0, ratio))
+            }
+        }
+    };
+}
+
+signed_float!(SignedF32, f32, IeeeF32);
+signed_float!(SignedF64, f64, IeeeF64);

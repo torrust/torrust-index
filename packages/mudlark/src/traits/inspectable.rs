@@ -39,8 +39,7 @@ use super::Accumulator;
 /// > core operation needing only `zero` + `add`.  This
 /// > implementation requires `Inspectable` on `observe()` because
 /// > the internal split and eviction machinery triggered during
-/// > observation uses diagnostic projections (threshold comparisons
-/// > against `to_f64_approx`, invariant assertions).  This is an
+/// > observation still uses diagnostic projections for logging. This is an
 /// > implementation-level restriction, not a spec-level one — a
 /// > future refactoring could decouple them.
 ///

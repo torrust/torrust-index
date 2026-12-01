@@ -141,6 +141,8 @@ pub(crate) mod vtree;
 // (The other exception is `testing` below.)
 #[doc(hidden)]
 pub mod invariants;
+mod rounding_count;
+pub use invariants::{ConsistencyFinding, ConsistencyOutcome, InvariantReport};
 
 // Testing affordance (2 of 2, ADR-M-032 §E2): shared test
 // infrastructure (config presets, plan runner, fluent builder,
@@ -193,7 +195,8 @@ pub use handle::GNodeId;
 pub use pewei::{Layer, Pewei, Terminal, Transition};
 pub use plateau::{BasisEdge, Plateau};
 pub use traits::{
-    Accumulator, Attenuatable, Coordinate, Inspectable, Observation, Proratable, Rng, ScalableObservation, SpatialRead,
-    SpatialWrite, TemporalDecay, Weighable, WeightedSampler,
+    Accumulator, Attenuatable, ConsistencyPolicy, Coordinate, Exact, IeeeF32, IeeeF64, Inspectable, Observation, Opaque,
+    Proratable, Rng, ScalableObservation, SignedF32, SignedF64, SpatialRead, SpatialWrite, TemporalDecay, ValueDomain, Weighable,
+    WeightedSampler,
 };
 pub use view::{Cell, Node, Span};

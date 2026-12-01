@@ -1465,7 +1465,10 @@ pub fn rebalance<C: Coordinate, V: Accumulator + Inspectable>(
     // tracing subscriber is active at DEBUG.
     if cfg!(debug_assertions) || tracing::enabled!(tracing::Level::DEBUG) {
         let remaining = crate::diagnostic::audit_violations(vnodes, violations, "RESIDUAL");
-        assert!(
+        if !remaining.is_empty() {
+            tracing::error!(?remaining, "rebalance residual governance violations");
+        }
+        debug_assert!(
             remaining.is_empty(),
             "rebalance finished with residual violations: {remaining:?}"
         );

@@ -13,6 +13,7 @@
 use crate::gnode::GState;
 use crate::graph::GvGraph;
 use crate::handle::VSlotPointer;
+use crate::traits::consistency::private::SealedPolicy;
 use crate::traits::{Accumulator, Coordinate, Inspectable};
 use crate::vnode::VKind;
 use crate::{rebalance, vtree};
@@ -34,6 +35,7 @@ use crate::{rebalance, vtree};
 /// - If the G-node has no parent (G-root eviction is forbidden).
 #[allow(clippy::too_many_lines)] // Plateau maintenance adds ~40 lines.
 pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(graph: &mut GvGraph<C, V, N>, v_id: VSlotPointer) {
+    let count_scope = crate::rounding_count::Scope::begin_if_idle();
     let span = tracing::debug_span!(
         "evict_tip",
         v_id = v_id.index(),
@@ -66,7 +68,10 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(grap
     let child_sum = graph.gnodes.get(gnode_id.index()).sum;
     let parent_sum_before = graph.gnodes.get(parent_id.index()).sum;
 
-    graph.gnodes.get_mut(parent_id.index()).own = V::add(graph.gnodes.get(parent_id.index()).own, child_sum);
+    let new_parent_own = V::add(graph.gnodes.get(parent_id.index()).own, child_sum);
+    crate::graph::validate_prospective_own(new_parent_own);
+    graph.gnodes.get_mut(parent_id.index()).own = new_parent_own;
+    <V::Consistency as SealedPolicy<V>>::own(&mut graph.consistency_evidence, new_parent_own);
 
     // ── 2. Unlink child from parent ─────────────────────────────
     {
@@ -90,16 +95,46 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(grap
         let p = graph.gnodes.get(parent_id.index());
         let left_sum = p.left.map_or_else(V::zero, |l| graph.gnodes.get(l.index()).sum);
         let right_sum = p.right.map_or_else(V::zero, |r| graph.gnodes.get(r.index()).sum);
-        let recomputed = V::add(p.own, V::add(left_sum, right_sum));
-        debug_assert!(
-            (recomputed.to_f64_approx() - parent_sum_before.to_f64_approx()).abs() < 1e-9,
-            "evict_tip: G-sum invariant violation after absorption: \
-             recomputed={}, expected={}",
-            recomputed.to_f64_approx(),
-            parent_sum_before.to_f64_approx()
-        );
-        // Write it back to ensure exact bit-level correctness.
-        graph.gnodes.get_mut(parent_id.index()).sum = recomputed;
+        let recomputed = left_sum
+            .checked_add(right_sum)
+            .and_then(|children| p.own.checked_add(children));
+        if let Some(recomputed) = recomputed {
+            crate::rounding_count::stage();
+            crate::rounding_count::stage();
+            let outcome = <V::Consistency as SealedPolicy<V>>::assess(
+                recomputed,
+                parent_sum_before,
+                &graph.consistency_evidence,
+                0,
+                crate::traits::consistency::RelationKind::Sum,
+            );
+            if matches!(
+                outcome,
+                crate::invariants::ConsistencyOutcome::Mismatch
+                    | crate::invariants::ConsistencyOutcome::InvalidArithmetic(_)
+                    | crate::invariants::ConsistencyOutcome::Indeterminate(_)
+            ) || tracing::enabled!(tracing::Level::DEBUG)
+            {
+                let mut report = crate::invariants::InvariantReport::default();
+                crate::invariants::assess(
+                    "C07",
+                    recomputed,
+                    parent_sum_before,
+                    &graph.consistency_evidence,
+                    0,
+                    crate::traits::consistency::RelationKind::Sum,
+                    &mut report,
+                );
+                crate::invariants::emit_mutation_report(&report, "evict tip");
+            }
+            graph.gnodes.get_mut(parent_id.index()).sum = recomputed;
+        } else {
+            let mut report = crate::invariants::InvariantReport::default();
+            report
+                .violations
+                .push("C07: unrepresentable absorption recomputation".to_string());
+            crate::invariants::emit_mutation_report(&report, "evict tip");
+        }
     }
 
     // ── 3. Update parent's V-entry intensity ────────────────────
@@ -288,6 +323,9 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(grap
                 }),
             );
         }
+    }
+    if let Some(scope) = count_scope {
+        <V::Consistency as SealedPolicy<V>>::record(&mut graph.consistency_evidence, scope.finish());
     }
 }
 

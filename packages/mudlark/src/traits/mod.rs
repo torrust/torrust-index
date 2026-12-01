@@ -44,7 +44,7 @@
 //! | [`Attenuatable`] | Thermal sensitivity | How a crystal's latent image responds to scaling — regression, intensification, or annihilation |
 //! | [`Weighable`] | Developability measure | Scalar weight projection (`f64`) for proportional sampling |
 //! | [`Proratable`] | Partial-grain densitometry | Fractional subdivision for range-query overlap |
-//! | [`Inspectable`] | Lab densitometer calibration | Diagnostic `f64` projection for logging and invariant checks |
+//! | [`Inspectable`] | Lab densitometer calibration | Diagnostic `f64` projection for logging and synthesis |
 //! | [`Observation`] | Photon characteristics (wavelength, energy) | How a single event affects the accumulator |
 //! | [`ScalableObservation`] | Photon attenuation characteristics | How an observation can scale (multiply) the accumulator — cross-type only |
 //! | [`Rng`] | Developer diffusion — thermal Brownian motion | Randomness source for proportional sampling |
@@ -171,6 +171,12 @@ pub use coordinate::Coordinate;
 
 mod accumulator;
 pub use accumulator::Accumulator;
+
+pub mod consistency;
+pub use consistency::{ConsistencyPolicy, Exact, IeeeF32, IeeeF64, Opaque, ValueDomain};
+
+mod signed;
+pub use signed::{SignedF32, SignedF64};
 
 mod attenuatable;
 pub use attenuatable::Attenuatable;

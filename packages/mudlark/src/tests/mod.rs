@@ -29,6 +29,7 @@ pub mod spiked_vtree;
 pub mod split;
 pub mod structural;
 pub mod traits;
+pub mod value_consistency;
 pub mod view;
 pub mod vnode;
 pub mod vtree;

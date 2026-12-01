@@ -318,13 +318,13 @@ fn soft_checked_no_violations() {
     if !errors.is_empty() {
         for (step, violations) in &errors {
             eprintln!("step {step}:");
-            for v in violations {
+            for v in &violations.violations {
                 eprintln!("  {v}");
             }
         }
         panic!(
             "soft_checked found {} violation(s) across {} step(s)",
-            errors.iter().map(|(_, v)| v.len()).sum::<usize>(),
+            errors.iter().map(|(_, v)| v.violations.len()).sum::<usize>(),
             errors.len(),
         );
     }

@@ -32,8 +32,6 @@ use crate::Endpoint;
 use crate::handle::GNodeId;
 use crate::plateau::{BasisEdge, Plateau};
 use crate::traits::{Accumulator, Coordinate};
-#[cfg(debug_assertions)]
-use crate::traits::{Inspectable, Proratable};
 
 // ── BasisElement ─────────────────────────────────────────────────────
 
@@ -354,11 +352,10 @@ pub fn compute_plateau_energy<C: Coordinate, V: Accumulator>(
 ///
 /// Skipped in release builds.
 #[cfg(debug_assertions)]
-#[allow(clippy::float_cmp)]
 pub fn debug_assert_contour_range_invariants<C, V>(cr: &ContourRange<C, V>)
 where
     C: Coordinate,
-    V: Accumulator + Proratable + Inspectable,
+    V: Accumulator,
 {
     // ── CR-I8: Boundary thatch count ≤ 2 ────────────────────
     let thatch_count = cr.basis.iter().filter(|b| b.is_boundary_thatch).count();
@@ -399,12 +396,14 @@ where
     }
 
     // ── §CR.6: Energy = Σ basis.sum ─────────────────────────
-    let sum = cr.basis.iter().fold(V::zero(), |acc, b| V::add(acc, b.sum));
-    let energy_f64 = cr.energy.to_f64_approx();
-    let sum_f64 = sum.to_f64_approx();
-    debug_assert!(
-        energy_f64 == sum_f64 || (energy_f64 - sum_f64).abs() < 1e-10,
-        "§CR.6: energy ({energy_f64}) != Σ basis.sum ({sum_f64})",
+    let mut report = crate::invariants::InvariantReport::default();
+    crate::invariants::assess_fold(
+        "C11",
+        cr.basis.iter().map(|basis| basis.sum),
+        cr.energy,
+        &Default::default(),
+        crate::traits::consistency::RelationKind::Replay,
+        &mut report,
     );
 
     // ── §CR.13.6: energy vs exact_energy ────────────────────
@@ -415,15 +414,20 @@ where
     // and A separately, deferred to dedicated tests (test 17).
 
     // ── §CR.10.4: cross_plateau_energy consistency ──────────
-    let cross_f64 = cr.cross_plateau_energy.to_f64_approx();
-    let plateau_f64 = cr.plateau_energy.to_f64_approx();
-    let expected_cross = energy_f64 - plateau_f64;
-    // When energy and plateau_energy are both infinite, energy − plateau
-    // is NaN — the decomposition is indeterminate.  Skip the check.
-    if !expected_cross.is_nan() {
-        debug_assert!(
-            cross_f64 == expected_cross || (cross_f64 - expected_cross).abs() < 1e-10,
-            "cross_plateau_energy ({cross_f64}) != energy - plateau_energy ({expected_cross})",
+    if let Some(expected_cross) = cr.energy.checked_sub(cr.plateau_energy) {
+        crate::invariants::assess(
+            "C12",
+            expected_cross,
+            cr.cross_plateau_energy,
+            &Default::default(),
+            1,
+            crate::traits::consistency::RelationKind::Replay,
+            &mut report,
         );
+    } else {
+        report
+            .violations
+            .push("C12: unrepresentable cross energy difference".to_string());
     }
+    crate::invariants::emit_mutation_report(&report, "contour range");
 }

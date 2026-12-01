@@ -69,9 +69,11 @@ pub use view::{Cell, Node, Span};
 // Surface 2 — Film (opaque operational types).
 pub use graph::{Config, GvGraph, StructuralMutationCounts};
 pub use traits::{Accumulator, Attenuatable, Coordinate, Inspectable,
-                 Observation, Proratable, Rng, ScalableObservation,
+                 ConsistencyPolicy, Exact, IeeeF32, IeeeF64, Opaque,
+                 SignedF32, SignedF64, ValueDomain, Observation, Proratable, Rng, ScalableObservation,
                  SpatialRead, SpatialWrite, TemporalDecay, Weighable,
                  WeightedSampler};
+pub use invariants::{ConsistencyFinding, ConsistencyOutcome, InvariantReport};
 
 // #[doc(hidden)] — available but not part of the primary API surface.
 // pub use graph::GNodeChildren;
@@ -1357,20 +1359,60 @@ Integer finality: `end − start == 1`. Float finality: `depth == n`.
 #### `Accumulator`
 
 The core bound on `GvGraph<C, V, N>`. Encodes the [Standard property
-profile](idea.md#27-recommended-configurations) (P0–P5, ADR-M-033):
-`zero()` is both the additive identity (P4) and the minimum (P2) of
-the type's non-negative range.
+profile](idea.md#27-recommended-configurations) (P0–P5, ADR-M-033)
+for nonnegative values. IEEE addition is not exactly associative.
+Signed float wrappers admit negative own values but do not inherit
+nonnegative sampling or governance guarantees.
 
 ```rust
 pub trait Accumulator: Copy + PartialOrd + Debug + Default + Send + Sync + 'static {
+    type Consistency: ConsistencyPolicy<Self>;
+    const DOMAIN: ValueDomain;
     fn zero() -> Self;
     fn add(self, other: Self) -> Self;
+    fn checked_add(self, other: Self) -> Option<Self>;
     fn sub(self, other: Self) -> Self;
+    fn checked_sub(self, other: Self) -> Option<Self>;
 }
 ```
 
-Provided for `u8`..`u128`, `f32`, `f64`. Same-type only — cross-type
+Provided for `u8`..`u128`, `f32`, `f64`, `SignedF32` and `SignedF64`.
+Unsigned values select `Exact`; primitive floats select their IEEE
+policy and `NonNegative`; signed wrappers select their IEEE policy and
+`Signed`. A custom `Eq` value may select `Exact`; a rounded custom
+value without `Eq` may select `Opaque`, which checks copies but does
+not certify sums. `checked_add` and `checked_sub` must agree with their
+ordinary counterparts whenever they return a value. Cross-type
 arithmetic is handled by `Observation<V>`.
+
+`ConsistencyPolicy<V>` is sealed and has no public methods. `Exact`,
+`IeeeF32`, `IeeeF64` and `Opaque` are its library selections.
+`ValueDomain` is `NonNegative` or `Signed`. `SignedF32(pub f32)` and
+`SignedF64(pub f64)` are transparent value carriers; signed graphs do
+not acquire the Standard nonnegative governance guarantees.
+
+The checker returns `InvariantReport { violations: Vec<String>,
+assessments: Vec<ConsistencyFinding> }`. Each finding has a predicate
+`site`, arithmetic `context` and `ConsistencyOutcome`: `Equal`,
+`WithinBound`, `Mismatch`, `InvalidArithmetic(String)` or
+`Indeterminate(String)`. Callers must inspect both fields. The
+signature is:
+
+```rust
+pub fn check_all_invariants<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
+    graph: &GvGraph<C, V, N>,
+) -> InvariantReport;
+```
+
+`assert_invariants` still returns unit and panics on established
+violations; it prints indeterminate assessments without treating them
+as failures. Count evidence assumes a completed, nonnested graph
+mutation. A caught panic during an arbitrary custom arithmetic
+operation can leave a partial mutation and its count uncertified.
+NaN own values and nonnegative-domain copy corruption are violations;
+matching NaN stored aggregates arising from admitted mixed-sign infinite
+arithmetic in a signed graph remain indeterminate. A NaN versus finite
+aggregate copy is a mismatch.
 
 Additional capabilities are gated behind independent sub-traits
 (ADR-M-009 Addendum 3, ADR-M-033). All built-in types implement all
@@ -1415,9 +1457,10 @@ pub trait Proratable: Accumulator {
 
 Diagnostic `f64` projection — required by `observe()`, `extract()`,
 `layers()`, `check_evictions()`, `contour_range()`,
-`contour_range_energy()`, and invariant checking. Semantically
+`contour_range_energy()`, and invariant diagnostics. Semantically
 distinct from `Weighable::weight` — this is for human-readable output
-and debug assertions, not correctness-critical sampling weights.
+and value synthesis, not correctness-critical sampling weights or
+consistency comparison.
 
 ```rust
 pub trait Inspectable: Accumulator {
@@ -1430,6 +1473,7 @@ pub trait Inspectable: Accumulator {
 
 ```rust
 pub trait Observation<V: Accumulator>: Copy + Debug + Send + Sync {
+    const ROUNDING_STAGES: Option<u32> = None;
     fn accumulate(current: V, delta: Self) -> V;
 }
 ```
@@ -1437,6 +1481,22 @@ pub trait Observation<V: Accumulator>: Copy + Debug + Send + Sync {
 Blanket impl: every `V: Accumulator` is `Observation<V>` (same-type,
 via `Accumulator::add`). Cross-type impls provided for `f32`/`f64` →
 integer types.
+
+For IEEE targets, a declared stage count must cover every additive
+rounding and narrowing stage. Under-declaring it can yield a false
+within-bound assessment. Unknown work makes plateau sum history
+indeterminate; a completed decay rebuild may restore that history.
+
+`observe()` refuses a negative or unordered prospective own value in
+a nonnegative graph before any write, in every build profile. Ordered
+infinity is admitted, but infinity-dependent sum assessments are
+indeterminate. Infinite decay of mixed-sign signed own values can
+produce NaN stored sums; a copy check involving such a sum is likewise
+indeterminate, not an established violation. A signed graph admits
+negative own values and retains negative reconstructed residuals.
+The separate fallible reconstruction
+path for nonnegative rounded spans will refuse uncertified negative
+outputs and silently clamp only certified rounding noise.
 
 #### `ScalableObservation<V>`
 

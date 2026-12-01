@@ -16,10 +16,18 @@ use crate::gnode::GNode;
 use crate::handle::{GNodeId, GSlotPointer, VSlotPointer};
 #[cfg(feature = "dynamic-contour-tracking")]
 use crate::plateau::{BasisEdge, Plateau, PlateauBasis};
-use crate::traits::{Accumulator, Coordinate};
+use crate::traits::consistency::private::SealedPolicy;
+use crate::traits::{Accumulator, Coordinate, ValueDomain};
 use crate::view::Node;
 use crate::vnode::VNode;
 use crate::{required_headroom, structural_headroom};
+
+pub fn validate_prospective_own<V: Accumulator>(value: V) {
+    assert!(
+        value.partial_cmp(&value).is_some() && (V::DOMAIN == ValueDomain::Signed || value >= V::zero()),
+        "stored own value is outside the declared domain: {value:?}",
+    );
+}
 
 // ── Surface 1 view type (ADR-M-036 D2) ────────────────────────────
 
@@ -419,6 +427,8 @@ pub fn uniform_contour_depth_of<C: Coordinate, V: Accumulator>(gnodes: &Arena<GN
 /// ```
 #[derive(Debug, Clone)]
 pub struct GvGraph<C: Coordinate, V: Accumulator, const N: u32> {
+    /// Policy evidence belongs to the graph, leaving exact node layouts unchanged.
+    pub(crate) consistency_evidence: <<V as Accumulator>::Consistency as SealedPolicy<V>>::Evidence,
     /// G-node arena (spatial nodes).
     pub(crate) gnodes: Arena<GNode<C, V>>,
     /// V-node arena (tournament nodes).
@@ -497,6 +507,14 @@ pub struct GvGraph<C: Coordinate, V: Accumulator, const N: u32> {
 }
 
 impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
+    pub(crate) fn consistency_snapshot(&self) -> <<V as Accumulator>::Consistency as SealedPolicy<V>>::Evidence {
+        let mut evidence = self.consistency_evidence.clone();
+        for (_, node) in self.gnodes.iter_occupied() {
+            <V::Consistency as SealedPolicy<V>>::own(&mut evidence, node.own);
+        }
+        evidence
+    }
+
     /// Create a new `GvGraph` with the given configuration.
     ///
     /// Initializes both trees with a single shared G-node covering
@@ -601,6 +619,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
         };
 
         Self {
+            consistency_evidence: Default::default(),
             gnodes,
             vnodes,
             g_root: g_root_slot,

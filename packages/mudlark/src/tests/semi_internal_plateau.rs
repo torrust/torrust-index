@@ -260,6 +260,7 @@ fn make_graph_with_topology(build_tree: impl FnOnce(&mut Arena<GNode<u64, u64>>)
     // But build_plateaus is a method on GvGraph. So construct the graph
     // first with empty plateaus, then rebuild.
     let mut graph = GvGraph {
+        consistency_evidence: Default::default(),
         gnodes,
         vnodes,
         g_root: root,

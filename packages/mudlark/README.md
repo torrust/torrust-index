@@ -567,16 +567,17 @@ canonical path per type.
 | Trait                    | Purpose                                                                                                                                                                                                                                                |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `Coordinate`             | Spatial coordinate — provided for `u8`..`u128`, `f32`, `f64`                                                                                                                                                                                           |
-| `Accumulator`            | Core intensity/value type — non-negative, starting from zero. Provided for `u8`..`u128`, `f32`, `f64`                                                                                                                                                  |
+| `Accumulator`            | Core intensity/value type with required sign domain, checked addition and sealed consistency policy. Provided for `u8`..`u128`, `f32`, `f64`, `SignedF32`, `SignedF64`                                                                                 |
 | `Attenuatable`           | Multiplicative decay — required by `decay()` / `TemporalDecay`                                                                                                                                                                                         |
 | `Weighable`              | Weight projection to `f64` — required by `sample()` / `WeightedSampler`                                                                                                                                                                                |
 | `Proratable`             | Fractional subdivision — required by `range_sum()`, `contour_range()`, `contour_range_energy()`, and `Pewei::reconstruct()`                                                                                                                            |
-| `Inspectable`            | `f64` projection — required by most operations including `observe()`; used for invariant checking, debug output, and plateau assertions (`observe`, `plateaus`, `extract`, `layers`, `contour_range`, `from_observations`, `check_evictions`, `decay`) |
+| `Inspectable`            | Approximate `f64` projection for display and value synthesis; retained in several graph method bounds, including `observe()`                                                                                                                          |
 | `Observation<V>`         | Accumulation rule (blanket impl for same-type; cross-type for floats)                                                                                                                                                                                  |
 | `ScalableObservation<V>` | Multiplicative scaling for cross-type observation (e.g. `f64 → u16`); provided for downstream consumers — not used by the core engine                                                                                                                  |
 | `Rng`                    | Minimal RNG — blanket impl for `rand_core::Rng` with `rand` feature                                                                                                                                                                                    |
 
-**All built-in numeric types (`u8`–`u128`, `f32`, `f64`) implement
+**All built-in numeric types (`u8`–`u128`, `f32`, `f64`) and the signed
+floating carriers implement
 `Accumulator` and all four sub-traits (`Attenuatable`, `Weighable`,
 `Proratable`, `Inspectable`).** Custom types need to implement only
 the traits required by the operations they use.
@@ -591,7 +592,7 @@ bound. This is a Rust language constraint, not a design choice. See
 [Inherent vs. trait bounds](docs/api.md#inherent-vs-trait-bounds) in the
 API doc for the full discussion.
 
-**Why `Accumulator` requires non-negative values starting from zero.**
+**Why the default value domain is nonnegative.**
 The spec's importance interface is deliberately general — it defines a
 menu of algebraic properties (P0–P5) that a value type _may_ satisfy,
 and each property unlocks specific features. A signed type like `i64`
@@ -599,21 +600,17 @@ could support governance but would lose proportional sampling and
 efficient eviction. A type whose "empty" value isn't zero could still
 work but would need extra bookkeeping after every split.
 
-This implementation chooses to support only the
-[Standard configuration](docs/idea.md#166-recommended-configurations):
-values are non-negative, zero is both "empty" and the smallest possible
-value, and addition is the usual kind. That single choice gives every
-`GvGraph` the full feature set — violation-free splits, a fast path for
-evicting empty nodes, well-defined sampling weights, and a logarithmic
-depth guarantee — with no runtime branching or fallback paths. All
-built-in numeric types (`u8`–`u128`, `f32`, `f64`) satisfy this
-automatically. Custom types just need to uphold the same contract:
-`zero()` is the identity for `add()` and no value is less than `zero()`.
+Primitive floats and unsigned integers select `ValueDomain::NonNegative`.
+Their prospective own values must be ordered and at least zero. The
+`SignedF32` and `SignedF64` carriers select `ValueDomain::Signed` and
+admit negative observations. Signed graphs retain arithmetic values but
+do not promise nonnegative sampling, violation-free splits or the
+Standard depth bound. Custom types declare their domain independently
+of their consistency policy.
 
-This is why signed integer types (`i8`–`i128`) are not provided as
-`Accumulator` implementations: their zero is not the smallest value, so
-they cannot satisfy the Standard configuration. Supporting them would
-require fallback paths for every feature they break.
+Signed integer primitives (`i8`–`i128`) have no built-in `Accumulator`
+implementation. A custom signed type can implement the trait and select
+`Exact` or `Opaque` as appropriate.
 
 #### Instruments
 
@@ -674,8 +671,9 @@ claims scorecard.
   coordinates should set `N` judiciously.
 - **Single-writer.** Mutating methods take `&mut self` — concurrent
   writes need external synchronisation.
-- **No signed accumulators.** `i8`–`i128` are not supported; the
-  Standard configuration requires non-negative values starting from zero.
+- **Signed values.** Use `SignedF32`, `SignedF64` or a custom signed
+  accumulator; signed graphs do not carry the Standard nonnegative
+  governance guarantees.
 
 ## Documentation
 

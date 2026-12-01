@@ -28,6 +28,7 @@
 //! | Test | Invariant |
 //! |------|-----------|
 //! | [`catches_g_i1_summation`] | G-I1 (summation) |
+//! | [`catches_g_i1_checked_overflow`] | Unrepresentable unsigned recomputation |
 //! | [`catches_g_i4_entry_consistency`] | G-I4 (entry consistency) |
 //!
 //! ## V-tree invariants
@@ -35,6 +36,7 @@
 //! | Test | Invariant |
 //! |------|-----------|
 //! | [`catches_v_i1_structural_sum`] | V-I1 (structural sum) |
+//! | [`catches_v_i1_cache_copy`] | Cached child differs from authoritative child |
 //! | [`catches_v_i2_branching_factor`] | V-I2 (branching factor) |
 //! | [`catches_v_i3_max_uncle`] | V-I3 (max-uncle) |
 //! | [`catches_v_i6_exposed_flag`] | V-I6 (exposed flag) |
@@ -46,6 +48,16 @@
 //! | Test | Focus |
 //! |------|-------|
 //! | [`catches_clean_accounting_violation`] | root sum vs total V-entry intensity |
+//! | [`catches_unoccupied_plateau_basis`] | Plateau basis liveness precedes summation |
+//! | [`catches_evict_conservation`] | C07 detects corrupted prior parent sum |
+//! | [`catches_normalization_key_sum`] | C08 detects corrupted sweep sum |
+//! | [`catches_normalization_total`] | C09 detects total energy mutation |
+//! | [`catches_plateau_scan`] | C10 detects a tracked plateau sum mismatch |
+//! | [`catches_contour_energy_replay`] | C11 detects a mutated contour energy |
+//! | [`catches_contour_cross_replay`] | C12 detects mutated cross energy |
+//! | [`catches_plateau_mirror_sum`] | C13 detects a tracked sum mismatch |
+//! | [`catches_post_observe_plateau_sum`] | C14 detects mutation after update |
+//! | [`catches_post_decay_plateau_replay`] | C15 detects mutation after rebuild |
 //! | [`catches_g_parent_link_violation`] | G-tree parent link consistency |
 //! | [`catches_v_parent_link_violation`] | V-tree parent link consistency |
 //! | [`catches_v_root_consistency_violation`] | V-root must have no parent |
@@ -106,14 +118,20 @@ fn find_entry_with_parent(g: &GvGraph<u64, u64, 8>) -> usize {
 fn clean_graph_no_errors() {
     let g = split_graph();
     let errors = check_all_invariants(&g);
-    assert!(errors.is_empty(), "clean split graph should have no errors: {errors:?}");
+    assert!(
+        errors.violations.is_empty(),
+        "clean split graph should have no errors: {errors:?}"
+    );
 }
 
 #[test]
 fn clean_complex_graph_no_errors() {
     let g = complex_graph();
     let errors = check_all_invariants(&g);
-    assert!(errors.is_empty(), "clean complex graph should have no errors: {errors:?}");
+    assert!(
+        errors.violations.is_empty(),
+        "clean complex graph should have no errors: {errors:?}"
+    );
 }
 
 // ── G-I1: Summation invariant ───────────────────────────────────
@@ -127,8 +145,23 @@ fn catches_g_i1_summation() {
 
     let errors = check_all_invariants(&g);
     assert!(
-        errors.iter().any(|e| e.contains("G-I1")),
+        errors.violations.iter().any(|e| e.contains("C01")),
         "expected G-I1 violation, got: {errors:?}",
+    );
+}
+
+#[test]
+fn catches_g_i1_checked_overflow() {
+    let mut g = split_graph();
+    let root = g.g_root.index();
+    let left = g.gnodes.get(root).left.expect("split root has left child");
+    g.gnodes.get_mut(left.index()).sum = u64::MAX;
+    let report = check_all_invariants(&g);
+    assert!(
+        report
+            .assessments
+            .iter()
+            .any(|finding| finding.site == "C01" && matches!(finding.outcome, crate::ConsistencyOutcome::InvalidArithmetic(_)))
     );
 }
 
@@ -150,7 +183,7 @@ fn catches_g_i4_entry_consistency() {
 
     let errors = check_all_invariants(&g);
     assert!(
-        errors.iter().any(|e| e.contains("G-I4")),
+        errors.violations.iter().any(|e| e.contains("C02")),
         "expected G-I4 violation, got: {errors:?}",
     );
 }
@@ -167,8 +200,25 @@ fn catches_v_i1_structural_sum() {
 
     let errors = check_all_invariants(&g);
     assert!(
-        errors.iter().any(|e| e.contains("V-I1")),
+        errors.violations.iter().any(|e| e.contains("C04")),
         "expected V-I1 violation, got: {errors:?}",
+    );
+}
+
+#[test]
+fn catches_v_i1_cache_copy() {
+    let mut g = complex_graph();
+    let idx = find_structural(&g);
+    if let VKind::Structural { children, .. } = &mut g.vnodes.get_mut(idx).kind {
+        let (_, cached) = children.get(0);
+        children.update_intensity(0, cached + 1);
+    }
+    let report = check_all_invariants(&g);
+    assert!(
+        report
+            .assessments
+            .iter()
+            .any(|finding| finding.site == "C03" && finding.outcome == crate::ConsistencyOutcome::Mismatch)
     );
 }
 
@@ -186,7 +236,7 @@ fn catches_v_i2_branching_factor() {
 
     let errors = check_all_invariants(&g);
     assert!(
-        errors.iter().any(|e| e.contains("V-I2")),
+        errors.violations.iter().any(|e| e.contains("V-I2")),
         "expected V-I2 violation, got: {errors:?}",
     );
 }
@@ -202,7 +252,10 @@ fn catches_v_i3_max_uncle() {
 
     let errors = check_all_invariants(&g);
     assert!(
-        errors.iter().any(|e| e.contains("V-I3") || e.contains("V-I1")),
+        errors
+            .violations
+            .iter()
+            .any(|e| e.contains("V-I3") || e.contains("C03") || e.contains("C04")),
         "expected V-I3 or V-I1 violation after inflating entry intensity, got: {errors:?}",
     );
 }
@@ -234,7 +287,7 @@ fn catches_v_i6_exposed_flag() {
     let errors = check_all_invariants(&g);
     // Use the specific error prefix to distinguish V-I6 from V-I6b.
     assert!(
-        errors.iter().any(|e| e.contains("V-I6 violated")),
+        errors.violations.iter().any(|e| e.contains("V-I6 violated")),
         "expected V-I6 violation after flipping is_exposed, got: {errors:?}",
     );
 }
@@ -265,7 +318,7 @@ fn catches_v_i6b_evictable_flag() {
 
     let errors = check_all_invariants(&g);
     assert!(
-        errors.iter().any(|e| e.contains("V-I6b")),
+        errors.violations.iter().any(|e| e.contains("V-I6b")),
         "expected V-I6b violation after flipping is_evictable, got: {errors:?}",
     );
 }
@@ -284,7 +337,7 @@ fn catches_v_i7_structural_has_evictable() {
 
     let errors = check_all_invariants(&g);
     assert!(
-        errors.iter().any(|e| e.contains("V-I7")),
+        errors.violations.iter().any(|e| e.contains("V-I7")),
         "expected V-I7 violation after flipping has_evictable, got: {errors:?}",
     );
 }
@@ -301,9 +354,147 @@ fn catches_clean_accounting_violation() {
 
     let errors = check_all_invariants(&g);
     assert!(
-        errors.iter().any(|e| e.contains("Clean accounting")),
+        errors.violations.iter().any(|e| e.contains("C05")),
         "expected clean accounting violation, got: {errors:?}",
     );
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+#[test]
+fn catches_plateau_basis_sum_mismatch() {
+    let mut g = split_graph();
+    g.plateaus.values_mut().next().expect("at least one plateau").sum += 1;
+    let report = check_all_invariants(&g);
+    assert!(
+        report
+            .assessments
+            .iter()
+            .any(|finding| finding.site == "C06" && finding.outcome == crate::ConsistencyOutcome::Mismatch)
+    );
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+#[test]
+fn catches_unoccupied_plateau_basis() {
+    let mut g = split_graph();
+    let key = *g.plateaus.keys().next().expect("at least one plateau");
+    g.plateau_basis.insert(key, crate::handle::GSlotPointer::from_index(10_000));
+    let report = check_all_invariants(&g);
+    assert!(
+        report
+            .violations
+            .iter()
+            .any(|violation| violation.contains("C06") && violation.contains("unoccupied"))
+    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "C07")]
+fn catches_evict_conservation() {
+    let mut g = split_graph();
+    let root = g.g_root.index();
+    let child = g.gnodes.get(root).left.expect("split root has left child");
+    let entry = g.gnodes.get(child.index()).entry.expect("child has entry");
+    g.gnodes.get_mut(root).sum += 1;
+    crate::evict::evict_tip(&mut g, entry);
+}
+
+#[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
+#[test]
+#[should_panic(expected = "C08")]
+fn catches_normalization_key_sum() {
+    let mut g = split_graph();
+    g.plateaus_dirty = true;
+    g.normalize_plateaus();
+    g.plateaus_dirty = true;
+    crate::graph_plateau::inject_consistency_fault(8);
+    g.normalize_plateaus();
+}
+
+#[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
+#[test]
+#[should_panic(expected = "C09")]
+fn catches_normalization_total() {
+    let mut g = split_graph();
+    g.plateaus_dirty = true;
+    g.normalize_plateaus();
+    g.plateaus_dirty = true;
+    crate::graph_plateau::inject_consistency_fault(9);
+    g.normalize_plateaus();
+}
+
+#[cfg(all(debug_assertions, feature = "dynamic-contour-tracking"))]
+#[test]
+#[should_panic(expected = "C10")]
+fn catches_plateau_scan() {
+    let mut g = split_graph();
+    g.plateaus.values_mut().next().expect("plateau").sum += 1;
+    g.debug_check_plateau_sums("mutated plateau");
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "C11")]
+fn catches_contour_energy_replay() {
+    let g = complex_graph();
+    let first = *g.plateaus().keys().next().expect("plateau");
+    let end = crate::BasisEdge(crate::Endpoint::Value(256u64));
+    let mut contour = g.contour_range(first, end).expect("contour");
+    contour.energy += 1;
+    crate::contour_range::debug_assert_contour_range_invariants(&contour);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "C12")]
+fn catches_contour_cross_replay() {
+    let g = complex_graph();
+    let first = *g.plateaus().keys().next().expect("plateau");
+    let end = crate::BasisEdge(crate::Endpoint::Value(256u64));
+    let mut contour = g.contour_range(first, end).expect("contour");
+    contour.cross_plateau_energy += 1;
+    crate::contour_range::debug_assert_contour_range_invariants(&contour);
+}
+
+#[cfg(all(debug_assertions, feature = "dynamic-contour-tracking"))]
+#[test]
+#[should_panic(expected = "C13")]
+fn catches_plateau_mirror_sum() {
+    let mut g = split_graph();
+    g.plateaus.values_mut().next().expect("plateau").sum += 1;
+    g.debug_assert_plateau_mirror_consistency("mutated mirror");
+}
+
+#[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
+#[test]
+#[should_panic(expected = "C14")]
+fn catches_post_observe_plateau_sum() {
+    let mut g = split_graph();
+    let key = *g
+        .plateaus
+        .iter()
+        .find(|(_, plateau)| plateau.sum != 0)
+        .expect("nonzero plateau")
+        .0;
+    let basis = *g
+        .plateau_basis
+        .basis_elements(&key)
+        .iter()
+        .next()
+        .expect("plateau basis element");
+    g.plateaus.get_mut(&key).expect("plateau").sum += 1;
+    g.plateau_after_observe(basis, 0);
+}
+
+#[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
+#[test]
+#[should_panic(expected = "C15")]
+fn catches_post_decay_plateau_replay() {
+    let mut g = split_graph();
+    g.decay(g.g_root(), 0.5, 0.0);
+    crate::graph_plateau::inject_consistency_fault(15);
+    g.plateau_recompute_sums("mutated replay");
 }
 
 // ── Parent link consistency (G-tree) ────────────────────────────
@@ -325,7 +516,7 @@ fn catches_g_parent_link_violation() {
 
     let errors = check_all_invariants(&g);
     assert!(
-        errors.iter().any(|e| e.contains("G-parent link")),
+        errors.violations.iter().any(|e| e.contains("G-parent link")),
         "expected G-parent link violation, got: {errors:?}",
     );
 }
@@ -342,7 +533,7 @@ fn catches_v_parent_link_violation() {
 
     let errors = check_all_invariants(&g);
     assert!(
-        errors.iter().any(|e| e.contains("V-parent link")),
+        errors.violations.iter().any(|e| e.contains("V-parent link")),
         "expected V-parent link violation, got: {errors:?}",
     );
 }
@@ -359,7 +550,7 @@ fn catches_v_root_consistency_violation() {
 
     let errors = check_all_invariants(&g);
     assert!(
-        errors.iter().any(|e| e.contains("V-root") || e.contains("v_root")),
+        errors.violations.iter().any(|e| e.contains("V-root") || e.contains("v_root")),
         "expected V-root consistency violation, got: {errors:?}",
     );
 }
@@ -374,7 +565,7 @@ fn catches_node_count_mismatch() {
 
     let errors = check_all_invariants(&g);
     assert!(
-        errors.iter().any(|e| e.contains("Node count")),
+        errors.violations.iter().any(|e| e.contains("Node count")),
         "expected node count mismatch, got: {errors:?}",
     );
 }
@@ -389,7 +580,7 @@ fn catches_terminal_count_mismatch() {
 
     let errors = check_all_invariants(&g);
     assert!(
-        errors.iter().any(|e| e.contains("Terminal count")),
+        errors.violations.iter().any(|e| e.contains("Terminal count")),
         "expected terminal count mismatch, got: {errors:?}",
     );
 }
@@ -404,7 +595,7 @@ fn catches_depth_gate_violation() {
 
     let errors = check_all_invariants(&g);
     assert!(
-        errors.iter().any(|e| e.contains("D-I3")),
+        errors.violations.iter().any(|e| e.contains("D-I3")),
         "expected D-I3 violation, got: {errors:?}",
     );
 }
@@ -422,7 +613,7 @@ fn catches_hard_budget_violation() {
 
     let errors = check_all_invariants(&g);
     assert!(
-        errors.iter().any(|e| e.contains("Hard budget")),
+        errors.violations.iter().any(|e| e.contains("Hard budget")),
         "expected hard budget violation, got: {errors:?}",
     );
 }

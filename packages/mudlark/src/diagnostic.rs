@@ -205,7 +205,7 @@ pub fn diagnose_missed_violation<V: Accumulator + Inspectable>(
         grandparent_intensity = grandparent.intensity.to_f64_approx(),
         ?uncle_desc,
         max_uncle = max_uncle_intensity,
-        is_violation = v_intensity.to_f64_approx() > max_uncle_intensity,
+        is_violation = crate::rebalance::is_violated(vnodes, violated),
         "MISSED VIOLATION DIAGNOSIS",
     );
 

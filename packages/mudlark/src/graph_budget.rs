@@ -10,6 +10,7 @@
 
 use crate::graph::GvGraph;
 use crate::handle::GSlotPointer;
+use crate::traits::consistency::private::SealedPolicy;
 use crate::traits::{Accumulator, Coordinate, Inspectable};
 use crate::{evict, rebalance, required_headroom, vtree};
 
@@ -160,6 +161,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// 3. Trailing `rebalance()` if any evictions occurred.
     #[allow(clippy::too_many_lines)]
     fn evict_candidates(&mut self, stop_at: Option<usize>) -> u32 {
+        let count_scope = crate::rounding_count::Scope::begin_if_idle();
         let candidates = evict::scan_for_candidates(self);
         let _span = tracing::debug_span!("evict_batch", candidate_count = candidates.len(),).entered();
         let mut evicted: u32 = 0;
@@ -246,6 +248,9 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
             self.debug_assert_plateau_mirror_consistency("POST-EVICT");
         }
 
+        if let Some(scope) = count_scope {
+            <V::Consistency as SealedPolicy<V>>::record(&mut self.consistency_evidence, scope.finish());
+        }
         evicted
     }
 }

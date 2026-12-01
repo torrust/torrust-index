@@ -186,6 +186,7 @@ rngs
 Roboto
 rogressive
 rolloff
+roundoff
 rustdoc
 RUSTDOCFLAGS
 RUSTFLAGS

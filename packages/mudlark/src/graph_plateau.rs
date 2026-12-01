@@ -26,6 +26,28 @@ use crate::plateau::PlateauBasis;
 use crate::plateau::{BasisEdge, Plateau};
 use crate::traits::{Accumulator, Coordinate, Inspectable};
 
+#[cfg(all(test, feature = "dynamic-contour-tracking"))]
+thread_local! {
+    static CONSISTENCY_FAULT: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(all(test, debug_assertions, feature = "dynamic-contour-tracking"))]
+pub fn inject_consistency_fault(site: u8) {
+    CONSISTENCY_FAULT.with(|fault| fault.set(site));
+}
+
+#[cfg(all(test, feature = "dynamic-contour-tracking"))]
+fn take_consistency_fault(site: u8) -> bool {
+    CONSISTENCY_FAULT.with(|fault| {
+        if fault.get() == site {
+            fault.set(0);
+            true
+        } else {
+            false
+        }
+    })
+}
+
 impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N> {
     // ── Plateau accessor ────────────────────────────────────────
 
@@ -96,6 +118,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// identify which mutation path caused divergence.
     #[cfg(feature = "dynamic-contour-tracking")]
     pub(crate) fn debug_assert_plateau_mirror_consistency(&self, label: &str) {
+        let pause = crate::rounding_count::Pause::new();
         // Always run in debug builds (cargo test); optionally in
         // release when a tracing subscriber is active at DEBUG.
         if !cfg!(debug_assertions) && !tracing::enabled!(tracing::Level::DEBUG) {
@@ -103,7 +126,32 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         }
 
         let rebuilt = self.build_plateaus();
-        if self.plateaus != rebuilt {
+        let detached_stages = pause.stages().unwrap_or(u64::MAX);
+        let mut report = crate::invariants::InvariantReport::default();
+        if self.plateaus.keys().ne(rebuilt.keys()) {
+            report.violations.push("C13: plateau keys differ".to_string());
+        }
+        for (&key, dynamic) in &self.plateaus {
+            if let Some(static_plateau) = rebuilt.get(&key) {
+                if dynamic.basis_edge != static_plateau.basis_edge
+                    || dynamic.start != static_plateau.start
+                    || dynamic.end != static_plateau.end
+                    || dynamic.depth != static_plateau.depth
+                {
+                    report.violations.push(format!("C13: plateau geometry differs at {key:?}"));
+                }
+                crate::invariants::assess(
+                    "C13",
+                    dynamic.sum,
+                    static_plateau.sum,
+                    &self.consistency_evidence,
+                    detached_stages,
+                    crate::traits::consistency::RelationKind::Plateau,
+                    &mut report,
+                );
+            }
+        }
+        if !report.violations.is_empty() {
             // Find differing keys
             let dyn_keys: std::collections::BTreeSet<_> = self.plateaus.keys().collect();
             let stat_keys: std::collections::BTreeSet<_> = rebuilt.keys().collect();
@@ -160,47 +208,46 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
             }
 
             for &&&key in &differing {
-                let dyn_p = &self.plateaus[key];
-                let stat_p = &rebuilt[key];
-                let basis = self.plateau_basis.basis_elements(key);
-                tracing::error!(
-                    key = ?key,
-                    dyn_depth = dyn_p.depth,
-                    dyn_start = ?dyn_p.start,
-                    dyn_end = ?dyn_p.end,
-                    dyn_sum = ?dyn_p.sum,
-                    stat_depth = stat_p.depth,
-                    stat_start = ?stat_p.start,
-                    stat_end = ?stat_p.end,
-                    stat_sum = ?stat_p.sum,
-                    basis = ?basis.iter().map(|g| g.index()).collect::<Vec<_>>(),
-                    "DIFFERS",
-                );
-                for &gid in basis {
-                    if self.gnodes.is_occupied(gid.index()) {
-                        let g = self.gnodes.get(gid.index());
-                        let ud = uniform_contour_depth_of(&self.gnodes, gid);
-                        tracing::error!(
-                            gid = gid.index(),
-                            state = ?g.state(),
-                            lo = ?g.lo,
-                            hi = ?g.end(N),
-                            sum = ?g.sum,
-                            uniform_depth = ?ud,
-                            "  basis element",
-                        );
-                    }
-                }
+                self.log_differing_plateau(*key, &rebuilt);
             }
 
             tracing::error!(dump = %crate::invariants::dump_gtree::<C, V, N>(self), "G-TREE DUMP");
+        }
+        crate::invariants::emit_mutation_report(&report, label);
+    }
 
-            panic!(
-                "{label}: dynamic-contour-tracking mirror diverged from static rebuild\n\
-                 left (dynamic): {:#?}\n\
-                 right (static): {:#?}",
-                self.plateaus, rebuilt
-            );
+    #[cfg(feature = "dynamic-contour-tracking")]
+    fn log_differing_plateau(&self, key: BasisEdge<C>, rebuilt: &BTreeMap<BasisEdge<C>, Plateau<C, V>>) {
+        let dyn_p = &self.plateaus[&key];
+        let stat_p = &rebuilt[&key];
+        let basis = self.plateau_basis.basis_elements(&key);
+        tracing::error!(
+            key = ?key,
+            dyn_depth = dyn_p.depth,
+            dyn_start = ?dyn_p.start,
+            dyn_end = ?dyn_p.end,
+            dyn_sum = ?dyn_p.sum,
+            stat_depth = stat_p.depth,
+            stat_start = ?stat_p.start,
+            stat_end = ?stat_p.end,
+            stat_sum = ?stat_p.sum,
+            basis = ?basis.iter().map(|g| g.index()).collect::<Vec<_>>(),
+            "DIFFERS",
+        );
+        for &gid in basis {
+            if self.gnodes.is_occupied(gid.index()) {
+                let g = self.gnodes.get(gid.index());
+                let ud = uniform_contour_depth_of(&self.gnodes, gid);
+                tracing::error!(
+                    gid = gid.index(),
+                    state = ?g.state(),
+                    lo = ?g.lo,
+                    hi = ?g.end(N),
+                    sum = ?g.sum,
+                    uniform_depth = ?ud,
+                    "  basis element",
+                );
+            }
         }
     }
 
@@ -802,23 +849,61 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         }
     }
 
-    /// Rebuild `self.plateaus` and `self.plateau_basis` key-assignments
-    /// from the existing basis elements, using the **standard merge**
-    /// (adjacent same-depth only).
-    ///
-    /// The incremental `place_basis_element` path can produce
-    /// non-contiguous plateaus when entries are inserted in a
-    /// temporal order that differs from `BasisEdge` order.  This
-    /// normalisation pass — cheap, O(B log B) — corrects that by
-    /// re-grouping the existing basis elements left-to-right, exactly
-    /// matching the logic used by `build_plateaus()`.
-    ///
-    /// ADR-M-031: gated behind `plateaus_dirty` flag.  After sorted
-    /// placement was introduced for observe-path callers, this
-    /// function is only needed for batch-eviction and decay paths.
-    /// Early-returns O(1) when the flag is not set.
+    /// Assess a collected key's sum against the sweep sum.
+    #[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
+    pub(crate) fn normalization_key_report(&self, values: &[V], sweep: V) -> crate::invariants::InvariantReport {
+        let mut report = crate::invariants::InvariantReport::default();
+        crate::invariants::assess_fold(
+            "C08",
+            values.iter().copied(),
+            sweep,
+            &self.consistency_evidence,
+            crate::traits::consistency::RelationKind::Plateau,
+            &mut report,
+        );
+        report
+    }
+
+    /// Assess the total energies before and after normalization.
+    #[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
+    pub(crate) fn normalization_total_report(
+        &self,
+        old: Result<(V, u64), String>,
+        new: Result<(V, u64), String>,
+    ) -> crate::invariants::InvariantReport {
+        let mut report = crate::invariants::InvariantReport::default();
+        match (old, new) {
+            (Ok((old, old_stages)), Ok((new, new_stages))) => {
+                if let Some(stages) = old_stages.checked_add(new_stages) {
+                    crate::invariants::assess(
+                        "C09",
+                        old,
+                        new,
+                        &self.consistency_evidence,
+                        stages,
+                        crate::traits::consistency::RelationKind::Plateau,
+                        &mut report,
+                    );
+                } else {
+                    report.assessments.push(crate::ConsistencyFinding {
+                        site: "C09",
+                        context: format!("old={old:?}, new={new:?}"),
+                        outcome: crate::ConsistencyOutcome::Indeterminate("checker stage count overflow".to_string()),
+                    });
+                }
+            }
+            (left, right) => report
+                .violations
+                .push(format!("C09: unrepresentable total: {left:?}, {right:?}")),
+        }
+        report
+    }
+
+    /// Rebuild `self.plateaus` and `self.plateau_basis` key assignments
+    /// from the existing basis elements, merging adjacent equal-depth runs.
+    /// The dirty flag makes a clean call O(1) (ADR-M-031).
     #[cfg(feature = "dynamic-contour-tracking")]
-    #[allow(clippy::too_many_lines, clippy::float_cmp)]
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn normalize_plateaus(&mut self) {
         use crate::gnode::GState;
         use crate::plateau::{BasisEdge, Plateau, basis_edge_of};
@@ -833,9 +918,17 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
 
         // ── Step 0: capture old total for conservation check ────
         #[cfg(debug_assertions)]
-        let old_total: f64 = {
-            let build = self.build_plateaus();
-            build.values().map(|p| p.sum.to_f64_approx()).sum()
+        let old_total = {
+            let pause = crate::rounding_count::Pause::new();
+            let built = self.build_plateaus();
+            let result = crate::traits::consistency::checked_fold(built.values().map(|p| p.sum));
+            result.and_then(|(sum, stages)| {
+                pause
+                    .stages()
+                    .and_then(|detached| stages.checked_add(detached))
+                    .map(|total_stages| (sum, total_stages))
+                    .ok_or_else(|| "detached count overflow".to_string())
+            })
         };
 
         // ── Step 1: DFS collection ──────────────────────────────
@@ -949,18 +1042,21 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         #[cfg(debug_assertions)]
         {
             // Group collected element sums by assigned plateau key.
-            let mut key_sums: std::collections::BTreeMap<BasisEdge<C>, f64> = std::collections::BTreeMap::new();
+            let mut key_sums: std::collections::BTreeMap<BasisEdge<C>, Vec<V>> = std::collections::BTreeMap::new();
             for (i, (key, _gid)) in assignments.iter().enumerate() {
-                *key_sums.entry(*key).or_default() += elems[i].5.to_f64_approx();
+                key_sums.entry(*key).or_default().push(elems[i].5);
             }
-            for (key, elem_sum) in &key_sums {
-                let sweep_sum = new_plateaus[key].sum.to_f64_approx();
-                debug_assert!(
-                    sweep_sum == *elem_sum || (sweep_sum - elem_sum).abs() < 1e-9,
-                    "normalize_plateaus step 2: sweep sum {sweep_sum} != \
-                     element sum {elem_sum} for plateau {key:?}",
-                );
+            let mut report = crate::invariants::InvariantReport::default();
+            for (key, values) in key_sums {
+                #[cfg(test)]
+                if values.iter().any(|value| *value != V::zero()) && take_consistency_fault(8) {
+                    new_plateaus.get_mut(&key).expect("assigned plateau").sum = V::zero();
+                }
+                let result = self.normalization_key_report(&values, new_plateaus[&key].sum);
+                report.violations.extend(result.violations);
+                report.assessments.extend(result.assessments);
             }
+            crate::invariants::emit_mutation_report(&report, "normalize step 2");
         }
 
         // ── Step 3: swap maps ───────────────────────────────────
@@ -981,16 +1077,26 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         // ── Conservation: total plateau energy unchanged ─────────
         #[cfg(debug_assertions)]
         {
-            let new_total: f64 = {
-                let build = self.build_plateaus();
-                build.values().map(|p| p.sum.to_f64_approx()).sum()
+            let new_total = {
+                let pause = crate::rounding_count::Pause::new();
+                let built = self.build_plateaus();
+                let result = crate::traits::consistency::checked_fold(built.values().map(|p| p.sum));
+                result.and_then(|(sum, stages)| {
+                    pause
+                        .stages()
+                        .and_then(|detached| stages.checked_add(detached))
+                        .map(|total_stages| (sum, total_stages))
+                        .ok_or_else(|| "detached count overflow".to_string())
+                })
             };
-            debug_assert!(
-                old_total == new_total || (old_total - new_total).abs() < 1e-9,
-                "normalize_plateaus: total plateau energy changed: \
-                 old={old_total}, new={new_total}, delta={}",
-                new_total - old_total,
-            );
+            #[cfg(test)]
+            let new_total = if take_consistency_fault(9) {
+                new_total.map(|(_, stages)| (V::zero(), stages))
+            } else {
+                new_total
+            };
+            let report = self.normalization_total_report(old_total, new_total);
+            crate::invariants::emit_mutation_report(&report, "normalize conservation");
         }
     }
 
@@ -1046,7 +1152,6 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// recomputed `Σ basis_elements.sum`. Panics with a labelled
     /// message identifying the offending plateau.
     #[cfg(feature = "dynamic-contour-tracking")]
-    #[allow(clippy::float_cmp)]
     pub(crate) fn debug_check_plateau_sums(&self, label: &str) {
         // Always run in debug builds (cargo test); optionally in
         // release when a tracing subscriber is active at DEBUG.
@@ -1054,25 +1159,28 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
             return;
         }
 
+        let mut report = crate::invariants::InvariantReport::default();
         for (&key, plateau) in &self.plateaus {
-            let elems: Vec<_> = self
-                .plateau_basis
-                .basis_elements(&key)
-                .iter()
-                .map(|&gid| {
-                    let g = self.gnodes.get(gid.index());
-                    (gid.index(), g.sum.to_f64_approx(), format!("{:?}", g.state()))
-                })
-                .collect();
-            let expected: f64 = elems.iter().map(|e| e.1).sum();
-            let actual = plateau.sum.to_f64_approx();
-            assert!(
-                expected == actual || (expected - actual).abs() < 1e-9,
-                "{label}: plateau sum mismatch at key {key:?}\n\
-                 tracked={actual}, recomputed={expected}\n\
-                 basis_elements={elems:?}",
+            let mut values = Vec::new();
+            for &gid in self.plateau_basis.basis_elements(&key) {
+                if self.gnodes.is_occupied(gid.index()) {
+                    values.push(self.gnodes.get(gid.index()).sum);
+                } else {
+                    report
+                        .violations
+                        .push(format!("C10 at {key:?}: unoccupied basis node {}", gid.index()));
+                }
+            }
+            crate::invariants::assess_fold(
+                "C10",
+                values,
+                plateau.sum,
+                &self.consistency_evidence,
+                crate::traits::consistency::RelationKind::Plateau,
+                &mut report,
             );
         }
+        crate::invariants::emit_mutation_report(&report, label);
     }
 
     // ── Fixup + repair ──────────────────────────────────────────
@@ -1352,11 +1460,44 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     // compiler emits a no-op stub and dead-code-eliminates the
     // call site.
 
+    #[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
+    pub(crate) fn plateau_value_report(
+        &self,
+        site: &'static str,
+        key: crate::plateau::BasisEdge<C>,
+        kind: crate::traits::consistency::RelationKind,
+    ) -> crate::invariants::InvariantReport {
+        let mut report = crate::invariants::InvariantReport::default();
+        let values = self
+            .plateau_basis
+            .basis_elements(&key)
+            .iter()
+            .filter_map(|&node| {
+                if self.gnodes.is_occupied(node.index()) {
+                    Some(self.gnodes.get(node.index()).sum)
+                } else {
+                    report
+                        .violations
+                        .push(format!("{site}: unoccupied basis node {}", node.index()));
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        crate::invariants::assess_fold(
+            site,
+            values,
+            self.plateaus[&key].sum,
+            &self.consistency_evidence,
+            kind,
+            &mut report,
+        );
+        report
+    }
+
     /// Post-observe: delta-propagate plateau sums along the
     /// receiver → root path.
     #[cfg(feature = "dynamic-contour-tracking")]
-    pub(crate) fn plateau_after_observe<O: crate::traits::Observation<V>>(&mut self, g_id: GSlotPointer, delta: O) {
-        let value_v: V = O::accumulate(V::zero(), delta);
+    pub(crate) fn plateau_after_observe(&mut self, g_id: GSlotPointer, value_v: V) {
         let mut cur = Some(g_id);
         while let Some(id) = cur {
             if let Some(key) = self.plateau_basis.plateau_key(id)
@@ -1369,37 +1510,17 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
 
         #[cfg(debug_assertions)]
         {
+            let mut report = crate::invariants::InvariantReport::default();
             let mut cur = Some(g_id);
             while let Some(id) = cur {
                 if let Some(key) = self.plateau_basis.plateau_key(id) {
-                    let elems: Vec<_> = self
-                        .plateau_basis
-                        .basis_elements(&key)
-                        .iter()
-                        .map(|&r| {
-                            let g = self.gnodes.get(r.index());
-                            (r.index(), g.sum.to_f64_approx(), format!("{:?}", g.state()))
-                        })
-                        .collect();
-                    let expected: V = self
-                        .plateau_basis
-                        .basis_elements(&key)
-                        .iter()
-                        .map(|&r| self.gnodes.get(r.index()).sum)
-                        .fold(V::zero(), V::add);
-                    assert_eq!(
-                        self.plateaus[&key].sum,
-                        expected,
-                        "POST-OBSERVE: plateau sum drift at key {key:?}\n\
-                         delta={}, g_id=G({}), cur_node=G({})\n\
-                         basis_elements={elems:?}",
-                        value_v.to_f64_approx(),
-                        g_id.index(),
-                        id.index(),
-                    );
+                    let result = self.plateau_value_report("C14", key, crate::traits::consistency::RelationKind::Plateau);
+                    report.violations.extend(result.violations);
+                    report.assessments.extend(result.assessments);
                 }
                 cur = self.gnodes.get(id.index()).parent;
             }
+            crate::invariants::emit_mutation_report(&report, "POST-OBSERVE");
         }
     }
 
@@ -1407,7 +1528,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     #[cfg(not(feature = "dynamic-contour-tracking"))]
     #[inline(always)]
     #[allow(clippy::unused_self, clippy::needless_pass_by_ref_mut)]
-    pub(crate) const fn plateau_after_observe<O: crate::traits::Observation<V>>(&mut self, _g_id: GSlotPointer, _delta: O) {}
+    pub(crate) const fn plateau_after_observe(&mut self, _g_id: GSlotPointer, _value_v: V) {}
 
     /// Post-bootstrap-split: parent was terminal → now balanced
     /// internal. Remove old basis element and re-place at child depth.
@@ -1634,17 +1755,21 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
                 .iter()
                 .map(|&r| self.gnodes.get(r.index()).sum)
                 .fold(V::zero(), V::add);
+            #[cfg(test)]
+            if plateau.sum != V::zero() && take_consistency_fault(15) {
+                plateau.sum = V::zero();
+            }
         }
 
         #[cfg(debug_assertions)]
-        for (&key, plateau) in &self.plateaus {
-            let expected: V = self
-                .plateau_basis
-                .basis_elements(&key)
-                .iter()
-                .map(|&r| self.gnodes.get(r.index()).sum)
-                .fold(V::zero(), V::add);
-            assert_eq!(plateau.sum, expected, "POST-{label}: plateau sum drift at key {key:?}");
+        {
+            let mut report = crate::invariants::InvariantReport::default();
+            for &key in self.plateaus.keys() {
+                let result = self.plateau_value_report("C15", key, crate::traits::consistency::RelationKind::Replay);
+                report.violations.extend(result.violations);
+                report.assessments.extend(result.assessments);
+            }
+            crate::invariants::emit_mutation_report(&report, label);
         }
     }
 

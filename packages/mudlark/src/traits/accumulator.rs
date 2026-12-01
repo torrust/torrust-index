@@ -3,6 +3,8 @@
 
 use std::fmt::Debug;
 
+use super::{ConsistencyPolicy, Exact, IeeeF32, IeeeF64, ValueDomain};
+
 /// Intensity / accumulation type for the G-V Tree.
 ///
 /// # Summary
@@ -119,11 +121,13 @@ use std::fmt::Debug;
 /// | **P4** | Identity: `add(a, zero()) == a` (implies P3) | Ghost eviction fast path; sum-propagation early termination |
 /// | **P5** | Associativity | Propagation-free structural rearrangement; with P1: Fibonacci depth bound |
 ///
-/// The Standard configuration requires all of P0–P5.  All built-in
-/// unsigned and float types satisfy this: `zero()` is `0` / `0.0`,
-/// which is simultaneously the additive identity, the minimum, and
-/// the idempotent ground, and ordinary addition is commutative and
-/// associative.
+/// The Standard configuration requires all of P0–P5. Unsigned built-ins
+/// satisfy the addition laws on representable sums. IEEE addition is not
+/// exactly associative; its policy assesses supported finite, nonnegative
+/// histories through counted roundoff bounds. Signed float wrappers admit
+/// negative own values but do not inherit nonnegative governance guarantees.
+/// Mixed-sign infinite decay may produce NaN stored sums; a copy relation
+/// involving such a sum is indeterminate rather than a violation.
 ///
 /// ## Overflow behaviour
 ///
@@ -148,8 +152,11 @@ use std::fmt::Debug;
 /// # Implementations
 ///
 /// Provided for `u8`, `u16`, `u32`, `u64`, `u128`, `f32`, `f64`.
-/// All satisfy the Standard configuration (P0–P5); see the
-/// [property summary](#property-summary) above.
+/// Primitive floats select a nonnegative domain and their IEEE policy.
+/// Signed wrappers select the same numerical policy with a signed domain.
+/// Custom types must choose a sealed consistency policy and a domain,
+/// implement nonpanicking checked addition, and keep checked addition in
+/// agreement with ordinary addition where it returns a value.
 ///
 /// Signed integer types (`i8`–`i128`) violate **P2** (zero is not
 /// their smallest value) and are therefore excluded — see ADR-M-033
@@ -157,6 +164,39 @@ use std::fmt::Debug;
 /// hierarchy.
 ///
 /// # Examples
+///
+/// A custom accumulator must declare its policy and domain:
+///
+/// ```compile_fail
+/// use torrust_mudlark::{Accumulator, ValueDomain};
+/// #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+/// struct Missing(u64);
+/// impl Accumulator for Missing {
+///     const DOMAIN: ValueDomain = ValueDomain::NonNegative;
+///     fn zero() -> Self { Self(0) }
+///     fn add(self, other: Self) -> Self { Self(self.0 + other.0) }
+///     fn checked_add(self, other: Self) -> Option<Self> { self.0.checked_add(other.0).map(Self) }
+///     fn sub(self, other: Self) -> Self { Self(self.0 - other.0) }
+///     fn checked_sub(self, other: Self) -> Option<Self> { self.0.checked_sub(other.0).map(Self) }
+/// }
+/// ```
+///
+/// A float carrier without `Eq` cannot select `Exact`:
+///
+/// ```compile_fail
+/// use torrust_mudlark::{Accumulator, Exact, ValueDomain};
+/// #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+/// struct Rounded(f64);
+/// impl Accumulator for Rounded {
+///     type Consistency = Exact;
+///     const DOMAIN: ValueDomain = ValueDomain::NonNegative;
+///     fn zero() -> Self { Self(0.0) }
+///     fn add(self, other: Self) -> Self { Self(self.0 + other.0) }
+///     fn checked_add(self, other: Self) -> Option<Self> { Some(self.add(other)) }
+///     fn sub(self, other: Self) -> Self { Self(self.0 - other.0) }
+///     fn checked_sub(self, other: Self) -> Option<Self> { Some(self.sub(other)) }
+/// }
+/// ```
 ///
 /// ```
 /// use torrust_mudlark::Accumulator;
@@ -199,6 +239,12 @@ use std::fmt::Debug;
 ///
 /// [ADR-M-032]: https://github.com/torrust/torrust-index/blob/develop/packages/mudlark/adr/032-three-surface-model.md
 pub trait Accumulator: Copy + PartialOrd + Debug + Default + Send + Sync + 'static {
+    /// Library policy used to assess stored value relations.
+    type Consistency: ConsistencyPolicy<Self>;
+
+    /// Admissible sign of stored own values.
+    const DOMAIN: ValueDomain;
+
     /// The additive identity (ground element).
     ///
     /// Under the Standard configuration, this is simultaneously the
@@ -211,6 +257,13 @@ pub trait Accumulator: Copy + PartialOrd + Debug + Default + Send + Sync + 'stat
     /// Must be commutative (P0) and associative (P5).
     #[must_use]
     fn add(self, other: Self) -> Self;
+
+    /// Adds without panicking on arithmetic nonrepresentability.
+    ///
+    /// A returned value must agree with [`add`](Self::add). An implementor
+    /// must return `None` when the result cannot be represented.
+    #[must_use]
+    fn checked_add(self, other: Self) -> Option<Self>;
 
     /// Same-type subtraction for refinement and remainder computation.
     ///
@@ -243,12 +296,20 @@ pub trait Accumulator: Copy + PartialOrd + Debug + Default + Send + Sync + 'stat
 macro_rules! impl_accumulator_uint {
     ($($ty:ty),+) => {$(
         impl Accumulator for $ty {
+            type Consistency = Exact;
+            const DOMAIN: ValueDomain = ValueDomain::NonNegative;
+
             #[inline]
             fn zero() -> Self { 0 }
 
             #[inline]
             fn add(self, other: Self) -> Self {
-                self.checked_add(other).expect("attempt to add with overflow")
+                <$ty>::checked_add(self, other).expect("attempt to add with overflow")
+            }
+
+            #[inline]
+            fn checked_add(self, other: Self) -> Option<Self> {
+                <$ty>::checked_add(self, other)
             }
 
             #[inline]
@@ -269,6 +330,9 @@ impl_accumulator_uint!(u8, u16, u32, u64, u128);
 // ── Floating-point implementations ──────────────────────────────────
 
 impl Accumulator for f32 {
+    type Consistency = IeeeF32;
+    const DOMAIN: ValueDomain = ValueDomain::NonNegative;
+
     #[inline]
     fn zero() -> Self {
         0.0
@@ -276,7 +340,13 @@ impl Accumulator for f32 {
 
     #[inline]
     fn add(self, other: Self) -> Self {
+        crate::rounding_count::stage();
         self + other
+    }
+
+    #[inline]
+    fn checked_add(self, other: Self) -> Option<Self> {
+        Some(self + other)
     }
 
     #[inline]
@@ -291,6 +361,9 @@ impl Accumulator for f32 {
 }
 
 impl Accumulator for f64 {
+    type Consistency = IeeeF64;
+    const DOMAIN: ValueDomain = ValueDomain::NonNegative;
+
     #[inline]
     fn zero() -> Self {
         0.0
@@ -298,7 +371,13 @@ impl Accumulator for f64 {
 
     #[inline]
     fn add(self, other: Self) -> Self {
+        crate::rounding_count::stage();
         self + other
+    }
+
+    #[inline]
+    fn checked_add(self, other: Self) -> Option<Self> {
+        Some(self + other)
     }
 
     #[inline]

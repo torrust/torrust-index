@@ -7,11 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking changes
+
+- Require `Accumulator::checked_add`, `Accumulator::DOMAIN` and a sealed consistency policy; `check_all_invariants` now returns `InvariantReport` rather than a list of strings. Nonnegative graphs refuse negative or unordered prospective own values in every profile, and the refusal panic text now names the declared domain. Use `SignedF32` or `SignedF64` for signed floating observations.
+
 ### Changed
 
+- Built-in floats use counted IEEE evidence; exact values use checked native equality. Checker reports retain indeterminate assessments beside established violations.
+- Refuse negative or unordered prospective own values in nonnegative graphs before writes in every profile. Signed float wrappers admit negative values while retaining the existing signed governance limitations. Decay validates all prospective own values before committing them.
+- Preserve admitted infinite decay and report infinity-dependent consistency relations as indeterminate. Unknown observation work prevents plateau certification until a completed decay rebuild restores its history.
+- Keep reconstruction behavior pending its separate fallible residual path: nonnegative rounded reconstruction will silently clamp only certified rounding-negative emitted spans and refuse larger or unsupported negatives; signed residuals will remain as computed.
 - Check float cell alignment from exponent and significand bits, avoiding runtime powers and remainders during geometry queries.
+- Release tracing reports plateau and rebalance findings without panicking; explicit invariant assertions still panic on established violations.
 
-## [2.0.0] - 2026-11-27
+## [2.0.0] - Unreleased
 
 ### Changed
 

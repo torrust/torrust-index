@@ -97,6 +97,13 @@ use super::Accumulator;
 ///
 /// [ADR-M-032]: https://github.com/torrust/torrust-index/blob/develop/packages/mudlark/adr/032-three-surface-model.md
 pub trait Observation<V: Accumulator>: Copy + Debug + Send + Sync {
+    /// Upper bound on additive rounding stages, including conversions.
+    ///
+    /// A custom implementation must count every stage and represent addition
+    /// of its supplied mathematical delta without a hidden transformation.
+    /// Under-declaring stages can falsely report a value within the bound.
+    const ROUNDING_STAGES: Option<u32> = None;
+
     /// Additive update: `current + delta`, in `Self`'s precision,
     /// stored as `V`.
     fn accumulate(current: V, delta: Self) -> V;
@@ -138,6 +145,8 @@ pub trait ScalableObservation<V: Accumulator>: Observation<V> {
 /// [`Attenuatable::attenuate`](super::Attenuatable::attenuate)
 /// directly (ADR-M-024).
 impl<V: Accumulator> Observation<V> for V {
+    const ROUNDING_STAGES: Option<u32> = Some(1);
+
     #[inline]
     fn accumulate(current: V, delta: Self) -> V {
         V::add(current, delta)
@@ -170,6 +179,8 @@ impl_observation_f64_to_uint!(u8, u16, u32, u64, u128);
 
 /// `f64` as observation on `f32` (narrowing).
 impl Observation<f32> for f64 {
+    const ROUNDING_STAGES: Option<u32> = Some(2);
+
     #[inline]
     #[allow(clippy::cast_possible_truncation)]
     fn accumulate(current: f32, delta: Self) -> f32 {

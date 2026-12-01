@@ -85,7 +85,7 @@ fn f64_depth_alternating_observations_invariants() {
     if !errors.is_empty() {
         for (step, errs) in &errors {
             tracing::debug!("INVARIANT VIOLATION at step {step}:");
-            for e in errs {
+            for e in &errs.violations {
                 tracing::debug!("  ✗ {e}");
             }
         }
@@ -103,7 +103,7 @@ fn f64_depth_alternating_observations_invariants() {
     g.decay(g.g_root(), 0.5, 0.0);
     let post_decay_errs = check_all_invariants(&g);
     assert!(
-        post_decay_errs.is_empty(),
+        post_decay_errs.violations.is_empty(),
         "Post-decay invariant violations: {post_decay_errs:?}"
     );
 }
