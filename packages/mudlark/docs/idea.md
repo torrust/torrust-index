@@ -432,7 +432,7 @@ The property hierarchy separates into structural and semantic groups:
 
 Features are unlockable, not tier-gated. An implementation can check which properties its value space satisfies and enable the corresponding fast paths. No runtime dispatch — the checks are resolvable at construction time (or compile time for monomorphic instantiations).
 
-> _Note (propagation-free rearrangement)._ Contraction (§11.3) takes a 3-node parent with children $\{h, a, b\}$ and produces a 2-node with children $\{h, s\}$ where $s.\text{int} = a \oplus b$. The parent's old aggregate was $(h \oplus a) \oplus b$ (under some parenthesisation); the new aggregate is $h \oplus (a \oplus b)$. These are equal iff P5 holds. Standard promote and skip promote involve analogous regroupings. Without P5, the rearranged parent's stored sum diverges from its recomputed-from-children sum, and `propagate_v_sums_from(p)` must be called to restore V-I1. With P5, the stored sum is already correct and the $O(h_V)$ propagation is avoided. The pseudocode in §§11.3–11.5 comments "no propagation needed" — **this claim is conditional on P5.** Implementations supporting non-associative value spaces must add the propagation call.
+> _Note (propagation-free rearrangement)._ Contraction (§11.3) takes a 3-node parent with children $\{h, a, b\}$ and produces a 2-node with children $\{h, s\}$ where $s.\text{int} = a \oplus b$. The parent's old aggregate was $(h \oplus a) \oplus b$ (under some parenthesisation); the new aggregate is $h \oplus (a \oplus b)$. These are equal iff P5 holds. Standard promote and skip promote involve analogous regroupings. Without P5, the rearranged parent's stored sum diverges from its recomputed-from-children sum, and `propagate_v_sums_from(p)` must be called to restore V-I1. With P5, the stored sum is already correct and the $O(h_V)$ propagation is avoided. The pseudocode in §§11.3–11.5 comments "no propagation needed" — **this claim is conditional on P5.** Implementations supporting non-associative value spaces must add the propagation call. The exact nonnegative repair theorem (§THEORY M-A.8) uses exact subtree weights in every topology-steering comparison; it does not prove convergence after native floating refolds. Refolding restores the local sum identity but requires complete bidirectional rechecking and a separate termination argument for inexact governance.
 
 > _Note (ghost detection vs. ghost fast path)._ A **ghost** is an entry whose importance equals $\nu$. Under P2, $\nu$ is the minimum element of $I$, so a ghost has the lowest possible importance. Under P4, absorbing a ghost's value is a no-op ($\nu \oplus a = a$), enabling the fast eviction path. P2 provides a **semantic** signal: "importance equals $\nu$" means "at minimum, never observed." P4 provides the **computational** fast path. Under ordinary addition on $[0, \infty)$, P2 implies P4 (P2 forces $\nu = 0$ on this carrier, giving P4), so the distinction does not arise. On other carriers (e.g., $[1, \infty)$ with $\nu = 1$), P2 holds without P4 — ghosts are detectable but the fast path is unavailable. For general value spaces, P4 is the enabling property; P2 adds interpretive clarity but is neither necessary nor sufficient for the fast path.
 
@@ -4158,7 +4158,7 @@ function escalate_after_promote(p):
 
     // Re-check: contraction alone may resolve the trigger
     if direct:  needs_skip ← is_violated(h)
-    else:       needs_skip ← any_child_violated(h)
+    else:       needs_skip ← is_violated(merged_p)
     if not needs_skip: return
 
     // Ensure g is a 2-node
@@ -4170,7 +4170,7 @@ function escalate_after_promote(p):
         push_promoted_violations(g)
         // Re-check after g's contraction
         if direct:  needs_skip ← is_violated(h)
-        else:       needs_skip ← any_child_violated(h)
+        else:       needs_skip ← is_violated(h) or is_violated(merged_p)
         if not needs_skip: return
 
     // Skip h past p to g, breaking the cycle
@@ -4183,7 +4183,7 @@ function escalate_after_promote(p):
         push_side_effect_violations(merged_g)
 ```
 
-The key insight: standard promotion followed by contraction is a no-op (the 3-node is created then undone). Escalation detects this before it becomes infinite and takes skip_promote instead, advancing $h$ one level higher.
+The merged-node recheck is essential: after contraction, an indirect trigger is handled by testing the merged aggregate against its own uncles; after grandparent contraction, either it or the isolated child may require the skip. This matches the source dispatcher. The exact nonnegative termination proof (§THEORY M-A.8) accounts for contraction-only returns, neutral standard promotions and these escalation rechecks; advancing one node alone is not a bound on all future repairs.
 
 > _Note._ Escalation always dispatches to skip promote, even when `h` backs a semi-internal G-node. Legacy promotion is deliberately suppressed in the escalation path: the cycle-breaking logic must be simple and side-effect-free with respect to the G-Tree. The semi-internal entry can earn legacy promotion through normal competitive dynamics in a future observation's rebalance.
 
