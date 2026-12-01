@@ -499,12 +499,12 @@ floating-point arithmetic overhead from the depth effect.
 
 | #   | Claim                                        | Source        | Verdict                                                 |
 | --- | -------------------------------------------- | ------------- | ------------------------------------------------------- |
-| 1   | $O(d_\text{geo})$ amortised observe          | §IDEA M-18.9  | **Confirmed**                                           |
+| 1 | $O(d_\text{geo})$ amortised observe | §IDEA M-18.8–M-18.9 | Empirically consistent on measured workloads; repair-cost premise remains unproved |
 | 2   | $O(1.44\,H + 1.67)$ entropy-optimal sampling | §IDEA M-18.2  | **Confirmed**                                           |
 | 3   | $O(d_{\text{geo}})$ point query (at most $O(N)$) | §IDEA M-5.2    | **Confirmed**                                           |
 | 4   | $O(1)$ plateau borrow                        | §API M-3.3    | **Confirmed**                                           |
 | 5   | $O(N)$ range sum                             | §IDEA M-4.6   | **Confirmed**                                           |
-| 6   | $O(\lvert G\rvert)$ decay                    | §IDEA M-18.9  | Nuanced — selective path sub-linear; full-tree untested |
+| 6 | Decay: G transform + global V refold/scan + actual repair and maintenance | §API M-5.2; §IDEA M-18.9 | Selective-path measurements do not establish an $O(\lvert G\rvert)$ bound for the complete operation; full-tree case untested |
 | 7   | Selectivity monotone with $q$                | bench plan §5 | Not confirmed — walk cost dominates                     |
 | 8   | $O(E_t + S_t)$ eviction scan                 | §IDEA M-12.2  | **Confirmed** — budget-gated                            |
 | 9   | Cold start faster than steady                | bench plan §5 | **Confirmed** — 6–13× faster                            |
@@ -531,11 +531,7 @@ floating-point arithmetic overhead from the depth effect.
   scale for growth-only operation. Sub-linear scaling means it
   gets cheaper per observation as the tree fills in.
 
-- **The rebalance machinery converges.** Even adversarial patterns
-  (zigzag, oscillating hotspot, cousin rivalry, gray code)
-  produce sub-linear scaling exponents (0.81–0.87). No
-  superlinear blowup detected across any of the 15 pathological
-  workloads.
+- **The measured rebalance workloads completed.** The 15 measured pathological workloads, including zigzag, oscillating hotspot, cousin rivalry and gray code, showed sub-linear scaling exponents of 0.81–0.87 without detected superlinear blowup. This is finite empirical evidence, not proof of convergence or of the open linear-cascade hypothesis in §IDEA M-12.9.3(C); the scoped repair theorem is §THEORY M-A.8.
 
 - **Left/right symmetry is confirmed.** At 10K observations the
   right-deep spine is actually 8% faster than left-deep,

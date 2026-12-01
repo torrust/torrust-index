@@ -8,10 +8,8 @@ parameters), [ADR-M-009](009-trait-decomposition.md) (trait
 decomposition, accumulator sub-traits),
 [ADR-M-010](010-observation-generics.md) (observation generics),
 [ADR-M-019](019-sampling-semantics.md) (sampling semantics)  
-**Spec:** §IDEA M-2 (Importance Interface — property hierarchy,
-feature table, collapse theorem), §IDEA M-8.6 (accumulation
-configurations), §IDEA M-8.8 (capability decomposition), §IDEA M-10.4
-(violation-free catalytic splits), §IDEA M-12.9.3 (finite-time bound)
+**Spec:** §IDEA M-2 (Importance Interface — property hierarchy, feature table, collapse theorem), §IDEA M-8.6 (accumulation configurations), §IDEA M-8.8 (capability decomposition), §IDEA M-10.4 (violation-free catalytic splits), §IDEA M-12.9.2 (scoped fixed-point theorem), §IDEA M-12.9.3 (finite event bound and conditional height estimates)
+
 
 ---
 
@@ -104,10 +102,7 @@ Because `V` is generic only over Standard-compatible types, every
    `vtree_insert` never create V-I3 violations — `zero()` is the
    bottom element and $\nu \oplus \nu = \nu$ (§IDEA M-10.4).
 
-2. **Ghost fast path** [P4]. A V-node with `importance == V::zero()`
-   is a ghost; eviction absorption is a no-op ($\nu \oplus a = a$),
-   skipping Steps 3–4 of §IDEA M-12.5. Per-ghost eviction cost is $O(1)$
-   instead of $O(h_V)$ (§IDEA M-12.9.3(B)).
+2. **Ghost numerical fast path** [P4]. A proven zero-identity absorption leaves the receiving value unchanged, allowing the redundant update and numerical ancestor walk to be skipped (§IDEA M-12.9.3(G.1)). This saves numerical work; it does not make the entire eviction O(1), suppress structural coverage or establish a contraction bound. The selected IEEE exact-zero condition is specified in ADR-M-044.
 
 3. **Fibonacci depth bound** [P1 + P5]. V-Tree height is bounded by
    $\log_\varphi n$ where $\varphi$ is the golden ratio (§IDEA M-18.1).
@@ -175,13 +170,8 @@ property profile (P0–P5) fails:
   depth bound does not hold; violation-free insertion is not
   guaranteed. (Spec §IDEA M-8.6.4 defines the signed configuration with
   properties {P0, P3, P4, P5}.)
-- **Elevated value spaces** ($\nu > 0$) where P2, P3, P4 fail.
-  Splits may create violations; the ghost fast path is unavailable;
-  contraction cost degrades from $O(|G|_0 \cdot h_V)$ to
-  $O(|G|_0 \cdot h_V^2)$ (§IDEA M-12.9.3). (Spec §IDEA M-8.6.5 defines the
-  elevated configuration with properties {P0, P1, P5}.)
-- **Types where `Default::default()` differs from the additive
-  identity** — P4 is violated.
+- **Elevated value spaces** ($\nu > 0$) where P2, P3, P4 fail. Splits may create violations; the ghost fast path is unavailable; no replacement contraction-work bound is established by §IDEA M-12.9.3 or §THEORY M-A.7. (Spec §IDEA M-8.6.5 defines the elevated configuration with properties {P0, P1, P5}.)
+- **Types where `Default::default()` differs from the additive identity** — P4 is violated.
 - **Types without `PartialOrd`** — P0 Totality is violated.
 
 No runtime property-selection, no conditional code paths, no
@@ -247,14 +237,4 @@ based on which capabilities they need.
   configurations need testing (they share the same value space;
   different projections). No adversarial signed-importance or
   elevated-ground scenarios.
-- **Future expansion.** If Signed or Elevated configuration support
-  is ever needed (e.g. for signed financial P&L or biased initial
-  importance), it would require either: (a) property-conditional code
-  paths — the spec already specifies fallback behaviour for each
-  missing property (§IDEA M-10.4: violation push on P2/P3 failure; §IDEA M-12.9.3:
-  degraded contraction bound on P4 failure; §§IDEA M-11.3–11.5: explicit
-  sum-propagation on P5 failure), or (b) a separate trait hierarchy
-  or distinct type. The property-based decomposition in the spec
-  (§IDEA M-2.3) provides the architectural roadmap; the current
-  implementation optimises for the common case by requiring the full
-  Standard profile.
+- **Future expansion.** If Signed or Elevated configuration support is ever needed (e.g. for signed financial P&L or biased initial importance), it would require either: (a) property-conditional code paths — the spec already specifies fallback behaviour for each missing property (§IDEA M-10.4: violation push on P2/P3 failure; §IDEA M-12.9.3: loss of zero-identity fast paths on P4 failure, without a proved replacement contraction bound; §§IDEA M-11.3–11.5: explicit sum-propagation on P5 failure), or (b) a separate trait hierarchy or distinct type. The property-based decomposition in the spec (§IDEA M-2.3) provides the architectural roadmap; the current implementation optimises for the common case by requiring the full Standard profile.

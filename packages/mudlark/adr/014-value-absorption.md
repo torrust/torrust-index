@@ -7,10 +7,7 @@
 (`check_evictions` — absorption on eviction)  
 **Surface:** 3 (Emulsion)
 
-**Spec references:** §IDEA M-12.4 (absorption semantics), §IDEA M-12.5
-(the eviction operation — Steps 1–10), §IDEA M-12.5.1 (Two-Path Coverage
-Lemma), §IDEA M-12.9.3(G) (ghost fast path — normative O(1) requirement),
-§IDEA M-8 (observation flow — energy conservation identity).
+**Spec references:** §IDEA M-12.4 (absorption semantics), §IDEA M-12.5 (the eviction operation — Steps 1–10), §IDEA M-12.5.1 (Two-Path Coverage Lemma), §IDEA M-12.9.3(G.1) (ghost numerical fast path — skip redundant zero updates), §IDEA M-8 (observation flow — energy conservation identity).
 
 **Related ADRs:**
 
@@ -107,7 +104,7 @@ identity from §IDEA M-8.
 absorption, then recompute from children for bit-level exactness.
 No call to `propagate_g_sums` or `recompute_g_sums`.
 
-### Ghost fast path (§IDEA M-12.5 Step 2, normative — §IDEA M-12.9.3(G))
+### Ghost fast path (§IDEA M-12.5 Step 2, normative — §IDEA M-12.9.3(G.1))
 
 When `c.sum = 0` (a ghost node), absorption adds zero to `p.own`.
 Steps 3–4 would propagate a zero delta and find no violations,
@@ -116,10 +113,7 @@ costing O(h_V) for no effect. The spec mandates skipping them
 exposure/evictable state genuinely changes, the V-entry must be
 removed, and the G-node deallocated.
 
-**Conforming implementations must implement this fast path** to
-achieve the O(|G|₀ · h_V) contraction work bound (§IDEA M-12.9.3(G)).
-Without it, ghost evictions inflate total contraction work from
-O(|G|₀ · h_V) to O(|G|₀ · h_V²).
+The selected fast path avoids redundant numerical work for a zero-identity absorption; it does not establish a total contraction-work bound. The estimates in §IDEA M-12.9.3 depend on open hypothesis (C), and §THEORY M-A.7 supplies no quadratic-height replacement when P4 fails. Topology changes still require complete coverage and other maintenance. The IEEE exact-zero eligibility condition is specified by ADR-M-044.
 
 ### V-entry intensity update (§IDEA M-12.5 Step 3)
 
@@ -257,8 +251,7 @@ energies. Violates the clean-accounting property.
 - The `propagate_g_sums` utility from [ADR-M-012](012-g-sum-recomputation.md)
   is retained but unused by absorption. ADR-M-012's Consequences
   section documents this relationship.
-- The ghost fast path (§IDEA M-12.9.3(G)) is normative: implementations
-  must skip Steps 3–4 when `g.sum = 0`.
+- The ghost numerical fast path (§IDEA M-12.9.3(G.1)) remains required for proven zero-identity absorption; IEEE eligibility follows ADR-M-044. Structural maintenance and complete candidate coverage remain required.
 - Semi-internal parents re-enter the observation routing topology
   for the vacated half ([ADR-M-027](027-observation-receiving-reframe.md)).
   Legacy promotion (§IDEA M-11.6) can regrow the contour without

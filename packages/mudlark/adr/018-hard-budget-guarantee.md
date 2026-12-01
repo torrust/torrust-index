@@ -3,12 +3,8 @@
 **Status:** Decided  
 **Date:** 2026-02-25  
 **Updated:** 2026-03-03  
-**Spec:** §§IDEA M-7.4–7.5 (dynamic depth control, hard budget
-guarantee), §IDEA M-12.1.1 (Plateau–Node-Count Bound: $P \leq |G| \leq H$),
-§IDEA M-12.6 (eviction scan — applies the §IDEA M-7.5.1 Semi-Internal Consumption
-Lemma to bound trailing-rebalance promotions), §IDEA M-12.9.3 (finite-time
-contraction bound:
-$O(|G|_0 \cdot h_V)$ total work)  
+**Spec:** §§IDEA M-7.4–7.5 (dynamic depth control and hard budget), §IDEA M-12.1.1 (plateau/node-count bound), §IDEA M-12.6 (eviction scan and finite per-drain semi-internal quota), §IDEA M-12.9.3 and §THEORY M-A.7 (conditional contraction estimates, not a work theorem).
+
 **Spec divergence:** Yes — see [below](#spec-divergence)  
 **API:** [§API M-5.1](../docs/api.md#51-configv) (budget validation),
 [§API M-5.2 Accessors](../docs/api.md#accessors) (`headroom`,
@@ -16,6 +12,8 @@ $O(|G|_0 \cdot h_V)$ total work)
 **Surface:** 3 (Emulsion)
 
 ## Context
+
+**OPEN-BUDGET-PROGRESS (single-call progress at the depth floor).** The hard-ceiling contract below retains an open proof obligation: once tightening reaches the floor, eviction and its trailing repair must supply sufficient net non-growth per observation to justify the overshoot induction. Entries deeper than the floor need not be eviction-eligible; `evict_tip` requires a terminal G-node, and `evict_candidates` checks `is_evictable`, root exclusion and depth. The bound $3^{\mathrm{buffer}+1}$ counts shallow entries, not all eviction-immune entries. §IDEA M-7.5.6 permits a positive node-count change per eviction pass, so neither the depth count nor that accounting establishes the required progress. The specification form (§IDEA M-7.5, §THEORY M-A.11) instead requires sufficient last-child evictions to restore $|G|+S$ headroom within the call. Neither form follows from the static-policy fixed-point theorem or (C). This records an unproved premise of the existing guarantee; formulas, split policy and the contract are unchanged.
 
 ADR-M-017 introduced dynamic depth control: when `node_count` exceeds
 `budget`, the system tightens `D_evict` by 1 per `observe()` and
@@ -100,6 +98,8 @@ ceiling promise and the soft trigger for depth control.
 
 ## Analysis
 
+**Dependency on repair estimates.** The hard-budget argument here is a node-count/headroom argument; it does not use hypothesis (C) or either former total contraction-work estimate. The citation to §IDEA M-12.9.3 supplies background only. Removing those work guarantees changes neither this record’s headroom formula nor its budget contract, and supplies no latency guarantee. Required drains must still complete under their applicable premises; a failed drain cannot be reported as a successful public boundary. This distinction does not independently re-prove the headroom analysis.
+
 ### Separate the hard limit from the soft trigger
 
 The key insight: if we trigger depth tightening and eviction
@@ -149,6 +149,8 @@ but convergence could produce 58 nodes of overshoot. The budget
 would be violated.
 
 ### The dynamic soft limit
+
+The induction below uses OPEN-BUDGET-PROGRESS: its maximum-further-overshoot step assumes sufficient net non-growth at the floor. Eventual convergence over arbitrarily many maintenance calls cannot replace this single-call premise.
 
 The solution is to recompute $S$ on every `adjust_depth_gates()`
 call, tracking the current $D_c$:
@@ -325,6 +327,8 @@ $S = H - \max(M, 2(D_c^{\text{live}} - 1))$, recomputed on every
    `attempt_split()`.
 
 ## Consequences
+
+The guarantee statements below retain the OPEN-BUDGET-PROGRESS proof obligation recorded in Context; they do not discharge it.
 
 - **Budget is a true hard ceiling.** `node_count` will never
   exceed `budget` under any observation sequence, proven by

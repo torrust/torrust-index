@@ -47,25 +47,9 @@ function adjust_depth_gates():
 
 Seven interrelated parameter and policy choices must be resolved.
 
-**Important structural property (§IDEA M-13.5).** The spec proves that
-_tree-level_ oscillation (expand → evict → re-expand → evict …) is
-self-dampening regardless of parameter tuning. Each expand-contract
-cycle folds absorbed value into the parent's benchmark via
-absorption (ADR-M-014). After $k$ cycles at depth $D$, re-reaching
-that depth costs $\sim D^2 \theta / 2$ — quadratic in depth. The
-tree "remembers" prior over-expansion and demands progressively
-stronger evidence before re-investing. This means the feedback
-loop's tuning parameters affect **efficiency** (how much wasted
-work occurs) rather than **correctness** (whether the system
-converges). The system always converges; the question is how
-smoothly.
+**Benchmark feedback (§IDEA M-13.5).** Absorption can strengthen a parent’s benchmark and make re-expansion more expensive. That feedback observation does not prove that the system always converges under arbitrary tuning or input. §THEORY M-A.7 proves a static-policy fixed point under its full premises, independently of the open height-form estimates. Root convergence from tightening or attenuation alone is not guaranteed (§IDEA M-12.9.4): terminal status and the eviction-depth floor can prevent further removal.
 
-**Spec reference:** §IDEA M-7.4 (dynamic depth control), §IDEA M-7
-(depth gates, D-I1, D-I2, D-I3), §IDEA M-12.7 (bottom-up contraction /
-tides — how gate changes manifest over successive observations),
-§IDEA M-12.9.4 (full contraction to root requires progressive `D_evict`
-tightening), §IDEA M-12.10 (semi-internal chain erosion time depends on
-gate dynamics), §IDEA M-13.5 (benchmark compounding).
+**Spec reference:** §IDEA M-7.4 (dynamic depth control), §IDEA M-7 (depth gates, D-I1, D-I2, D-I3), §IDEA M-12.7 (bottom-up contraction / tides — how gate changes manifest over successive observations), §IDEA M-12.9.4 (contraction-policy scope; no unconditional root-convergence theorem), §IDEA M-12.10 (semi-internal chain erosion time depends on gate dynamics), §IDEA M-13.5 (benchmark compounding).
 
 **Related ADRs:**
 
@@ -778,14 +762,7 @@ pub fn observe<O: Observation<V>>(&mut self, coord: C, delta: O) {
   - Integration test: 500 observations with budget = 30, verify
     `node_count` converges and invariants hold throughout.
 
-- **Semi-internal chain erosion (§IDEA M-12.10).** Dynamic `D_evict`
-  tightening is the primary control for eroding semi-internal
-  chains. A chain of depth $k$ requires $k$ tides at best. Under
-  raw accumulation on a hot chain, erosion may stall without
-  further tightening — correct behaviour, as the chain entries
-  are genuinely significant. §IDEA M-12.9.4 proves that full contraction
-  to the root requires either progressive `D_evict` tightening or
-  sustained decay.
+- **Semi-internal chain erosion (§IDEA M-12.10).** Tightening can expose more entries, while hot-chain absorption and promotion can arrest erosion. Root convergence from tightening or sustained decay alone is not guaranteed: terminal status and the eviction-depth floor still constrain eligibility (§IDEA M-12.9.4).
 
 - **Precedent:** `Config` is immutable after construction. All
   mutable behavioral state lives on `GvGraph` itself. Future

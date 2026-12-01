@@ -13,10 +13,8 @@ decomposition, accumulator sub-traits),
 [ADR-M-024](024-decay-semantics.md) (decay semantics),
 [ADR-M-025](025-public-api-surface.md) (public API surface),
 [ADR-M-033](033-v-generic-importance-properties.md) (V generic bounds)  
-**Spec:** §IDEA M-2 (Importance Interface — property hierarchy),
-§IDEA M-3 (Domain), §IDEA M-4.1 (G-Node), §IDEA M-8 (observation flow),
-§IDEA M-8.6 (accumulation configurations), §IDEA M-10.4 (violation-free catalytic
-splits), §IDEA M-12.9.3 (finite-time bound)  
+**Spec:** §IDEA M-2 (Importance Interface — property hierarchy), §IDEA M-3 (Domain), §IDEA M-4.1 (G-Node), §IDEA M-8 (observation flow), §IDEA M-8.6 (accumulation configurations), §IDEA M-10.4 (violation-free catalytic splits), §IDEA M-12.9.2 (scoped fixed-point theorem), §IDEA M-12.9.3 (finite event bound and conditional height estimates)
+
 **API:** [§API M-5.2](../docs/api.md#52-gvgraphc-v-n--the-negative)
 (GvGraph), [§API M-5.1](../docs/api.md#51-configv) (Config),
 [§API M-5.3](../docs/api.md#53-chemistry-contracts) (traits)  
@@ -288,10 +286,7 @@ every `GvGraph<C, V, N>` unconditionally has:
    never produce V-I3 violations — `zero()` is the bottom element
    by construction (§IDEA M-10.4).
 
-2. **Ghost fast path** [P4]. A V-node with `importance == V::zero()`
-   is a ghost; eviction absorption is a no-op ($\nu \oplus a = a$),
-   skipping Steps 3–4 of §IDEA M-12.5. Per-ghost eviction cost is $O(1)$
-   instead of $O(h_V)$ (§IDEA M-12.9.3(B)).
+2. **Ghost numerical fast path** [P4]. A proven zero-identity absorption leaves the receiving value unchanged, allowing the redundant update and numerical ancestor walk to be skipped (§IDEA M-12.9.3(G.1)). This saves numerical work; it does not make the entire eviction O(1), suppress structural coverage or establish a contraction bound. The selected IEEE exact-zero condition is specified in ADR-M-044.
 
 3. **Observe + structural operations.** `observe()`, split,
    rebalance, G-sum propagation, and violation detection all require

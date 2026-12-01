@@ -774,9 +774,9 @@ asymptotic cost at a glance.
 | ----------------------------- | ------------- | ------------------ | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `new`                         | —             | Construction       | $O(1)$                                                         | Single root covering $[0, 2^N)$                                                                                  |
 | `from_observations`           | `Insp`        | Construction       | $n \times$ observe                                             | `new` + `extend`                                                                                                 |
-| `observe`                     | `Insp`        | Spatial mutation   | $O(d + h_V)$ amort.^[1]^                                       | Route → accumulate → split → rebalance                                                                           |
-| `decay`                       | `Att + Insp`  | Temporal transform | $O(\lvert G_{\text{sub}}\rvert + \lvert V\rvert + K h_V)$^[2]^ | Subband-adaptive scaling of G-subtree                                                                            |
-| `check_evictions`             | `Insp`        | Maintenance        | $O(E_t + E \cdot h_V)$^[3]^                                    | Evict all eligible tips                                                                                          |
+| `observe` | `Insp` | Spatial mutation | $O(d+h_V)+R_{\text{observe}}+M_{\text{observe}}$^[1]^ | Route → accumulate → split → rebalance |
+| `decay` | `Att + Insp` | Temporal transform | $O(S+V+d_r)+C_{\text{scan}}+R+M$^[2]^ | Subband-adaptive scaling of G-subtree |
+| `check_evictions` | `Insp` | Maintenance | Scan + eviction maintenance + actual repair^[3]^ | Evict eligible candidates |
 | `get`                         | —             | Point query        | $O(d)$                                                         | Cell at coordinate                                                                                               |
 | `plateaus`                    | `Insp`        | Projection         | $O(1)$ / $O(G)$^[4]^                                           | Bottom-contour `BTreeMap`                                                                                        |
 | `range_sum`                   | `Pror`        | Projection         | $O(N)$                                                         | Pro-rated sum over arbitrary range                                                                               |
@@ -793,9 +793,9 @@ asymptotic cost at a glance.
 | `debug_plateau_basis`^[5][7]^ | `Insp`        | Diagnostic         | $O(B)$                                                         | Per-plateau basis bookkeeping                                                                                    |
 | Accessors (13)                | —             | Accessor           | $O(1)$ / $O(G_{\max})$^[8]^                                    | `node_count`, `terminal_count`, `semi_internal_count`, `structural_mutation_counts`, `budget`, `total_sum`, `config`, `g_root`, depth gates, `headroom`, `soft_limit` |
 
-1. Core cost per call; budget-guarded eviction, when triggered, adds amortised $O(h_V)$ per eviction (§PERF M-3, §PERF M-7.1).
-2. $K$ = V-I3 violations created by scaling. Uniform decay on floats ($q = 0$): $K = 0$, cost simplifies to $O(\lvert G\rvert)$. Non-uniform or integer types: $K$ may be non-zero (§THEORY M-7.4).
-3. Per-eviction cost is $O(h_V + d_{\text{geo}} + \log P)$, giving full per-call cost $O(E_t + E \cdot (h_V + d_{\text{geo}} + \log P))$ where $E_t$ = scan pool and $E \leq E_t$ = actually evicted. Convergence (repeated calls): $O(\lvert G_0\rvert \cdot h_V)$ with P4 (§THEORY M-A.7).
+1. Observation includes its own actual repair cost R_observe and plateau maintenance M_observe in addition to routing and propagation. Budget-triggered scanning, eviction maintenance and its trailing repair add separate costs (§IDEA M-12.6 and ADR-M-044). No height-only amortised bound for either complete drain is implied; the proportional-traffic estimate in §IDEA M-18.8 requires an additional cost premise.
+2. For decay, S is the targeted G-subtree size, V the global V size, d_r the target depth, C_scan the applicable full governance scan, R actual repair work and M plateau maintenance. Uniform floating scaling need not preserve key order. All non-no-op paths refold, scan and drain; §THEORY M-A.8.6 supplies the selected finite IEEE costs and premises.
+3. Charge candidate scanning, eviction maintenance and actual trailing repair separately (§IDEA M-12.6 and ADR-M-044). Initial violation count or height alone does not bound all generated work. The finite event bound in §THEORY M-A.7 has static-policy premises and is not an API work guarantee; its height-form estimates remain conditional.
 4. $O(1)$ with `dynamic-contour-tracking` (default); $O(G + B\log B)$ rebuild without.
 5. `#[doc(hidden)]` — available but not part of the stable surface.
 6. Requires `dynamic-contour-tracking` feature (enabled by default).
@@ -841,12 +841,7 @@ pub fn observe<O: Observation<V>>(&mut self, coord: C, delta: O);
 Pipeline: route → accumulate → propagate → violation check → split →
 rebalance → depth control → budget-guarded eviction.
 
-Cost: $O(d_{\text{geo}} + h_V)$ per call — G-Tree routing
-($O(d_{\text{geo}})$) plus V-Tree propagation & rebalance ($O(h_V)$).
-This is the **core observation cost** without eviction; budget-guarded
-eviction (step 8), when triggered, adds amortised overhead that can
-dominate under sustained budget pressure
-(see §PERF M-3, §PERF M-7.1).
+Cost: routing, accumulation and propagation contribute $O(d_{\text{geo}}+h_V)$; add the observation's actual repair-drain work $R_{\text{observe}}$ and plateau maintenance $M_{\text{observe}}$. Rebalance has no established $O(h_V)$ bound per observation. The selected IEEE protocol adds the refold, dependency and comparison costs in §THEORY M-A.8.6. Budget-guarded eviction, when triggered, separately adds scanning, eviction maintenance and its trailing drain; measured amortised behavior (§PERF M-3, §PERF M-7.1) is not a general height-only bound.
 
 #### Point query
 
@@ -1157,12 +1152,7 @@ rebalance.
 > mutation can interleave. In architectures where the graph is
 > behind a `Mutex` or `RwLock`, the write-guard must span both calls.
 
-Cost: $O(|G_{\text{subtree}}| + |V| + K \cdot h_V)$ — DFS walk
-to scale own-values ($|G_{\text{subtree}}|$), bottom-up G-sum
-recomputation, V-sum recomputation ($|V|$), and trailing rebalance
-for $K$ violations. For global uniform decay on float types, $K = 0$
-and the cost simplifies to $O(|G|)$; under non-uniform scaling or
-integer types, $K$ may be non-zero (§THEORY M-7.4).
+Cost: $O(S+V+d_r)+C_{\text{scan}}+R+M$, with terms defined in the method table. The G traversal is local to the target, but V refolding/scanning is global and R charges the actual drain, including subsequent generated candidates. No K-times-height or uniform-float-zero-violations guarantee is supplied. The implemented method does not evict; ADR-M-024 leaves callers to invoke `check_evictions()` separately, unlike the composite operation still shown in §IDEA M-14.4.
 
 #### Manual eviction
 
@@ -1175,11 +1165,7 @@ pub fn check_evictions(&mut self) -> u32;
 Evict all eligible candidates (unbounded). Returns the number evicted.
 Trailing rebalance restores V-I3.
 
-Cost per call: $O(E_t + E \cdot (h_V + d_{\text{geo}} + \log P))$
-where $E_t$ is the scan pool (entries past $D_{\text{evict}}$) and
-$E \leq E_t$ is the number actually evicted. Total convergence cost
-(repeated calls until quiescent): $O(|G_0| \cdot h_V)$ with P4
-(§THEORY M-A.7); $O(|G_0| \cdot h_V^2)$ without P4.
+Cost per call includes the candidate scan, each actual eviction’s maintenance and the trailing repair work. Charge selected IEEE evidence and exact-key comparisons as in ADR-M-044. §THEORY M-A.7 leaves the linear-cascade hypothesis open and supplies no total convergence-cost guarantee with or without P4; individual successful drains require the exact or selected finite IEEE premises of §THEORY M-A.8.
 
 #### G-node introspection (ADR-M-036)
 
@@ -1669,7 +1655,7 @@ these. Listed here for completeness — not part of the public API.
 | `split`         | `attempt_split` — subdivision logic                                                    |
 | `evict`         | `evict_tip`, `scan_for_candidates`                                                     |
 | `observe`       | `observe()` hot-path implementation                                                    |
-| `decay`         | `decay()` implementation                                                               |
+| `decay` | `decay()` implementation |
 | `diagnostic`    | Consolidated audit functions (ADR-M-028)                                               |
 | `graph_budget`  | Budget enforcement, depth-gate adjustment (ADR-M-030)                                  |
 | `graph_extract` | PEWEI extraction, layer iteration (ADR-M-030)                                          |

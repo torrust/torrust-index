@@ -336,10 +336,7 @@ child. Handles 3→2 node contraction and root-entry removal.
 
 ### 5.3 Rebalancing — `rebalance::rebalance` (ADR-M-003)
 
-Eager violation tracking with `Vec<VSlotPointer>` work queue. Ten
-violation sources (§IDEA M-11.12). The `rebalance` loop drains
-the queue with stale/resolved guards. Always empty when a mutation
-batch returns.
+Eager violation tracking uses a `Vec<VSlotPointer>` work queue and the producer sites in §IDEA M-11.12. Successful drains on valid trees exhaust it under the applicable exact or selected finite NonNegative IEEE premises in §§THEORY M-A.8–M-A.8.6. Structural failure does not certify an empty boundary; Q-I1 and recovery requirements are specified in §IDEA M-11.1.3 and V-K4.
 
 Operations:
 
