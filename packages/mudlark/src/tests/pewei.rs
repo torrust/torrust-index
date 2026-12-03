@@ -41,6 +41,8 @@
 //! | [`image_validation_rejects_underfunded_visible_child`] | inconsistent transition energy refused |
 //! | [`non_dyadic_float_energy_validates_and_reconstructs`] | rounded float energy remains valid |
 //! | [`image_deserialization_refuses_missing_and_old_geometry_version`] | checked image import |
+//! | [`image_validation_rejects_malformed_cell_combinations`] | specific start, depth and end errors, including a hidden layer |
+//! | [`host_envelope_example_dispatches_before_positional_payload`] | host adapter example rejects an old positional shape before decoding |
 //!
 //! ## `Transition::snr`
 //!
@@ -288,6 +290,40 @@ fn image_validation_rejects_underfunded_visible_child() {
     assert!(image.validate().unwrap_err().to_string().contains("visible child energy"));
 }
 
+#[test]
+fn image_validation_rejects_malformed_cell_combinations() {
+    let graph: crate::GvGraph<u8, u64, 8> = crate::GvGraph::new(default_config());
+    let original = graph.extract();
+    for (start, depth, end, reason) in [
+        (1, 0, crate::Endpoint::AboveMax, "misaligned cell or incorrect end"),
+        (0, 9, crate::Endpoint::AboveMax, "invalid cell start or depth"),
+        (0, 1, crate::Endpoint::AboveMax, "misaligned cell or incorrect end"),
+        (
+            u8::MAX,
+            8,
+            crate::Endpoint::Value(u8::MAX),
+            "misaligned cell or incorrect end",
+        ),
+    ] {
+        let mut malformed = original.clone();
+        let terminal = &mut malformed.layers[0].terminals[0];
+        terminal.start = start;
+        terminal.depth = depth;
+        terminal.end = end;
+        assert_eq!(malformed.validate().unwrap_err().to_string(), reason);
+        assert!(std::panic::catch_unwind(|| malformed.reconstruct(0)).is_err());
+    }
+
+    let mut hidden = two_layer_pewei();
+    hidden.layers[1].terminals[0].end = crate::Endpoint::AboveMax;
+    let reason = "misaligned cell or incorrect end";
+    assert_eq!(hidden.validate().unwrap_err().to_string(), reason);
+    assert!(matches!(
+        hidden.try_reconstruct(0),
+        Err(crate::pewei::ReconstructionError::InvalidGeometry(error)) if error.to_string() == reason
+    ));
+}
+
 #[cfg(feature = "serde")]
 #[test]
 fn image_deserialization_refuses_missing_and_old_geometry_version() {
@@ -304,6 +340,36 @@ fn image_deserialization_refuses_missing_and_old_geometry_version() {
     let mut old = encoded;
     old["geometry_version"] = serde_json::json!(1);
     assert!(serde_json::from_value::<Pewei<u8, u64>>(old).is_err());
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn host_envelope_example_dispatches_before_positional_payload() {
+    // Illustrative host adapter: Mudlark provides the checked version-2
+    // payload, while the containing positional format belongs to its host.
+    fn decode(envelope: &serde_json::Value) -> Result<Pewei<u8, u64>, &'static str> {
+        let version = envelope.get("format").and_then(serde_json::Value::as_u64);
+        if version != Some(2) {
+            return Err("unsupported envelope");
+        }
+        let payload = envelope.get("payload").ok_or("missing payload")?;
+        serde_json::from_value(payload.clone()).map_err(|_| "invalid payload")
+    }
+
+    let graph: crate::GvGraph<u8, u64, 8> = crate::GvGraph::new(default_config());
+    let image = graph.extract();
+    let payload = serde_json::to_value(&image).expect("serialize image");
+    let current = serde_json::json!({"format": 2, "payload": payload});
+    assert_eq!(decode(&current), Ok(image));
+
+    // The older image had four positional fields: start, saturated end,
+    // layers and optional V-depth limit.
+    let old_positional = serde_json::json!({"format": 1, "payload": [0, 255, [], null]});
+    assert_eq!(decode(&old_positional), Err("unsupported envelope"));
+    let unknown_positional = serde_json::json!({"format": 9, "payload": [0, 255, [], null]});
+    assert_eq!(decode(&unknown_positional), Err("unsupported envelope"));
+    let invalid_current = serde_json::json!({"format": 2, "payload": [0, 255, []]});
+    assert_eq!(decode(&invalid_current), Err("invalid payload"));
 }
 
 // ── Transition::snr ─────────────────────────────────────────

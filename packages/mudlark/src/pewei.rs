@@ -86,7 +86,19 @@
 //! the domain into non-overlapping intervals, each carrying the
 //! fully-summed intensity at that region (all ancestral baselines
 //! pro-rated and folded in). See ADR-M-023 for the algorithm and
-//! energy-conservation proof.
+//! additive accounting argument. Rounded values retain the numerical
+//! qualifications of the selected consistency policy.
+//!
+//! ## Stored images
+//!
+//! A host that stores a positional payload must put a format version in an
+//! outer envelope and dispatch on that version before deserialising `Pewei`.
+//! The required `geometry_version` inside a 2.0 image checks its geometry;
+//! it cannot identify an older positional payload whose fields have different
+//! meanings. Refuse an older envelope unless the host has an explicit,
+//! validated adapter. A detached image is a scalar reading, not an exact
+//! continuation of the graph. Hosts needing a certified rounded residual
+//! reconstruct from the live graph through `GvGraph::try_reconstruct`.
 //!
 //! ### Implementation notes
 //!
