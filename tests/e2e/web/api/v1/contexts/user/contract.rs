@@ -568,7 +568,7 @@ mod permission_overrides {
 
         assert_eq!(permissions.data.role, "registered");
         assert!(
-            permissions.data.actions.contains(&"DeleteTorrent".to_string()),
+            permissions.data.actions.iter().any(|action| action == "DeleteTorrent"),
             "expected DeleteTorrent in actions after TOML override grant, got: {:?}",
             permissions.data.actions
         );
@@ -596,7 +596,7 @@ mod permission_overrides {
             .unwrap_or_else(|_| panic!("response should be MyPermissionsResponse: {}", response.body));
 
         assert!(
-            !permissions.data.actions.contains(&"AddTorrent".to_string()),
+            !permissions.data.actions.iter().any(|action| action == "AddTorrent"),
             "expected AddTorrent to be absent after TOML override deny, got: {:?}",
             permissions.data.actions
         );
