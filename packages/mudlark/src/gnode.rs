@@ -18,7 +18,8 @@
 
 use crate::Endpoint;
 use crate::handle::{GSlotPointer, VSlotPointer};
-use crate::traits::Coordinate;
+use crate::traits::consistency::private::SealedPolicy;
+use crate::traits::{Accumulator, Coordinate};
 
 /// A spatial node in the G-Tree.
 ///
@@ -30,13 +31,15 @@ use crate::traits::Coordinate;
 ///
 /// See §IDEA M-4.1 for the full field description.
 #[derive(Debug, Clone)]
-pub struct GNode<C, V> {
+pub struct GNode<C, V: Accumulator> {
     /// Lower bound of the dyadic range (inclusive).
     pub(crate) lo: C,
     /// Geometric depth of this cell.
     pub(crate) depth: u32,
     /// Total value: `own + children.sum`. Maintained by G-Tree propagation.
     pub(crate) sum: V,
+    /// Evidence for the derived sum; own remains a represented leaf.
+    pub(crate) sum_radius: <<V as Accumulator>::Consistency as SealedPolicy<V>>::Radius,
     /// Direct accumulation at this node (observations received here).
     pub(crate) own: V,
     /// Left G-child, covering `[lo, mid)`.
@@ -132,7 +135,7 @@ pub enum GState {
     Internal,
 }
 
-impl<C, V> GNode<C, V> {
+impl<C, V: Accumulator> GNode<C, V> {
     /// Derive the categorical state from child pointers (ADR-M-016).
     #[inline]
     #[must_use]
@@ -209,12 +212,13 @@ impl<C, V> GNode<C, V> {
     }
 }
 
-impl<C: Default, V: Default> Default for GNode<C, V> {
+impl<C: Default, V: Accumulator> Default for GNode<C, V> {
     fn default() -> Self {
         Self {
             lo: C::default(),
             depth: 0,
             sum: V::default(),
+            sum_radius: crate::traits::consistency::unavailable_radius::<V>(),
             own: V::default(),
             left: None,
             right: None,

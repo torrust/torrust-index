@@ -124,6 +124,7 @@ pub(crate) mod arena;
 pub(crate) mod decay;
 pub(crate) mod diagnostic;
 pub(crate) mod evict;
+pub(crate) mod exact_reference;
 pub(crate) mod graph_budget;
 pub(crate) mod graph_extract;
 pub(crate) mod graph_plateau;

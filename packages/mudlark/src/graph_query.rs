@@ -15,6 +15,8 @@ use crate::gnode::GNode;
 use crate::graph::GvGraph;
 use crate::handle::{GSlotPointer, VSlotPointer};
 use crate::plateau::BasisEdge;
+#[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
+use crate::traits::consistency::radius_permit;
 use crate::traits::{Accumulator, Coordinate, Inspectable, Proratable, Weighable};
 
 impl<C: Coordinate, V: Accumulator + Weighable, const N: u32> GvGraph<C, V, N> {
@@ -408,18 +410,27 @@ impl<C: Coordinate, V: Accumulator + Proratable, const N: u32> GvGraph<C, V, N> 
     /// `query_lo..query_hi` is the half-open query range (already
     /// clamped). `gid` is the current G-node.
     fn range_sum_inner(&self, gid: crate::handle::GSlotPointer, query_lo: C, query_hi: Endpoint<C>) -> V {
+        self.range_sum_inner_tracked(gid, query_lo, query_hi).parts().0
+    }
+
+    fn range_sum_inner_tracked(
+        &self,
+        gid: crate::handle::GSlotPointer,
+        query_lo: C,
+        query_hi: Endpoint<C>,
+    ) -> crate::traits::consistency::Tracked<V> {
         let g = self.gnodes.get(gid.index());
         let node_lo = g.lo;
         let node_hi = g.end(N);
 
         // Fully disjoint.
         if Endpoint::Value(query_lo) >= node_hi || query_hi <= Endpoint::Value(node_lo) {
-            return V::zero();
+            return crate::traits::consistency::Tracked::leaf(V::zero());
         }
 
         // Fully contained.
         if query_lo <= node_lo && query_hi >= node_hi {
-            return g.sum;
+            return crate::traits::consistency::Tracked::stored(g.sum, g.sum_radius);
         }
 
         // ── Partial overlap: pro-rate own, recurse children ─────
@@ -430,16 +441,20 @@ impl<C: Coordinate, V: Accumulator + Proratable, const N: u32> GvGraph<C, V, N> 
         let node_width = C::width(node_lo, node_hi).to_f64();
         let overlap_width = C::width(overlap_lo, overlap_hi).to_f64();
         let own_prorated = g.own.scale_by(overlap_width / node_width);
+        let own_tracked =
+            crate::traits::consistency::Tracked::stored(own_prorated, crate::traits::consistency::unavailable_radius::<V>());
 
         // Recurse into children.
-        let left_sum = g
-            .left
-            .map_or_else(V::zero, |left_id| self.range_sum_inner(left_id, query_lo, query_hi));
-        let right_sum = g
-            .right
-            .map_or_else(V::zero, |right_id| self.range_sum_inner(right_id, query_lo, query_hi));
+        let left_sum = g.left.map_or_else(
+            || crate::traits::consistency::Tracked::leaf(V::zero()),
+            |left_id| self.range_sum_inner_tracked(left_id, query_lo, query_hi),
+        );
+        let right_sum = g.right.map_or_else(
+            || crate::traits::consistency::Tracked::leaf(V::zero()),
+            |right_id| self.range_sum_inner_tracked(right_id, query_lo, query_hi),
+        );
 
-        V::add(own_prorated, V::add(left_sum, right_sum))
+        own_tracked.add(left_sum.add(right_sum))
     }
 }
 
@@ -501,6 +516,20 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
 
         // 3. Compute plateau energy.
         let (plateau_energy, plateau_count) = compute_plateau_energy(&plateaus, start, end);
+        #[cfg(debug_assertions)]
+        let plateau_energy_tracked = plateaus.range(start..end).fold(
+            crate::traits::consistency::Tracked::leaf(V::zero()),
+            |total, (key, plateau)| {
+                #[cfg(feature = "dynamic-contour-tracking")]
+                let radius = crate::traits::consistency::RadiusMap::get_radius(&self.plateau_radii, radius_permit(), key);
+                #[cfg(not(feature = "dynamic-contour-tracking"))]
+                let radius = {
+                    let _ = key;
+                    crate::traits::consistency::unavailable_radius::<V>()
+                };
+                total.add(crate::traits::consistency::Tracked::stored(plateau.sum, radius))
+            },
+        );
 
         // 4. Collect basis set.
         let mut basis = Vec::new();
@@ -511,6 +540,19 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
         //
         // §CR.6: contour range energy = Σ basis[i].sum
         let energy = basis.iter().fold(V::zero(), |acc, b| V::add(acc, b.sum));
+        #[cfg(debug_assertions)]
+        let basis_tracked = basis
+            .iter()
+            .map(|b| {
+                let g = self.gnodes.get(b.gnode_id.index());
+                crate::traits::consistency::Tracked::stored(b.sum, g.sum_radius)
+            })
+            .collect::<Vec<_>>();
+        #[cfg(debug_assertions)]
+        let energy_tracked = basis_tracked.iter().copied().fold(
+            crate::traits::consistency::Tracked::leaf(V::zero()),
+            crate::traits::consistency::Tracked::add,
+        );
         //
         // §CR.13: exact energy = range_sum(start..end)
         let exact_energy = self.range_sum_inner(self.g_root, query_start, end.0);
@@ -532,7 +574,29 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
 
         // 7. Debug-build invariant assertions.
         #[cfg(debug_assertions)]
-        debug_assert_contour_range_invariants(&result);
+        {
+            debug_assert_contour_range_invariants(&result);
+            let mut report = crate::invariants::InvariantReport::default();
+            crate::invariants::assess_tracked_fold(
+                "C11",
+                basis_tracked,
+                energy_tracked,
+                &self.consistency_evidence,
+                crate::traits::consistency::RelationKind::Replay,
+                &mut report,
+            );
+            let expected_cross = energy_tracked.sub(plateau_energy_tracked);
+            crate::invariants::assess_tracked(
+                "C12",
+                expected_cross,
+                crate::traits::consistency::Tracked::stored(result.cross_plateau_energy, expected_cross.parts().1),
+                &self.consistency_evidence,
+                1,
+                crate::traits::consistency::RelationKind::Replay,
+                &mut report,
+            );
+            crate::invariants::emit_mutation_report(&report, "contour range radii");
+        }
 
         Some(result)
     }

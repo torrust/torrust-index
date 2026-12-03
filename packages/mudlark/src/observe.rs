@@ -8,6 +8,7 @@
 //! public mutation entry-point for the `GvGraph`.
 
 use crate::graph::GvGraph;
+use crate::traits::consistency::policy_permit;
 use crate::traits::consistency::private::SealedPolicy;
 use crate::traits::{Accumulator, Coordinate, Inspectable, Observation};
 use crate::{gtree, rebalance, split, vtree};
@@ -37,6 +38,13 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// Ordered infinity is admitted. Signed graphs admit negative own
     /// values, but nonnegative sampling and governance guarantees do not
     /// apply to them. See ADR-M-033 for the governance limits.
+    /// Reusing an IEEE nonnegative graph after an interrupted mutation
+    /// panics if stored structure or copies fail validation. Signed IEEE
+    /// graphs carry no governance guard and use native comparison.
+    /// A finite represented-leaf comparison can panic if its tree is
+    /// incoherent or scratch allocation fails; an incomplete finite repair
+    /// also panics. Numerical diagnostic
+    /// findings panic in debug builds and are logged in release builds.
     ///
     /// # Examples
     ///
@@ -59,6 +67,8 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// ```
     pub fn observe<O: Observation<V>>(&mut self, coord: C, delta: O) {
         assert!(!coord.is_nan(), "observe(): coordinate is NaN");
+        let governance_guard = <V::Consistency as SealedPolicy<V>>::begin_mutation(policy_permit(), &self.consistency_evidence);
+        self.prepare_governance();
 
         // 1. Route to receiver.
         let g_id = gtree::route_to_receiver(&self.gnodes, self.g_root, coord, N);
@@ -70,15 +80,35 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         let prospective_own = crate::rounding_count::observation(O::ROUNDING_STAGES, || O::accumulate(old_own, delta));
         crate::graph::validate_prospective_own(prospective_own);
         let value_v = crate::rounding_count::observation(O::ROUNDING_STAGES, || O::accumulate(V::zero(), delta));
+        let old_repair_candidates = self
+            .gnodes
+            .get(g_id.index())
+            .entry
+            .and_then(|entry| rebalance::snapshot_local_repair_candidates(&self.vnodes, entry));
         self.gnodes.get_mut(g_id.index()).own = prospective_own;
-        <V::Consistency as SealedPolicy<V>>::own(&mut self.consistency_evidence, prospective_own);
-        <V::Consistency as SealedPolicy<V>>::observation(&mut self.consistency_evidence, O::ROUNDING_STAGES, value_v);
+        <V::Consistency as SealedPolicy<V>>::own(policy_permit(), &mut self.consistency_evidence, prospective_own);
+        <V::Consistency as SealedPolicy<V>>::observation(
+            policy_permit(),
+            &mut self.consistency_evidence,
+            O::ROUNDING_STAGES,
+            value_v,
+        );
 
-        // 2b. Accumulate into V-entry intensity and propagate V-sums.
+        // 2b. Commit the V-entry copy and propagate V-sums.
         if let Some(entry_id) = self.gnodes.get(g_id.index()).entry {
+            let old_entry = self.vnodes.get(entry_id.index()).intensity;
+            <V::Consistency as SealedPolicy<V>>::entry_change(
+                policy_permit(),
+                &mut self.consistency_evidence,
+                Some(old_entry),
+                Some(prospective_own),
+            );
             let v = self.vnodes.get_mut(entry_id.index());
-            v.intensity = crate::rounding_count::observation(O::ROUNDING_STAGES, || O::accumulate(v.intensity, delta));
-            let new_intensity = v.intensity;
+            // The entry is the represented copy of this G-node's own value.
+            // Commit the validated result once so both leaves stay identical.
+            v.intensity = prospective_own;
+            v.intensity_radius = crate::traits::consistency::leaf_radius(prospective_own);
+            let new_intensity = prospective_own;
 
             vtree::update_parent_cached_intensity(&mut self.vnodes, entry_id, new_intensity);
             vtree::propagate_v_sums(&mut self.vnodes, entry_id);
@@ -88,17 +118,23 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
             //    propagation.  The spec's step 6 (rebalance) finds
             //    violated nodes; our queue must push eagerly.
             //    Cost: O(depth_v), matching propagate_v_sums.
-            let mut check_id = Some(entry_id);
-            while let Some(id) = check_id {
-                if rebalance::is_violated(&self.vnodes, id) {
-                    tracing::debug!(
-                        violated = %rebalance::Nd(&self.vnodes, id),
-                        entry = entry_id.index(),
-                        "enqueuing violated ancestor",
-                    );
-                    self.violations.push(id);
+            rebalance::push_changed_path_violations(&self.vnodes, entry_id, &mut self.violations);
+            if <V::Consistency as SealedPolicy<V>>::needs_restoration_scan(policy_permit())
+                && V::DOMAIN == crate::traits::ValueDomain::NonNegative
+                && prospective_own < old_entry
+            {
+                rebalance::push_leaf_removal_violations(&self.vnodes, entry_id, &mut self.violations);
+            }
+            if let Some(old) = &old_repair_candidates {
+                rebalance::enqueue_local_repair_candidates(&self.vnodes, old, &mut self.violations);
+            }
+            #[cfg(test)]
+            if V::DOMAIN == crate::traits::ValueDomain::NonNegative {
+                match prospective_own.partial_cmp(&old_entry) {
+                    Some(std::cmp::Ordering::Greater) => rebalance::note_queue_event("ordinary raise"),
+                    Some(std::cmp::Ordering::Less) => rebalance::note_queue_event("ordinary lower"),
+                    _ => {}
                 }
-                check_id = self.vnodes.get(id.index()).parent;
             }
         }
 
@@ -106,28 +142,34 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         gtree::recompute_g_sums(&mut self.gnodes, g_id);
 
         // 4. Plateau sum maintenance (no-op without `plateau` feature).
-        self.plateau_after_observe(g_id, value_v);
+        self.plateau_after_observe(
+            g_id,
+            value_v,
+            old_own,
+            prospective_own,
+            O::represented_float_increment().is_some(),
+        );
 
         // 5. Attempt split.
         split::attempt_split(self, g_id);
 
-        // Post-split audit: check for untracked violations.
-        if tracing::enabled!(tracing::Level::DEBUG) {
-            crate::diagnostic::audit_violations(&self.vnodes, &self.violations, "POST-SPLIT");
-        }
+        self.audit_after_split();
 
-        #[cfg(feature = "dynamic-contour-tracking")]
-        if cfg!(debug_assertions) || tracing::enabled!(tracing::Level::DEBUG) {
-            self.debug_assert_plateau_mirror_consistency("POST-SPLIT");
-        }
+        #[cfg(test)]
+        assert!(
+            !crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.replace(false)),
+            "interrupted before rebalance"
+        );
 
         // 6. Drain violation queue.
-        let new_gnodes = rebalance::rebalance(
+        let all_entries_finite = self.entries_finite();
+        let new_gnodes = rebalance::rebalance_with_entry_state(
             &mut self.vnodes,
             &mut self.gnodes,
             &mut self.violations,
             self.live_depth_evict,
             N,
+            all_entries_finite,
         );
         if !new_gnodes.is_empty() {
             self.handle_legacy_promotes(&new_gnodes);
@@ -143,15 +185,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         self.adjust_depth_gates();
 
         // 8. Budget-guarded eviction (ADR-M-015, ADR-M-018).
-        if let Some(soft_limit) = self.soft_limit
-            && self.node_count as usize > soft_limit
-        {
-            if self.config.bounded_eviction {
-                self.check_evictions_bounded(self.node_count as usize - soft_limit);
-            } else {
-                self.check_evictions();
-            }
-        }
+        self.evict_over_soft_limit();
 
         // 9. [ADR-M-031] Normalize plateau map — gated behind dirty
         //    flag so it's O(1) no-op for simple observations that
@@ -170,12 +204,25 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         //     elements, re-introducing thatch-hop violations.
         self.repair_p_i4();
 
-        // Post-observe audit: catch violations missed by any pipeline
-        // stage.
-        //
-        // The O(n) scan always runs in debug builds (ensures the assert
-        // fires during `cargo test`) and optionally in release when a
-        // tracing subscriber is active at DEBUG.
+        self.audit_after_observe();
+        <V::Consistency as SealedPolicy<V>>::record(policy_permit(), &mut self.consistency_evidence, count_scope.finish());
+        self.finish_governance(governance_guard);
+    }
+
+    fn evict_over_soft_limit(&mut self) {
+        if let Some(soft_limit) = self.soft_limit
+            && self.node_count as usize > soft_limit
+        {
+            if self.config.bounded_eviction {
+                self.check_evictions_bounded(self.node_count as usize - soft_limit);
+            } else {
+                self.check_evictions();
+            }
+        }
+    }
+
+    fn audit_after_observe(&self) {
+        // The O(n) audit runs in debug builds and when DEBUG tracing is active.
         if cfg!(debug_assertions) || tracing::enabled!(tracing::Level::DEBUG) {
             let remaining = crate::diagnostic::audit_violations(&self.vnodes, &self.violations, "POST-OBSERVE");
             debug_assert!(remaining.is_empty(), "POST-OBSERVE: residual violations: {remaining:?}");
@@ -185,7 +232,17 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         if cfg!(debug_assertions) || tracing::enabled!(tracing::Level::DEBUG) {
             self.debug_assert_plateau_mirror_consistency("POST-OBSERVE");
         }
-        <V::Consistency as SealedPolicy<V>>::record(&mut self.consistency_evidence, count_scope.finish());
+    }
+
+    fn audit_after_split(&self) {
+        if tracing::enabled!(tracing::Level::DEBUG) {
+            crate::diagnostic::audit_violations(&self.vnodes, &self.violations, "POST-SPLIT");
+        }
+
+        #[cfg(feature = "dynamic-contour-tracking")]
+        if cfg!(debug_assertions) || tracing::enabled!(tracing::Level::DEBUG) {
+            self.debug_assert_plateau_mirror_consistency("POST-SPLIT");
+        }
     }
 }
 

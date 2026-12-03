@@ -36,10 +36,11 @@ pub fn observation<T>(stages: Option<u32>, compute: impl FnOnce() -> T) -> T {
 
 pub struct Scope;
 
-#[cfg(feature = "dynamic-contour-tracking")]
-pub struct Pause(Option<u64>);
+pub struct Pause {
+    #[cfg(feature = "dynamic-contour-tracking")]
+    start: Option<u64>,
+}
 
-#[cfg(feature = "dynamic-contour-tracking")]
 impl Pause {
     pub fn new() -> Self {
         SUPPRESSED.with(|suppressed| {
@@ -48,17 +49,20 @@ impl Pause {
             }
             suppressed.set(suppressed.get() + 1);
         });
-        Self(DETACHED.with(Cell::get))
+        Self {
+            #[cfg(feature = "dynamic-contour-tracking")]
+            start: DETACHED.with(Cell::get),
+        }
     }
 
+    #[cfg(feature = "dynamic-contour-tracking")]
     pub fn stages(&self) -> Option<u64> {
-        self.0
+        self.start
             .zip(DETACHED.with(Cell::get))
             .and_then(|(start, end)| end.checked_sub(start))
     }
 }
 
-#[cfg(feature = "dynamic-contour-tracking")]
 impl Drop for Pause {
     fn drop(&mut self) {
         SUPPRESSED.with(|suppressed| suppressed.set(suppressed.get() - 1));

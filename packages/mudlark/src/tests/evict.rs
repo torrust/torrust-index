@@ -25,6 +25,7 @@
 //! | [`evict_single_left_child`] | evict left child; parent keeps right, energy conserved |
 //! | [`evict_single_right_child`] | evict right child; parent keeps left, energy conserved |
 //! | [`evict_both_children_makes_parent_terminal`] | both children evicted → parent regains terminal + exposed status |
+//! | [`zero_child_preserves_parent_scalar_bits`] | zero absorption leaves the parent's own and sum bits intact |
 //! | [`evict_after_observations_conserves_energy`] | eviction after additional observations still conserves energy |
 //!
 //! ## `evict_tip` — deeper trees
@@ -136,6 +137,29 @@ fn left_entry(g: &GvGraph<u64, u64, 4>) -> VSlotPointer {
     let root = g.g_root();
     let left_id = g.gnodes.get(root.index()).left.expect("root must have a left child");
     g.gnodes.get(left_id.index()).entry.expect("left child must have V-entry")
+}
+
+#[test]
+fn zero_child_preserves_parent_scalar_bits() {
+    let mut graph: GvGraph<u64, f64, 4> = GraphCreator::new(crate::testing::f64_default_config())
+        .observe(3, 10.0)
+        .build();
+    let root = graph.g_root();
+    let root_entry = graph.gnodes.get(root.index()).entry.expect("root must have an entry");
+    let child = graph.gnodes.get(root.index()).left.expect("split must create a left child");
+    let child_entry = graph.gnodes.get(child.index()).entry.expect("child must have an entry");
+
+    graph.gnodes.get_mut(root.index()).own = -0.0;
+    graph.gnodes.get_mut(root.index()).sum = -0.0;
+    graph.vnodes.get_mut(root_entry.index()).intensity = -0.0;
+    crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, root_entry, -0.0);
+    crate::vtree::propagate_v_sums(&mut graph.vnodes, root_entry);
+
+    evict_tip(&mut graph, child_entry);
+
+    assert_eq!(graph.gnodes.get(root.index()).own.to_bits(), (-0.0f64).to_bits());
+    assert_eq!(graph.gnodes.get(root.index()).sum.to_bits(), (-0.0f64).to_bits());
+    assert_eq!(graph.vnodes.get(root_entry.index()).intensity.to_bits(), (-0.0f64).to_bits());
 }
 
 /// Return the V-entry id for a G-node's right child.

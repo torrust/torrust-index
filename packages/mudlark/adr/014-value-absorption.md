@@ -71,7 +71,7 @@ state (§IDEA M-12.4):
 
 ### G-sum is invariant under terminal absorption
 
-**No G-sum propagation is needed after absorbing a terminal child.**
+For exact arithmetic, no G-sum propagation is needed after absorbing a terminal child.
 
 Proof (from §IDEA M-12.5 Design Note, Step 1 Invariant):
 
@@ -88,21 +88,28 @@ When `c` is the only child (no sibling), `sibling.sum = 0` and the
 identity holds trivially. When both children are evicted in the same
 pass, each absorption independently preserves `p.sum`.
 
-Because `sum` is a stored field (not recomputed on access), its
-stale value is already correct after the compensating mutations in
-Step 1. No explicit sum update or G-Tree propagation is needed —
-the G-side cost is O(1).
+For IEEE arithmetic, the algebraic identity does not imply equality of
+rounded stored values. The parent and its ancestors are refolded from
+their current own and child sums after nonzero absorption, carrying
+their error radii with the centers. The G-side cost then includes the
+ancestor walk; a stale scalar is not treated as fresh evidence.
 
-**Both trees conserve total intensity** (§IDEA M-12.4). The G-Tree root's
-sum is unchanged. The V-Tree's total intensity is also unchanged:
+**Both trees conserve represented energy algebraically** (§IDEA M-12.4).
+For exact values, the G-Tree root's sum is unchanged and the V-Tree's
+total intensity is also unchanged:
 the parent's entry gains `g.sum` while the evicted entry (also
 carrying `g.sum`, since `g` is terminal) is removed. The two trees'
 totals remain equal after eviction, preserving the accounting
-identity from §IDEA M-8.
+identity from §IDEA M-8. IEEE refolding can change stored totals by
+rounding; the paired radii and retained count assessment check their
+relation.
 
-**Implementation:** `debug_assert!` that `p.sum` is unchanged after
-absorption, then recompute from children for bit-level exactness.
-No call to `propagate_g_sums` or `recompute_g_sums`.
+**Implementation:** check the recomputed parent against its previous
+sum. For IEEE values, translate the previous radius by the child
+reference uncertainty and absorption rounding before comparing it
+with the fresh fold. The count certificate does not apply across
+this leaf-reference change. Nonzero IEEE absorption refolds the G
+ancestor path; exact policies retain their existing scalar work.
 
 ### Ghost fast path (§IDEA M-12.5 Step 2, normative — §IDEA M-12.9.3(G.1))
 
@@ -235,8 +242,8 @@ gone), `terminal_count` is incremented by 1.
 
 ### A. Absorption into parent (chosen)
 
-Parent takes the child's energy. Simple, local, preserves `p.sum`
-exactly. O(1) on the G-side.
+Parent takes the child's energy. The algebraic total is preserved.
+Exact sums retain their value; IEEE sums are refolded with radii.
 
 ### B. Distribute to nearby entries
 
@@ -246,8 +253,9 @@ energies. Violates the clean-accounting property.
 
 ## Consequences
 
-- Eviction is O(1) on the G-Tree. V-Tree cost is O(h_V) for sum
-  propagation and violation walks.
+- Nonzero IEEE eviction refolds the G ancestor path and the affected V
+  path. Zero-identity absorption skips the redundant numerical update;
+  topology and candidate coverage work still applies.
 - The `propagate_g_sums` utility from [ADR-M-012](012-g-sum-recomputation.md)
   is retained but unused by absorption. ADR-M-012's Consequences
   section documents this relationship.

@@ -20,6 +20,7 @@
 
 use crate::graph::GvGraph;
 use crate::handle::{GNodeId, GSlotPointer};
+use crate::traits::consistency::policy_permit;
 use crate::traits::consistency::private::SealedPolicy;
 use crate::traits::{Accumulator, Attenuatable, Coordinate, Inspectable};
 use crate::{gtree, rebalance, vtree};
@@ -46,6 +47,12 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
     /// - `root` is not live (freed arena slot).
     /// - `attenuation < 0.0` or `attenuation.is_nan()`.
     /// - `q < 0.0`, `q > 1.0`, or `q.is_nan()`.
+    /// - Reusing an IEEE nonnegative graph after an interrupted mutation
+    ///   finds invalid stored structure or copies. Signed IEEE graphs carry
+    ///   no governance guard and use native comparison. A finite represented-leaf
+    ///   comparison cannot inspect its tree or allocate scratch storage,
+    ///   or a finite repair is incomplete. Numerical diagnostic findings panic in debug builds
+    ///   and are logged in release builds.
     ///
     /// # Cost
     ///
@@ -115,6 +122,8 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
             return;
         }
 
+        let governance_guard = <V::Consistency as SealedPolicy<V>>::begin_mutation(policy_permit(), &self.consistency_evidence);
+        self.prepare_governance();
         let count_scope = crate::rounding_count::Scope::begin();
 
         let is_global = root == self.g_root;
@@ -126,8 +135,9 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
         } else {
             self.decay_selective(root, attenuation, q, is_global);
         }
-        <V::Consistency as SealedPolicy<V>>::record(&mut self.consistency_evidence, count_scope.finish());
-        if !<V::Consistency as SealedPolicy<V>>::NEEDS_RESTORATION_SCAN {
+        <V::Consistency as SealedPolicy<V>>::record(policy_permit(), &mut self.consistency_evidence, count_scope.finish());
+        if !<V::Consistency as SealedPolicy<V>>::needs_restoration_scan(policy_permit()) {
+            self.finish_governance(governance_guard);
             return;
         }
         let own_ok = self
@@ -147,9 +157,11 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
         #[cfg(not(feature = "dynamic-contour-tracking"))]
         let plateau_ok = true;
         <V::Consistency as SealedPolicy<V>>::restore_plateau(
+            policy_permit(),
             &mut self.consistency_evidence,
             own_ok && g_ok && v_ok && plateau_ok,
         );
+        self.finish_governance(governance_guard);
     }
 
     // ── Uniform path (q = 0) ────────────────────────────────────
@@ -190,9 +202,17 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
         for &(gid, own) in &staged {
             let node = self.gnodes.get_mut(gid.index());
             node.own = own;
-            <V::Consistency as SealedPolicy<V>>::own(&mut self.consistency_evidence, own);
+            <V::Consistency as SealedPolicy<V>>::own(policy_permit(), &mut self.consistency_evidence, own);
             if let Some(entry) = node.entry {
+                let old_entry = self.vnodes.get(entry.index()).intensity;
+                <V::Consistency as SealedPolicy<V>>::entry_change(
+                    policy_permit(),
+                    &mut self.consistency_evidence,
+                    Some(old_entry),
+                    Some(own),
+                );
                 self.vnodes.get_mut(entry.index()).intensity = own;
+                self.vnodes.get_mut(entry.index()).intensity_radius = crate::traits::consistency::leaf_radius(own);
             }
         }
 
@@ -212,15 +232,17 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
         // 4. V-I3 handling.
         //    Even for global uniform, integer truncation can cause
         //    cumulative drift that breaks V-I3 after repeated decays.
-        //    Always detect and rebalance — find_violated_nodes is O(V)
-        //    and returns empty when no violations exist.
-        self.violations = rebalance::find_violated_nodes(&self.vnodes);
-        let new_gnodes = rebalance::rebalance(
+        //    Always detect and rebalance. The scan visits every V-node;
+        //    uncertain IEEE comparisons also traverse represented leaves.
+        self.violations = rebalance::find_violated_nodes_for_repair(&self.vnodes);
+        let all_entries_finite = self.entries_finite();
+        let new_gnodes = rebalance::rebalance_with_entry_state(
             &mut self.vnodes,
             &mut self.gnodes,
             &mut self.violations,
             self.live_depth_evict,
             N,
+            all_entries_finite,
         );
         if !new_gnodes.is_empty() {
             self.handle_legacy_promotes(&new_gnodes);
@@ -357,7 +379,7 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
         }
         for &(gid, new_own) in &staged {
             self.gnodes.get_mut(gid.index()).own = new_own;
-            <V::Consistency as SealedPolicy<V>>::own(&mut self.consistency_evidence, new_own);
+            <V::Consistency as SealedPolicy<V>>::own(policy_permit(), &mut self.consistency_evidence, new_own);
         }
 
         // 4. Recompute g.sum bottom-up within subtree.
@@ -373,7 +395,15 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
             let g = self.gnodes.get(gid.index());
             if let Some(v_id) = g.entry {
                 let own = g.own;
+                let old_entry = self.vnodes.get(v_id.index()).intensity;
+                <V::Consistency as SealedPolicy<V>>::entry_change(
+                    policy_permit(),
+                    &mut self.consistency_evidence,
+                    Some(old_entry),
+                    Some(own),
+                );
                 self.vnodes.get_mut(v_id.index()).intensity = own;
+                self.vnodes.get_mut(v_id.index()).intensity_radius = crate::traits::consistency::leaf_radius(own);
             }
         }
 
@@ -386,13 +416,15 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
         //    Selective decay changes relative ordering within the subtree,
         //    so rebalance is always needed (even for global).
         let _ = is_global; // Both paths rebalance for selective.
-        self.violations = rebalance::find_violated_nodes(&self.vnodes);
-        let new_gnodes = rebalance::rebalance(
+        self.violations = rebalance::find_violated_nodes_for_repair(&self.vnodes);
+        let all_entries_finite = self.entries_finite();
+        let new_gnodes = rebalance::rebalance_with_entry_state(
             &mut self.vnodes,
             &mut self.gnodes,
             &mut self.violations,
             self.live_depth_evict,
             N,
+            all_entries_finite,
         );
         if !new_gnodes.is_empty() {
             self.handle_legacy_promotes(&new_gnodes);

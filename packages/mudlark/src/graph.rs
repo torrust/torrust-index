@@ -16,7 +16,10 @@ use crate::gnode::GNode;
 use crate::handle::{GNodeId, GSlotPointer, VSlotPointer};
 #[cfg(feature = "dynamic-contour-tracking")]
 use crate::plateau::{BasisEdge, Plateau, PlateauBasis};
+use crate::traits::consistency::policy_permit;
 use crate::traits::consistency::private::SealedPolicy;
+#[cfg(feature = "dynamic-contour-tracking")]
+use crate::traits::consistency::radius_permit;
 use crate::traits::{Accumulator, Coordinate, ValueDomain};
 use crate::view::Node;
 use crate::vnode::VNode;
@@ -425,6 +428,9 @@ pub fn uniform_contour_depth_of<C: Coordinate, V: Accumulator>(gnodes: &Arena<GN
 /// let pewei = g.extract();
 /// assert!(pewei.layer_count() >= 1);
 /// ```
+///
+/// Derived `Debug` output includes internal radii and consistency evidence;
+/// it is diagnostic, unstable, and not a format to parse.
 #[derive(Debug, Clone)]
 pub struct GvGraph<C: Coordinate, V: Accumulator, const N: u32> {
     /// Policy evidence belongs to the graph, leaving exact node layouts unchanged.
@@ -476,6 +482,10 @@ pub struct GvGraph<C: Coordinate, V: Accumulator, const N: u32> {
     #[cfg(feature = "dynamic-contour-tracking")]
     pub(crate) plateaus: BTreeMap<BasisEdge<C>, Plateau<C, V>>,
 
+    /// Private evidence for the public plateau value mirror.
+    #[cfg(feature = "dynamic-contour-tracking")]
+    pub(crate) plateau_radii: <<V as Accumulator>::Consistency as SealedPolicy<V>>::PlateauRadii<C>,
+
     /// Work-list of semi-internal basis elements that may violate
     /// P-I4 (thatch one-hop).  Populated by `place_basis_element`;
     /// drained by `repair_p_i4`.  Mirrors the `violations` queue
@@ -507,10 +517,47 @@ pub struct GvGraph<C: Coordinate, V: Accumulator, const N: u32> {
 }
 
 impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
+    pub(crate) fn entries_finite(&self) -> bool {
+        <V::Consistency as SealedPolicy<V>>::nonfinite_entries(policy_permit(), &self.consistency_evidence) == Some(0)
+    }
+
+    pub(crate) fn finish_governance(&self, guard: Option<crate::traits::consistency::GovernanceGuard>) {
+        let Some(guard) = guard else { return };
+        let established = V::DOMAIN == crate::traits::ValueDomain::NonNegative
+            && <V::Consistency as SealedPolicy<V>>::governance_eligible(policy_permit(), &self.consistency_evidence)
+            && self.violations.is_empty();
+        #[cfg(debug_assertions)]
+        if established {
+            let actual_nonfinite = self
+                .vnodes
+                .iter_occupied()
+                .filter(|(_, node)| {
+                    matches!(node.kind, crate::vnode::VKind::Entry { .. })
+                        && !<V::Consistency as SealedPolicy<V>>::finite_entry(policy_permit(), node.intensity)
+                })
+                .count();
+            let count_matches = u64::try_from(actual_nonfinite).ok()
+                == <V::Consistency as SealedPolicy<V>>::nonfinite_entries(policy_permit(), &self.consistency_evidence);
+            let copies_match = self.vnodes.iter_occupied().all(|(_, node)| match &node.kind {
+                crate::vnode::VKind::Entry { gnode, .. } => {
+                    self.gnodes.is_occupied(gnode.index()) && self.gnodes.get(gnode.index()).own == node.intensity
+                }
+                crate::vnode::VKind::Structural { .. } => true,
+            });
+            debug_assert!(count_matches, "maintained nonfinite entry count differs from the V tree");
+            debug_assert!(copies_match, "G own and V entry copies differ at governance completion");
+            debug_assert!(
+                crate::rebalance::find_violated_nodes(&self.vnodes).is_empty(),
+                "governance completion left a key violation"
+            );
+        }
+        guard.complete(established);
+    }
+
     pub(crate) fn consistency_snapshot(&self) -> <<V as Accumulator>::Consistency as SealedPolicy<V>>::Evidence {
         let mut evidence = self.consistency_evidence.clone();
         for (_, node) in self.gnodes.iter_occupied() {
-            <V::Consistency as SealedPolicy<V>>::own(&mut evidence, node.own);
+            <V::Consistency as SealedPolicy<V>>::own(policy_permit(), &mut evidence, node.own);
         }
         evidence
     }
@@ -556,6 +603,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
             lo: C::zero(),
             depth: 0,
             sum: V::zero(),
+            sum_radius: crate::traits::consistency::leaf_radius(V::zero()),
             own: V::zero(),
             left: None,
             right: None,
@@ -568,6 +616,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
         // Create the root V-entry for the G-root.
         let root_entry = VNode {
             intensity: V::zero(),
+            intensity_radius: crate::traits::consistency::leaf_radius(V::zero()),
             parent: None,
             cached_depth: AtomicU32::new(0), // Root entry is at depth 0
             kind: crate::vnode::VKind::Entry {
@@ -618,8 +667,22 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
             (map, pb)
         };
 
+        #[cfg(feature = "dynamic-contour-tracking")]
+        let mut plateau_radii: <<V as Accumulator>::Consistency as SealedPolicy<V>>::PlateauRadii<C> =
+            crate::traits::consistency::RadiusMap::empty(radius_permit());
+        #[cfg(feature = "dynamic-contour-tracking")]
+        crate::traits::consistency::RadiusMap::put_radius(
+            &mut plateau_radii,
+            radius_permit(),
+            BasisEdge(crate::Endpoint::Value(C::zero())),
+            crate::traits::consistency::leaf_radius(V::zero()),
+        );
+
+        let mut consistency_evidence = <V::Consistency as SealedPolicy<V>>::new_evidence(policy_permit());
+        <V::Consistency as SealedPolicy<V>>::initialize_governance(policy_permit(), &mut consistency_evidence);
+
         Self {
-            consistency_evidence: Default::default(),
+            consistency_evidence,
             gnodes,
             vnodes,
             g_root: g_root_slot,
@@ -636,6 +699,8 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
             soft_limit,
             #[cfg(feature = "dynamic-contour-tracking")]
             plateaus,
+            #[cfg(feature = "dynamic-contour-tracking")]
+            plateau_radii,
             #[cfg(feature = "dynamic-contour-tracking")]
             pending_p_i4: Vec::new(),
             #[cfg(feature = "dynamic-contour-tracking")]

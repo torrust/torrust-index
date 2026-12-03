@@ -4565,7 +4565,7 @@ what the removed entry carried.
 > conservation claim above applies to the G-Tree and V-Tree ground-truth
 > totals, not the plateau projection.
 
-Because $p.\text{sum}$ is algebraically unchanged (Design Note, §12.5 Step 1), eviction requires no G-Tree ancestor propagation — the G-side cost is $O(1)$, unlike `observe()` Step 4 which costs $O(d_{\text{geo}})$.
+Because $p.\text{sum}$ is algebraically unchanged (Design Note, §12.5 Step 1), exact arithmetic can retain the ancestor values. IEEE arithmetic refolds the parent and its G ancestors from their current own and child sums, since an algebraic identity need not preserve rounded stored centers. The nonzero G-side cost includes $O(d_{\text{geo}})$ refolding; zero-identity absorption skips redundant numerical updates.
 
 **Re-measurement is self-funding.** If the region becomes interesting again,
 the parent's high importance attracts proportional sampling weight. Fresh
@@ -4590,7 +4590,8 @@ function evict(v):
     if p.right = g: p.right ← null
 
     // p.sum is algebraically unchanged: g.sum moved from child
-    // contribution to p.own. See Design Note (Step 1 Invariant) below.
+    // contribution to p.own. For IEEE, refold the parent and ancestors
+    // after nonzero absorption to refresh rounded centers and radii.
 
     // Step 2: Ghost fast path (normative).
     // When P4 holds (identity element): a ghost has importance ν, and

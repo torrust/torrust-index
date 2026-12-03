@@ -88,6 +88,7 @@
 //! |------|-------|
 //! | [`decay_amplification_above_one`] | uniform amplification increases energy |
 //! | [`decay_amplification_selective`] | selective amplification increases energy |
+//! | [`f32_amplification_and_zero_attenuation`] | finite own becomes infinity, then represented zero |
 //!
 //! ## Extract after decay
 //!
@@ -956,6 +957,37 @@ fn decay_selective_on_leaf_within_tree() {
     // collapses to factor = att^1 regardless of q.
     g.decay(g.gnode_id_from_slot(cursor), 0.5, 0.7);
     assert_invariants(&g);
+}
+
+// ── Binary32 amplification and zero reset ─────────────────────
+
+#[test]
+fn f32_amplification_and_zero_attenuation() {
+    let config = Config {
+        split_threshold: f32::MAX,
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    };
+    let mut graph: GvGraph<u64, f32, 8> = GvGraph::new(config);
+    let root = graph.g_root();
+    graph.observe(1, f32::MAX);
+    assert_eq!(graph.node_count(), 1);
+    let entry = graph.gnodes().get(root.index()).entry.expect("root must have an entry");
+
+    graph.decay(root, 2.0, 0.0);
+    assert!(graph.gnodes().get(root.index()).own.is_infinite());
+    assert!(graph.vnodes().get(entry.index()).intensity.is_infinite());
+    assert_eq!(graph.consistency_evidence.nonfinite_entries, Some(1));
+    assert!(!graph.consistency_evidence.domain_ok);
+
+    graph.decay(root, 0.0, 0.0);
+    assert_eq!(graph.gnodes().get(root.index()).own.to_bits(), 0);
+    assert_eq!(graph.vnodes().get(entry.index()).intensity.to_bits(), 0);
+    assert_eq!(graph.consistency_evidence.nonfinite_entries, Some(0));
+    assert!(!graph.consistency_evidence.domain_ok);
 }
 
 // ── Infinite amplification (f64) ────────────────────────────

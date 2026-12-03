@@ -179,6 +179,7 @@ fn alloc_gnode(arena: &mut Arena<GNode<u64, u64>>, lo: u64, hi: u64) -> GSlotPoi
                 lo,
                 depth: 8 - (hi - lo).trailing_zeros(),
                 sum: 0,
+                sum_radius: crate::traits::consistency::unavailable_radius::<u64>(),
                 own: 0,
                 left: None,
                 right: None,
@@ -222,6 +223,7 @@ fn make_graph_with_topology(build_tree: impl FnOnce(&mut Arena<GNode<u64, u64>>)
     let mut vnodes: Arena<VNode<u64>> = Arena::new();
     let v_entry = VNode {
         intensity: 0,
+        intensity_radius: crate::traits::consistency::unavailable_radius::<u64>(),
         parent: None,
         cached_depth: AtomicU32::new(0),
         kind: VKind::Entry {
@@ -260,7 +262,7 @@ fn make_graph_with_topology(build_tree: impl FnOnce(&mut Arena<GNode<u64, u64>>)
     // But build_plateaus is a method on GvGraph. So construct the graph
     // first with empty plateaus, then rebuild.
     let mut graph = GvGraph {
-        consistency_evidence: Default::default(),
+        consistency_evidence: crate::traits::consistency::erased(),
         gnodes,
         vnodes,
         g_root: root,
@@ -276,6 +278,7 @@ fn make_graph_with_topology(build_tree: impl FnOnce(&mut Arena<GNode<u64, u64>>)
         headroom,
         soft_limit: None,
         plateaus: BTreeMap::new(),
+        plateau_radii: crate::traits::consistency::erased(),
         pending_p_i4: Vec::new(),
         plateau_basis: PlateauBasis::new(),
         plateaus_dirty: false,

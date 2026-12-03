@@ -393,8 +393,13 @@ fn catches_unoccupied_plateau_basis() {
 #[should_panic(expected = "C07")]
 fn catches_evict_conservation() {
     let mut g = split_graph();
+    g.observe(42, 1u64);
     let root = g.g_root.index();
-    let child = g.gnodes.get(root).left.expect("split root has left child");
+    let child = [g.gnodes.get(root).left, g.gnodes.get(root).right]
+        .into_iter()
+        .flatten()
+        .find(|&id| g.gnodes.get(id.index()).sum != 0)
+        .expect("split root has a nonzero child");
     let entry = g.gnodes.get(child.index()).entry.expect("child has entry");
     g.gnodes.get_mut(root).sum += 1;
     crate::evict::evict_tip(&mut g, entry);
@@ -484,7 +489,7 @@ fn catches_post_observe_plateau_sum() {
         .next()
         .expect("plateau basis element");
     g.plateaus.get_mut(&key).expect("plateau").sum += 1;
-    g.plateau_after_observe(basis, 0);
+    g.plateau_after_observe(basis, 0, 0, 0, true);
 }
 
 #[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]

@@ -396,12 +396,15 @@ where
     }
 
     // ── §CR.6: Energy = Σ basis.sum ─────────────────────────
+    let evidence = <V::Consistency as crate::traits::consistency::private::SealedPolicy<V>>::new_evidence(
+        crate::traits::consistency::policy_permit(),
+    );
     let mut report = crate::invariants::InvariantReport::default();
     crate::invariants::assess_fold(
         "C11",
         cr.basis.iter().map(|basis| basis.sum),
         cr.energy,
-        &Default::default(),
+        &evidence,
         crate::traits::consistency::RelationKind::Replay,
         &mut report,
     );
@@ -419,7 +422,7 @@ where
             "C12",
             expected_cross,
             cr.cross_plateau_energy,
-            &Default::default(),
+            &evidence,
             1,
             crate::traits::consistency::RelationKind::Replay,
             &mut report,

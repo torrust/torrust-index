@@ -2,6 +2,75 @@
 // SPDX-FileCopyrightText: 2026 Torrust project contributors
 
 //! Library-selected value consistency policies and sign domains.
+//!
+//! A downstream crate cannot construct or read the detached plateau radius
+//! association through a public policy bound.
+//!
+//! ```compile_fail
+//! use torrust_mudlark::{ConsistencyPolicy, Coordinate};
+//! fn detached_map<P: ConsistencyPolicy<f64>, C: Coordinate>() {
+//!     let _: P::PlateauRadii<C> = Default::default();
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! use torrust_mudlark::{ConsistencyPolicy, IeeeF64};
+//! fn make_default<P: ConsistencyPolicy<f64>>() -> P::PlateauRadii<u64>
+//! where P::PlateauRadii<u64>: Default
+//! {
+//!     Default::default()
+//! }
+//! let _ = make_default::<IeeeF64>();
+//! ```
+//!
+//! ```compile_fail
+//! use torrust_mudlark::{BasisEdge, ConsistencyPolicy, Coordinate};
+//! fn read_map<P: ConsistencyPolicy<f64>, C: Coordinate>(map: &P::PlateauRadii<C>, key: &BasisEdge<C>) {
+//!     let _ = map.get_radius(torrust_mudlark::RadiusPermit(()), key);
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! use torrust_mudlark::ConsistencyPolicy;
+//! fn detached_evidence<P: ConsistencyPolicy<f64>>() {
+//!     let _: P::Evidence = Default::default();
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! use torrust_mudlark::ConsistencyPolicy;
+//! fn change_evidence<P: ConsistencyPolicy<f64>>(evidence: &mut P::Evidence) {
+//!     P::record(torrust_mudlark::PolicyPermit(()), evidence, Some(1));
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! use torrust_mudlark::ConsistencyPolicy;
+//! fn detached_radius<P: ConsistencyPolicy<f64>>() {
+//!     let _: P::Radius = Default::default();
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! use torrust_mudlark::GvGraph;
+//! fn graph_evidence(graph: &GvGraph<u64, f64, 8>) {
+//!     let _ = &graph.consistency_evidence;
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! use torrust_mudlark::GvGraph;
+//! fn graph_radius(graph: &GvGraph<u64, f64, 8>) {
+//!     let _ = &graph.vnodes;
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! use torrust_mudlark::GvGraph;
+//! fn graph_plateau_radius(graph: &GvGraph<u64, f64, 8>) {
+//!     let _ = &graph.plateau_radii;
+//! }
+//! ```
 
 use super::Accumulator;
 use crate::invariants::ConsistencyOutcome;
@@ -18,17 +87,19 @@ pub enum ValueDomain {
 /// A library-selected policy for checking graph value relations.
 ///
 /// This trait is sealed: values choose one of the four supplied policies.
+/// Its sealed associations hold internal storage, not interface values;
+/// downstream crates cannot construct or obtain them from a graph.
 pub trait ConsistencyPolicy<V: Accumulator>: private::SealedPolicy<V> {}
 
 /// Native, checked equality for an exact accumulator.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Exact;
 
-/// Count-based IEEE binary32 assessment.
+/// IEEE binary32 assessment with internal radii and companion count evidence.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct IeeeF32;
 
-/// Count-based IEEE binary64 assessment.
+/// IEEE binary64 assessment with internal radii and companion count evidence.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct IeeeF64;
 
@@ -40,6 +111,7 @@ pub struct Opaque;
 #[derive(Clone, Copy, Debug)]
 pub enum RelationKind {
     Sum,
+    Absorption,
     Plateau,
     Copy,
     CachedSumCopy,
@@ -47,21 +119,838 @@ pub enum RelationKind {
 }
 
 /// Lifetime evidence for an IEEE graph.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct FloatEvidence {
     pub count: Option<u64>,
     pub domain_ok: bool,
     pub plateau_history_ok: bool,
+    pub(crate) nonfinite_entries: Option<u64>,
+    pub(crate) governance: std::sync::Arc<std::sync::atomic::AtomicU8>,
 }
 
-impl Default for FloatEvidence {
-    fn default() -> Self {
+/// Internal construction keeps detached evidence out of the public policy bound.
+pub struct PolicyPermit(());
+
+/// A library-issued witness for a recognized additive observation bridge.
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct KnownIncrement(());
+
+pub const fn known_increment() -> KnownIncrement {
+    KnownIncrement(())
+}
+
+pub const fn policy_permit() -> PolicyPermit {
+    PolicyPermit(())
+}
+
+const UNESTABLISHED: u8 = 0;
+const TRACKED_PENDING: u8 = 1;
+const ESTABLISHED: u8 = 2;
+const INELIGIBLE: u8 = 3;
+
+impl Clone for FloatEvidence {
+    fn clone(&self) -> Self {
+        Self {
+            count: self.count,
+            domain_ok: self.domain_ok,
+            plateau_history_ok: self.plateau_history_ok,
+            nonfinite_entries: self.nonfinite_entries,
+            governance: std::sync::Arc::new(std::sync::atomic::AtomicU8::new(
+                self.governance.load(std::sync::atomic::Ordering::Relaxed),
+            )),
+        }
+    }
+}
+
+/// A dropped mutation cannot leave a graph with a certified queue.
+pub struct GovernanceGuard {
+    governance: Option<std::sync::Arc<std::sync::atomic::AtomicU8>>,
+}
+
+impl GovernanceGuard {
+    pub(crate) fn complete(mut self, eligible: bool) {
+        if let Some(governance) = self.governance.take() {
+            governance.store(
+                if eligible { ESTABLISHED } else { INELIGIBLE },
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
+    }
+}
+
+impl Drop for GovernanceGuard {
+    fn drop(&mut self) {
+        if let Some(governance) = &self.governance {
+            governance.store(UNESTABLISHED, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+impl FloatEvidence {
+    fn new() -> Self {
         Self {
             count: Some(0),
             domain_ok: true,
             plateau_history_ok: true,
+            nonfinite_entries: Some(0),
+            governance: std::sync::Arc::new(std::sync::atomic::AtomicU8::new(UNESTABLISHED)),
         }
     }
+
+    fn begin_mutation(&self) -> GovernanceGuard {
+        if self.governance.load(std::sync::atomic::Ordering::Relaxed) == TRACKED_PENDING {
+            return GovernanceGuard { governance: None };
+        }
+        if self.governance.load(std::sync::atomic::Ordering::Relaxed) == ESTABLISHED {
+            self.governance.store(TRACKED_PENDING, std::sync::atomic::Ordering::Relaxed);
+        }
+        GovernanceGuard {
+            governance: Some(self.governance.clone()),
+        }
+    }
+
+    fn entry_change(&mut self, old_finite: Option<bool>, new_finite: Option<bool>) {
+        self.nonfinite_entries = self.nonfinite_entries.and_then(|count| {
+            let count = if old_finite == Some(false) {
+                count.checked_sub(1)?
+            } else {
+                count
+            };
+            if new_finite == Some(false) {
+                count.checked_add(1)
+            } else {
+                Some(count)
+            }
+        });
+    }
+
+    pub(crate) fn eligible(&self) -> bool {
+        self.nonfinite_entries == Some(0)
+    }
+
+    fn needs_establishment(&self) -> bool {
+        self.governance.load(std::sync::atomic::Ordering::Relaxed) == UNESTABLISHED
+    }
+
+    fn mark_pending(&self) {
+        self.governance.store(TRACKED_PENDING, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod governance_tests {
+    use std::sync::atomic::Ordering;
+
+    use super::{ESTABLISHED, FloatEvidence, UNESTABLISHED};
+
+    #[test]
+    fn caught_unwind_poisons_certification() {
+        let evidence = FloatEvidence::new();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = evidence.begin_mutation();
+            panic!("interrupted mutation");
+        }));
+        assert!(result.is_err());
+        assert_eq!(evidence.governance.load(Ordering::Relaxed), UNESTABLISHED);
+
+        let clone = evidence.clone();
+        let guard = evidence.begin_mutation();
+        guard.complete(true);
+        assert_eq!(evidence.governance.load(Ordering::Relaxed), ESTABLISHED);
+        assert_eq!(clone.governance.load(Ordering::Relaxed), UNESTABLISHED);
+    }
+
+    #[test]
+    fn count_and_state_transition_preserve_evidence() {
+        let repetitions = 100_000;
+        let mut prior_count = Some(0u64);
+        for _ in 0..repetitions {
+            prior_count = std::hint::black_box(prior_count.and_then(|count| count.checked_add(1)));
+        }
+
+        let mut evidence = FloatEvidence::new();
+        evidence.begin_mutation().complete(true);
+        for _ in 0..repetitions {
+            let guard = std::hint::black_box(evidence.begin_mutation());
+            evidence.count = std::hint::black_box(evidence.count.and_then(|count| count.checked_add(1)));
+            guard.complete(true);
+        }
+        assert_eq!(prior_count, evidence.count);
+        assert_eq!(evidence.governance.load(Ordering::Relaxed), ESTABLISHED);
+    }
+}
+
+/// Internal radius for a derived IEEE value. Infinity means unavailable.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FloatRadius(f64);
+
+#[cfg(all(test, feature = "dynamic-contour-tracking"))]
+pub fn radius_covers_reference(center: f32, radius: FloatRadius, exact: f64) -> bool {
+    let center = f64::from(center);
+    radius.0.is_finite() && next_down(center - radius.0) <= exact && exact <= next_up(center + radius.0)
+}
+
+/// Internal owner for floating plateau certificates. Construction requires
+/// the library permit through `RadiusMap::empty`.
+#[doc(hidden)]
+#[derive(Clone, Debug)]
+pub struct FloatPlateauRadii<C: crate::Coordinate>(std::collections::BTreeMap<crate::plateau::BasisEdge<C>, FloatRadius>);
+
+/// Arithmetic available only to the internal radius association.
+pub struct RadiusPermit(());
+
+/// Zero-sized storage for policies without float evidence.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Erased(());
+
+pub const fn erased() -> Erased {
+    Erased(())
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+pub const fn radius_permit() -> RadiusPermit {
+    RadiusPermit(())
+}
+
+/// A float graph stores plateau evidence; static policies erase it.
+pub trait RadiusMap<C: crate::Coordinate, V: Accumulator, R: RadiusOps<V>>: Clone + std::fmt::Debug {
+    fn empty(_: RadiusPermit) -> Self;
+    fn get_radius(&self, _: RadiusPermit, key: &crate::plateau::BasisEdge<C>) -> R;
+    fn contains_radius(&self, _: RadiusPermit, key: &crate::plateau::BasisEdge<C>) -> bool;
+    fn radius_len(&self, _: RadiusPermit) -> Option<usize>;
+    fn put_radius(&mut self, _: RadiusPermit, key: crate::plateau::BasisEdge<C>, radius: R);
+    fn remove_radius(&mut self, _: RadiusPermit, key: &crate::plateau::BasisEdge<C>);
+}
+
+impl<C: crate::Coordinate, V: Accumulator> RadiusMap<C, V, Self> for Erased {
+    fn empty(_: RadiusPermit) -> Self {
+        erased()
+    }
+    fn get_radius(&self, _: RadiusPermit, _: &crate::plateau::BasisEdge<C>) -> Self {
+        erased()
+    }
+    fn contains_radius(&self, _: RadiusPermit, _: &crate::plateau::BasisEdge<C>) -> bool {
+        true
+    }
+    fn radius_len(&self, _: RadiusPermit) -> Option<usize> {
+        None
+    }
+    fn put_radius(&mut self, _: RadiusPermit, _: crate::plateau::BasisEdge<C>, _: Self) {}
+    fn remove_radius(&mut self, _: RadiusPermit, _: &crate::plateau::BasisEdge<C>) {}
+}
+
+impl<C: crate::Coordinate, V: Accumulator> RadiusMap<C, V, FloatRadius> for FloatPlateauRadii<C>
+where
+    FloatRadius: RadiusOps<V>,
+{
+    fn empty(_: RadiusPermit) -> Self {
+        Self(std::collections::BTreeMap::new())
+    }
+    fn get_radius(&self, _: RadiusPermit, key: &crate::plateau::BasisEdge<C>) -> FloatRadius {
+        self.0.get(key).copied().unwrap_or(FloatRadius(f64::INFINITY))
+    }
+    fn contains_radius(&self, _: RadiusPermit, key: &crate::plateau::BasisEdge<C>) -> bool {
+        self.0.contains_key(key)
+    }
+    fn radius_len(&self, _: RadiusPermit) -> Option<usize> {
+        Some(self.0.len())
+    }
+    fn put_radius(&mut self, _: RadiusPermit, key: crate::plateau::BasisEdge<C>, radius: FloatRadius) {
+        self.0.insert(key, radius);
+    }
+    fn remove_radius(&mut self, _: RadiusPermit, key: &crate::plateau::BasisEdge<C>) {
+        self.0.remove(key);
+    }
+}
+
+/// A policy operation requires a permit that external code cannot construct.
+pub trait RadiusOps<V: Accumulator>: Copy {
+    fn leaf(_: RadiusPermit, value: V) -> Self;
+    fn unavailable(_: RadiusPermit) -> Self;
+    fn add(_: RadiusPermit, left: V, left_radius: Self, right: V, right_radius: Self, result: V) -> Self;
+    fn after_absorption(_: RadiusPermit, old_radius: Self, old_own: V, child_sum: V, child_radius: Self, new_own: V) -> Self;
+    fn observed_plateau(
+        _: RadiusPermit,
+        old_sum: V,
+        old_radius: Self,
+        increment: V,
+        new_sum: V,
+        own_values: (V, V),
+        known_increment: bool,
+    ) -> Self;
+    #[cfg(debug_assertions)]
+    fn sub(_: RadiusPermit, left: V, left_radius: Self, right: V, right_radius: Self, result: V) -> Self;
+    fn exact_leaf(_: RadiusPermit, value: V) -> Option<f64>;
+    fn compare(_: RadiusPermit, left: V, left_radius: Self, right: V, right_radius: Self) -> Option<std::cmp::Ordering>;
+    fn assess(_: RadiusPermit, expected: V, expected_radius: Self, actual: V, actual_radius: Self) -> Option<ConsistencyOutcome>;
+}
+
+impl<V: Accumulator> RadiusOps<V> for Erased {
+    fn leaf(_: RadiusPermit, _: V) -> Self {
+        erased()
+    }
+    fn unavailable(_: RadiusPermit) -> Self {
+        erased()
+    }
+    fn add(_: RadiusPermit, _: V, _: Self, _: V, _: Self, _: V) -> Self {
+        erased()
+    }
+    fn after_absorption(_: RadiusPermit, _: Self, _: V, _: V, _: Self, _: V) -> Self {
+        erased()
+    }
+    fn observed_plateau(_: RadiusPermit, _: V, _: Self, _: V, _: V, _: (V, V), _: bool) -> Self {
+        erased()
+    }
+    #[cfg(debug_assertions)]
+    fn sub(_: RadiusPermit, _: V, _: Self, _: V, _: Self, _: V) -> Self {
+        erased()
+    }
+    fn exact_leaf(_: RadiusPermit, _: V) -> Option<f64> {
+        None
+    }
+    fn compare(_: RadiusPermit, _: V, _: Self, _: V, _: Self) -> Option<std::cmp::Ordering> {
+        None
+    }
+    fn assess(_: RadiusPermit, _: V, _: Self, _: V, _: Self) -> Option<ConsistencyOutcome> {
+        None
+    }
+}
+
+fn float_radius_assess(
+    expected: f64,
+    expected_radius: FloatRadius,
+    actual: f64,
+    actual_radius: FloatRadius,
+) -> Option<ConsistencyOutcome> {
+    if !expected.is_finite()
+        || !actual.is_finite()
+        || !expected_radius.0.is_finite()
+        || !actual_radius.0.is_finite()
+        || expected_radius.0 < 0.0
+        || actual_radius.0 < 0.0
+    {
+        return None;
+    }
+    let expected_lo = next_down(expected - expected_radius.0);
+    let expected_hi = next_up(expected + expected_radius.0);
+    let actual_lo = next_down(actual - actual_radius.0);
+    let actual_hi = next_up(actual + actual_radius.0);
+    if expected_hi < actual_lo || actual_hi < expected_lo {
+        Some(ConsistencyOutcome::Mismatch)
+    } else if expected.partial_cmp(&actual) == Some(std::cmp::Ordering::Equal) {
+        Some(ConsistencyOutcome::Equal)
+    } else {
+        Some(ConsistencyOutcome::WithinBound)
+    }
+}
+
+fn float_radius_compare(
+    left: f64,
+    left_radius: FloatRadius,
+    right: f64,
+    right_radius: FloatRadius,
+) -> Option<std::cmp::Ordering> {
+    if !left.is_finite()
+        || !right.is_finite()
+        || left < 0.0
+        || right < 0.0
+        || !left_radius.0.is_finite()
+        || !right_radius.0.is_finite()
+        || left_radius.0 < 0.0
+        || right_radius.0 < 0.0
+    {
+        return None;
+    }
+    if left_radius.0 == 0.0 && right_radius.0 == 0.0 {
+        return left.partial_cmp(&right);
+    }
+    let lower = |center: f64, radius: f64| if radius == 0.0 { center } else { next_down(center - radius) };
+    let upper = |center: f64, radius: f64| if radius == 0.0 { center } else { next_up(center + radius) };
+    if lower(left, left_radius.0) > upper(right, right_radius.0) {
+        Some(std::cmp::Ordering::Greater)
+    } else if upper(left, left_radius.0) < lower(right, right_radius.0) {
+        Some(std::cmp::Ordering::Less)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod radius_comparison_tests {
+    use std::cmp::Ordering;
+
+    use super::{FloatRadius, float_radius_compare};
+
+    #[test]
+    fn singleton_tie_and_separated_intervals() {
+        assert_eq!(
+            float_radius_compare(1.0, FloatRadius(0.0), 1.0, FloatRadius(0.0)),
+            Some(Ordering::Equal)
+        );
+        assert_eq!(
+            float_radius_compare(3.0, FloatRadius(0.25), 1.0, FloatRadius(0.25)),
+            Some(Ordering::Greater)
+        );
+        assert_eq!(
+            float_radius_compare(1.0, FloatRadius(0.25), 3.0, FloatRadius(0.25)),
+            Some(Ordering::Less)
+        );
+        assert_eq!(float_radius_compare(1.0, FloatRadius(0.5), 1.5, FloatRadius(0.5)), None);
+        assert_eq!(
+            float_radius_compare(f64::INFINITY, FloatRadius(0.0), 1.0, FloatRadius(0.0)),
+            None
+        );
+    }
+
+    #[cfg(feature = "dynamic-contour-tracking")]
+    #[test]
+    fn observation_radius_covers_reference_movement() {
+        // Two represented terminal leaves contribute 1 and 2. Updating
+        // the first by q rounds its new own to q + 2, while the plateau
+        // addition rounds 3 + q back to q + 2. Its reference is q + 4.
+        let q = 2f64.powi(53) + 2.0;
+        let new_own = 1.0 + q;
+        let new_sum = 3.0 + q;
+        let radius = super::observed_plateau_radius(3.0, super::FloatRadius(0.0), q, new_sum, 1.0, new_own, true);
+        assert!(radius.0 >= 2.0, "radius {} misses represented reference movement", radius.0);
+        assert!(
+            super::observed_plateau_radius(3.0, super::FloatRadius(0.0), q, new_sum, 1.0, new_own, false)
+                .0
+                .is_infinite()
+        );
+    }
+
+    #[test]
+    fn absorption_radius_covers_represented_reference_shift() {
+        let large = 2f64.powi(53);
+        let old = super::Tracked::<f64>::stored(large, super::FloatRadius(0.0));
+        let child = super::Tracked::<f64>::stored(1.0, super::FloatRadius(0.0));
+        let shifted = old.after_absorption(large, child, large + 1.0);
+        assert!(shifted.parts().1.0 >= 1.0);
+    }
+
+    #[test]
+    fn count_and_radius_intersection_uses_tighter_certificate() {
+        let mut evidence = super::FloatEvidence::new();
+        evidence.count = Some(1_000_000);
+        let narrow = super::intersect_float_certificates(
+            (100.0, FloatRadius(0.001)),
+            (101.0, FloatRadius(0.001)),
+            &evidence,
+            0,
+            super::RelationKind::Sum,
+            (2f64.powi(-24), f64::from(f32::from_bits(1))),
+        );
+        assert_eq!(narrow, Some(crate::invariants::ConsistencyOutcome::Mismatch));
+
+        evidence.count = Some(1);
+        let count = super::intersect_float_certificates(
+            (100.0, FloatRadius(2.0)),
+            (101.0, FloatRadius(2.0)),
+            &evidence,
+            0,
+            super::RelationKind::Sum,
+            (2f64.powi(-24), f64::from(f32::from_bits(1))),
+        );
+        assert_eq!(count, Some(crate::invariants::ConsistencyOutcome::Mismatch));
+    }
+
+    #[test]
+    fn zero_center_keeps_both_operand_radii() {
+        let radius = super::float_add_radius(
+            0.0,
+            super::FloatRadius(2.0),
+            1.0,
+            super::FloatRadius(3.0),
+            1.0,
+            2f64.powi(-53),
+            f64::MIN_POSITIVE,
+        );
+        assert!(radius.0 >= 5.0);
+    }
+}
+
+fn float_add_radius(
+    left: f64,
+    left_radius: FloatRadius,
+    right: f64,
+    right_radius: FloatRadius,
+    result: f64,
+    unit: f64,
+    min_normal: f64,
+) -> FloatRadius {
+    if !left.is_finite()
+        || !right.is_finite()
+        || !result.is_finite()
+        || !left_radius.0.is_finite()
+        || !right_radius.0.is_finite()
+        || left_radius.0 < 0.0
+        || right_radius.0 < 0.0
+    {
+        return FloatRadius(f64::INFINITY);
+    }
+    if left == 0.0 || right == 0.0 {
+        let inherited = left_radius.0 + right_radius.0;
+        return if inherited.is_finite() {
+            FloatRadius(if inherited == 0.0 { 0.0 } else { next_up(inherited) })
+        } else {
+            FloatRadius(f64::INFINITY)
+        };
+    }
+    let local = if result.abs() < min_normal {
+        0.0
+    } else {
+        let denominator = next_down(1.0 - unit);
+        next_up(next_up(unit / denominator) * result.abs())
+    };
+    let radius = next_up(next_up(left_radius.0 + right_radius.0) + local);
+    if radius.is_finite() {
+        FloatRadius(radius)
+    } else {
+        FloatRadius(f64::INFINITY)
+    }
+}
+
+fn float_observed_plateau_radius(
+    old_sum: f64,
+    old_radius: FloatRadius,
+    increment: f64,
+    new_sum: f64,
+    own_values: (f64, f64),
+    known_increment: bool,
+    format: (f64, f64),
+) -> FloatRadius {
+    let (old_own, new_own) = own_values;
+    let (unit, min_normal) = format;
+    if !known_increment
+        || !old_own.is_finite()
+        || !new_own.is_finite()
+        || !increment.is_finite()
+        || !old_radius.0.is_finite()
+        || old_radius.0 < 0.0
+    {
+        return FloatRadius(f64::INFINITY);
+    }
+    // Each subtraction is enclosed before the next one is evaluated.
+    // The widened f32 operands are exact binary64 values.
+    let own_lo = next_down(new_own - old_own);
+    let own_hi = next_up(new_own - old_own);
+    let drift_lo = next_down(increment - own_hi);
+    let drift_hi = next_up(increment - own_lo);
+    let drift = next_up(drift_lo.abs().max(drift_hi.abs()));
+    let local = float_add_radius(
+        old_sum,
+        FloatRadius(0.0),
+        increment,
+        FloatRadius(0.0),
+        new_sum,
+        unit,
+        min_normal,
+    );
+    let radius = next_up(next_up(old_radius.0 + drift) + local.0);
+    if radius.is_finite() {
+        FloatRadius(radius)
+    } else {
+        FloatRadius(f64::INFINITY)
+    }
+}
+
+macro_rules! float_radius_ops {
+    ($value:ty, $scalar:expr, $unit:expr, $min_normal:expr) => {
+        impl RadiusOps<$value> for FloatRadius {
+            fn leaf(_: RadiusPermit, value: $value) -> Self {
+                if ($scalar)(value).is_finite() {
+                    Self(0.0)
+                } else {
+                    Self(f64::INFINITY)
+                }
+            }
+            fn unavailable(_: RadiusPermit) -> Self {
+                Self(f64::INFINITY)
+            }
+            fn add(_: RadiusPermit, left: $value, left_radius: Self, right: $value, right_radius: Self, result: $value) -> Self {
+                float_add_radius(
+                    ($scalar)(left),
+                    left_radius,
+                    ($scalar)(right),
+                    right_radius,
+                    ($scalar)(result),
+                    $unit,
+                    $min_normal,
+                )
+            }
+            fn after_absorption(
+                _: RadiusPermit,
+                old_radius: Self,
+                old_own: $value,
+                child_sum: $value,
+                child_radius: Self,
+                new_own: $value,
+            ) -> Self {
+                let local = float_add_radius(
+                    ($scalar)(old_own),
+                    FloatRadius(0.0),
+                    ($scalar)(child_sum),
+                    FloatRadius(0.0),
+                    ($scalar)(new_own),
+                    $unit,
+                    $min_normal,
+                );
+                let shifted = next_up(next_up(old_radius.0 + child_radius.0) + local.0);
+                if shifted.is_finite() && shifted >= 0.0 {
+                    FloatRadius(shifted)
+                } else {
+                    FloatRadius(f64::INFINITY)
+                }
+            }
+            fn observed_plateau(
+                _: RadiusPermit,
+                old_sum: $value,
+                old_radius: Self,
+                increment: $value,
+                new_sum: $value,
+                own_values: ($value, $value),
+                known_increment: bool,
+            ) -> Self {
+                float_observed_plateau_radius(
+                    ($scalar)(old_sum),
+                    old_radius,
+                    ($scalar)(increment),
+                    ($scalar)(new_sum),
+                    (($scalar)(own_values.0), ($scalar)(own_values.1)),
+                    known_increment,
+                    ($unit, $min_normal),
+                )
+            }
+            #[cfg(debug_assertions)]
+            fn sub(_: RadiusPermit, left: $value, left_radius: Self, right: $value, right_radius: Self, result: $value) -> Self {
+                float_add_radius(
+                    ($scalar)(left),
+                    left_radius,
+                    -($scalar)(right),
+                    right_radius,
+                    ($scalar)(result),
+                    $unit,
+                    $min_normal,
+                )
+            }
+            fn exact_leaf(_: RadiusPermit, value: $value) -> Option<f64> {
+                let value = ($scalar)(value);
+                (value.is_finite() && value >= 0.0).then_some(value)
+            }
+            fn compare(
+                _: RadiusPermit,
+                left: $value,
+                left_radius: Self,
+                right: $value,
+                right_radius: Self,
+            ) -> Option<std::cmp::Ordering> {
+                float_radius_compare(($scalar)(left), left_radius, ($scalar)(right), right_radius)
+            }
+            fn assess(
+                _: RadiusPermit,
+                expected: $value,
+                expected_radius: Self,
+                actual: $value,
+                actual_radius: Self,
+            ) -> Option<ConsistencyOutcome> {
+                float_radius_assess(($scalar)(expected), expected_radius, ($scalar)(actual), actual_radius)
+            }
+        }
+    };
+}
+
+float_radius_ops!(f32, f64::from, 2f64.powi(-24), f64::from(f32::MIN_POSITIVE));
+float_radius_ops!(f64, |value: f64| value, 2f64.powi(-53), f64::MIN_POSITIVE);
+float_radius_ops!(
+    super::SignedF32,
+    |value: super::SignedF32| f64::from(value.0),
+    2f64.powi(-24),
+    f64::from(f32::MIN_POSITIVE)
+);
+float_radius_ops!(
+    super::SignedF64,
+    |value: super::SignedF64| value.0,
+    2f64.powi(-53),
+    f64::MIN_POSITIVE
+);
+
+/// A center and its evidence travel together through derived arithmetic.
+#[derive(Clone, Copy, Debug)]
+pub struct Tracked<V: Accumulator> {
+    center: V,
+    radius: <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius,
+}
+
+impl<V: Accumulator> Tracked<V> {
+    pub(crate) fn leaf(center: V) -> Self {
+        Self {
+            center,
+            radius: <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius::leaf(RadiusPermit(()), center),
+        }
+    }
+
+    pub(crate) const fn stored(center: V, radius: <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius) -> Self {
+        Self { center, radius }
+    }
+
+    pub(crate) fn after_absorption(self, old_own: V, child: Self, new_own: V) -> Self {
+        let radius = <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius::after_absorption(
+            RadiusPermit(()),
+            self.radius,
+            old_own,
+            child.center,
+            child.radius,
+            new_own,
+        );
+        Self {
+            center: self.center,
+            radius,
+        }
+    }
+
+    pub(crate) fn add(self, right: Self) -> Self {
+        let center = V::add(self.center, right.center);
+        let radius = <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius::add(
+            RadiusPermit(()),
+            self.center,
+            self.radius,
+            right.center,
+            right.radius,
+            center,
+        );
+        Self { center, radius }
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn sub(self, right: Self) -> Self {
+        let center = V::sub(self.center, right.center);
+        let radius = <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius::sub(
+            RadiusPermit(()),
+            self.center,
+            self.radius,
+            right.center,
+            right.radius,
+            center,
+        );
+        Self { center, radius }
+    }
+
+    pub(crate) const fn parts(self) -> (V, <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius) {
+        (self.center, self.radius)
+    }
+}
+
+pub fn leaf_radius<V: Accumulator>(value: V) -> <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius {
+    Tracked::<V>::leaf(value).parts().1
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+pub fn observed_plateau_radius<V: Accumulator>(
+    old_sum: V,
+    old_radius: <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius,
+    increment: V,
+    new_sum: V,
+    old_own: V,
+    new_own: V,
+    known_increment: bool,
+) -> <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius {
+    <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius::observed_plateau(
+        radius_permit(),
+        old_sum,
+        old_radius,
+        increment,
+        new_sum,
+        (old_own, new_own),
+        known_increment,
+    )
+}
+
+pub fn unavailable_radius<V: Accumulator>() -> <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius {
+    <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius::unavailable(RadiusPermit(()))
+}
+
+pub fn exact_leaf<V: Accumulator>(value: V) -> Option<f64> {
+    <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius::exact_leaf(RadiusPermit(()), value)
+}
+
+pub fn compare_radius<V: Accumulator>(
+    left: V,
+    left_radius: <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius,
+    right: V,
+    right_radius: <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius,
+) -> Option<std::cmp::Ordering> {
+    <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius::compare(
+        RadiusPermit(()),
+        left,
+        left_radius,
+        right,
+        right_radius,
+    )
+}
+
+pub fn assess_radius<V: Accumulator>(
+    expected: V,
+    expected_radius: <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius,
+    actual: V,
+    actual_radius: <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius,
+) -> Option<ConsistencyOutcome> {
+    <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius::assess(
+        RadiusPermit(()),
+        expected,
+        expected_radius,
+        actual,
+        actual_radius,
+    )
+}
+
+fn intersect_float_certificates(
+    expected: (f64, FloatRadius),
+    actual: (f64, FloatRadius),
+    evidence: &FloatEvidence,
+    stages: u64,
+    kind: RelationKind,
+    format: (f64, f64),
+) -> Option<ConsistencyOutcome> {
+    if !matches!(kind, RelationKind::Sum | RelationKind::Plateau)
+        || !evidence.domain_ok
+        || (matches!(kind, RelationKind::Plateau) && !evidence.plateau_history_ok)
+    {
+        return None;
+    }
+    let count = effective_count(evidence, stages)?;
+    let (unit, eta) = format;
+    let count_expected = interval(expected.0, count, unit, eta)?;
+    let count_actual = interval(actual.0, count, unit, eta)?;
+    let radius_interval = |(center, radius): (f64, FloatRadius)| {
+        if !center.is_finite() || !radius.0.is_finite() || radius.0 < 0.0 {
+            None
+        } else {
+            Some((next_down(center - radius.0).max(0.0), next_up(center + radius.0)))
+        }
+    };
+    let radius_expected = radius_interval(expected)?;
+    let radius_actual = radius_interval(actual)?;
+    let overlap = |count: (f64, f64), radius: (f64, f64)| (count.0.max(radius.0), count.1.min(radius.1));
+    let expected_intersection = overlap(count_expected, radius_expected);
+    let actual_intersection = overlap(count_actual, radius_actual);
+    // Both certificates for a side contain the same finite nonnegative
+    // center, so their intersection cannot be empty.
+    debug_assert!(expected_intersection.0 <= expected_intersection.1);
+    debug_assert!(actual_intersection.0 <= actual_intersection.1);
+    if expected_intersection.1 < actual_intersection.0 || actual_intersection.1 < expected_intersection.0 {
+        Some(ConsistencyOutcome::Mismatch)
+    } else if expected.0.partial_cmp(&actual.0) == Some(std::cmp::Ordering::Equal) {
+        Some(ConsistencyOutcome::Equal)
+    } else {
+        Some(ConsistencyOutcome::WithinBound)
+    }
+}
+
+#[cfg(test)]
+pub fn fresh_float_evidence() -> FloatEvidence {
+    FloatEvidence::new()
 }
 
 pub fn checked_fold<V: Accumulator>(values: impl IntoIterator<Item = V>) -> Result<(V, u64), String> {
@@ -155,6 +1044,9 @@ fn ieee_assess(
             ConsistencyOutcome::Mismatch
         };
     }
+    if matches!(kind, RelationKind::Absorption) {
+        return ConsistencyOutcome::Indeterminate("absorption changes the represented reference".to_string());
+    }
     if actual < 0.0 && (!matches!(kind, RelationKind::Plateau) || evidence.plateau_history_ok) {
         return ConsistencyOutcome::Mismatch;
     }
@@ -194,46 +1086,120 @@ fn effective_count(evidence: &FloatEvidence, extra_stages: u64) -> Option<u64> {
 impl<V: Accumulator + Eq> ConsistencyPolicy<V> for Exact {}
 impl<V: Accumulator> ConsistencyPolicy<V> for Opaque {}
 
+#[doc(hidden)]
 pub mod private {
     use super::{
-        Accumulator, Exact, FloatEvidence, IeeeF32, IeeeF64, Opaque, RelationKind, effective_count, ieee_assess, interval,
+        Accumulator, Erased, Exact, FloatEvidence, IeeeF32, IeeeF64, Opaque, RelationKind, effective_count, ieee_assess, interval,
     };
     use crate::invariants::ConsistencyOutcome;
     use crate::traits::{SignedF32, SignedF64};
 
     pub trait SealedPolicy<V: Accumulator> {
-        type Evidence: Clone + std::fmt::Debug + Default;
-        const NEEDS_RESTORATION_SCAN: bool;
-        fn assess(expected: V, actual: V, evidence: &Self::Evidence, stages: u64, kind: RelationKind) -> ConsistencyOutcome;
-        fn bound_context(_: V, _: V, _: &Self::Evidence, _: u64, _: RelationKind) -> String {
+        #[doc(hidden)]
+        type Evidence: Clone + std::fmt::Debug;
+        #[doc(hidden)]
+        type Radius: super::RadiusOps<V> + Clone + Copy + std::fmt::Debug + PartialEq;
+        #[doc(hidden)]
+        type PlateauRadii<C: crate::Coordinate>: super::RadiusMap<C, V, Self::Radius>;
+        fn needs_restoration_scan(_: super::PolicyPermit) -> bool;
+        fn new_evidence(_: super::PolicyPermit) -> Self::Evidence;
+        fn radius_assess_allowed(_: super::PolicyPermit, _: &Self::Evidence, _: RelationKind) -> bool {
+            false
+        }
+        fn assess(
+            _: super::PolicyPermit,
+            expected: V,
+            actual: V,
+            evidence: &Self::Evidence,
+            stages: u64,
+            kind: RelationKind,
+        ) -> ConsistencyOutcome;
+        fn intersect_certificates(
+            _: super::PolicyPermit,
+            _: (V, Self::Radius),
+            _: (V, Self::Radius),
+            _: &Self::Evidence,
+            _: u64,
+            _: RelationKind,
+        ) -> Option<ConsistencyOutcome> {
+            None
+        }
+        fn bound_context(_: super::PolicyPermit, _: V, _: V, _: &Self::Evidence, _: u64, _: RelationKind) -> String {
             String::new()
         }
-        fn record(evidence: &mut Self::Evidence, stages: Option<u64>);
-        fn own(evidence: &mut Self::Evidence, value: V);
-        fn observation(evidence: &mut Self::Evidence, stages: Option<u32>, increment: V);
-        fn restore_plateau(evidence: &mut Self::Evidence, all_finite_nonnegative: bool);
+        fn record(_: super::PolicyPermit, evidence: &mut Self::Evidence, stages: Option<u64>);
+        fn own(_: super::PolicyPermit, evidence: &mut Self::Evidence, value: V);
+        fn observation(_: super::PolicyPermit, evidence: &mut Self::Evidence, stages: Option<u32>, increment: V);
+        fn restore_plateau(_: super::PolicyPermit, evidence: &mut Self::Evidence, all_finite_nonnegative: bool);
+        fn begin_mutation(_: super::PolicyPermit, _: &Self::Evidence) -> Option<super::GovernanceGuard> {
+            None
+        }
+        fn entry_change(_: super::PolicyPermit, _: &mut Self::Evidence, _: Option<V>, _: Option<V>) {}
+        fn governance_eligible(_: super::PolicyPermit, _: &Self::Evidence) -> bool {
+            false
+        }
+        fn nonfinite_entries(_: super::PolicyPermit, _: &Self::Evidence) -> Option<u64> {
+            None
+        }
+        fn needs_establishment(_: super::PolicyPermit, _: &Self::Evidence) -> bool {
+            false
+        }
+        fn recount_entries(_: super::PolicyPermit, _: &mut Self::Evidence, _: Option<u64>) {}
+        fn mark_governance_pending(_: super::PolicyPermit, _: &Self::Evidence) {}
+        fn finite_entry(_: super::PolicyPermit, _: V) -> bool {
+            false
+        }
+        fn initialize_governance(_: super::PolicyPermit, _: &mut Self::Evidence) {}
     }
 
     impl<V: Accumulator + Eq> SealedPolicy<V> for Exact {
-        type Evidence = ();
-        const NEEDS_RESTORATION_SCAN: bool = false;
-        fn assess(expected: V, actual: V, _evidence: &(), _: u64, _: RelationKind) -> ConsistencyOutcome {
+        type Evidence = Erased;
+        type Radius = Erased;
+        type PlateauRadii<C: crate::Coordinate> = Erased;
+        fn needs_restoration_scan(_: super::PolicyPermit) -> bool {
+            false
+        }
+        fn new_evidence(_: super::PolicyPermit) -> Self::Evidence {
+            super::erased()
+        }
+        fn assess(
+            _: super::PolicyPermit,
+            expected: V,
+            actual: V,
+            _evidence: &Erased,
+            _: u64,
+            _: RelationKind,
+        ) -> ConsistencyOutcome {
             if expected == actual {
                 ConsistencyOutcome::Equal
             } else {
                 ConsistencyOutcome::Mismatch
             }
         }
-        fn record(_evidence: &mut (), _: Option<u64>) {}
-        fn own(_evidence: &mut (), _: V) {}
-        fn observation(_evidence: &mut (), _: Option<u32>, _: V) {}
-        fn restore_plateau(_evidence: &mut (), _: bool) {}
+        fn record(_: super::PolicyPermit, _evidence: &mut Erased, _: Option<u64>) {}
+        fn own(_: super::PolicyPermit, _evidence: &mut Erased, _: V) {}
+        fn observation(_: super::PolicyPermit, _evidence: &mut Erased, _: Option<u32>, _: V) {}
+        fn restore_plateau(_: super::PolicyPermit, _evidence: &mut Erased, _: bool) {}
     }
 
     impl<V: Accumulator> SealedPolicy<V> for Opaque {
-        type Evidence = ();
-        const NEEDS_RESTORATION_SCAN: bool = false;
-        fn assess(expected: V, actual: V, _evidence: &(), _: u64, kind: RelationKind) -> ConsistencyOutcome {
+        type Evidence = Erased;
+        type Radius = Erased;
+        type PlateauRadii<C: crate::Coordinate> = Erased;
+        fn needs_restoration_scan(_: super::PolicyPermit) -> bool {
+            false
+        }
+        fn new_evidence(_: super::PolicyPermit) -> Self::Evidence {
+            super::erased()
+        }
+        fn assess(
+            _: super::PolicyPermit,
+            expected: V,
+            actual: V,
+            _evidence: &Erased,
+            _: u64,
+            kind: RelationKind,
+        ) -> ConsistencyOutcome {
             if matches!(kind, RelationKind::Copy | RelationKind::CachedSumCopy) {
                 if expected.partial_cmp(&expected).is_none() || actual.partial_cmp(&actual).is_none() {
                     ConsistencyOutcome::Indeterminate("unordered copy value".to_string())
@@ -246,18 +1212,29 @@ pub mod private {
                 ConsistencyOutcome::Indeterminate("opaque sum relation".to_string())
             }
         }
-        fn record(_evidence: &mut (), _: Option<u64>) {}
-        fn own(_evidence: &mut (), _: V) {}
-        fn observation(_evidence: &mut (), _: Option<u32>, _: V) {}
-        fn restore_plateau(_evidence: &mut (), _: bool) {}
+        fn record(_: super::PolicyPermit, _evidence: &mut Erased, _: Option<u64>) {}
+        fn own(_: super::PolicyPermit, _evidence: &mut Erased, _: V) {}
+        fn observation(_: super::PolicyPermit, _evidence: &mut Erased, _: Option<u32>, _: V) {}
+        fn restore_plateau(_: super::PolicyPermit, _evidence: &mut Erased, _: bool) {}
     }
 
     macro_rules! ieee_policy {
         ($policy:ty, $value:ty, $unit:expr, $eta:expr, $scalar:expr) => {
             impl SealedPolicy<$value> for $policy {
                 type Evidence = FloatEvidence;
-                const NEEDS_RESTORATION_SCAN: bool = true;
+                type Radius = super::FloatRadius;
+                type PlateauRadii<C: crate::Coordinate> = super::FloatPlateauRadii<C>;
+                fn needs_restoration_scan(_: super::PolicyPermit) -> bool {
+                    true
+                }
+                fn new_evidence(_: super::PolicyPermit) -> Self::Evidence {
+                    FloatEvidence::new()
+                }
+                fn radius_assess_allowed(_: super::PolicyPermit, _: &FloatEvidence, _: RelationKind) -> bool {
+                    <$value as Accumulator>::DOMAIN == crate::traits::ValueDomain::NonNegative
+                }
                 fn assess(
+                    _: super::PolicyPermit,
                     expected: $value,
                     actual: $value,
                     evidence: &FloatEvidence,
@@ -279,7 +1256,29 @@ pub mod private {
                         $eta,
                     )
                 }
+                fn intersect_certificates(
+                    _: super::PolicyPermit,
+                    expected: ($value, Self::Radius),
+                    actual: ($value, Self::Radius),
+                    evidence: &FloatEvidence,
+                    stages: u64,
+                    kind: RelationKind,
+                ) -> Option<ConsistencyOutcome> {
+                    if <$value as Accumulator>::DOMAIN == crate::traits::ValueDomain::NonNegative {
+                        super::intersect_float_certificates(
+                            (($scalar)(expected.0), expected.1),
+                            (($scalar)(actual.0), actual.1),
+                            evidence,
+                            stages,
+                            kind,
+                            ($unit, $eta),
+                        )
+                    } else {
+                        None
+                    }
+                }
                 fn bound_context(
+                    _: super::PolicyPermit,
                     expected: $value,
                     actual: $value,
                     evidence: &FloatEvidence,
@@ -293,27 +1292,66 @@ pub mod private {
                     let actual_interval = interval(($scalar)(actual), count, $unit, $eta);
                     format!("count={count}, expected_interval={expected_interval:?}, actual_interval={actual_interval:?}")
                 }
-                fn record(evidence: &mut FloatEvidence, stages: Option<u64>) {
+                fn record(_: super::PolicyPermit, evidence: &mut FloatEvidence, stages: Option<u64>) {
                     evidence.count = evidence
                         .count
                         .zip(stages)
                         .and_then(|(count, stages)| count.checked_add(stages));
                 }
-                fn own(evidence: &mut FloatEvidence, value: $value) {
+                fn own(_: super::PolicyPermit, evidence: &mut FloatEvidence, value: $value) {
                     let value = ($scalar)(value);
                     if !value.is_finite() || value < 0.0 {
                         evidence.domain_ok = false;
                     }
                 }
-                fn observation(evidence: &mut FloatEvidence, stages: Option<u32>, increment: $value) {
+                fn observation(_: super::PolicyPermit, evidence: &mut FloatEvidence, stages: Option<u32>, increment: $value) {
                     let increment = ($scalar)(increment);
                     if stages.is_none() || !increment.is_finite() || increment < 0.0 {
                         evidence.plateau_history_ok = false;
                     }
                 }
-                fn restore_plateau(evidence: &mut FloatEvidence, all_finite_nonnegative: bool) {
+                fn restore_plateau(_: super::PolicyPermit, evidence: &mut FloatEvidence, all_finite_nonnegative: bool) {
                     if evidence.domain_ok && all_finite_nonnegative {
                         evidence.plateau_history_ok = true;
+                    }
+                }
+                fn begin_mutation(_: super::PolicyPermit, evidence: &FloatEvidence) -> Option<super::GovernanceGuard> {
+                    (<$value as Accumulator>::DOMAIN == crate::traits::ValueDomain::NonNegative)
+                        .then(|| evidence.begin_mutation())
+                }
+                fn entry_change(_: super::PolicyPermit, evidence: &mut FloatEvidence, old: Option<$value>, new: Option<$value>) {
+                    evidence.entry_change(
+                        old.map(|value| ($scalar)(value).is_finite()),
+                        new.map(|value| ($scalar)(value).is_finite()),
+                    );
+                }
+                fn governance_eligible(_: super::PolicyPermit, evidence: &FloatEvidence) -> bool {
+                    evidence.eligible()
+                }
+                fn nonfinite_entries(_: super::PolicyPermit, evidence: &FloatEvidence) -> Option<u64> {
+                    evidence.nonfinite_entries
+                }
+                fn needs_establishment(_: super::PolicyPermit, evidence: &FloatEvidence) -> bool {
+                    <$value as Accumulator>::DOMAIN == crate::traits::ValueDomain::NonNegative && evidence.needs_establishment()
+                }
+                fn recount_entries(_: super::PolicyPermit, evidence: &mut FloatEvidence, count: Option<u64>) {
+                    evidence.nonfinite_entries = count;
+                }
+                fn mark_governance_pending(_: super::PolicyPermit, evidence: &FloatEvidence) {
+                    evidence.mark_pending();
+                }
+                fn finite_entry(_: super::PolicyPermit, value: $value) -> bool {
+                    ($scalar)(value).is_finite()
+                }
+                fn initialize_governance(_: super::PolicyPermit, evidence: &mut FloatEvidence) {
+                    if <$value as Accumulator>::DOMAIN == crate::traits::ValueDomain::NonNegative {
+                        evidence
+                            .governance
+                            .store(super::ESTABLISHED, std::sync::atomic::Ordering::Relaxed);
+                    } else {
+                        evidence
+                            .governance
+                            .store(super::INELIGIBLE, std::sync::atomic::Ordering::Relaxed);
                     }
                 }
             }

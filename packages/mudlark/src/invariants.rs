@@ -18,9 +18,12 @@ use crate::graph::uniform_contour_depth_of;
 use crate::handle::{GSlotPointer, VSlotPointer};
 #[cfg(feature = "dynamic-contour-tracking")]
 use crate::plateau::BasisEdge;
-use crate::rebalance::is_violated;
+#[cfg(feature = "dynamic-contour-tracking")]
+use crate::traits::consistency::RadiusMap;
 use crate::traits::consistency::private::SealedPolicy;
-use crate::traits::consistency::{RelationKind, checked_fold};
+#[cfg(feature = "dynamic-contour-tracking")]
+use crate::traits::consistency::radius_permit;
+use crate::traits::consistency::{RelationKind, Tracked, assess_radius, checked_fold, policy_permit};
 use crate::traits::{Accumulator, Coordinate, Inspectable};
 use crate::vnode::VKind;
 
@@ -46,7 +49,7 @@ pub enum ConsistencyOutcome {
 pub struct ConsistencyFinding {
     /// Predicate identifier from the site inventory.
     pub site: &'static str,
-    /// Operands, history and bound information.
+    /// Diagnostic operands, history and bounds. Text may change and is not a format to parse.
     pub context: String,
     /// Result of the assessment.
     pub outcome: ConsistencyOutcome,
@@ -56,7 +59,7 @@ pub struct ConsistencyFinding {
 #[must_use]
 #[derive(Clone, Debug, Default)]
 pub struct InvariantReport {
-    /// Established structural or numerical failures.
+    /// Diagnostic structural or numerical failures. Text may change and is not a format to parse.
     pub violations: Vec<String>,
     /// Every numerical assessment, including indeterminate ones.
     pub assessments: Vec<ConsistencyFinding>,
@@ -71,8 +74,8 @@ pub(crate) fn assess<V: Accumulator>(
     kind: RelationKind,
     report: &mut InvariantReport,
 ) {
-    let outcome = <V::Consistency as SealedPolicy<V>>::assess(expected, actual, evidence, stages, kind);
-    let bounds = <V::Consistency as SealedPolicy<V>>::bound_context(expected, actual, evidence, stages, kind);
+    let outcome = <V::Consistency as SealedPolicy<V>>::assess(policy_permit(), expected, actual, evidence, stages, kind);
+    let bounds = <V::Consistency as SealedPolicy<V>>::bound_context(policy_permit(), expected, actual, evidence, stages, kind);
     let context = format!("expected={expected:?}, actual={actual:?}, stages={stages}, evidence={evidence:?}, {bounds}");
     if matches!(
         outcome,
@@ -83,6 +86,80 @@ pub(crate) fn assess<V: Accumulator>(
     report.assessments.push(ConsistencyFinding { site, context, outcome });
 }
 
+pub(crate) fn assess_tracked<V: Accumulator>(
+    site: &'static str,
+    expected: Tracked<V>,
+    actual: Tracked<V>,
+    evidence: &Evidence<V>,
+    stages: u64,
+    kind: RelationKind,
+    report: &mut InvariantReport,
+) {
+    let (expected_value, expected_radius) = expected.parts();
+    let (actual_value, actual_radius) = actual.parts();
+    let count_outcome =
+        <V::Consistency as SealedPolicy<V>>::assess(policy_permit(), expected_value, actual_value, evidence, stages, kind);
+    let radius_outcome = if <V::Consistency as SealedPolicy<V>>::radius_assess_allowed(policy_permit(), evidence, kind) {
+        assess_radius(expected_value, expected_radius, actual_value, actual_radius)
+    } else {
+        None
+    };
+    let intersection = <V::Consistency as SealedPolicy<V>>::intersect_certificates(
+        policy_permit(),
+        (expected_value, expected_radius),
+        (actual_value, actual_radius),
+        evidence,
+        stages,
+        kind,
+    );
+    let outcome = intersection.unwrap_or_else(|| match (&count_outcome, &radius_outcome) {
+        (ConsistencyOutcome::Mismatch | ConsistencyOutcome::InvalidArithmetic(_), _) => count_outcome,
+        (_, Some(ConsistencyOutcome::Mismatch)) => ConsistencyOutcome::Mismatch,
+        (ConsistencyOutcome::Indeterminate(_), Some(radius)) => radius.clone(),
+        (ConsistencyOutcome::WithinBound, Some(ConsistencyOutcome::Equal)) => ConsistencyOutcome::Equal,
+        _ => count_outcome,
+    });
+    let bounds =
+        <V::Consistency as SealedPolicy<V>>::bound_context(policy_permit(), expected_value, actual_value, evidence, stages, kind);
+    let context = format!(
+        "expected={expected_value:?}, actual={actual_value:?}, stages={stages}, evidence={evidence:?}, {bounds}, expected_radius={expected_radius:?}, actual_radius={actual_radius:?}, radius_outcome={radius_outcome:?}"
+    );
+    if matches!(
+        outcome,
+        ConsistencyOutcome::Mismatch | ConsistencyOutcome::InvalidArithmetic(_)
+    ) {
+        report.violations.push(format!("{site}: {context}: {outcome:?}"));
+    }
+    report.assessments.push(ConsistencyFinding { site, context, outcome });
+}
+
+pub(crate) fn assess_tracked_fold<V: Accumulator>(
+    site: &'static str,
+    values: impl IntoIterator<Item = Tracked<V>>,
+    actual: Tracked<V>,
+    evidence: &Evidence<V>,
+    kind: RelationKind,
+    report: &mut InvariantReport,
+) {
+    let _pause = crate::rounding_count::Pause::new();
+    let values = values.into_iter().collect::<Vec<_>>();
+    match checked_fold(values.iter().map(|value| value.parts().0)) {
+        Ok((_, stages)) => {
+            let expected = values.into_iter().fold(Tracked::leaf(V::zero()), Tracked::add);
+            assess_tracked(site, expected, actual, evidence, stages, kind, report);
+        }
+        Err(reason) => {
+            report.violations.push(format!("{site}: {reason}"));
+            report.assessments.push(ConsistencyFinding {
+                site,
+                context: format!("actual={:?}, evidence={evidence:?}", actual.parts().0),
+                outcome: ConsistencyOutcome::InvalidArithmetic(reason),
+            });
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
 pub(crate) fn assess_fold<V: Accumulator>(
     site: &'static str,
     values: impl IntoIterator<Item = V>,
@@ -401,6 +478,22 @@ pub fn dump_plateaus<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
 pub fn check_all_invariants<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     graph: &GvGraph<C, V, N>,
 ) -> InvariantReport {
+    let (mut report, structural) = check_invariants(graph, true);
+    report.violations.extend(structural);
+    report
+}
+
+/// Keep structural and copy failures distinct from numerical findings during reuse.
+pub(crate) fn check_coherence_parts<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
+    graph: &GvGraph<C, V, N>,
+) -> (InvariantReport, Vec<String>) {
+    check_invariants(graph, false)
+}
+
+fn check_invariants<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
+    graph: &GvGraph<C, V, N>,
+    include_governance: bool,
+) -> (InvariantReport, Vec<String>) {
     let mut report = InvariantReport::default();
     let mut errors: Vec<String> = Vec::new();
     let evidence = graph.consistency_snapshot();
@@ -417,7 +510,9 @@ pub fn check_all_invariants<C: Coordinate, V: Accumulator + Inspectable, const N
     check_g_i4_entry_consistency(graph, &evidence, &mut errors, &mut report);
     check_v_i1_structural_sum(graph, &evidence, &mut errors, &mut report);
     check_v_i2_branching_factor(graph, &mut errors);
-    check_v_i3_max_uncle(graph, &mut errors);
+    if include_governance {
+        check_v_i3_max_uncle(graph, &mut errors);
+    }
     check_v_i5_entry_leaf(graph, &mut errors);
     check_v_i6_exposed_flag(graph, &mut errors);
     check_v_i6b_evictable_flag(graph, &mut errors);
@@ -444,8 +539,7 @@ pub fn check_all_invariants<C: Coordinate, V: Accumulator + Inspectable, const N
         check_p_i5_thatch_depth(graph, &mut errors);
     }
 
-    report.violations.extend(errors);
-    report
+    (report, errors)
 }
 
 // ── G-I1: Summation invariant ───────────────────────────────────────
@@ -510,17 +604,25 @@ fn check_g_i1_summation<C: Coordinate, V: Accumulator + Inspectable, const N: u3
     report: &mut InvariantReport,
 ) {
     for (idx, g) in graph.gnodes().iter_occupied() {
-        let mut values = vec![g.own];
+        let mut values = vec![Tracked::leaf(g.own)];
         for child in [g.left, g.right].into_iter().flatten() {
             if graph.gnodes().is_occupied(child.index()) {
-                values.push(graph.gnodes().get(child.index()).sum);
+                let child = graph.gnodes().get(child.index());
+                values.push(Tracked::stored(child.sum, child.sum_radius));
             } else {
                 report
                     .violations
                     .push(format!("C01 at G-node {idx}: child {} is unoccupied", child.index()));
             }
         }
-        assess_fold("C01", values, g.sum, evidence, RelationKind::Sum, report);
+        assess_tracked_fold(
+            "C01",
+            values,
+            Tracked::stored(g.sum, g.sum_radius),
+            evidence,
+            RelationKind::Sum,
+            report,
+        );
     }
 }
 
@@ -559,6 +661,17 @@ fn check_g_i4_entry_consistency<C: Coordinate, V: Accumulator + Inspectable, con
 
             // Intensity must match own.
             assess("C02", g.own, v.intensity, evidence, 0, RelationKind::Copy, report);
+            if matches!(
+                report.assessments.last().map(|finding| &finding.outcome),
+                Some(ConsistencyOutcome::Mismatch | ConsistencyOutcome::InvalidArithmetic(_))
+            ) {
+                errors.push(format!("C02: G-node {idx} entry intensity differs from own"));
+            }
+            if crate::traits::consistency::leaf_radius(g.own) != v.intensity_radius {
+                let finding = format!("C02: G-node {idx} entry radius differs from own leaf radius");
+                errors.push(finding.clone());
+                report.violations.push(finding);
+            }
 
             // Back-link: entry must be a VKind::Entry pointing back.
             match &v.kind {
@@ -602,16 +715,35 @@ fn check_v_i1_structural_sum<C: Coordinate, V: Accumulator + Inspectable, const 
                     ));
                     continue;
                 }
-                let actual_int = graph.vnodes().get(child_id.index()).intensity;
+                let actual_child = graph.vnodes().get(child_id.index());
+                let actual_int = actual_child.intensity;
                 let kind = if V::DOMAIN == crate::traits::ValueDomain::Signed {
                     RelationKind::CachedSumCopy
                 } else {
                     RelationKind::Copy
                 };
                 assess("C03", cached_int, actual_int, evidence, 0, kind, report);
-                authoritative.push(actual_int);
+                if matches!(
+                    report.assessments.last().map(|finding| &finding.outcome),
+                    Some(ConsistencyOutcome::Mismatch | ConsistencyOutcome::InvalidArithmetic(_))
+                ) {
+                    errors.push(format!("C03: V-node {idx} child {i} cached intensity differs"));
+                }
+                if children.radii[i] != actual_child.intensity_radius {
+                    let finding = format!("C03: V-node {idx} child {i} cached radius differs");
+                    errors.push(finding.clone());
+                    report.violations.push(finding);
+                }
+                authoritative.push(Tracked::stored(actual_int, actual_child.intensity_radius));
             }
-            assess_fold("C04", authoritative, v.intensity, evidence, RelationKind::Sum, report);
+            assess_tracked_fold(
+                "C04",
+                authoritative,
+                Tracked::stored(v.intensity, v.intensity_radius),
+                evidence,
+                RelationKind::Sum,
+                report,
+            );
         }
     }
 }
@@ -640,10 +772,17 @@ fn check_v_i3_max_uncle<C: Coordinate, V: Accumulator + Inspectable, const N: u3
 ) {
     for (idx, v) in graph.vnodes().iter_occupied() {
         let v_id = VSlotPointer::from_index(idx);
-        if is_violated(graph.vnodes(), v_id) {
-            let int = v.intensity.to_f64_approx();
-            let uncle = crate::rebalance::max_uncle_intensity(graph.vnodes(), v_id).map_or(f64::NAN, Inspectable::to_f64_approx);
-            errors.push(format!("V-I3 violated at V-node {idx}: intensity={int}, max_uncle={uncle}"));
+        match crate::rebalance::check_key_violation(graph.vnodes(), v_id) {
+            Ok(true) => {
+                let center = v.intensity.to_f64_approx();
+                let cached_uncle =
+                    crate::rebalance::max_uncle_intensity(graph.vnodes(), v_id).map_or(f64::NAN, Inspectable::to_f64_approx);
+                errors.push(format!(
+                    "V-I3 key violation at V-node {idx}: scalar_center={center}, cached_uncle_scalar={cached_uncle}"
+                ));
+            }
+            Err(()) => errors.push(format!("V-I3 key comparison unavailable at V-node {idx}")),
+            Ok(false) => {}
         }
     }
 }
@@ -781,12 +920,18 @@ fn check_clean_accounting<C: Coordinate, V: Accumulator + Inspectable, const N: 
     evidence: &Evidence<V>,
     report: &mut InvariantReport,
 ) {
-    let entries = graph
-        .vnodes()
-        .iter_occupied()
-        .filter_map(|(_, node)| matches!(node.kind, VKind::Entry { .. }).then_some(node.intensity));
-    let total = graph.gnodes().get(graph.g_root().index()).sum;
-    assess_fold("C05", entries, total, evidence, RelationKind::Sum, report);
+    let entries = graph.vnodes().iter_occupied().filter_map(|(_, node)| {
+        matches!(node.kind, VKind::Entry { .. }).then_some(Tracked::stored(node.intensity, node.intensity_radius))
+    });
+    let root = graph.gnodes().get(graph.g_root().index());
+    assess_tracked_fold(
+        "C05",
+        entries,
+        Tracked::stored(root.sum, root.sum_radius),
+        evidence,
+        RelationKind::Sum,
+        report,
+    );
 }
 
 // ── Parent link consistency ─────────────────────────────────────────
@@ -1050,6 +1195,19 @@ fn check_plateau_basis_consistency<C: Coordinate, V: Accumulator + Inspectable, 
             basis_keys.len()
         ));
     }
+    if let Some(radius_count) = graph.plateau_radii.radius_len(radius_permit())
+        && radius_count != btree_keys.len()
+    {
+        errors.push(format!(
+            "Plateau radii: {radius_count} evidence entries for {} plateaus",
+            btree_keys.len()
+        ));
+    }
+    for key in btree_keys {
+        if !graph.plateau_radii.contains_radius(radius_permit(), &key) {
+            errors.push(format!("Plateau radii: missing evidence for {key:?}"));
+        }
+    }
 }
 
 // ── Plateau sum consistency ─────────────────────────────────────────
@@ -1067,12 +1225,20 @@ fn check_plateau_sum_consistency<C: Coordinate, V: Accumulator + Inspectable, co
         let mut values = Vec::new();
         for &gid in pb.basis_elements(&key) {
             if graph.gnodes().is_occupied(gid.index()) {
-                values.push(graph.gnodes().get(gid.index()).sum);
+                let g = graph.gnodes().get(gid.index());
+                values.push(Tracked::stored(g.sum, g.sum_radius));
             } else {
                 errors.push(format!("C06: plateau {key:?} has unoccupied basis node {}", gid.index()));
             }
         }
-        assess_fold("C06", values, plateau.sum, evidence, RelationKind::Plateau, report);
+        assess_tracked_fold(
+            "C06",
+            values,
+            Tracked::stored(plateau.sum, graph.plateau_radii.get_radius(radius_permit(), &key)),
+            evidence,
+            RelationKind::Plateau,
+            report,
+        );
     }
 }
 

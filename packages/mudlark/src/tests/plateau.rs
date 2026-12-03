@@ -551,6 +551,7 @@ fn make_terminal_gnode(lo: u64, hi: u64) -> GNode<u64, u64> {
         lo,
         depth: 3 - (hi - lo).trailing_zeros(),
         sum: 0,
+        sum_radius: crate::traits::consistency::unavailable_radius::<u64>(),
         own: 0,
         left: None,
         right: None,
@@ -565,6 +566,7 @@ fn make_internal_gnode(lo: u64, hi: u64) -> GNode<u64, u64> {
         lo,
         depth: 3 - (hi - lo).trailing_zeros(),
         sum: 0,
+        sum_radius: crate::traits::consistency::unavailable_radius::<u64>(),
         own: 0,
         left: Some(GSlotPointer::from_index(100)),
         right: Some(GSlotPointer::from_index(101)),
@@ -579,6 +581,7 @@ fn make_semi_internal_gnode(lo: u64, hi: u64, child_on_left: bool) -> GNode<u64,
         lo,
         depth: 3 - (hi - lo).trailing_zeros(),
         sum: 0,
+        sum_radius: crate::traits::consistency::unavailable_radius::<u64>(),
         own: 0,
         left: if child_on_left {
             Some(GSlotPointer::from_index(100))

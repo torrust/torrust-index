@@ -226,6 +226,7 @@ impl ViolationSources {
 fn make_entry(vnodes: &mut Arena<VNode<u64>>, intensity: u64) -> VSlotPointer {
     let e = VNode {
         intensity,
+        intensity_radius: crate::traits::consistency::unavailable_radius::<u64>(),
         parent: None,
         cached_depth: AtomicU32::new(DEPTH_STALE),
         kind: VKind::Entry {
@@ -253,6 +254,7 @@ fn make_structural_2(vnodes: &mut Arena<VNode<u64>>, a: VSlotPointer, b: VSlotPo
     let b_int = vnodes.get(b.index()).intensity;
     let s = VNode {
         intensity: a_int + b_int,
+        intensity_radius: crate::traits::consistency::unavailable_radius::<u64>(),
         parent: None,
         cached_depth: AtomicU32::new(DEPTH_STALE),
         kind: VKind::Structural {
@@ -273,6 +275,7 @@ fn make_structural_3(vnodes: &mut Arena<VNode<u64>>, a: VSlotPointer, b: VSlotPo
     let c_int = vnodes.get(c.index()).intensity;
     let s = VNode {
         intensity: a_int + b_int + c_int,
+        intensity_radius: crate::traits::consistency::unavailable_radius::<u64>(),
         parent: None,
         cached_depth: AtomicU32::new(DEPTH_STALE),
         kind: VKind::Structural {

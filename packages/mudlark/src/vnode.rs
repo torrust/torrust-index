@@ -12,6 +12,8 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::handle::{GSlotPointer, VSlotPointer};
+use crate::traits::Accumulator;
+use crate::traits::consistency::private::SealedPolicy;
 
 /// Sentinel indicating cached depth is stale (needs recompute).
 /// See ADR-M-029 for design rationale.
@@ -27,9 +29,11 @@ pub const DEPTH_STALE: u32 = u32::MAX;
 /// The `cached_depth` field uses the 4-byte padding gap between `parent`
 /// and `kind`, achieving zero memory overhead. See ADR-M-029.
 #[derive(Debug)]
-pub struct VNode<V> {
+pub struct VNode<V: Accumulator> {
     /// Intensity (sum for structural, own for entry).
     pub intensity: V,
+    /// Evidence for a structural intensity; entries have exact leaf evidence.
+    pub(crate) intensity_radius: <<V as Accumulator>::Consistency as SealedPolicy<V>>::Radius,
     /// Parent in the V-Tree.
     pub parent: Option<VSlotPointer>,
     /// Cached V-Tree depth. `DEPTH_STALE` indicates needs recompute.
@@ -40,10 +44,11 @@ pub struct VNode<V> {
 }
 
 // Manual Clone impl since AtomicU32 doesn't derive Clone
-impl<V: Clone> Clone for VNode<V> {
+impl<V: Accumulator> Clone for VNode<V> {
     fn clone(&self) -> Self {
         Self {
-            intensity: self.intensity.clone(),
+            intensity: self.intensity,
+            intensity_radius: self.intensity_radius,
             parent: self.parent,
             cached_depth: AtomicU32::new(self.cached_depth.load(Ordering::Relaxed)),
             kind: self.kind.clone(),
@@ -58,7 +63,7 @@ const _: () = assert!(std::mem::size_of::<VNode<u64>>() == 64);
 
 /// Discriminant for V-node type. See §IDEA M-4.2 and §IDEA M-4.3.
 #[derive(Debug, Clone)]
-pub enum VKind<V> {
+pub enum VKind<V: Accumulator> {
     /// A V-Tree leaf backed by a G-node (§IDEA M-4.2).
     Entry {
         /// The backing G-node.
@@ -98,21 +103,24 @@ pub enum VKind<V> {
 /// len:         u8                — 1 byte (2 or 3)
 /// ```
 #[derive(Debug, Clone)]
-pub struct PackedChildren<V> {
+pub struct PackedChildren<V: Accumulator> {
     /// Cached child intensities (hot data for sampling).
     pub intensities: [V; 3],
+    /// Evidence copied from each authoritative child.
+    pub(crate) radii: [<<V as Accumulator>::Consistency as SealedPolicy<V>>::Radius; 3],
     /// Child node IDs.
     pub ids: [Option<VSlotPointer>; 3],
     /// Number of children: 2 or 3.
     pub len: u8,
 }
 
-impl<V: Copy + Default + PartialOrd> PackedChildren<V> {
+impl<V: Accumulator> PackedChildren<V> {
     /// Create a 2-child node.
     #[must_use]
     pub fn new_2(a: (VSlotPointer, V), b: (VSlotPointer, V)) -> Self {
         Self {
             intensities: [a.1, b.1, V::default()],
+            radii: [crate::traits::consistency::unavailable_radius::<V>(); 3],
             ids: [Some(a.0), Some(b.0), None],
             len: 2,
         }
@@ -120,9 +128,10 @@ impl<V: Copy + Default + PartialOrd> PackedChildren<V> {
 
     /// Create a 3-child node.
     #[must_use]
-    pub const fn new_3(a: (VSlotPointer, V), b: (VSlotPointer, V), c: (VSlotPointer, V)) -> Self {
+    pub fn new_3(a: (VSlotPointer, V), b: (VSlotPointer, V), c: (VSlotPointer, V)) -> Self {
         Self {
             intensities: [a.1, b.1, c.1],
+            radii: [crate::traits::consistency::unavailable_radius::<V>(); 3],
             ids: [Some(a.0), Some(b.0), Some(c.0)],
             len: 3,
         }
@@ -192,6 +201,7 @@ impl<V: Copy + Default + PartialOrd> PackedChildren<V> {
         let idx = self.find_index(old).expect("replace_child: old id not found");
         self.ids[idx] = Some(new);
         self.intensities[idx] = new_intensity;
+        self.radii[idx] = crate::traits::consistency::unavailable_radius::<V>();
     }
 
     /// Add a child (2-node → 3-node).
@@ -203,6 +213,7 @@ impl<V: Copy + Default + PartialOrd> PackedChildren<V> {
         assert!(self.len == 2, "add_child: already a 3-node");
         self.ids[2] = Some(id);
         self.intensities[2] = intensity;
+        self.radii[2] = crate::traits::consistency::unavailable_radius::<V>();
         self.len = 3;
     }
 
@@ -221,9 +232,11 @@ impl<V: Copy + Default + PartialOrd> PackedChildren<V> {
         if idx < 2 {
             self.ids[idx] = self.ids[2];
             self.intensities[idx] = self.intensities[2];
+            self.radii[idx] = self.radii[2];
         }
         self.ids[2] = None;
         self.intensities[2] = V::default();
+        self.radii[2] = crate::traits::consistency::unavailable_radius::<V>();
         self.len = 2;
         removed
     }
@@ -233,15 +246,17 @@ impl<V: Copy + Default + PartialOrd> PackedChildren<V> {
     pub fn update_intensity(&mut self, index: usize, new: V) {
         debug_assert!(index < self.len());
         self.intensities[index] = new;
+        self.radii[index] = crate::traits::consistency::unavailable_radius::<V>();
     }
 }
 
 // ── Default impls ────────────────────────────────────────────────────
 
-impl<V: Default> Default for VNode<V> {
+impl<V: Accumulator> Default for VNode<V> {
     fn default() -> Self {
         Self {
             intensity: V::default(),
+            intensity_radius: crate::traits::consistency::unavailable_radius::<V>(),
             parent: None,
             cached_depth: AtomicU32::new(DEPTH_STALE),
             kind: VKind::Entry {
@@ -253,10 +268,11 @@ impl<V: Default> Default for VNode<V> {
     }
 }
 
-impl<V: Default + Copy> Default for PackedChildren<V> {
+impl<V: Accumulator> Default for PackedChildren<V> {
     fn default() -> Self {
         Self {
             intensities: [V::default(); 3],
+            radii: [crate::traits::consistency::unavailable_radius::<V>(); 3],
             ids: [None; 3],
             len: 0,
         }

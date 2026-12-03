@@ -156,6 +156,7 @@ fn vtree_insert<C: Coordinate, V: Accumulator>(
 ) -> (VSlotPointer, Option<VSlotPointer>) {
     let entry = VNode {
         intensity: V::zero(),
+        intensity_radius: crate::traits::consistency::leaf_radius(V::zero()),
         parent: None,
         cached_depth: AtomicU32::new(DEPTH_STALE),
         kind: VKind::Entry {
@@ -183,6 +184,7 @@ fn vtree_insert<C: Coordinate, V: Accumulator>(
 
         let structural = VNode {
             intensity: root_int,
+            intensity_radius: crate::traits::consistency::unavailable_radius::<V>(),
             parent: None,
             cached_depth: AtomicU32::new(0),
             kind: VKind::Structural {
@@ -214,6 +216,7 @@ fn vtree_insert<C: Coordinate, V: Accumulator>(
 
     let s = VNode {
         intensity: buddy_int,
+        intensity_radius: crate::traits::consistency::unavailable_radius::<V>(),
         parent: Some(buddy_parent),
         cached_depth: AtomicU32::new(s_depth),
         kind: VKind::Structural {
@@ -723,6 +726,7 @@ fn replace_child_updates_parent() {
     // Create a new entry to replace e1.
     let new_entry = VNode {
         intensity: 99,
+        intensity_radius: crate::traits::consistency::unavailable_radius::<u64>(),
         parent: Some(root_id),
         cached_depth: AtomicU32::new(1),
         kind: VKind::Entry {

@@ -10,11 +10,55 @@
 
 use crate::graph::GvGraph;
 use crate::handle::GSlotPointer;
+use crate::traits::consistency::policy_permit;
 use crate::traits::consistency::private::SealedPolicy;
 use crate::traits::{Accumulator, Coordinate, Inspectable};
 use crate::{evict, rebalance, required_headroom, vtree};
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static GOVERNANCE_ESTABLISHMENT_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static GOVERNANCE_REVALIDATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static PANIC_BEFORE_REBALANCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N> {
+    /// An interrupted mutation has no certified queue. Revalidate the graph,
+    /// restore the entry count, and seed the queue from exact key predicates
+    /// before a later mutation can use incremental coverage again.
+    pub(crate) fn prepare_governance(&mut self) {
+        if !<V::Consistency as SealedPolicy<V>>::needs_establishment(policy_permit(), &self.consistency_evidence) {
+            return;
+        }
+        #[cfg(test)]
+        GOVERNANCE_REVALIDATIONS.with(|count| count.set(count.get() + 1));
+        let (report, structural) = crate::invariants::check_coherence_parts(self);
+        assert!(
+            structural.is_empty(),
+            "unestablished graph failed structure or copy validation: {structural:?}"
+        );
+        if !report.violations.is_empty() {
+            crate::invariants::emit_mutation_report(&report, "governance establishment");
+        }
+        let nonfinite = self.vnodes.iter_occupied().try_fold(0u64, |count, (_, node)| {
+            if matches!(node.kind, crate::vnode::VKind::Entry { .. })
+                && !<V::Consistency as SealedPolicy<V>>::finite_entry(policy_permit(), node.intensity)
+            {
+                count.checked_add(1)
+            } else {
+                Some(count)
+            }
+        });
+        <V::Consistency as SealedPolicy<V>>::recount_entries(policy_permit(), &mut self.consistency_evidence, nonfinite);
+        if nonfinite == Some(0) {
+            let candidates = rebalance::find_violated_nodes(&self.vnodes);
+            self.violations.extend(candidates);
+            #[cfg(test)]
+            GOVERNANCE_ESTABLISHMENT_SCANS.with(|count| count.set(count.get() + 1));
+        }
+        <V::Consistency as SealedPolicy<V>>::mark_governance_pending(policy_permit(), &self.consistency_evidence);
+    }
+
     /// Handle new G-nodes created by `legacy_promote` during rebalance.
     ///
     /// For each new G-node:
@@ -161,6 +205,8 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// 3. Trailing `rebalance()` if any evictions occurred.
     #[allow(clippy::too_many_lines)]
     fn evict_candidates(&mut self, stop_at: Option<usize>) -> u32 {
+        let governance_guard = <V::Consistency as SealedPolicy<V>>::begin_mutation(policy_permit(), &self.consistency_evidence);
+        self.prepare_governance();
         let count_scope = crate::rounding_count::Scope::begin_if_idle();
         let candidates = evict::scan_for_candidates(self);
         let _span = tracing::debug_span!("evict_batch", candidate_count = candidates.len(),).entered();
@@ -216,12 +262,14 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
 
         // Trailing rebalance to resolve any absorption violations.
         if evicted > 0 {
-            let new_gnodes = rebalance::rebalance(
+            let all_entries_finite = self.entries_finite();
+            let new_gnodes = rebalance::rebalance_with_entry_state(
                 &mut self.vnodes,
                 &mut self.gnodes,
                 &mut self.violations,
                 self.live_depth_evict,
                 N,
+                all_entries_finite,
             );
             if !new_gnodes.is_empty() {
                 self.handle_legacy_promotes(&new_gnodes);
@@ -249,8 +297,9 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         }
 
         if let Some(scope) = count_scope {
-            <V::Consistency as SealedPolicy<V>>::record(&mut self.consistency_evidence, scope.finish());
+            <V::Consistency as SealedPolicy<V>>::record(policy_permit(), &mut self.consistency_evidence, scope.finish());
         }
+        self.finish_governance(governance_guard);
         evicted
     }
 }

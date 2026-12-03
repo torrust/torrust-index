@@ -160,6 +160,7 @@ impl<V: Accumulator + Inspectable> SpikedVTree<V> {
 fn make_entry<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, intensity: V) -> VSlotPointer {
     let e = VNode {
         intensity,
+        intensity_radius: crate::traits::consistency::leaf_radius(intensity),
         parent: None,
         cached_depth: AtomicU32::new(DEPTH_STALE),
         kind: VKind::Entry {
@@ -177,6 +178,7 @@ fn make_structural_2<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, a: VSlotPoint
     let b_int = vnodes.get(b.index()).intensity;
     let s = VNode {
         intensity: a_int.add(b_int),
+        intensity_radius: crate::traits::consistency::unavailable_radius::<V>(),
         parent: None,
         cached_depth: AtomicU32::new(DEPTH_STALE),
         kind: VKind::Structural {

@@ -10,7 +10,22 @@
 use crate::arena::Arena;
 use crate::gnode::GNode;
 use crate::handle::GSlotPointer;
+use crate::traits::consistency::Tracked;
 use crate::traits::{Accumulator, Coordinate};
+
+fn fresh_sum<C: Coordinate, V: Accumulator>(gnodes: &Arena<GNode<C, V>>, id: GSlotPointer) -> Tracked<V> {
+    let node = gnodes.get(id.index());
+    let child = |id: Option<GSlotPointer>| {
+        id.map_or_else(
+            || Tracked::leaf(V::zero()),
+            |id| {
+                let node = gnodes.get(id.index());
+                Tracked::stored(node.sum, node.sum_radius)
+            },
+        )
+    };
+    Tracked::leaf(node.own).add(child(node.left).add(child(node.right)))
+}
 
 /// Route to the terminal or semi-internal G-node that should receive
 /// an observation at coordinate `x`.
@@ -62,14 +77,10 @@ pub fn route_to_receiver<C: Coordinate, V: Accumulator>(
 pub fn recompute_g_sums<C: Coordinate, V: Accumulator>(gnodes: &mut Arena<GNode<C, V>>, start: GSlotPointer) {
     let mut current = Some(start);
     while let Some(id) = current {
-        let (left_sum, right_sum) = {
-            let g = gnodes.get(id.index());
-            let l = g.left.map_or_else(V::zero, |l| gnodes.get(l.index()).sum);
-            let r = g.right.map_or_else(V::zero, |r| gnodes.get(r.index()).sum);
-            (l, r)
-        };
+        let (sum, radius) = fresh_sum(gnodes, id).parts();
         let g = gnodes.get_mut(id.index());
-        g.sum = V::add(g.own, V::add(left_sum, right_sum));
+        g.sum = sum;
+        g.sum_radius = radius;
         current = g.parent;
     }
 }
@@ -85,14 +96,10 @@ pub fn recompute_g_sums<C: Coordinate, V: Accumulator>(gnodes: &mut Arena<GNode<
 /// Used by `decay()` after scaling `g.own` values.
 pub fn recompute_g_sums_subtree<C: Coordinate, V: Accumulator>(gnodes: &mut Arena<GNode<C, V>>, preorder: &[GSlotPointer]) {
     for &gid in preorder.iter().rev() {
-        let (left_sum, right_sum) = {
-            let g = gnodes.get(gid.index());
-            let l = g.left.map_or_else(V::zero, |l| gnodes.get(l.index()).sum);
-            let r = g.right.map_or_else(V::zero, |r| gnodes.get(r.index()).sum);
-            (l, r)
-        };
+        let (sum, radius) = fresh_sum(gnodes, gid).parts();
         let g = gnodes.get_mut(gid.index());
-        g.sum = V::add(g.own, V::add(left_sum, right_sum));
+        g.sum = sum;
+        g.sum_radius = radius;
     }
 }
 
