@@ -8,7 +8,8 @@
 
 use crate::graph::{Config, GvGraph};
 use crate::handle::VSlotPointer;
-use crate::traits::{Accumulator, Coordinate, Inspectable};
+use crate::traits::consistency::Tracked;
+use crate::traits::{Accumulator, Coordinate, Inspectable, Proratable};
 
 impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N> {
     // ── PEWEI Extraction (Phase 4, Step 3 — ADR-M-021) ───────────
@@ -94,24 +95,33 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// ```
     #[must_use]
     pub fn extract_to(&self, v_depth_limit: u32) -> crate::pewei::Pewei<C, V> {
+        self.extract_internal::<false>(v_depth_limit).into_image()
+    }
+
+    /// Build a scalar image and its private evidence in the same traversal.
+    pub(crate) fn extract_internal<const WITH_BOUNDS: bool>(&self, v_depth_limit: u32) -> crate::pewei::BoundSnapshot<C, V> {
         use std::collections::VecDeque;
 
         use crate::gnode::GState;
-        use crate::pewei::{Layer, Pewei, Terminal, Transition};
+        use crate::pewei::{BoundLayer, BoundSnapshot, Layer, Pewei, Terminal, Transition};
         use crate::vnode::VKind;
 
         let domain_start = C::zero();
         let domain_end = C::domain_end(N);
 
         let Some(v_root) = self.v_root else {
-            return Pewei {
-                domain_start,
-                domain_end,
-                domain_bits: N,
-                geometry_version: 2,
-                layers: vec![],
-                v_depth_limit: None,
-            };
+            return BoundSnapshot::new(
+                Pewei {
+                    domain_start,
+                    domain_end,
+                    domain_bits: N,
+                    geometry_version: 2,
+                    layers: vec![],
+                    v_depth_limit: None,
+                },
+                Vec::new(),
+                WITH_BOUNDS.then(|| self.consistency_evidence.clone()),
+            );
         };
 
         // BFS queue: (VSlotPointer, bfs_depth).
@@ -119,6 +129,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         queue.push_back((v_root, 0u32));
 
         let mut layers: Vec<Layer<C, V>> = Vec::new();
+        let mut bound_layers: Vec<BoundLayer<V>> = Vec::new();
         let mut truncated = false;
 
         while let Some((vid, bfs_depth)) = queue.pop_front() {
@@ -135,11 +146,20 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
                             transitions: Vec::new(),
                             terminals: Vec::new(),
                         });
+                        if WITH_BOUNDS {
+                            bound_layers.push(BoundLayer {
+                                transitions: Vec::new(),
+                                terminals: Vec::new(),
+                            });
+                        }
                     }
                     let layer = &mut layers[bfs_depth as usize];
 
                     match g.state() {
                         GState::Terminal => {
+                            if WITH_BOUNDS {
+                                bound_layers[bfs_depth as usize].terminals.push(Tracked::leaf(g.own));
+                            }
                             layer.terminals.push(Terminal {
                                 start: g.lo,
                                 end: g.end(N),
@@ -149,6 +169,11 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
                             });
                         }
                         GState::SemiInternal | GState::Internal => {
+                            if WITH_BOUNDS {
+                                bound_layers[bfs_depth as usize]
+                                    .transitions
+                                    .push(Tracked::stored(g.sum, g.sum_radius));
+                            }
                             layer.transitions.push(Transition {
                                 start: g.lo,
                                 end: g.end(N),
@@ -176,14 +201,34 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
             }
         }
 
-        Pewei {
-            domain_start,
-            domain_end,
-            domain_bits: N,
-            geometry_version: 2,
-            layers,
-            v_depth_limit: if truncated { Some(v_depth_limit) } else { None },
-        }
+        BoundSnapshot::new(
+            Pewei {
+                domain_start,
+                domain_end,
+                domain_bits: N,
+                geometry_version: 2,
+                layers,
+                v_depth_limit: if truncated { Some(v_depth_limit) } else { None },
+            },
+            bound_layers,
+            WITH_BOUNDS.then(|| self.consistency_evidence.clone()),
+        )
+    }
+
+    /// Reconstruct directly from a graph-backed private bound snapshot.
+    /// A snapshot is consumed within this call, so its scalar fields and radii
+    /// cannot be edited or truncated independently.
+    ///
+    /// # Errors
+    ///
+    /// Returns a reconstruction error if detached geometry or arithmetic is
+    /// invalid, evidence is mismatched, or a nonnegative residual cannot be
+    /// certified as rounding noise.
+    pub fn try_reconstruct(&self, max_layer: usize) -> Result<Vec<crate::view::Span<C, V>>, crate::pewei::ReconstructionError>
+    where
+        V: Proratable,
+    {
+        self.extract_internal::<true>(u32::MAX).try_reconstruct(max_layer)
     }
 
     /// Lazy V-Tree BFS iterator yielding `(layer_index, Node<C, V>)`.

@@ -375,8 +375,15 @@ For a depth-limited extraction (`v_depth_limit.is_some()`),
 > and pass it through, not to complicate the struct.
 
 Methods (require `V: Proratable`):
-`reconstruct(max_layer: usize) -> Vec<Span<C, V>>` (energy-conserving
-partitioning of the domain; cost: $O(n \log n + K)$ where
+`try_reconstruct(max_layer: usize) -> Result<Vec<Span<C, V>>, ReconstructionError>`;
+`reconstruct(max_layer: usize) -> Vec<Span<C, V>>` delegates and panics
+on refusal. A scalar image has no arithmetic certificate, so negative
+nonnegative-domain output is refused unless an internal graph-backed
+snapshot supplies a bound. `GvGraph::try_reconstruct(max_layer)` builds
+that snapshot and applies the same layer truncation. Certified negative
+rounding noise clamps silently; signed residuals remain computed. Integer
+pro-rating truncates, and floating arithmetic may round at each step.
+Reconstruction partitions the domain; cost: $O(n \log n + K)$ where
 $n$ = visible PEWEI nodes at layers $\leq$ `max_layer` and
 $K$ = output span count).
 

@@ -285,7 +285,7 @@ mod governance_tests {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FloatRadius(f64);
 
-#[cfg(all(test, feature = "dynamic-contour-tracking"))]
+#[cfg(test)]
 pub fn radius_covers_reference(center: f32, radius: FloatRadius, exact: f64) -> bool {
     let center = f64::from(center);
     radius.0.is_finite() && next_down(center - radius.0) <= exact && exact <= next_up(center + radius.0)
@@ -379,8 +379,9 @@ pub trait RadiusOps<V: Accumulator>: Copy {
         own_values: (V, V),
         known_increment: bool,
     ) -> Self;
-    #[cfg(debug_assertions)]
     fn sub(_: RadiusPermit, left: V, left_radius: Self, right: V, right_radius: Self, result: V) -> Self;
+    fn prorate_half(_: RadiusPermit, value: V, radius: Self, result: V) -> Self;
+    fn negative_within_bound(_: RadiusPermit, value: V, radius: Self) -> Option<bool>;
     fn exact_leaf(_: RadiusPermit, value: V) -> Option<f64>;
     fn compare(_: RadiusPermit, left: V, left_radius: Self, right: V, right_radius: Self) -> Option<std::cmp::Ordering>;
     fn assess(_: RadiusPermit, expected: V, expected_radius: Self, actual: V, actual_radius: Self) -> Option<ConsistencyOutcome>;
@@ -402,9 +403,14 @@ impl<V: Accumulator> RadiusOps<V> for Erased {
     fn observed_plateau(_: RadiusPermit, _: V, _: Self, _: V, _: V, _: (V, V), _: bool) -> Self {
         erased()
     }
-    #[cfg(debug_assertions)]
     fn sub(_: RadiusPermit, _: V, _: Self, _: V, _: Self, _: V) -> Self {
         erased()
+    }
+    fn prorate_half(_: RadiusPermit, _: V, _: Self, _: V) -> Self {
+        erased()
+    }
+    fn negative_within_bound(_: RadiusPermit, _: V, _: Self) -> Option<bool> {
+        None
     }
     fn exact_leaf(_: RadiusPermit, _: V) -> Option<f64> {
         None
@@ -557,6 +563,14 @@ mod radius_comparison_tests {
     }
 
     #[test]
+    fn negative_radius_boundary_is_closed() {
+        let at_bound = super::Tracked::<f64>::stored(-1.0, FloatRadius(1.0));
+        assert_eq!(at_bound.negative_within_bound(), Some(true));
+        let below_zero = super::Tracked::<f64>::stored(-f64::from_bits(1), FloatRadius(0.0));
+        assert_eq!(below_zero.negative_within_bound(), Some(false));
+    }
+
+    #[test]
     fn zero_center_keeps_both_operand_radii() {
         let radius = super::float_add_radius(
             0.0,
@@ -657,7 +671,7 @@ fn float_observed_plateau_radius(
 }
 
 macro_rules! float_radius_ops {
-    ($value:ty, $scalar:expr, $unit:expr, $min_normal:expr) => {
+    ($value:ty, $scalar:expr, $unit:expr, $min_normal:expr, $min_subnormal:expr) => {
         impl RadiusOps<$value> for FloatRadius {
             fn leaf(_: RadiusPermit, value: $value) -> Self {
                 if ($scalar)(value).is_finite() {
@@ -723,7 +737,6 @@ macro_rules! float_radius_ops {
                     ($unit, $min_normal),
                 )
             }
-            #[cfg(debug_assertions)]
             fn sub(_: RadiusPermit, left: $value, left_radius: Self, right: $value, right_radius: Self, result: $value) -> Self {
                 float_add_radius(
                     ($scalar)(left),
@@ -738,6 +751,39 @@ macro_rules! float_radius_ops {
             fn exact_leaf(_: RadiusPermit, value: $value) -> Option<f64> {
                 let value = ($scalar)(value);
                 (value.is_finite() && value >= 0.0).then_some(value)
+            }
+            fn prorate_half(_: RadiusPermit, value: $value, radius: Self, result: $value) -> Self {
+                let value = ($scalar)(value);
+                let result = ($scalar)(result);
+                if !value.is_finite() || !result.is_finite() || !radius.0.is_finite() || radius.0 < 0.0 {
+                    return FloatRadius(f64::INFINITY);
+                }
+                let inherited = if radius.0 == 0.0 { 0.0 } else { next_up(radius.0 * 0.5) };
+                let local = if result.abs() < $min_normal {
+                    // A half of a subnormal may round to zero.
+                    if value == 0.0 { 0.0 } else { $min_subnormal }
+                } else {
+                    let denominator = next_down(1.0 - $unit);
+                    next_up(next_up($unit / denominator) * result.abs())
+                };
+                let bound = if inherited == 0.0 && local == 0.0 {
+                    0.0
+                } else {
+                    next_up(inherited + local)
+                };
+                if bound.is_finite() {
+                    FloatRadius(bound)
+                } else {
+                    FloatRadius(f64::INFINITY)
+                }
+            }
+            fn negative_within_bound(_: RadiusPermit, value: $value, radius: Self) -> Option<bool> {
+                let center = ($scalar)(value);
+                if !center.is_finite() || !radius.0.is_finite() || radius.0 < 0.0 {
+                    None
+                } else {
+                    Some(radius.0 >= -center)
+                }
             }
             fn compare(
                 _: RadiusPermit,
@@ -761,19 +807,27 @@ macro_rules! float_radius_ops {
     };
 }
 
-float_radius_ops!(f32, f64::from, 2f64.powi(-24), f64::from(f32::MIN_POSITIVE));
-float_radius_ops!(f64, |value: f64| value, 2f64.powi(-53), f64::MIN_POSITIVE);
+float_radius_ops!(
+    f32,
+    f64::from,
+    2f64.powi(-24),
+    f64::from(f32::MIN_POSITIVE),
+    f64::from(f32::from_bits(1))
+);
+float_radius_ops!(f64, |value: f64| value, 2f64.powi(-53), f64::MIN_POSITIVE, f64::from_bits(1));
 float_radius_ops!(
     super::SignedF32,
     |value: super::SignedF32| f64::from(value.0),
     2f64.powi(-24),
-    f64::from(f32::MIN_POSITIVE)
+    f64::from(f32::MIN_POSITIVE),
+    f64::from(f32::from_bits(1))
 );
 float_radius_ops!(
     super::SignedF64,
     |value: super::SignedF64| value.0,
     2f64.powi(-53),
-    f64::MIN_POSITIVE
+    f64::MIN_POSITIVE,
+    f64::from_bits(1)
 );
 
 /// A center and its evidence travel together through derived arithmetic.
@@ -837,9 +891,58 @@ impl<V: Accumulator> Tracked<V> {
         Self { center, radius }
     }
 
+    pub(crate) fn checked_sub(self, right: Self) -> Option<Self> {
+        let center = V::checked_sub(self.center, right.center)?;
+        let radius = <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius::sub(
+            RadiusPermit(()),
+            self.center,
+            self.radius,
+            right.center,
+            right.radius,
+            center,
+        );
+        Some(Self { center, radius })
+    }
+
+    pub(crate) fn prorate_half(self) -> Self
+    where
+        V: crate::traits::Proratable,
+    {
+        let center = self.center.prorate(1, 2);
+        let radius = <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius::prorate_half(
+            RadiusPermit(()),
+            self.center,
+            self.radius,
+            center,
+        );
+        Self { center, radius }
+    }
+
+    pub(crate) fn negative_within_bound(self) -> Option<bool> {
+        <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius::negative_within_bound(
+            RadiusPermit(()),
+            self.center,
+            self.radius,
+        )
+    }
+
     pub(crate) const fn parts(self) -> (V, <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius) {
         (self.center, self.radius)
     }
+}
+
+pub fn image_bits<V: Accumulator>(value: V) -> Option<u64> {
+    <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::image_bits(PolicyPermit(()), value)
+}
+
+pub fn exact_reconstruction<V: Accumulator>() -> bool {
+    <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::exact_reconstruction(PolicyPermit(()))
+}
+
+pub fn domain_certified<V: Accumulator>(
+    evidence: &<<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Evidence,
+) -> bool {
+    <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::domain_certified(PolicyPermit(()), evidence)
 }
 
 pub fn leaf_radius<V: Accumulator>(value: V) -> <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius {
@@ -1102,6 +1205,15 @@ pub mod private {
         #[doc(hidden)]
         type PlateauRadii<C: crate::Coordinate>: super::RadiusMap<C, V, Self::Radius>;
         fn needs_restoration_scan(_: super::PolicyPermit) -> bool;
+        fn exact_reconstruction(_: super::PolicyPermit) -> bool {
+            false
+        }
+        fn image_bits(_: super::PolicyPermit, _: V) -> Option<u64> {
+            None
+        }
+        fn domain_certified(_: super::PolicyPermit, _: &Self::Evidence) -> bool {
+            true
+        }
         fn new_evidence(_: super::PolicyPermit) -> Self::Evidence;
         fn radius_assess_allowed(_: super::PolicyPermit, _: &Self::Evidence, _: RelationKind) -> bool {
             false
@@ -1153,6 +1265,9 @@ pub mod private {
     }
 
     impl<V: Accumulator + Eq> SealedPolicy<V> for Exact {
+        fn exact_reconstruction(_: super::PolicyPermit) -> bool {
+            true
+        }
         type Evidence = Erased;
         type Radius = Erased;
         type PlateauRadii<C: crate::Coordinate> = Erased;
@@ -1219,7 +1334,7 @@ pub mod private {
     }
 
     macro_rules! ieee_policy {
-        ($policy:ty, $value:ty, $unit:expr, $eta:expr, $scalar:expr) => {
+        ($policy:ty, $value:ty, $unit:expr, $eta:expr, $scalar:expr, $bits:expr) => {
             impl SealedPolicy<$value> for $policy {
                 type Evidence = FloatEvidence;
                 type Radius = super::FloatRadius;
@@ -1229,6 +1344,12 @@ pub mod private {
                 }
                 fn new_evidence(_: super::PolicyPermit) -> Self::Evidence {
                     FloatEvidence::new()
+                }
+                fn domain_certified(_: super::PolicyPermit, evidence: &Self::Evidence) -> bool {
+                    evidence.domain_ok
+                }
+                fn image_bits(_: super::PolicyPermit, value: $value) -> Option<u64> {
+                    Some(($bits)(value))
                 }
                 fn radius_assess_allowed(_: super::PolicyPermit, _: &FloatEvidence, _: RelationKind) -> bool {
                     <$value as Accumulator>::DOMAIN == crate::traits::ValueDomain::NonNegative
@@ -1358,18 +1479,38 @@ pub mod private {
         };
     }
 
-    ieee_policy!(IeeeF32, f32, 2f64.powi(-24), f64::from(f32::from_bits(1)), f64::from);
+    ieee_policy!(
+        IeeeF32,
+        f32,
+        2f64.powi(-24),
+        f64::from(f32::from_bits(1)),
+        f64::from,
+        |value: f32| u64::from(value.to_bits())
+    );
     ieee_policy!(
         IeeeF32,
         SignedF32,
         2f64.powi(-24),
         f64::from(f32::from_bits(1)),
-        |value: SignedF32| f64::from(value.0)
+        |value: SignedF32| f64::from(value.0),
+        |value: SignedF32| u64::from(value.0.to_bits())
     );
-    ieee_policy!(IeeeF64, f64, 2f64.powi(-53), f64::from_bits(1), |value: f64| value);
-    ieee_policy!(IeeeF64, SignedF64, 2f64.powi(-53), f64::from_bits(1), |value: SignedF64| {
-        value.0
-    });
+    ieee_policy!(
+        IeeeF64,
+        f64,
+        2f64.powi(-53),
+        f64::from_bits(1),
+        |value: f64| value,
+        |value: f64| value.to_bits()
+    );
+    ieee_policy!(
+        IeeeF64,
+        SignedF64,
+        2f64.powi(-53),
+        f64::from_bits(1),
+        |value: SignedF64| { value.0 },
+        |value: SignedF64| value.0.to_bits()
+    );
 }
 
 impl ConsistencyPolicy<f32> for IeeeF32 {}

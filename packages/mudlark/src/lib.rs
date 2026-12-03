@@ -193,7 +193,7 @@ pub use gnode::GState;
 pub use graph::GNodeChildren;
 pub use graph::{Config, GvGraph, StructuralMutationCounts};
 pub use handle::GNodeId;
-pub use pewei::{Layer, Pewei, Terminal, Transition};
+pub use pewei::{Layer, Pewei, ReconstructionError, Terminal, Transition};
 pub use plateau::{BasisEdge, Plateau};
 pub use traits::{
     Accumulator, Attenuatable, ConsistencyPolicy, Coordinate, Exact, IeeeF32, IeeeF64, Inspectable, Observation, Opaque,

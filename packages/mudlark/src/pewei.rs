@@ -101,9 +101,213 @@
 //!
 //! Introduced in Phase 4, Steps 3–4 (ADR-M-021, ADR-M-022, ADR-M-023).
 
-use crate::traits::{Accumulator, Coordinate, Proratable, Weighable};
+use crate::traits::consistency::{Tracked, domain_certified, exact_reconstruction, image_bits};
+use crate::traits::{Accumulator, Coordinate, Proratable, ValueDomain, Weighable};
 use crate::view::Span;
 use crate::{Endpoint, Extent, GeometryError};
+
+/// A detached image could not yield a valid span.
+///
+/// More variants may be added as detached arithmetic gains supported forms.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReconstructionError {
+    /// The scalar image has invalid geometry or an invalid subtraction path.
+    InvalidGeometry(GeometryError),
+    /// A detached subtraction was not representable. Geometry validation
+    /// normally catches this first; this remains a defensive error for
+    /// inconsistent custom arithmetic.
+    UnrepresentableSubtraction,
+    /// An exact value produced a negative span in a nonnegative domain.
+    NegativeExact,
+    /// A rounded negative span lies wholly below its certified interval.
+    NegativeBeyondBound,
+    /// A negative span has no usable arithmetic certificate.
+    NegativeWithoutEvidence,
+    /// The private image and its companion no longer describe the same values.
+    /// Public callers cannot construct this mismatch; it guards internal binding.
+    InvalidEvidenceBinding,
+}
+
+impl std::fmt::Display for ReconstructionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidGeometry(error) => write!(f, "invalid PEWEI geometry: {error}"),
+            Self::UnrepresentableSubtraction => f.write_str("unrepresentable detached subtraction"),
+            Self::NegativeExact => f.write_str("negative exact intensity in a nonnegative domain"),
+            Self::NegativeBeyondBound => f.write_str("negative intensity beyond its certified bound"),
+            Self::NegativeWithoutEvidence => f.write_str("negative intensity without a usable certificate"),
+            Self::InvalidEvidenceBinding => f.write_str("image and detached evidence do not describe the same values"),
+        }
+    }
+}
+
+impl std::error::Error for ReconstructionError {}
+
+/// Private image and evidence are built together and consumed immutably.
+pub struct BoundSnapshot<C: Coordinate, V: Accumulator> {
+    pub(crate) image: Pewei<C, V>,
+    pub(crate) layers: Vec<BoundLayer<V>>,
+    evidence: Option<<<V as Accumulator>::Consistency as crate::traits::consistency::private::SealedPolicy<V>>::Evidence>,
+    binding: Vec<BoundLayerBinding<C>>,
+    root_binding: (C, Endpoint<C>, u32, u32, Option<u32>),
+}
+
+pub struct BoundLayer<V: Accumulator> {
+    pub(crate) transitions: Vec<Tracked<V>>,
+    pub(crate) terminals: Vec<Tracked<V>>,
+}
+
+struct BoundLayerBinding<C: Coordinate> {
+    transitions: Vec<BoundItemBinding<C>>,
+    terminals: Vec<BoundItemBinding<C>>,
+}
+
+struct BoundItemBinding<C: Coordinate> {
+    start: C,
+    end: Endpoint<C>,
+    depth: u32,
+    v_depth: u32,
+    bits: [Option<u64>; 3],
+}
+
+fn same_endpoint<C: Coordinate>(left: Endpoint<C>, right: Endpoint<C>) -> bool {
+    match (left, right) {
+        (Endpoint::Value(left), Endpoint::Value(right)) => left.total_cmp(&right).is_eq(),
+        (Endpoint::AboveMax, Endpoint::AboveMax) => true,
+        _ => false,
+    }
+}
+
+fn same_value<V: Accumulator>(left: V, right: V) -> bool {
+    match (image_bits(left), image_bits(right)) {
+        (Some(left), Some(right)) => left == right,
+        (None, None) => left == right,
+        _ => false,
+    }
+}
+
+impl<C: Coordinate, V: Accumulator> BoundSnapshot<C, V> {
+    pub(crate) fn new(
+        image: Pewei<C, V>,
+        layers: Vec<BoundLayer<V>>,
+        evidence: Option<<<V as Accumulator>::Consistency as crate::traits::consistency::private::SealedPolicy<V>>::Evidence>,
+    ) -> Self {
+        let with_bounds = evidence.is_some();
+        let binding = if with_bounds {
+            image
+                .layers
+                .iter()
+                .map(|layer| BoundLayerBinding {
+                    transitions: layer
+                        .transitions
+                        .iter()
+                        .map(|item| BoundItemBinding {
+                            start: item.start,
+                            end: item.end,
+                            depth: item.depth,
+                            v_depth: item.v_depth,
+                            bits: [image_bits(item.baseline), image_bits(item.total), image_bits(item.refinement)],
+                        })
+                        .collect(),
+                    terminals: layer
+                        .terminals
+                        .iter()
+                        .map(|item| BoundItemBinding {
+                            start: item.start,
+                            end: item.end,
+                            depth: item.depth,
+                            v_depth: item.v_depth,
+                            bits: [image_bits(item.intensity), None, None],
+                        })
+                        .collect(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let root_binding = (
+            image.domain_start,
+            image.domain_end,
+            image.domain_bits,
+            image.geometry_version,
+            image.v_depth_limit,
+        );
+        Self {
+            image,
+            layers,
+            evidence,
+            binding,
+            root_binding,
+        }
+    }
+
+    pub(crate) fn into_image(self) -> Pewei<C, V> {
+        self.image
+    }
+
+    fn binding_matches(&self) -> bool {
+        if !self.image.domain_start.total_cmp(&self.root_binding.0).is_eq()
+            || !same_endpoint(self.image.domain_end, self.root_binding.1)
+            || self.image.domain_bits != self.root_binding.2
+            || self.image.geometry_version != self.root_binding.3
+            || self.image.v_depth_limit != self.root_binding.4
+            || self.binding.len() != self.image.layers.len()
+            || self.layers.len() != self.image.layers.len()
+        {
+            return false;
+        }
+        self.image
+            .layers
+            .iter()
+            .zip(&self.layers)
+            .zip(&self.binding)
+            .all(|((layer, bounds), binding)| {
+                layer.transitions.len() == bounds.transitions.len()
+                    && layer.terminals.len() == bounds.terminals.len()
+                    && layer.transitions.len() == binding.transitions.len()
+                    && layer.terminals.len() == binding.terminals.len()
+                    && layer
+                        .transitions
+                        .iter()
+                        .zip(&bounds.transitions)
+                        .zip(&binding.transitions)
+                        .all(|((item, bound), key)| {
+                            item.start.total_cmp(&key.start).is_eq()
+                                && same_endpoint(item.end, key.end)
+                                && item.depth == key.depth
+                                && item.v_depth == key.v_depth
+                                && [image_bits(item.baseline), image_bits(item.total), image_bits(item.refinement)] == key.bits
+                                && same_value(item.total, bound.parts().0)
+                        })
+                    && layer
+                        .terminals
+                        .iter()
+                        .zip(&bounds.terminals)
+                        .zip(&binding.terminals)
+                        .all(|((item, bound), key)| {
+                            item.start.total_cmp(&key.start).is_eq()
+                                && same_endpoint(item.end, key.end)
+                                && item.depth == key.depth
+                                && item.v_depth == key.v_depth
+                                && [image_bits(item.intensity), None, None] == key.bits
+                                && same_value(item.intensity, bound.parts().0)
+                        })
+            })
+    }
+}
+
+impl<C: Coordinate, V: Accumulator + Proratable> BoundSnapshot<C, V> {
+    pub(crate) fn try_reconstruct(&self, max_layer: usize) -> Result<Vec<Span<C, V>>, ReconstructionError> {
+        if !self.binding_matches() {
+            return Err(ReconstructionError::InvalidEvidenceBinding);
+        }
+        self.image.reconstruct_internal(
+            max_layer,
+            Some((&self.layers, self.evidence.as_ref().is_some_and(domain_certified::<V>))),
+        )
+    }
+}
 
 // ── Pewei ────────────────────────────────────────────────────────────
 
@@ -460,9 +664,12 @@ impl<C: Coordinate, V: Accumulator + Proratable> Pewei<C, V> {
     ///
     /// # Energy conservation
     ///
-    /// The sum of all output span intensities equals the total energy
-    /// of the visible layers — equivalent to the G-root sum when
-    /// `max_layer >= layer_count() - 1`.
+    /// For exact additive values, span intensities follow the visible
+    /// reconstruction identity, apart from integer pro-rating truncation.
+    /// Floating operations can round at each addition, subtraction and
+    /// pro-rating step. A certified clamp increases represented output
+    /// energy by only the magnitude replaced by zero; other roundoff is
+    /// separate from that clamp amount.
     ///
     /// # Integer rounding
     ///
@@ -473,9 +680,15 @@ impl<C: Coordinate, V: Accumulator + Proratable> Pewei<C, V> {
     ///
     /// # Panics
     ///
-    /// Panics if [`validate()`](Self::validate) rejects the detached
-    /// geometry. Snapshots produced by
-    /// [`GvGraph::extract()`](crate::graph::GvGraph::extract) are valid.
+    /// Panics with a reconstruction error if geometry is invalid, subtraction is
+    /// unrepresentable, or a nonnegative span has a negative intensity that
+    /// cannot be certified as rounding noise. A scalar image carries no
+    /// certificate: a nonnegative float span that rounds negative can panic
+    /// here even on an untouched in-memory extraction. Use
+    /// [`try_reconstruct`](Self::try_reconstruct) to handle refusal or
+    /// [`GvGraph::try_reconstruct`](crate::GvGraph::try_reconstruct) to retain
+    /// the graph's private bound. Integer pro-rating truncates and floating
+    /// arithmetic can round independently of any certified clamp.
     ///
     /// # Examples
     ///
@@ -509,38 +722,57 @@ impl<C: Coordinate, V: Accumulator + Proratable> Pewei<C, V> {
     /// ```
     #[must_use]
     pub fn reconstruct(&self, max_layer: usize) -> Vec<Span<C, V>> {
-        self.validate().expect("invalid PEWEI geometry");
+        self.try_reconstruct(max_layer)
+            .expect("PEWEI reconstruction refused an invalid or uncertified span")
+    }
+
+    /// Reconstruct with explicit geometry, arithmetic and residual errors.
+    /// A scalar image has no arithmetic history, including an untouched
+    /// in-memory extraction or a serde round trip. IEEE-derived non-finite
+    /// results are returned as computed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReconstructionError`] for malformed geometry, unrepresentable
+    /// subtraction, or a negative nonnegative-domain span without a usable
+    /// certificate (or beyond that certificate).
+    pub fn try_reconstruct(&self, max_layer: usize) -> Result<Vec<Span<C, V>>, ReconstructionError> {
+        self.reconstruct_internal(max_layer, None)
+    }
+
+    fn reconstruct_internal(
+        &self,
+        max_layer: usize,
+        bounds: Option<(&[BoundLayer<V>], bool)>,
+    ) -> Result<Vec<Span<C, V>>, ReconstructionError> {
+        self.validate().map_err(ReconstructionError::InvalidGeometry)?;
         if self.layers.is_empty() {
-            return vec![Span {
+            return Ok(vec![Span {
                 start: self.domain_start,
                 end: self.domain_end,
                 intensity: V::zero(),
                 depth: 0,
-            }];
+            }]);
         }
-
         let max_layer = max_layer.min(self.layers.len() - 1);
         let visible = &self.layers[..=max_layer];
         let lookup = RegionLookup::build(visible);
-
-        // Pre-allocate: every terminal produces one span, every
-        // transition produces at most one span (the invisible
-        // sibling) plus passes through. The terminal count is a
-        // tight lower bound; +1 accounts for the root if it appears
-        // as a single truncated span.
         let estimated = visible.iter().map(|l| l.terminals.len() + l.transitions.len()).sum::<usize>() + 1;
         let mut output = Vec::with_capacity(estimated);
-
+        let context = DescentContext {
+            lookup: &lookup,
+            layers: visible,
+            bounds,
+            domain_bits: self.domain_bits,
+        };
         descend(
-            &lookup,
-            visible,
+            &context,
             (self.domain_start, self.domain_end),
-            self.domain_bits,
             0,
-            V::zero(),
+            DetachedValue::leaf(V::zero(), bounds.is_some()),
             &mut output,
-        );
-        output
+        )?;
+        Ok(output)
     }
 }
 
@@ -659,136 +891,192 @@ impl<C: Coordinate> RegionLookup<C> {
 
 // ── descend (private) ────────────────────────────────────────────────
 
-/// Resolve a `NodeRef` to the total energy of that node.
-///
-/// Terminals: `intensity`. Transitions: `total`.
-fn node_total<C: Coordinate, V: Accumulator>(layers: &[Layer<C, V>], nr: NodeRef) -> V {
-    match nr {
-        NodeRef::Terminal { layer, idx } => layers[layer as usize].terminals[idx as usize].intensity,
-        NodeRef::Transition { layer, idx } => layers[layer as usize].transitions[idx as usize].total,
+/// A scalar and its optional enclosure of the represented reference.
+#[derive(Clone, Copy)]
+struct DetachedValue<V: Accumulator> {
+    center: V,
+    tracked: Option<Tracked<V>>,
+}
+
+impl<V: Accumulator> DetachedValue<V> {
+    fn leaf(center: V, tracked: bool) -> Self {
+        Self {
+            center,
+            tracked: tracked.then(|| Tracked::leaf(center)),
+        }
+    }
+
+    const fn stored(tracked: Tracked<V>) -> Self {
+        Self {
+            center: tracked.parts().0,
+            tracked: Some(tracked),
+        }
+    }
+
+    fn add(self, right: Self) -> Self {
+        match self.tracked.zip(right.tracked) {
+            Some((a, b)) => Self::stored(a.add(b)),
+            None => Self {
+                center: V::add(self.center, right.center),
+                tracked: None,
+            },
+        }
+    }
+
+    fn sub(self, right: Self) -> Result<Self, ReconstructionError> {
+        match self.tracked.zip(right.tracked) {
+            Some((a, b)) => a
+                .checked_sub(b)
+                .map(Self::stored)
+                .ok_or(ReconstructionError::UnrepresentableSubtraction),
+            None => self
+                .center
+                .checked_sub(right.center)
+                .map(|center| Self { center, tracked: None })
+                .ok_or(ReconstructionError::UnrepresentableSubtraction),
+        }
+    }
+
+    fn emit(self, domain_certified: bool) -> Result<V, ReconstructionError> {
+        if V::DOMAIN == ValueDomain::Signed {
+            return Ok(self.center);
+        }
+        match self.center.partial_cmp(&V::zero()) {
+            Some(std::cmp::Ordering::Less) => {
+                if exact_reconstruction::<V>() {
+                    return Err(ReconstructionError::NegativeExact);
+                }
+                if !domain_certified {
+                    return Err(ReconstructionError::NegativeWithoutEvidence);
+                }
+                match self.tracked.and_then(Tracked::negative_within_bound) {
+                    Some(true) => Ok(V::zero()),
+                    Some(false) => Err(ReconstructionError::NegativeBeyondBound),
+                    None => Err(ReconstructionError::NegativeWithoutEvidence),
+                }
+            }
+            _ => Ok(self.center),
+        }
     }
 }
 
-/// Top-down recursive descent for PEWEI reconstruction (ADR-M-023
-/// DC-023-2).
-///
-/// `accumulated` carries the ancestral background pro-rated to the
-/// current region. At every node the energy accounting identity
-/// holds: the total intensity emitted for a region equals
-/// `accumulated + node.total` (or just `accumulated` for gaps).
-fn descend<C: Coordinate, V: Accumulator + Proratable>(
-    lookup: &RegionLookup<C>,
+impl<V: Accumulator + Proratable> DetachedValue<V> {
+    fn half(self) -> Self {
+        self.tracked.map_or_else(
+            || Self {
+                center: self.center.prorate(1, 2),
+                tracked: None,
+            },
+            |value| Self::stored(value.prorate_half()),
+        )
+    }
+}
+
+fn node_total<C: Coordinate, V: Accumulator>(
     layers: &[Layer<C, V>],
-    region: (C, Endpoint<C>),
-    domain_bits: u32,
-    g_depth: usize,
-    accumulated: V,
-    output: &mut Vec<Span<C, V>>,
-) {
-    let (start, end) = region;
-    match lookup.get(start, g_depth) {
-        None => {
-            // Gap — no PEWEI node here. Emit background only.
-            // Use the current G-depth so consumers see the resolution
-            // at which the gap was discovered, consistent with the
-            // truncated-child spans inside the Transition arm.
-            #[allow(clippy::cast_possible_truncation)]
-            output.push(Span {
-                start,
-                end,
-                intensity: accumulated,
-                depth: g_depth as u32,
-            });
+    bounds: Option<(&[BoundLayer<V>], bool)>,
+    nr: NodeRef,
+) -> DetachedValue<V> {
+    match nr {
+        NodeRef::Terminal { layer, idx } => {
+            let center = layers[layer as usize].terminals[idx as usize].intensity;
+            bounds.map_or_else(
+                || DetachedValue::leaf(center, false),
+                |(items, _)| DetachedValue::stored(items[layer as usize].terminals[idx as usize]),
+            )
         }
-        Some(NodeRef::Terminal { layer, idx }) => {
+        NodeRef::Transition { layer, idx } => {
+            let center = layers[layer as usize].transitions[idx as usize].total;
+            bounds.map_or_else(
+                || DetachedValue::leaf(center, false),
+                |(items, _)| DetachedValue::stored(items[layer as usize].transitions[idx as usize]),
+            )
+        }
+    }
+}
+
+struct DescentContext<'a, C: Coordinate, V: Accumulator> {
+    lookup: &'a RegionLookup<C>,
+    layers: &'a [Layer<C, V>],
+    bounds: Option<(&'a [BoundLayer<V>], bool)>,
+    domain_bits: u32,
+}
+
+fn descend<C: Coordinate, V: Accumulator + Proratable>(
+    context: &DescentContext<'_, C, V>,
+    region: (C, Endpoint<C>),
+    g_depth: usize,
+    accumulated: DetachedValue<V>,
+    output: &mut Vec<Span<C, V>>,
+) -> Result<(), ReconstructionError> {
+    let lookup = context.lookup;
+    let layers = context.layers;
+    let bounds = context.bounds;
+    let domain_bits = context.domain_bits;
+    let (start, end) = region;
+    let certified = bounds.is_some_and(|(_, valid)| valid);
+    match lookup.get(start, g_depth) {
+        None => output.push(Span {
+            start,
+            end,
+            intensity: accumulated.emit(certified)?,
+            depth: u32::try_from(g_depth)
+                .map_err(|_| ReconstructionError::InvalidGeometry(GeometryError::new("depth exceeds image range")))?,
+        }),
+        Some(nr @ NodeRef::Terminal { layer, idx }) => {
             let t = &layers[layer as usize].terminals[idx as usize];
+            let value = accumulated.add(node_total(layers, bounds, nr));
             output.push(Span {
                 start,
                 end,
-                intensity: V::add(accumulated, t.intensity),
+                intensity: value.emit(certified)?,
                 depth: t.depth,
             });
         }
         Some(NodeRef::Transition { layer, idx }) => {
             let tr = &layers[layer as usize].transitions[idx as usize];
-            let baseline = tr.baseline;
-            let total = tr.total;
-            let depth = tr.depth;
-
-            let mid = C::midpoint(start, depth, domain_bits).expect("transition must have children");
-            let total_bg = V::add(accumulated, baseline);
-            let half_bg = total_bg.prorate(1, 2);
+            let baseline = DetachedValue::leaf(tr.baseline, bounds.is_some());
+            let total = node_total(layers, bounds, NodeRef::Transition { layer, idx });
+            let mid = C::midpoint(start, tr.depth, domain_bits).expect("transition must have children");
+            let half_bg = accumulated.add(baseline).half();
             let child_depth = g_depth + 1;
-
             let left_ref = lookup.get(start, child_depth);
             let right_ref = lookup.get(mid, child_depth);
-
             match (left_ref, right_ref) {
                 (Some(_), Some(_)) => {
-                    // Both children visible — recurse into each half.
-                    descend(
-                        lookup,
-                        layers,
-                        (start, Endpoint::Value(mid)),
-                        domain_bits,
-                        child_depth,
-                        half_bg,
-                        output,
-                    );
-                    descend(lookup, layers, (mid, end), domain_bits, child_depth, half_bg, output);
+                    descend(context, (start, Endpoint::Value(mid)), child_depth, half_bg, output)?;
+                    descend(context, (mid, end), child_depth, half_bg, output)?;
                 }
                 (Some(left_nr), None) => {
-                    // Left visible, right invisible.
-                    descend(
-                        lookup,
-                        layers,
-                        (start, Endpoint::Value(mid)),
-                        domain_bits,
-                        child_depth,
-                        half_bg,
-                        output,
-                    );
-                    let left_total = node_total(layers, left_nr);
-                    // Validation checked these same subtractions for every visible child.
-                    let remainder = total
-                        .checked_sub(baseline)
-                        .and_then(|value| value.checked_sub(left_total))
-                        .expect("validated transition subtraction is representable");
+                    descend(context, (start, Endpoint::Value(mid)), child_depth, half_bg, output)?;
+                    let remainder = total.sub(baseline)?.sub(node_total(layers, bounds, left_nr))?;
                     output.push(Span {
                         start: mid,
                         end,
-                        intensity: V::add(half_bg, remainder),
-                        depth: depth + 1,
+                        intensity: half_bg.add(remainder).emit(certified)?,
+                        depth: tr.depth + 1,
                     });
                 }
                 (None, Some(right_nr)) => {
-                    // Left invisible, right visible.
-                    let right_total = node_total(layers, right_nr);
-                    // Validation checked these same subtractions for every visible child.
-                    let remainder = total
-                        .checked_sub(baseline)
-                        .and_then(|value| value.checked_sub(right_total))
-                        .expect("validated transition subtraction is representable");
+                    let remainder = total.sub(baseline)?.sub(node_total(layers, bounds, right_nr))?;
                     output.push(Span {
                         start,
                         end: Endpoint::Value(mid),
-                        intensity: V::add(half_bg, remainder),
-                        depth: depth + 1,
+                        intensity: half_bg.add(remainder).emit(certified)?,
+                        depth: tr.depth + 1,
                     });
-                    descend(lookup, layers, (mid, end), domain_bits, child_depth, half_bg, output);
+                    descend(context, (mid, end), child_depth, half_bg, output)?;
                 }
-                (None, None) => {
-                    // Fully truncated — emit total.
-                    output.push(Span {
-                        start,
-                        end,
-                        intensity: V::add(accumulated, total),
-                        depth,
-                    });
-                }
+                (None, None) => output.push(Span {
+                    start,
+                    end,
+                    intensity: accumulated.add(total).emit(certified)?,
+                    depth: tr.depth,
+                }),
             }
         }
     }
+    Ok(())
 }
 
 // ── Layer ────────────────────────────────────────────────────────────

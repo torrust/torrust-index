@@ -90,8 +90,8 @@
 //! | [`pl_display_for_non_basis_node`] | non-basis node shows `not_basis` |
 //! | [`pl_display_contains_range_and_depth`] | full plateau display includes range + depth + sum |
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use tracing_subscriber::layer::SubscriberExt;
 
@@ -180,14 +180,20 @@ impl<S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'
     }
 }
 
-/// Install a subscriber for the duration of a closure.
-///
-/// Uses `tracing::subscriber::with_default`, which is per-thread
-/// and does not interfere with other tests.
+/// Keep an unfiltered subscriber registered while span capture uses a scoped
+/// subscriber. It is never a thread's default; registration alone keeps
+/// concurrent callsite discovery from caching no interest in a captured span.
+fn keep_capture_callsites_interested() {
+    static INTEREST_DISPATCH: OnceLock<tracing::Dispatch> = OnceLock::new();
+    let _dispatch = INTEREST_DISPATCH.get_or_init(|| tracing::Dispatch::new(tracing_subscriber::registry()));
+}
+
+/// Install a per-thread subscriber for the duration of a closure.
 fn with_counting_subscriber<F, R>(f: F) -> (usize, usize, usize, R)
 where
     F: FnOnce() -> R,
 {
+    keep_capture_callsites_interested();
     let spans = Arc::new(AtomicUsize::new(0));
     let debug_events = Arc::new(AtomicUsize::new(0));
     let trace_events = Arc::new(AtomicUsize::new(0));
@@ -232,6 +238,7 @@ fn with_span_capture<F, R>(f: F) -> (Vec<String>, R)
 where
     F: FnOnce() -> R,
 {
+    keep_capture_callsites_interested();
     let names = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let subscriber = tracing_subscriber::registry().with(SpanNameCapture(Arc::clone(&names)));
 

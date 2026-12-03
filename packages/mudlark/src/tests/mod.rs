@@ -7,6 +7,7 @@ pub mod decay;
 #[cfg(feature = "dynamic-contour-tracking")]
 pub mod decay_f64_depth;
 pub mod decompose_basis;
+pub mod detached_reconstruction;
 pub mod diagnostic;
 pub mod endpoint;
 pub mod evict;
