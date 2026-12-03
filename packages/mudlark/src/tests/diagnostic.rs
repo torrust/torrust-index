@@ -444,7 +444,7 @@ fn observe_creates_observe_span() {
         g.observe(5u64, 7u64);
     });
     assert!(
-        names.contains(&"observe".to_string()),
+        names.iter().any(|name| name == "observe"),
         "expected 'observe' span in: {names:?}"
     );
 }
@@ -456,7 +456,7 @@ fn split_creates_bootstrap_split_span() {
         g.observe(3u64, 10u64); // triggers bootstrap split
     });
     assert!(
-        names.contains(&"bootstrap_split".to_string()),
+        names.iter().any(|name| name == "bootstrap_split"),
         "expected 'bootstrap_split' span in: {names:?}"
     );
 }
@@ -472,7 +472,7 @@ fn catalytic_split_creates_span() {
         g.observe(3u64, 10u64);
     });
     assert!(
-        names.contains(&"catalytic_split".to_string()),
+        names.iter().any(|name| name == "catalytic_split"),
         "expected 'catalytic_split' span in: {names:?}"
     );
 }
@@ -487,7 +487,7 @@ fn rebalance_creates_span() {
         let _g: GvGraph<u64, u64, 4> = run(cfg, &multi_split_plan());
     });
     assert!(
-        names.contains(&"rebalance".to_string()),
+        names.iter().any(|name| name == "rebalance"),
         "expected 'rebalance' span in: {names:?}"
     );
 }
@@ -503,7 +503,7 @@ fn evict_tip_creates_span() {
         let _g: GvGraph<u64, u64, 8> = run(cfg, &plan);
     });
     assert!(
-        names.contains(&"evict_tip".to_string()),
+        names.iter().any(|name| name == "evict_tip"),
         "expected 'evict_tip' span in: {names:?}"
     );
 }
@@ -536,11 +536,11 @@ fn eviction_pipeline_creates_spans() {
     // uses `evict_candidates` which creates `evict_batch` and
     // `scan_for_candidates` spans.
     assert!(
-        names.contains(&"evict_batch".to_string()),
+        names.iter().any(|name| name == "evict_batch"),
         "expected 'evict_batch' span in: {names:?}"
     );
     assert!(
-        names.contains(&"scan_for_candidates".to_string()),
+        names.iter().any(|name| name == "scan_for_candidates"),
         "expected 'scan_for_candidates' span in: {names:?}"
     );
 }
@@ -556,7 +556,7 @@ fn vtree_remove_leaf_creates_span() {
         let _g: GvGraph<u64, u64, 8> = run(cfg, &plan);
     });
     assert!(
-        names.contains(&"vtree_remove_leaf".to_string()),
+        names.iter().any(|name| name == "vtree_remove_leaf"),
         "expected 'vtree_remove_leaf' span in: {names:?}"
     );
 }
@@ -572,7 +572,7 @@ fn normalize_plateaus_creates_span() {
         let _g: GvGraph<u64, u64, 4> = run(cfg, &multi_split_plan());
     });
     assert!(
-        names.contains(&"normalize_plateaus".to_string()),
+        names.iter().any(|name| name == "normalize_plateaus"),
         "expected 'normalize_plateaus' span in: {names:?}"
     );
 }

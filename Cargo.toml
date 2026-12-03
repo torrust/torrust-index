@@ -30,7 +30,6 @@ version = "4.0.0-develop"
 
 [workspace.package]
 authors = ["Nautilus Cyberneering <info@nautilus-cyberneering.de>, Mick van Dijke <mick@dutchbits.nl>"]
-categories = ["network-programming", "web-programming"]
 description = "A BitTorrent Index"
 documentation = "https://docs.rs/torrust-index/"
 edition = "2024"
