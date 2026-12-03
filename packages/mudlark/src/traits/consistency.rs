@@ -568,6 +568,10 @@ mod radius_comparison_tests {
         assert_eq!(at_bound.negative_within_bound(), Some(true));
         let below_zero = super::Tracked::<f64>::stored(-f64::from_bits(1), FloatRadius(0.0));
         assert_eq!(below_zero.negative_within_bound(), Some(false));
+        let at_bound_f32 = super::Tracked::<f32>::stored(-1.0, FloatRadius(1.0));
+        assert_eq!(at_bound_f32.negative_within_bound(), Some(true));
+        let below_zero_f32 = super::Tracked::<f32>::stored(-f32::from_bits(1), FloatRadius(0.0));
+        assert_eq!(below_zero_f32.negative_within_bound(), Some(false));
     }
 
     #[test]

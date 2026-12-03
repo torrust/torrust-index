@@ -180,9 +180,14 @@ impl<S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'
     }
 }
 
-/// Keep an unfiltered subscriber registered while span capture uses a scoped
-/// subscriber. It is never a thread's default; registration alone keeps
-/// concurrent callsite discovery from caching no interest in a captured span.
+/// Keep an unfiltered subscriber registered while a scoped capture runs. With
+/// only one dispatcher, a new callsite checks the registering thread's own
+/// default, which may have no subscriber. The capture dispatcher is a second
+/// live dispatcher: callsite registration then checks both, and the unfiltered
+/// subscriber's interest prevents the combined result from being "never".
+/// The first call has a window before both dispatchers are registered; the
+/// second registration rebuilds existing interest before capture begins.
+/// The retained dispatcher is never a thread's default.
 fn keep_capture_callsites_interested() {
     static INTEREST_DISPATCH: OnceLock<tracing::Dispatch> = OnceLock::new();
     let _dispatch = INTEREST_DISPATCH.get_or_init(|| tracing::Dispatch::new(tracing_subscriber::registry()));

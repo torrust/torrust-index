@@ -14,7 +14,7 @@
 //! - `scalar_convenience_panics_on_uncertified_residual`: the convenience
 //!   method delegates refusal to a documented panic.
 //! - `fresh_local_image_producer_bounds_survive_eviction_and_truncation`:
-//!   extracted transition operands satisfy the reserved local producer bound.
+//!   extracted transitions match fresh G folds and satisfy the reserved local producer bound.
 
 use crate::pewei::{BoundLayer, BoundSnapshot, Layer, Pewei, ReconstructionError, Terminal, Transition};
 use crate::traits::consistency::Tracked;
@@ -81,6 +81,10 @@ fn fresh_local_image_producer_bounds_survive_eviction_and_truncation() {
                     let right = node.right.map_or(0.0, |child| graph.gnodes.get(child.index()).sum);
                     assert_eq!(transition.baseline, node.own);
                     assert_eq!(transition.total, node.sum);
+                    // This graph refolds after observations and nonzero evictions;
+                    // removing a zero child leaves the same scalar fold.
+                    let fresh_total = node.own + (left + right);
+                    assert_eq!(node.sum.to_bits(), fresh_total.to_bits(), "G fold differs at {transition:?}");
                     let exact = f64::from(node.own) + f64::from(left) + f64::from(right);
                     let unit_roundoff = 2f64.powi(-24);
                     let twice_unit = 2f64.powi(-23);
