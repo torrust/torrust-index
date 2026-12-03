@@ -3,6 +3,12 @@
 Benchmark results and performance characterisation for
 `torrust-mudlark` 1.0.0.
 
+The figures below are historical measurements from one machine and
+describe the 1.x implementation. They do not measure or predict the
+2.0 depth-derived geometry, IEEE radius maintenance, G/V refolding or
+exact-reference governance costs. In particular, they establish no
+height-only repair bound for 2.0.
+
 Measurements taken with [Criterion 0.5](https://crates.io/crates/criterion)
 on a release build. 143 benchmarks across six families exercise every
 public operation and several adversarial workloads.

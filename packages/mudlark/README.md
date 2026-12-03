@@ -52,7 +52,7 @@ Or add it manually to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-torrust-mudlark = "1"
+torrust-mudlark = "2"
 ```
 
 The two default features (`dynamic-contour-tracking` and `rand`) are
@@ -60,7 +60,7 @@ enabled automatically. The `serde` feature is opt-in:
 
 ```toml
 [dependencies]
-torrust-mudlark = { version = "1", features = ["serde"] }
+torrust-mudlark = { version = "2", features = ["serde"] }
 ```
 
 Users who need a minimal build should use `default-features = false`,
@@ -68,7 +68,7 @@ which disables both default features simultaneously:
 
 ```toml
 [dependencies]
-torrust-mudlark = { version = "1", default-features = false }
+torrust-mudlark = { version = "2", default-features = false }
 ```
 
 ## Quick start
@@ -356,7 +356,7 @@ assert_eq!(full.first().unwrap().start, 0u64);
 assert_eq!(full.last().unwrap().end, torrust_mudlark::Endpoint::Value(8u64));
 for w in full.windows(2) { assert_eq!(w[0].end, torrust_mudlark::Endpoint::Value(w[1].start)); }
 
-// Coarser truncation → fewer spans, energy still conserved
+// Coarser truncation → fewer spans; u64 arithmetic remains exact here
 assert!(coarse.len() <= full.len());
 ```
 
@@ -364,6 +364,14 @@ Each additional layer refines the estimate by splitting coarse spans
 into sub-regions with confirmed structure. Truncating earlier produces
 a coarser but valid reconstruction — unresolved regions carry their
 parent's total, uniformly distributed.
+
+For rounded nonnegative values, a detached `Pewei` has no certificate
+for a negative reconstructed residual. Call `Pewei::try_reconstruct`
+and handle refusal, or call `GvGraph::try_reconstruct` while the graph
+still owns the private bound snapshot. An in-bound negative is clamped
+silently; a beyond-bound one is refused. Signed residuals are kept as
+computed. A serde round trip preserves image geometry and scalar fields,
+not the graph's numerical evidence.
 
 ### Budget-constrained operation
 
@@ -635,45 +643,35 @@ mutation, decay, or sampling.
 
 ## Performance
 
-143 Criterion benchmarks across six families validate the theoretical
-complexity claims. The table below shows representative latencies from
-a single development machine (u64 configuration) — **absolute numbers
-will vary by hardware; the complexity classes and relative ratios are
-the meaningful guarantees:**
-
-| Operation           | Typical latency | Complexity                              |
-| ------------------- | --------------- | --------------------------------------- |
-| `plateaus()`        | ~3 ns           | 𝒪(1) — reference borrow                 |
-| `get(x)`            | ~15–20 ns       | 𝒪(d_geo), at most 𝒪(N) — G-Tree descent |
-| `sample()` hotspot  | ~10 ns          | 𝒪(1.44 H + 1) — near-zero entropy       |
-| `sample()` uniform  | ~130 ns         | 𝒪(1.44 H + 1) — max entropy             |
-| `range_sum()`       | ~3–80 ns        | 𝒪(N) — width-dependent                  |
-| `observe()` cold    | ~150–500 ns/obs | 𝒪(d_geo) amortised                      |
-| `observe()` steady  | ~1.8 µs/obs     | Budget pressure + eviction              |
-| `decay()` selective | ~6–8 µs         | Subband-adaptive, sub-linear scaling    |
-| `check_evictions()` | ~58–59 µs       | Budget enforcement sweep                |
-
-The entropy-adaptive sampling claim is confirmed: hotspot distributions
-sample roughly **12× faster** than uniform. Fifteen adversarial patterns
-(spine, fractal fill, gray code, pincer, and others) confirm
-sub-quadratic throughput under worst-case access sequences.
-
-See [docs/performance.md](docs/performance.md) for the full analysis
-with scaling exponents, per-family breakdowns, f64 comparison, and a
-claims scorecard.
+`get(x)` follows at most `N` geometric levels, and `plateaus()` borrows
+the maintained map. Observation also pays for sum propagation, actual
+repair, plateau maintenance and any budget-triggered eviction. IEEE
+values additionally maintain radii and exact-reference governance;
+near-tie comparisons can require a leaf traversal. No fixed latency or
+height-only repair bound follows from these properties. See
+[docs/performance.md](docs/performance.md) for the earlier benchmark
+method and [docs/theory.md](docs/theory.md) for the selected repair
+stopping argument.
 
 ## Limitations
 
 - **1D only** — multi-dimensional domains require the Z-curve composition
   described in [docs/theory.md](docs/theory.md); it is not built in.
-- **f64 mutation cost.** `<f64, f64, 52>` is 3–13× slower than
-  `<u64, u64, 8>` due to the deeper G-Tree. Users choosing f64
-  coordinates should set `N` judiciously.
+- **Float resolution.** `f32` admits at most 24 geometric levels and
+  `f64` at most 53. Choose `N` for the required address resolution and
+  routing cost; the 2.0 graph stops at unit cells.
 - **Single-writer.** Mutating methods take `&mut self` — concurrent
   writes need external synchronisation.
 - **Signed values.** Use `SignedF32`, `SignedF64` or a custom signed
   accumulator; signed graphs do not carry the Standard nonnegative
   governance guarantees.
+- **Detached numeric evidence.** `Pewei` validates geometry but carries
+  no certificate for rounded subtraction. A scalar image refuses a
+  negative residual in a nonnegative float domain. Use
+  `GvGraph::try_reconstruct` while the graph is live for certified
+  clamping; signed residuals remain as computed. The graph retains
+  per-value radii and companion count evidence internally. Neither a
+  public bound reader nor an exact continuation image is available.
 
 ## Documentation
 

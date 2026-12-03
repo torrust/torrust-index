@@ -163,6 +163,18 @@ Optional properties enable additional features:
 
 This theorem is important because it means the standard configuration is not a design choice — it is the unique algebraic optimum under addition. The architecture discovers the right importance type rather than imposing it.
 
+The theorem is about real addition. Binary floating addition is not
+associative, and a declaration of `ValueDomain::NonNegative` does not prove
+that every earlier mutation respected it. In the graph, `Exact` compares
+native checked sums. The sealed IEEE policies retain per-derived-value error
+radii relative to currently represented leaves, alongside count evidence
+and its history flags. An unsupported or missing certificate yields an
+indeterminate assessment. Finite NonNegative governance compares exact
+represented-leaf keys through certified intervals or exact fallback, as
+specified in §THEORY M-A.8.4–M-A.8.6. Signed graphs retain arithmetic
+results but do not inherit the Standard sampling or depth guarantees;
+cancellation can make a finite numerical enclosure uninformative.
+
 ### 3.3 The Tournament Structure
 
 The V-Tree is a tree with branching factor 2 or 3 where:
@@ -174,6 +186,9 @@ The V-Tree is a tree with branching factor 2 or 3 where:
 The tournament maintains a single structural invariant:
 
 $$\textbf{V-I3 (Max-Uncle):}\quad c.\text{int} \leq \max\{u.\text{int} : u \in \text{uncles}(c)\}$$
+
+For finite NonNegative IEEE values the operative comparison uses the exact
+represented-leaf key $K$ in place of each rounded `int`; see §THEORY M-A.8.4.
 
 A node may not outrank every one of its uncles. When it does, the tournament restructures — promoting the node toward the root.
 
@@ -339,7 +354,7 @@ The additive collapse theorem (§3.2) restricts the landscape:
 | **Absolute**  | $\mathbb{R}_{\geq 0}$ | $0$          | $i +             | \Delta     | $                         | P0–P5 | None (importance ≠ own) |
 | **Signed**    | $\mathbb{R}$          | $0$          | $i + \Delta$     | P0, P3–P5  | Sampling, Fibonacci bound |
 
-The standard and absolute configurations share the same value space $(\mathbb{R}_{\geq 0}, +, 0, \leq)$ and differ only in projection. Both achieve P0–P5, giving all features including the Fibonacci bound. The signed configuration loses P1 (no lower bound in $\mathbb{R}$) and with it loses proportional sampling and the depth guarantee.
+The mathematical standard and absolute configurations share the same real value space $(\mathbb{R}_{\geq 0}, +, 0, \leq)$ and differ only in projection. Both achieve P0–P5, giving the exact-model features including the Fibonacci bound. IEEE floats approximate that model and do not satisfy exact P5. The signed configuration loses P1 (no lower bound in $\mathbb{R}$) and with it loses proportional sampling and the depth guarantee.
 
 The exhaustiveness theorem proves these three are the only non-dominated additive configurations: every other choice under ordinary addition on a connected carrier is either equivalent to one of these or strictly dominated by one.
 
@@ -350,7 +365,7 @@ Each observation updates exactly one V-entry's importance — the receiving code
 - Under standard configuration: $I_{\text{total}} = \sum_i \Delta_i = G_{\text{root}}.\text{sum}$
 - Under absolute configuration: $I_{\text{total}} = \sum_i |\Delta_i|$
 
-No double-counting. Clean accounting. **The code's total importance is a conserved quantity across all mutations** (splits, evictions, absorptions). This conservation is what makes the Fibonacci bound meaningful — the weight fractions $w_i$ always sum to 1.
+No double-counting in the exact model. **The represented total is conserved across exact structural mutations** (splits, evictions, absorptions), which makes the Fibonacci bound meaningful there. IEEE structural refolds can change rounded centers; their radii enclose exact combinations of current represented leaves, not a historically exact total. Observation and decay deliberately change those leaves.
 
 ---
 
@@ -418,7 +433,7 @@ When a codeword is evicted:
 3. The parent may re-enter the active contour
 4. The code shortens by one codeword
 
-**Energy conservation.** The root's sum is unchanged by eviction. The absorbed mass moves from child contribution to parent's own — the two terms swap, the total is invariant. No mass is created or destroyed. The Kraft equality is preserved (one fewer cell at depth $d$, the parent covers the vacated range at depth $d-1$).
+**Energy conservation.** Exact absorption moves a child's contribution into the parent's own without changing the root's represented total. For IEEE values, the new parent own is a represented leaf and G ancestors refold; their rounded centers can change, while radii follow the changed leaf reference. The Kraft equality is preserved geometrically (one fewer cell at depth $d$, the parent covers the vacated range at depth $d-1$).
 
 **Code contraction is the inverse of code lengthening.** Lengthening (split) allocates precision; eviction deallocates it. The two operations compose to create a self-regulating cycle where the code continuously reallocates its precision budget toward active regions.
 
@@ -551,7 +566,7 @@ The PEWEI supports truncation at any layer depth $k$. Reconstruction uses G-I1 (
 - **Expanded node** (children visible at truncation depth): the baseline persists as uniform background. Children add finer structure additively.
 - **Truncated node** (children not visible): the total $g.\text{sum}$ serves as a lump substitute. No spatial detail below this codeword.
 
-This additive reconstruction preserves total energy exactly (by G-I1). Each additional layer refines the estimate by splitting coarse regions into sub-regions with confirmed structure.
+This additive reconstruction covers the domain while preserving ancestral baselines as background. Integer pro-rating truncates and IEEE subtraction, pro-rating and folding can round, so emitted scalar totals need not equal the represented root total. A nonnegative negative residual needs a graph-backed certificate for silent clamping, while a scalar image refuses it. Each additional layer refines the estimate by splitting coarse regions into sub-regions with confirmed structure.
 
 **Replacement is wrong.** Stamping a parent's total and then overwriting with children's values loses the parent's baseline — the pre-refinement energy that persists as background. The additive property is a consequence of the catalytic split: the parent was not consumed, so its energy persists.
 

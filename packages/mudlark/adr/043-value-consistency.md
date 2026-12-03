@@ -1,6 +1,6 @@
 # ADR-M-043: Value Consistency Without Diagnostic Projection
 
-**Status:** Consistency implementation proposed; G/V refolding and finite NonNegative governance protocol selected under ADR-M-044
+**Status:** Decided for 2.0; G/V refolding and finite NonNegative governance protocol selected under ADR-M-044
 **Relates to:** [Trait decomposition](009-trait-decomposition.md), [Overflow policy](011-overflow-narrowing.md), [PEWEI reconstruction](023-pewei-reconstruction.md), [Depth-derived midpoints](042-depth-derived-midpoints.md)
 **Spec:** [Domain, geometric tree, contour and extraction](../docs/idea.md), [Binary partition as a code](../docs/theory.md)
 **API:** [Public API](../docs/api.md)

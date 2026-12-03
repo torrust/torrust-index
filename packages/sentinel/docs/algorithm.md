@@ -97,7 +97,17 @@ The input domain is $[0, 2^N)$, where $N$ is the domain bit-width. A scoring cel
 
 A value outside that domain is not an observation of it, and membership is decided once — at the ingestion boundary, before Step 2 of §9.1 — rather than layer by layer. Each layer would otherwise read such a value differently and the readings would not agree: the spatial layer routes by comparison against interval midpoints, so a coordinate at or above $2^N$ goes rightward at every level and accumulates in the topmost cell while one below the origin goes leftward and accumulates in the bottom-most, and neither cell's interval contains the value it received; the centred bit representation (§2.3) is defined on the low $N$ bits and returns the vector of the in-domain value the arrival is congruent to; and the scoring intervals contain it nowhere, not even at the root, so no tracker is shown it. The lifetime observation count would then record an arrival that no tracker ever saw, which is exactly the divergence the mandatory delivery of §9.3 exists to rule out. A value outside $[0, 2^N)$ therefore raises no total, moves no partition and reaches no tracker; the system records how many values a batch lost this way, and a batch left with nothing returns the empty report of §9.1. Membership is decided by comparison against the domain's own bounds rather than inferred from the width: the width names the upper bound, but says nothing about whether a coordinate type's values can fall below the origin, or compare with nothing at all as a NaN does. Those bounds are the system's own, which is why it decides membership rather than leaving it to the host, as it must leave the structural property of §2.2; and because the comparison is the root cell's containment test, whatever the boundary admits the partition delivers, for any coordinate type a host may bring.
 
-At full integer coordinate width, Mudlark represents the root's upper bound by the integer maximum, $2^N-1$. Its floor midpoints place each interior depth-$d$ boundary at $q2^{N-d}-1$. Sentinel uses that boundary's successor for the scoring interval, routing the boundary value to the lower cell and restoring the constant binary prefix at every depth. Cell and coordination scoring reports carry these adjusted bounds; the root endpoints remain unchanged and the final cell includes the domain maximum. Mudlark's partition, importance accounting and selection entries retain their original bounds. At narrower integer widths the exclusive bound $2^N$ is representable and no adjustment is needed; continuous-coordinate bounds are also unchanged.
+Mudlark identifies each cell by its aligned start and geometric depth.
+At full unsigned width, the root ends at `Endpoint::AboveMax`, the finite
+exclusive boundary above `MAX`. Its depth-$d$ seams are exact multiples
+of $2^{N-d}$; equality at a seam routes right. Sentinel uses the same
+starts and tagged exclusive ends for scoring, analysis and reports.
+`MAX` is an ordinary member of the rightmost final cell. The suffix
+dimension remains $N-d$, and the selected analysis set remains closed
+under ancestry. No successor adjustment or special top-coordinate
+routing is part of scoring. Hosts must rebuild trained cell state and
+seam-sensitive aggregates made under the earlier geometry from raw
+observations; relabelling old cell bounds cannot recover their history.
 
 **Example depths at $N = 128$:**
 

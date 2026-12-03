@@ -1,5 +1,10 @@
 # ADR-M-008: Span Type
 
+**2.0 qualification:** ADR-M-042 replaces scalar `end: C` fields in
+published interval views with `Endpoint<C>` and scalar `width()` results
+with `Extent<C>`. A reconstructed invisible child half carries its own
+geometric depth; clipped spans retain the depth of their backing cell.
+
 **Status:** Decided  
 **Date:** 2026-02-24  
 **Updated:** 2026-03-03  

@@ -3,7 +3,7 @@
 
 use super::Accumulator;
 
-/// Diagnostic `f64` projection for display, logging, and invariant checks.
+/// Approximate `f64` projection for display, logging and value synthesis.
 ///
 /// # Summary
 ///
@@ -21,14 +21,14 @@ use super::Accumulator;
 ///
 /// Semantically distinct from
 /// [`Weighable::weight`](super::Weighable::weight) — this is for
-/// human-readable output and debug assertions, not
-/// correctness-critical sampling weights.
+/// human-readable output and value synthesis, not
+/// correctness-critical sampling weights or numerical identity checks.
 ///
 /// # Analogy
 ///
 /// In the silver halide model ([ADR-M-032]), a lab densitometer
 /// converts crystal measurements to a standard numeric scale for
-/// quality-control checks and logging.  `Inspectable` is that
+/// display and logging. `Inspectable` is that
 /// calibration step — it says "this accumulator type can be
 /// projected to an approximate `f64` for human consumption."
 ///

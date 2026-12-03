@@ -394,11 +394,11 @@ The following non-implications are established by counterexample:
 
 **P3 $\not\implies$ P2 (in general).** $(\mathbb{R},\; +,\; 0,\; \leq)$: $0 + 0 = 0$ (P3 holds), but $0 \not\preceq -1$ (P2 fails).
 
-**P3, P4, P5 are each independent of P1 and P2.** The signed configuration $(\mathbb{R},\; +,\; 0,\; \leq)$ demonstrates: P3 holds ($0 + 0 = 0$), P4 holds ($0 + a = a$), P5 holds (addition is associative), but P1 fails ($\mathbb{R}$ has no minimum) and P2 fails ($0 \not\preceq -1$).
+**P3, P4, P5 are each independent of P1 and P2.** The mathematical signed configuration $(\mathbb{R},\; +,\; 0,\; \leq)$ demonstrates: P3 holds ($0 + 0 = 0$), P4 holds ($0 + a = a$), P5 holds (real addition is associative), but P1 fails ($\mathbb{R}$ has no minimum) and P2 fails ($0 \not\preceq -1$). IEEE floating addition does not inherit P5 from this real-number example.
 
 **P5 is independent of P1–P4 in both directions.** A non-associative operation can satisfy P1–P4, and an associative operation can lack a lower bound.
 
-> _Note (additive collapse)._ Under ordinary addition on connected carriers, the independence structure collapses dramatically: P3 $\iff$ P4 $\iff$ $\nu = 0$, and P5 is free. Given P1, P3 additionally forces P2. The full collapse is developed in §2.5.
+> _Note (additive collapse)._ Under mathematical real addition on connected carriers, the independence structure collapses dramatically: P3 $\iff$ P4 $\iff$ $\nu = 0$, and P5 follows. IEEE floating addition does not satisfy that exact law. Given P1, P3 additionally forces P2. The full collapse is developed in §2.5.
 
 ### 2.3.3 Axiom Classification
 
@@ -432,7 +432,7 @@ The property hierarchy separates into structural and semantic groups:
 
 Features are unlockable, not tier-gated. An implementation can check which properties its value space satisfies and enable the corresponding fast paths. No runtime dispatch — the checks are resolvable at construction time (or compile time for monomorphic instantiations).
 
-> _Note (propagation-free rearrangement)._ Contraction (§11.3) takes a 3-node parent with children $\{h, a, b\}$ and produces a 2-node with children $\{h, s\}$ where $s.\text{int} = a \oplus b$. The parent's old aggregate was $(h \oplus a) \oplus b$ (under some parenthesisation); the new aggregate is $h \oplus (a \oplus b)$. These are equal iff P5 holds. Standard promote and skip promote involve analogous regroupings. Without P5, the rearranged parent's stored sum diverges from its recomputed-from-children sum, and `propagate_v_sums_from(p)` must be called to restore V-I1. With P5, the stored sum is already correct and the $O(h_V)$ propagation is avoided. The pseudocode in §§11.3–11.5 comments "no propagation needed" — **this claim is conditional on P5.** Implementations supporting non-associative value spaces must add the propagation call. The exact nonnegative repair theorem (§THEORY M-A.8) uses exact subtree weights in every topology-steering comparison; it does not prove convergence of native floating governance with or without refolding. For finite NonNegative IEEE values, selected refolding and exact represented-leaf ordering follow §§THEORY M-A.8.4–M-A.8.6: certified intervals or exact fallback decide governance, with maintained producer coverage and the float stopping theorem. Refolding alone has no native-floating termination guarantee.
+> _Note (regrouping)._ Contraction (§11.3) takes a 3-node parent with children $\{h, a, b\}$ and produces a 2-node with children $\{h, s\}$ where $s.\text{int} = a \oplus b$. Exact P5 makes the parent's old and new aggregates equal. IEEE additions can change their rounded center under this regrouping, so changed enclosing V-nodes are refolded through the root before dependent comparisons. Finite NonNegative governance compares exact represented-leaf keys, using certified intervals or exact fallback as specified in §§THEORY M-A.8.4–M-A.8.6. A native float center comparison or an iteration ceiling alone does not establish successful repair. Pseudocode comments in §§11.3–11.5 about propagation-free rearrangement describe the exact P5 case only.
 
 > _Note (ghost detection vs. ghost fast path)._ A **ghost** is an entry whose importance equals $\nu$. Under P2, $\nu$ is the minimum element of $I$, so a ghost has the lowest possible importance. Under P4, absorbing a ghost's value is a no-op ($\nu \oplus a = a$), enabling the fast eviction path. P2 provides a **semantic** signal: "importance equals $\nu$" means "at minimum, never observed." P4 provides the **computational** fast path. Under ordinary addition on $[0, \infty)$, P2 implies P4 (P2 forces $\nu = 0$ on this carrier, giving P4), so the distinction does not arise. On other carriers (e.g., $[1, \infty)$ with $\nu = 1$), P2 holds without P4 — ghosts are detectable but the fast path is unavailable. For general value spaces, P4 is the enabling property; P2 adds interpretive clarity but is neither necessary nor sufficient for the fast path.
 
@@ -462,7 +462,7 @@ _Proof._
 
 **(4)** ($\Rightarrow$) By (3), P2 gives $I = [\nu, \infty)$. By (1), P3 gives $\nu = 0$. So $I = [0, \infty)$. ($\Leftarrow$) $\nu = 0$ on $[0, \infty)$ gives P2 ($0 \leq a$ for all $a \geq 0$) and P3 ($0 + 0 = 0$). $\square$
 
-**(5)** (4) gives the carrier and ground. P5 is free (ordinary addition is always associative). P4 follows from (1) since $\nu = 0$. P1 follows from P2. $\square$
+**(5)** (4) gives the carrier and ground. P5 follows for real addition, not IEEE floating addition. P4 follows from (1) since $\nu = 0$. P1 follows from P2. $\square$
 
 > _Note (P2 does not imply P3)._ $([1, \infty),\; +,\; 1,\; \leq)$ satisfies P2 ($\nu = 1 \leq a$ for all $a \geq 1$) but fails P3 ($1 + 1 = 2 \neq 1$). This configuration has properties $\{\text{P0, P1, P2, P5}\}$ — strictly dominated by the standard configuration, which additionally satisfies P3 and P4. The corrected statement of the P2 + P3 relationship is part (4): P2 + P3 $\iff$ $I = [0, \infty)$ and $\nu = 0$.
 
@@ -547,7 +547,7 @@ The ledger is signed; importance tracks cumulative absolute activity. `g.importa
 T = ℝ,     I = ℝ,     ν = 0,   ⊕ = +,   π(i, Δ) = i + Δ
 ```
 
-_Properties:_ P0, P3, P4, P5. P1 fails ($\mathbb{R}$ has no minimum element). P2 fails ($0 \not\preceq -1$). P3 holds ($0 + 0 = 0$). P4 holds ($0 + a = a$). P5 holds (ordinary addition is associative). These properties are independent of P1 under the general hierarchy (§2.3.2) — the signed configuration demonstrates their independence.
+_Properties:_ P0, P3, P4, P5 in the real model. P1 fails ($\mathbb{R}$ has no minimum element). P2 fails ($0 \not\preceq -1$). P3 holds ($0 + 0 = 0$). P4 holds ($0 + a = a$). P5 holds for real addition, not IEEE floating addition. These properties are independent of P1 under the general hierarchy (§2.3.2) — the signed configuration demonstrates their independence.
 
 Both types are signed. Governance (P0) works: the V-Tree can compare, aggregate, and rebalance. What is **unavailable** when P1 fails:
 
@@ -651,180 +651,74 @@ only where the V-Tree authorizes spatial refinement.
 
 ### 3.1 Coordinate Space Properties
 
-The coordinate type $C$ is the spatial type threading through every
-G-node interval, every routing comparison, and every range query.
-It is independent of the ledger type $T$ and the importance type —
-the coordinate space and the value space never interact
-algebraically. The sole bridge is pro-rating during range queries,
-where an interval width in $C$ is converted to a ratio.
+The coordinate type $C$ supplies exact dyadic cell identity independently of
+the intensity type. A cell stores its aligned start $l$ and geometric depth
+$d$, with $0 \leq d \leq N$. Its mathematical width is $2^{N-d}$ and its
+exclusive end is derived from that identity. At $d<N$, its midpoint is
+$l+2^{N-d-1}$; at $d=N$ it is final and has no midpoint. Both children have
+depth $d+1$. Geometric depth is distinct from V-Tree BFS depth.
 
-A correct coordinate type must satisfy seven structural properties.
-These are not separate operations — they are consequences of the
-type's arithmetic and are relied upon by the G-Tree's invariants:
+The root is $(0,0)$. At every depth the cells partition $[0,2^N)$, and
+following a coordinate through exact midpoints agrees with its binary
+prefix. Starts are aligned to cell width. These laws apply to library-produced
+cells and to conforming external `Coordinate` implementations; forged public
+records are validated before detached reconstruction. A semi-internal's
+uncovered half is published with the child's geometric depth. A clipped
+range tile or plateau union is not itself a dyadic cell, so its backing
+depth does not assert alignment of the whole range.
 
-1. **Dyadic closure.** The midpoint of an interval $[a, b)$ must
-   fall strictly between $a$ and $b$ when the interval is
-   divisible. The split guard verifies this; if it fails, the tree
-   cannot subdivide further.
-
-2. **Width–depth coherence.** For dyadic intervals, the width must
-   be a power of two and the depth computation
-   $N - \log_2(\text{width})$ must yield an integer. The G-Tree
-   derives depth from width — incoherent widths produce incorrect
-   depth assignments.
-
-3. **Total ordering.** All coordinate values must be totally ordered
-   (reflexive, antisymmetric, transitive, total). The ordered map
-   underlying the plateau representation (§5.6) depends on
-   this — partially ordered types with incomparable elements would
-   violate its key invariants.
-
-4. **Domain spanning.** The root interval $[0, 2^N)$ must be
-   representable and must cover the valid coordinate range. The root
-   G-node is initialised with these bounds; all descendant intervals
-   are subsets by construction.
-
-5. **Midpoint determinism.** Midpoint computation must be
-   deterministic and pure. The G-Tree does not store midpoints — it
-   recomputes them from $(l, r)$ on every routing step.
-   Non-deterministic midpoints would cause observations to route
-   inconsistently.
-
-6. **Non-negative domain.** The domain starts at zero. The spec
-   defines it as $[0, 2^N)$; negative coordinates have no meaning
-   in the dyadic framework.
-
-7. **Finality.** Every interval must eventually become indivisible
-   under repeated bisection. For integer types, finality is
-   natural: subdivision terminates when the interval width reaches
-   one (the unit cell). For floating-point types, finality is
-   artificial: subdivision terminates when the G-Tree depth of the
-   interval equals $N$. The finality predicate
-   $\text{is\_final}(l, r, d, N)$ encodes both cases uniformly.
-   Without finality, the split guard (§10.1) could not prevent
-   unbounded recursion.
+Coordinate entry points reject NaN before routing. Midpoint, end and width
+operations reject invalid depth, start, alignment and ordering in both build
+profiles. Numeric conversion to `f64` is an approximate projection used for
+pro-rating, never for cell identity or endpoint comparison.
+`Coordinate::total_cmp` supplies total ordering for accepted coordinate
+values; the plateau map depends on it to order its `BasisEdge` keys.
 
 ### 3.2 Integer and Floating-Point Domains
 
-Coordinate types fall into two families with subtly different
-semantics:
+Both families use the half-open mathematical domain $[0,2^N)$. Unsigned
+coordinates admit $N$ through their storage width; `N=0` is the accepted
+one-point domain. At full width, the exclusive end $2^N$ is represented by
+`Endpoint::AboveMax`, a finite boundary above the largest coordinate.
+`MAX` is an ordinary point in the rightmost unit cell. Narrow ends use
+`Endpoint::Value(x)`. `Extent::Full` represents the full-width root distance;
+other distances are computed in the coordinate type before approximate
+conversion. A finite end at `Value(MAX)` excludes `MAX`, while `AboveMax`
+includes it.
 
-| Property       | Integer                                                          | Floating-point                                                                    |
-| -------------- | ---------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Domain maximum | $2^N$ (or the type's maximum when $N$ equals the full bit-width) | $2^N$ as a floating-point value                                                   |
-| Midpoint       | $a + (b - a) / 2$ (integer division, overflow-safe)              | $a + (b - a) / 2$                                                                 |
-| Finality       | Subdivision terminates naturally when $r - l = 1$ (unit cell)    | Subdivision terminates artificially when depth equals $N$                         |
-| Successor      | Well-defined ($x + 1$)                                           | Not meaningful in the dyadic context                                              |
-| Total ordering | Natively totally ordered                                         | Partially ordered; a separate total-order comparator is required for ordered maps |
-| NaN            | Impossible                                                       | Must be explicitly rejected at every entry point before routing or querying       |
-
-For integer coordinates, the domain decomposes cleanly: every dyadic
-interval has power-of-two width, midpoints are exact, and recursion
-terminates at unit cells. For floating-point coordinates, the
-domain is continuous; recursion is bounded by the depth parameter $N$
-rather than by reaching an indivisible interval. Floating-point
-coordinates enable real-valued domains but introduce five additional
-concerns that require explicit treatment.
+For `f32`, `Coordinate::BITS` is 24; for `f64`, it is 53. These are maximum
+exact dyadic resolutions, not storage widths. Every integer cell boundary
+up to $2^N$ is representable at those limits. Floating ends are finite
+`Value` endpoints; `AboveMax` and `Full` are invalid for them. The 2.0 graph
+stops at unit cells even though some finer floating subdivisions could be
+represented. A later opt-in graph type may define sub-unit refinement without
+changing this graph's identity and image contracts.
 
 #### 3.2.1 The Split Guard and Finality
 
-The split guard (§10.1) must decide whether an interval can be
-subdivided. The universal guard is: **compute the midpoint $m$ of
-$[l, r)$ and verify that $m$ is strictly greater than $l$.** If
-$m = l$, the interval is indivisible — further subdivision would
-produce a degenerate zero-width child — and the attempt is
-abandoned.
-
-For integers, this guard is equivalent to checking $r - l > 1$: the
-midpoint of a unit cell $[k, k+1)$ equals $k$ under integer
-division, so the guard naturally catches unit cells. For
-floating-point coordinates, the midpoint guard is strictly necessary
-because finality is depth-gated rather than width-gated (the deeper
-motivation for depth-gating in float domains is developed in §3.2.2).
-The predicate $\text{is\_final}(l, r, d, N)$ returns true when
-$\text{depth} \geq N$, but the midpoint guard provides an
-independent safety net: even if a floating-point interval has not
-reached depth $N$, rounding may cause $a + (b - a)/2 = a$ for very
-narrow intervals, preventing degenerate splits.
-
-The two guards cooperate:
-
-- The **finality predicate** prevents the tree from exceeding the
-  configured maximum depth $N$. For integers, it fires at unit
-  cells ($r - l = 1$). For floating-point types, it fires at
-  $\text{depth} = N$.
-- The **midpoint guard** prevents degenerate splits where the
-  computed midpoint collapses to an endpoint due to arithmetic
-  limitations (integer unit cells or floating-point rounding).
-
-In practice, the depth-gated finality predicate fires first for
-floating-point domains (well before the midpoint collapses), and the
-midpoint guard fires first for integer domains (at the unit cell).
-Both guards must be present: the finality predicate alone does not
-protect against midpoint collapse at depths below $N$; the midpoint
-guard alone does not enforce the configured depth ceiling.
+A split first requires $d<N$. `Coordinate::midpoint(l,d,N)` returns `None`
+at final depth and an exact interior boundary for every valid non-final
+cell. A terminal arena node may still split later when its geometric depth
+is below $N$. The unit-depth ceiling applies to integers and floats alike;
+neither an endpoint-collapsing midpoint nor width-derived finality is part
+of the admitted geometry.
 
 #### 3.2.2 The Role of $N$ in Floating-Point Domains
 
-For integer coordinates, $N$ defines the domain $[0, 2^N)$ and
-implicitly the maximum tree depth: at most $N$ bisections are
-possible before reaching unit cells. For floating-point coordinates,
-$N$ serves a dual role:
-
-1. **Domain extent.** The domain is $[0.0,\, 2^N)$, a closed–open
-   interval of floating-point values.
-2. **Maximum resolution.** $N$ bounds the maximum G-Tree depth.
-   Without this bound, floating-point bisection could continue
-   for hundreds of levels (limited only by the floating-point
-   mantissa), producing a tree far deeper than useful. The depth
-   parameter $N$ is the user's declaration of how many levels of
-   spatial resolution are meaningful for the application.
-
-The finality predicate enforces both roles: a node at depth $N$
-cannot be subdivided, regardless of whether the floating-point
-interval could be further bisected. This prevents runaway
-refinement in floating-point domains and gives the user explicit
-control over the resolution–memory trade-off.
-
-Choosing $N$ for a floating-point domain requires balancing
-resolution against resource cost. Each additional level of depth
-doubles the potential node count. Practical guidance:
-
-- For most applications, $N$ between 16 and 32 provides ample
-  resolution. $N = 20$ partitions $[0, 2^{20})$ into cells of
-  width $\approx 1$, sufficient for most spatial indexing tasks.
-- Extreme values of $N$ (e.g., 52 for 64-bit floats) are legal
-  but rarely useful — the budget mechanism (§7.1) prevents the
-  tree from materializing more than a small fraction of the
-  $2^N$ potential leaf cells, but the depth bound still governs
-  the maximum per-path cost of routing and range queries.
+For floats, $N$ determines both the domain end and the unit-cell depth
+ceiling. Choosing $N$ above 24 for `f32` or 53 for `f64` is refused because
+an interior midpoint could round to an endpoint. Reducing $N$ preserves
+the exact-cell contract; applications needing a wider address space can
+map observations to an integer coordinate explicitly.
 
 #### 3.2.3 Midpoint Precision
 
-The midpoint formula $a + (b - a) / 2$ is chosen for numerical
-stability. The naive formula $(a + b) / 2$ risks overflow for both
-integer and floating-point types when $a + b$ exceeds the type's
-representable range. For integers, the sum wraps or saturates; for
-floats, it produces infinity, and $\infty / 2 = \infty$, corrupting
-the result. The stabilized form computes the difference first, halves
-it, then adds back — avoiding overflow because $b - a$ is the
-interval width (always representable for dyadic intervals within the
-domain) and halving cannot overflow.
-
-For floating-point coordinates, this formula satisfies the dyadic
-closure property (§3.1 Property 1) for all power-of-two-width
-intervals $[k \cdot 2^{-d},\, (k+1) \cdot 2^{-d})$ within the IEEE
-754 normal range. The midpoint is exactly representable because
-division by 2 is an exact operation in binary floating point
-(exponent decrement, no rounding). The midpoint is also
-deterministic — no dependence on rounding mode or platform. For the
-dyadic domain $[0, 2^N)$ with $N \geq 0$, all interval widths are
-$\geq 2^0 = 1$ at the finest level, so subnormal values never arise
-and the normal-range qualification is always satisfied in practice.
-
-Width–depth coherence (§3.1 Property 2) also holds: widths of
-dyadic intervals are exact powers of two, and $\log_2(2^k)$ returns
-an exact integer in IEEE 754 arithmetic for all representable $k$.
+The midpoint derives from start and depth, not subtraction of two stored
+endpoints. For an unsigned non-final cell, the shift $N-d-1$ is below the
+storage width, even at a full-width root. For admitted floats, integer
+boundaries and their midpoint are exactly representable. Exact geometry does
+not make floating observation values, fractional range overlaps, pro-rated
+energies or accumulator sums exact.
 
 #### 3.2.4 NaN Rejection
 
@@ -945,13 +839,19 @@ A G-node $g$ carries:
 
 | Field                            | Type            | Description                                                                                              |
 | -------------------------------- | --------------- | -------------------------------------------------------------------------------------------------------- |
-| $g.l,\ g.r$                      | $C$             | Dyadic range $[l, r)$, width $r - l = 2^k$; $C$ is the coordinate type satisfying the properties of §3.1 |
+| $g.l,\ g.\text{depth}$            | $C$, integer    | Stored aligned start and geometric depth; the exclusive $g.r$ and width are derived as in §3.1 |
 | $g.\text{sum}$                   | $T$             | Total ledger value: own accumulation plus children's sums                                                |
 | $g.\text{own}$                   | $T$             | Direct ledger accumulation at this node (observations received here)                                     |
 | $g.\text{importance}$            | $I$             | Ranking accumulator — initialized to $\nu$ at G-node creation, updated via $\oplus$ and $\pi$ (§8.6)     |
 | $g.\text{left},\ g.\text{right}$ | G-Node or null  | Children (null if absent)                                                                                |
 | $g.\text{geo\_parent}$           | G-Node or null  | Parent in G-Tree                                                                                         |
 | $g.\text{entry}$                 | V-Entry or null | V-Tree membership token                                                                                  |
+
+Throughout the algorithms below, $g.r$ denotes the derived tagged
+exclusive end, never a stored coordinate. Subtracting two endpoints is
+shorthand for an exact `Extent` operation before any approximate numeric
+projection. At full unsigned width, `AboveMax` is a boundary rather than a
+coordinate value.
 
 A G-node exists in one of three states:
 
@@ -974,7 +874,7 @@ has_dependents(g) → bool:
 uncovered_range(g) → interval or null:
     if g.left = null and g.right = null:
         return [g.l, g.r)              // terminal: entire range is exposed
-    m ← g.l + (g.r − g.l) / 2         // stabilized midpoint (§3.2.3)
+    m ← midpoint(g.l, g.depth, N)     // exact dyadic midpoint (§3.2.3)
     if g.left = null:
         return [g.l, m)                // semi-internal: left half exposed
     if g.right = null:
@@ -1179,7 +1079,7 @@ at coordinate $x$:
 
 ```
 function route_to_receiver(g, x) → G-node:
-    m ← midpoint(g.l, g.r)
+    m ← midpoint(g.l, g.depth, N)
     if x < m:
         if g.left ≠ null: return route_to_receiver(g.left, x)
         else: return g
@@ -1203,15 +1103,11 @@ one child is evicted, the parent becomes the receiver for the vacated half —
 its V-entry unfreezes for that range. Cost: $O(d_{\text{geo}})$, at most
 $O(N)$.
 
-**Geometric depth.** The depth of a G-node in the dyadic hierarchy is
-determined by its interval width:
-
-$$\text{depth\_geo}(g) \;=\; N - \log_2(g.r - g.l)$$
-
-where $N$ is the configured maximum depth (§3.1 Property 2). The root
-has depth 0 ($g.r - g.l = 2^N$); a unit-width cell has depth $N$.
-This function is referenced by `is_final` in §10.1 for the finality
-predicate (§3.2.1).
+**Geometric depth.** `g.depth` is stored in the G-node and assigned on
+creation: zero at the root and parent depth plus one for either child or
+restored half. Its derived width is $2^{N-g.depth}$. No logarithm or
+rounded width is used to infer identity. A unit cell has depth $N$;
+this is distinct from V-Tree depth.
 
 ---
 
@@ -1246,6 +1142,13 @@ own. No inversion occurs. Leaves are where the two trees agree.
 ### 5.4 Invariants
 
 $$\textbf{G-I1 (Summation):}\quad g.\text{sum} = g.\text{own} + \textstyle\sum_{c\,\in\,\text{children}(g)} c.\text{sum}$$
+
+For exact values this is checked native equality. For IEEE values the
+stored scalar is a fresh local fold, while its radius encloses the exact
+sum of the currently represented leaves. The invariant checker assesses
+that relation through applicable radius and companion count certificates;
+unsupported or missing evidence is indeterminate, not success. The
+reference excludes error already present in an own leaf when written.
 
 At terminal nodes, $g.\text{sum} = g.\text{own}$ (no children).
 
@@ -1314,7 +1217,7 @@ function range_sum(g, a, b) → T:
     if a ≤ g.l and g.r ≤ b: return g.sum
     child_sum ← range_sum(g.left, a, b) + range_sum(g.right, a, b)
     overlap ← min(g.r, b) − max(g.l, a)
-    own_share ← prorate(g.own, overlap, g.r − g.l)
+    own_share ← prorate(g.own, overlap, extent(g.l, g.r))
     return own_share + child_sum
 ```
 
@@ -2770,7 +2673,7 @@ T = ℝ,     I = ℝ,     ν = 0,   ⊕ = +
 
 _Properties:_ P0, P3, P4, P5. P1 fails ($\mathbb{R}$ has no minimum).
 P2 fails ($0 \not\preceq -1$). P3 holds ($0 + 0 = 0$).
-P4 holds ($0 + a = a$). P5 holds (ordinary addition is associative).
+P4 holds ($0 + a = a$). P5 holds for real addition; IEEE floating addition is not exactly associative.
 These properties are independent of P1 under the corrected hierarchy
 (§2.3.2) — the signed configuration demonstrates their independence.
 
@@ -2901,8 +2804,9 @@ spaces because:
   is its complete importance.
 - $\oplus$ is the architecture's aggregation operator — the same operation
   V-I1 uses to combine child importances.
-- Conservation is maintained: the parent gains exactly what the removed
-  entry carried.
+- In exact arithmetic, conservation is maintained: the parent gains
+  the value the removed entry carried. Rounded IEEE absorption creates
+  a new represented own leaf and refolds derived ancestors.
 
 #### 8.7.2 Aliasing Optimisation (Identity Projection)
 
@@ -2923,6 +2827,11 @@ produces the correct result under each common configuration:
 | Absolute (absolute projection) | `p.importance ← p.importance + g.importance`    | Parent gains `g.importance`; evicted entry (same value) removed. Net: zero. |
 | Signed (identity projection)   | `p.importance ← p.own` (after `p.own += g.sum`) | Same algebra as standard. Net: zero.                                        |
 
+The table states algebraic identities for exact values. IEEE values
+retain the newly represented parent own and refold derived G/V sums;
+native scalar totals can change through rounding. Signed domain
+selection does not supply the Standard nonnegative governance premise.
+
 #### 8.7.4 Why the Absolute Configuration Uses `g.importance`, Not `|g.sum|`
 
 Under the absolute configuration, the parent absorbs `g.importance`
@@ -2931,8 +2840,8 @@ Under the absolute configuration, the parent absorbs `g.importance`
 by the triangle inequality, these differ whenever the evicted node
 received mixed-sign observations. The universal rule — absorbing
 `g.importance` via $\oplus$ — is correct for conservation: the V-Tree
-total is unchanged because the parent gains exactly what the removed entry
-carried.
+total is algebraically unchanged in exact arithmetic because the parent
+gains what the removed entry carried. Rounded stored centers can change.
 
 #### 8.7.5 Structural Role
 
@@ -3329,19 +3238,8 @@ cells.
 function attempt_refine(g):
     if has_dependents(g): return          // not fully exposed
 
-    // Split guards (§3.2.1): both are required.
-    // The finality predicate prevents refinement past the configured
-    // maximum depth N. For integer types, it fires at unit cells
-    // (width 1). For floating-point types, it fires at depth = N —
-    // the only guard at that depth, since the midpoint remains valid
-    // for width-1 float intervals.
-    // The midpoint guard prevents degenerate splits where the
-    // computed midpoint collapses to an endpoint due to arithmetic
-    // limitations (integer unit cells or floating-point rounding at
-    // extreme depths below N).
-    if is_final(g.l, g.r, depth_geo(g), N): return   // finality (§3.2.1)
-    m ← midpoint(g.l, g.r)                            // stabilised formula (§3.2.3)
-    if m ≤ g.l: return                                 // midpoint guard (§3.2.1)
+    if g.depth = N: return                            // finality (§3.2.1)
+    m ← midpoint(g.l, g.depth, N)                     // exact dyadic midpoint
 
     if g.importance ≤ θ: return
     if g.entry = null: return
@@ -3441,7 +3339,7 @@ $\text{depth}_V(g.\text{entry}) \leq D_{\text{create}}$.
 
 ```
 function catalytic_split(g):
-    m ← midpoint(g.l, g.r)                // stabilised formula (§3.2.3)
+    m ← midpoint(g.l, g.depth, N)         // exact dyadic midpoint (§3.2.3)
 
     // G-Tree: create children
     left  ← new G-Node([g.l, m), sum = 0, own = 0, importance = ν)
@@ -3533,7 +3431,7 @@ first split is handled specially.
 
 ```
 function bootstrap_split(g):
-    m ← midpoint(g.l, g.r)                // stabilised formula (§3.2.3)
+    m ← midpoint(g.l, g.depth, N)         // exact dyadic midpoint (§3.2.3)
 
     // G-Tree: create children
     left  ← new G-Node([g.l, m), sum = 0, own = 0, importance = ν)
@@ -4548,16 +4446,16 @@ one sub-region retains full precision (the surviving child) while
 the vacated sub-region is estimated from the semi-internal parent.
 Resolution degrades one child at a time.
 
-**The total energy is conserved.** Eviction moves the contour inward but
-does not remove energy from the system. The parent inherits the full sum.
-Magnitude is the integral. Spatial detail is the derivative. Absorption
-preserves the integral.
+**The represented energy is retained under exact absorption.** Eviction
+moves the contour inward. The parent absorbs the child contribution, while
+IEEE rounding can change the stored root center. Magnitude is the integral;
+spatial detail is the derivative at the exact reference level.
 
-**Both trees conserve total importance.** The G-Tree root's sum is unchanged
-(§12.5 Step 1: absorption exactly compensates detachment — zero G-Tree
-propagation cost). The V-Tree's total importance is also unchanged: the
-the absorption operation (§8.7) ensures the parent gains exactly
-what the removed entry carried.
+**Both trees retain the exact represented reference across structural
+absorption.** Exact values can retain unchanged ancestor sums. For IEEE
+values, nonzero absorption refolds G ancestors and changed enclosing V
+nodes; their rounded centers can change. The parent receives the removed
+entry's represented contribution under the operation in §8.7.
 
 > _Note on the plateau ordered map._ The plateau projection (§5.6.7)
 > reports structural energy, which double-counts thatched regions by
@@ -6252,11 +6150,11 @@ function decay(root, att, q):
     // regardless of q. No values change; no invariant restoration needed.
     if att = 1: return
 
-    D ← N − depth_geo(root)
+    D ← N − root.depth
     sum_before ← root.sum
 
     // Phase 1: Scale values and recompute G-sums bottom-up
-    scale_subtree(root, att, q, D, depth_geo(root))
+    scale_subtree(root, att, q, D, root.depth)
 
     // Phase 2: Propagate G-sum change to ancestors above subtree root
     delta ← root.sum − sum_before
@@ -6292,7 +6190,7 @@ function scale_subtree(g, att, q, D, d_root):
     if g.left ≠ null:  scale_subtree(g.left, att, q, D, d_root)
     if g.right ≠ null: scale_subtree(g.right, att, q, D, d_root)
 
-    d_local ← depth_geo(g) − d_root
+    d_local ← g.depth − d_root
     if D = 0:
         λ ← att                    // single-node subtree: uniform scaling
     else:
@@ -6663,7 +6561,7 @@ function initialize(N, C, θ, D_create, D_evict, buffer, budget, G_max, α_relax
     // set, and total energy (sum).
     plateaus ← new OrderedMap()
     plateaus.insert(
-        BasisEdge(0),
+        BasisEdge(Endpoint::Value(0)),
         Plateau(depth = 0, basis = {root}, sum = root.sum, run = [0, 2^N))
     )
 
@@ -6873,7 +6771,7 @@ $v.\text{gnode} = G_{\text{root}}$, and `evict()` (§12.5) returns
 immediately if $g = G_{\text{root}}$. No eviction can occur until the
 tree has grown past the root.
 
-**Plateau query.** `plateaus.range(..=BasisEdge(x)).next_back()` returns
+**Plateau query.** `plateaus.range(..=BasisEdge(Endpoint::Value(x))).next_back()` returns
 the sole plateau for any coordinate $x \in [0, 2^N)$. The plateau
 reports depth 0, sum 0, and run $[0, 2^N)$.
 
@@ -8224,7 +8122,7 @@ At most one thatching semi-internal at each boundary. At most two total. This bo
 
 Consider two adjacent plateaus $P_j$ and $P_{j+1}$, both inside $\mathcal{R}$, connected by a semi-internal G-node $R$. At the individual-plateau level, $R$ appears as a boundary basis element of one plateau, and the surviving child (or its descendants) appears in the other plateau's basis. The thatching at their shared boundary means $R.\operatorname{sum}$ includes energy also counted by $P_{j+1}$'s basis elements.
 
-**When the semi-internal is fully contained in the range** — both halves fall within $[a_s, a_{e+1})$ — the segment-tree decomposition selects $R$ via the fully-contained check. Recursion terminates at $R$ without separately selecting its surviving child. The child is subsumed. G-I1 guarantees $R.\text{sum}$ accounts for all energy in $[R.l, R.r)$ exactly. The thatching that existed between the two plateaus vanishes: the energy is counted only once through $R.\operatorname{sum}$.
+**When the semi-internal is fully contained in the range** — both halves fall within $[a_s, a_{e+1})$ — the segment-tree decomposition selects $R$ via the fully-contained check. Recursion terminates at $R$ without separately selecting its surviving child. The child is subsumed. G-I1 makes $R.\text{sum}$ the stored aggregate for $[R.l, R.r)$; IEEE values carry a radius for its represented-leaf reference. The thatching that existed between the two plateaus vanishes: the aggregate is selected once through $R.\operatorname{sum}$.
 
 **When the semi-internal straddles the range boundary** — its full interval extends outside $[a_s, a_{e+1})$ — it is not fully contained. If both halves overlap the range, the semi-internal early selection (§CR.8.1) fires, selecting the node directly and preventing recursion into the present child. The interior thatching is resolved (no double-counting), but boundary thatching is introduced from the portion of the node's interval outside the range. If only the absent half overlaps, the node is selected via boundary selection as before.
 
@@ -8330,7 +8228,7 @@ function decompose(g, start, end, basis):
         basis ← basis ∪ {g}
         return
 
-    m ← midpoint(g.l, g.r)
+    m ← midpoint(g.l, g.depth, N)
 
     // Semi-internal early selection guard.
     //
@@ -9233,11 +9131,16 @@ where $H$ is the Shannon entropy of the importance distribution. The ordering is
 
 A PEWEI supports reconstruction at any truncation depth, but reconstruction is not naive summation. Because phase transition nodes' totals ($g.\text{sum}$) include their descendants' contributions, simply summing all visible nodes would double-count. A top-down reconstruction algorithm (§10) resolves this by distinguishing each transition's **baseline** ($g.\text{own}$, used as additive background when children are visible) from its **total** ($g.\text{sum}$, used as a lump substitute when children are truncated). The mechanism is developed fully in §10; the properties that result are:
 
-- **Total energy is exact when the domain is covered.** The G-Tree's summation invariant (G-I1) guarantees that a parent's sum equals its own accumulation plus its children's sums. When the reconstruction algorithm substitutes a parent's total for truncated children, the energy is exactly preserved. This guarantee requires that the truncated PEWEI includes enough entries to cover the full domain — in practice, that the G-root's entry (or equivalent covering entries) is visible at the truncation depth. In typical trees, the G-root's entry sits at V-depth 1, so $\text{max\_layer} \geq 1$ suffices.
+- **The domain is covered when the root entry is visible.** The algorithm carries baselines and transition totals through the spatial partition. Integer pro-rating truncates and IEEE operations round, so emitted scalar totals need not equal the represented root total. A detached image's geometry check cannot certify a negative rounded residual. In typical trees the G-root's entry sits at V-depth 1, so $\text{max\_layer} \geq 1$ gives root coverage.
 
 - **Each layer adds approximately the next-most-significant detail.** The V-Tree's competitive ordering ensures that shallow layers carry high-importance entries. Adding layer $k+1$ refines the estimate by resolving structure within regions that were previously represented by a parent's lump total. The approximation qualifier reflects the V-Tree's near-optimal (not exact) significance ordering.
 
-- **The reconstruction is a near-optimal progressive approximation.** The first $k$ layers capture approximately the highest-energy structures, within the $1.44\times$ overhead of the competitive mechanism. This follows from the V-Tree depth bound: entries at shallow depth have high weight fractions, so early layers are biased toward maximum energy capture. "Near-optimal" means within the proven $1/\log_2\varphi$ factor of the information-theoretic bound — not that the first $k$ layers are the unique best $k$-term approximation.
+- **The exact Standard model has a depth bound.** Under its nonnegative
+  associative premises, the first $k$ layers favour high-importance
+  structures with the $1/\log_2\varphi$ competitive-depth overhead.
+  Signed values lack that premise, and IEEE rounded scalar sampling
+  probabilities are not covered by the exact theorem. No unique best
+  $k$-term approximation is claimed.
 
 ```
 Truncate at layer 0:
@@ -9572,11 +9475,11 @@ Cost: $O(V + K)$ where $V$ is the number of visible PEWEI nodes (those at layers
 
 ### 10.4 Validity Conditions
 
-**When is reconstruction valid?** The algorithm starts from `root_region` and descends. For total energy to be exactly conserved, the lookup must contain a PEWEI node at `root_region`. This node's total ($g.\text{sum}$ for the G-root) equals the entire domain's energy.
+**When is reconstruction valid?** `Pewei::validate` checks the complete image geometry, including layers beyond the requested truncation, before descent. The root entry supplies the represented total when visible. Detached subtraction, pro-rating and folding can change the emitted scalar sum: integer pro-rating truncates, and IEEE arithmetic rounds. A scalar image contains no numerical history certificate, so a negative residual in a nonnegative rounded domain is refused by `try_reconstruct`. `GvGraph::try_reconstruct` carries a private bound snapshot and silently clamps only certified rounding noise; it refuses a residual beyond its bound. Signed domains retain the computed residual, including a negative one. Geometry validation alone never supplies a rounding certificate.
 
 | Condition                                                                       | Consequence                                                                                                           |
 | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| G-root's entry visible at max_layer                                             | Full energy conservation. Every coordinate covered.                                                                   |
+| G-root's entry visible at max_layer                                             | Every coordinate covered; emitted scalar totals follow the pro-rating and arithmetic qualifications above. |
 | G-root's entry NOT visible, but descendant entries collectively tile the domain | **Not handled.** The descent hits the gap case at the root, outputs 0 for the entire domain, ignoring deeper entries. |
 | G-root's entry NOT visible, partial coverage                                    | Energy underestimated. Missing regions output 0.                                                                      |
 
@@ -9588,7 +9491,7 @@ In typical trees, the G-root's entry sits at V-depth 1 (a child of the structura
 
 At each valid truncation point (G-root's entry visible):
 
-- The total energy across the domain is exact (G-I1 conservation).
+- The domain is tiled without geometric gaps or overlaps; emitted intensities are subject to integer truncation or IEEE rounding during pro-rating.
 - The spatial distribution reflects all structure confirmed through the visible layers.
 - Unresolved regions carry their parent's total, pro-rated uniformly — the best estimate available at the truncated resolution.
 - Adding the next layer refines the estimate by splitting coarse spans into sub-regions with confirmed structure, while preserving ancestral baselines as background.
@@ -9642,9 +9545,12 @@ The key structural advantage: the baselines are spatially and scale-adaptive wit
 
 ### 12.1 Total Energy Conservation
 
-At every valid truncation depth (§10.4 — the G-root's entry is visible), the total energy across the domain is exactly preserved by the reconstruction algorithm. No observation is discarded by the progressive structure. Coarsening loses distributional detail but preserves magnitude.
+At every valid truncation depth (§10.4 — the G-root's entry is visible), reconstruction covers the domain. Integer pro-rating truncates, and IEEE subtraction, pro-rating and refolding round; emitted scalar totals need not equal the represented root total. A certified nonnegative clamp can increase the represented sum by the magnitude clamped; ordinary pro-rating and summation roundoff are separate. Coarsening loses distributional detail.
 
-Conservation is a property of the **reconstruction algorithm** (§10.3), not of naive summation over visible PEWEI nodes. The algorithm's careful distinction between baselines and totals is what maintains the invariant.
+The algorithm's distinction between baselines and totals prevents
+double-counting of visible structure. It does not erase pro-rating loss
+or floating roundoff, and no detached geometry check certifies a
+negative rounded residual.
 
 ### 12.2 Scale-Adaptive Pre-Refinement Baselines
 
@@ -9680,9 +9586,13 @@ All five components are read from existing fields. The extraction cost is one tr
 
 ## Chapter 13. The Name
 
-**Progressive.** Truncation at any valid depth yields a reconstruction with exact total energy. Each layer adds approximately the next-most-significant detail. The ordering has information-theoretic guarantees (within $1.44\times$ of Shannon entropy).
+**Progressive.** Truncation at a valid depth yields a domain-covering reconstruction. Emitted totals retain the pro-rating and numerical limits in §10.4. Each layer adds approximately the next-most-significant detail. The exact Standard configuration has the stated information-theoretic ordering bound; signed and rounded governance use their respective qualified contracts.
 
-**Entropic.** The competitive ordering satisfies the $\varphi$-bounded depth inequality. V-Tree depth is the cost of probabilistic routing. The structure achieves near-optimal entropy coding maintained dynamically through purely local operations.
+**Entropic.** Under the exact Standard premises, competitive ordering
+satisfies the $\varphi$-bounded depth inequality. V-Tree depth is the
+cost of probabilistic routing in that model. Finite NonNegative IEEE
+governance orders represented-leaf keys exactly, but rounded scalar
+sampling probabilities do not inherit an exact depth guarantee.
 
 **Wavelet.** The G-Tree is an adaptive multi-resolution decomposition. Pre-refinement values serve as scaling-like coefficients. Children's sum asymmetries serve as detail-like coefficients. Pre-refinement baselines cascade approximately across scales as quantisation contexts. The parallel is structural — richer than a standard wavelet basis (§5) but recognisably in the same family.
 

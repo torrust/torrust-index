@@ -1,5 +1,11 @@
 # ADR-M-006: Generic Parameters
 
+**2.0 qualification:** ADR-M-042 supersedes saturation at a full-width
+unsigned domain end and any inference of geometric depth from width.
+Cells store aligned start and depth; `Endpoint::AboveMax` represents the
+exclusive boundary above `MAX`. ADR-M-043 adds required accumulator
+policy, checked addition and sign-domain declarations.
+
 **Status:** Decided  
 **Date:** 2026-02-24  
 **Updated:** 2026-03-04  

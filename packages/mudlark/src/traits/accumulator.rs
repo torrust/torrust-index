@@ -39,8 +39,8 @@ use super::{ConsistencyPolicy, Exact, IeeeF32, IeeeF64, ValueDomain};
 ///
 /// ## Algebraic contract — the Standard configuration
 ///
-/// Implementations must satisfy the Standard configuration from the
-/// spec (§IDEA M-1.6.6) — properties P0 through P5 all hold.  The
+/// Exact nonnegative implementations satisfy the Standard configuration from
+/// the spec (§IDEA M-1.6.6) — properties P0 through P5. The
 /// spec organises these as a base axiom set (P0, always required)
 /// plus five optional properties (P1–P5) that each unlock specific
 /// features in the V-Tree's competitive governance.  The Standard
@@ -104,8 +104,9 @@ use super::{ConsistencyPolicy, Exact, IeeeF32, IeeeF64, ValueDomain};
 ///
 /// Structural rearrangements (contraction, promotion) regroup
 /// children under a parent.  With associativity, the regrouped sum
-/// is algebraically identical — no sum-propagation walk needed after
-/// rebalance.
+/// is algebraically identical. Rounded IEEE values instead refold changed
+/// enclosing sums and compare exact represented-leaf keys for finite
+/// nonnegative governance.
 ///
 /// Together with P1, enables the **Fibonacci depth bound**: V-Tree
 /// height is at most $\log_\varphi n$ (§IDEA M-18.1).
@@ -123,8 +124,11 @@ use super::{ConsistencyPolicy, Exact, IeeeF32, IeeeF64, ValueDomain};
 ///
 /// The Standard configuration requires all of P0–P5. Unsigned built-ins
 /// satisfy the addition laws on representable sums. IEEE addition is not
-/// exactly associative; its policy assesses supported finite, nonnegative
-/// histories through counted roundoff bounds. Signed float wrappers admit
+/// exactly associative; its policy carries per-derived-value error radii
+/// relative to the currently represented leaves. Checked operation counts
+/// and history flags remain companion evidence for supported finite
+/// nonnegative assessments. Neither form certifies unknown arithmetic
+/// history or a nonfinite real sum. Signed float wrappers admit
 /// negative own values but do not inherit nonnegative governance guarantees.
 /// Mixed-sign infinite decay may produce NaN stored sums; a copy relation
 /// involving such a sum is indeterminate rather than a violation.
@@ -254,7 +258,8 @@ pub trait Accumulator: Copy + PartialOrd + Debug + Default + Send + Sync + 'stat
 
     /// Same-type addition for internal sum propagation (G-I1).
     ///
-    /// Must be commutative (P0) and associative (P5).
+    /// Exact Standard values must be commutative (P0) and associative (P5).
+    /// IEEE values use their sealed numerical policy for rounded sums.
     #[must_use]
     fn add(self, other: Self) -> Self;
 

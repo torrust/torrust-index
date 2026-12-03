@@ -1,5 +1,11 @@
 # ADR-M-026: Point Query and Plateau Semantics
 
+**2.0 qualification:** ADR-M-042 supersedes the saturated full-width
+point boundary. `MAX` is an ordinary in-domain coordinate, and every
+cell's tagged end remains exclusive. Out-of-domain point projection
+continues to return the edge receiver without making the excluded
+query coordinate a member of its interval.
+
 **Status:** Decided  
 **Date:** 2026-02-27  
 **Phase:** 5  

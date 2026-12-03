@@ -1,5 +1,10 @@
 # ADR-M-014: Value Absorption Semantics
 
+**2.0 qualification:** ADR-M-044 selects a G-ancestor refold after
+nonzero IEEE absorption and propagates the corresponding evidence and
+plateau reference shift. Exact-zero absorption retains the ghost fast
+path. Exact and Opaque values keep their existing scalar mutation path.
+
 **Status:** Decided  
 **Date:** 2026-02-25  
 **Updated:** 2026-03-03  

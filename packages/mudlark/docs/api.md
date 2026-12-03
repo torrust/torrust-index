@@ -94,19 +94,21 @@ Single-region measurements from the negative.
 
 #### `Span<C, V>` — `Copy`
 
-Owned dyadic interval + single intensity. Purely geometric — no node
-identity or tree state.
+Owned interval + single intensity. A cell-derived span is dyadic;
+clipped queries and plateau conversions can describe a larger or
+partial interval with their backing depth. No node identity or tree
+state is carried.
 
 ```rust
 pub struct Span<C: Coordinate, V: Accumulator> {
     pub start: C,       // [start, end)
-    pub end: C,
+    pub end: Endpoint<C>,
     pub intensity: V,
     pub depth: u32,
 }
 ```
 
-Methods: `width() -> C`.
+Methods: `width() -> Extent<C>`.
 
 #### `Cell<C, V>` — `Copy`
 
@@ -141,7 +143,7 @@ its frozen `g.own` weight.
 ```rust
 pub struct Cell<C: Coordinate, V: Accumulator> {
     pub start: C,
-    pub end: C,
+    pub end: Endpoint<C>,
     pub intensity: V,  // g.own
     pub depth: u32,
 }
@@ -156,7 +158,7 @@ pub struct Cell<C: Coordinate, V: Accumulator> {
 > contour cell's direct accumulation, not the plateau's thatched
 > energy.
 
-Methods: `to_span() -> Span`, `width() -> C`, `is_final(n: u32) -> bool`.
+Methods: `to_span() -> Span`, `width() -> Extent<C>`, `is_final(n: u32) -> bool`.
 
 > **Naming seam: `Cell.intensity` vs `Node.own` / `Node.sum`.**
 >
@@ -274,7 +276,7 @@ Snapshot of any G-node — carries `own`, `sum`, `state`, and lineage.
 ```rust
 pub struct Node<C: Coordinate, V: Accumulator> {
     pub start: C,
-    pub end: C,
+    pub end: Endpoint<C>,
     pub own: V,
     pub sum: V,
     pub depth: u32,
@@ -285,7 +287,7 @@ pub struct Node<C: Coordinate, V: Accumulator> {
 ```
 
 Methods: `to_span() -> Span` (uses `sum`), `to_cell() -> Option<Cell>`,
-`is_terminal() -> bool`, `refinement() -> V` (`sum - own`), `width() -> C`,
+`is_terminal() -> bool`, `refinement() -> V` (`sum - own`), `width() -> Extent<C>`,
 `is_root() -> bool` (`parent.is_none()`).
 
 `to_cell()` returns `Some` only for `Terminal` nodes; `SemiInternal`
@@ -327,7 +329,9 @@ back to the graph.
 ```rust
 pub struct Pewei<C: Coordinate, V: Accumulator> {
     pub domain_start: C,
-    pub domain_end: C,
+    pub domain_end: Endpoint<C>,
+    pub domain_bits: u32,
+    pub geometry_version: u32,
     pub layers: Vec<Layer<C, V>>,
     /// `None` = full extraction; `Some(k)` = depth-limited to BFS depth ≤ k.
     pub v_depth_limit: Option<u32>,
@@ -336,7 +340,8 @@ pub struct Pewei<C: Coordinate, V: Accumulator> {
 
 Methods: `layer_count() -> usize` ($O(1)$),
 `node_count() -> usize` ($O(L)$ where $L$ = `layer_count()`),
-`total_energy() -> V` ($O(n)$ where $n$ = `node_count()`).
+`total_energy() -> V` ($O(n)$ where $n$ = `node_count()`), and
+`validate() -> Result<(), GeometryError>` (checks the entire image).
 For a depth-limited extraction (`v_depth_limit.is_some()`),
 `total_energy()` returns only the energy of the visible layers.
 
@@ -358,7 +363,7 @@ For a depth-limited extraction (`v_depth_limit.is_some()`),
 >    field must either be kept in sync (error-prone with public
 >    construction) or hidden behind a constructor that recomputes it
 >    — adding API surface for no current consumer.
-> 3. **Derived `Eq`.** The struct derives `PartialEq` + `Eq`. A
+> 3. **Derived equality.** The struct derives `PartialEq`, and `Eq` when its values support it. A
 >    cached energy field would either participate in equality
 >    (redundant — it's a function of `layers`) or require a manual
 >    `PartialEq` impl to exclude it. Both are worse than the status
@@ -377,15 +382,22 @@ For a depth-limited extraction (`v_depth_limit.is_some()`),
 Methods (require `V: Proratable`):
 `try_reconstruct(max_layer: usize) -> Result<Vec<Span<C, V>>, ReconstructionError>`;
 `reconstruct(max_layer: usize) -> Vec<Span<C, V>>` delegates and panics
-on refusal. A scalar image has no arithmetic certificate, so negative
-nonnegative-domain output is refused unless an internal graph-backed
-snapshot supplies a bound. `GvGraph::try_reconstruct(max_layer)` builds
-that snapshot and applies the same layer truncation. Certified negative
-rounding noise clamps silently; signed residuals remain computed. Integer
+on refusal. A scalar image has no arithmetic certificate, so a negative
+nonnegative-domain rounded residual is refused. `GvGraph::try_reconstruct(max_layer)`
+builds an internal bound snapshot and applies the same layer truncation.
+It silently clamps a negative residual only within its certified bound
+and refuses one beyond that bound; exact nonnegative values are never
+clamped. Signed residuals remain computed, including negative values,
+even without numerical evidence. Integer
 pro-rating truncates, and floating arithmetic may round at each step.
 Reconstruction partitions the domain; cost: $O(n \log n + K)$ where
 $n$ = visible PEWEI nodes at layers $\leq$ `max_layer` and
-$K$ = output span count).
+$K$ = output span count). A successful geometry validation establishes
+cell identities, not arithmetic history. A serde round trip preserves
+the scalar fields but cannot recreate the graph's private certificate.
+Hosts storing positional payloads dispatch on an outer format version
+before decoding `Pewei`; `geometry_version = 2` is required within the
+new payload. There is no exact graph continuation image API.
 
 > **Reconstruction is additive, not replacement.** Each output
 > `Span` carries the **fully-summed** intensity at that region:
@@ -396,8 +408,7 @@ $K$ = output span count).
 > refinements — it is _supplemented_, not _overwritten_.
 >
 > A consumer that stamps the parent's `total` and then overwrites
-> with children's values loses the baseline energy and breaks
-> conservation. You don't need to do this: `reconstruct()` handles
+> with children's values loses the baseline energy. Reconstruction handles
 > the additive bookkeeping internally. Each span's `intensity` is
 > the final answer for that region — just read and use it.
 >
@@ -422,7 +433,7 @@ Phase-transition node — a region with confirmed finer spatial structure.
 ```rust
 pub struct Transition<C: Coordinate, V: Accumulator> {
     pub start: C,
-    pub end: C,
+    pub end: Endpoint<C>,
     pub baseline: V,     // g.own
     pub total: V,        // g.sum
     pub refinement: V,   // total − baseline
@@ -432,7 +443,7 @@ pub struct Transition<C: Coordinate, V: Accumulator> {
 ```
 
 Methods (require `V: Weighable`): `snr() -> Option<f64>`
-(`refinement / baseline`, `None` when baseline is zero), `width() -> C`.
+(`refinement / baseline`, `None` when baseline is zero), `width() -> Extent<C>`.
 
 > **`Transition.refinement` — stored vs. derived (§THEORY M-8.2).**
 >
@@ -482,14 +493,14 @@ Leaf node — no further subdivision exists.
 ```rust
 pub struct Terminal<C: Coordinate, V: Accumulator> {
     pub start: C,
-    pub end: C,
+    pub end: Endpoint<C>,
     pub intensity: V,
     pub depth: u32,
     pub v_depth: u32,
 }
 ```
 
-Methods: `width() -> C`.
+Methods: `width() -> Extent<C>`.
 
 ### 4.3 Densitometry
 
@@ -500,11 +511,12 @@ those zones.
 #### `BasisEdge<C>` — `Copy`
 
 ```rust
-pub struct BasisEdge<C: Coordinate>(pub C);
+pub struct BasisEdge<C: Coordinate>(pub Endpoint<C>);
 ```
 
-`Ord`-providing newtype for `BTreeMap` keys. Delegates to
-`Coordinate::total_cmp` for total ordering (including floats).
+`Ord`-providing newtype for `BTreeMap` keys. Finite values delegate to
+`Coordinate::total_cmp`; `AboveMax` sorts after them. This is the
+domain-end sentinel for a full-width unsigned plateau map.
 
 #### `Plateau<C, V>` — `Copy`
 
@@ -514,13 +526,13 @@ One plateau — a contiguous region of uniform contour depth.
 pub struct Plateau<C: Coordinate, V: Accumulator> {
     pub basis_edge: BasisEdge<C>,
     pub start: C,       // thatched range start
-    pub end: C,         // thatched range end
+    pub end: Endpoint<C>,         // thatched range end
     pub depth: u32,     // contour depth
     pub sum: V,         // Σ R.sum over basis elements
 }
 ```
 
-Methods: `width() -> C`, `to_span() -> Span` (uses `sum` as intensity).
+Methods: `width() -> Extent<C>`, `to_span() -> Span` (uses `sum` as intensity).
 
 > **Duplicate `BasisEdge` in `Plateau`.**
 > The `basis_edge` field always equals the `BTreeMap` key it is stored
@@ -548,7 +560,7 @@ flagged by `is_boundary_thatch`.
 pub struct BasisElement<C: Coordinate, V: Accumulator> {
     pub gnode_id: GNodeId,
     pub start: C,
-    pub end: C,
+    pub end: Endpoint<C>,
     pub own: V,
     pub sum: V,
     pub depth: u32,
@@ -564,7 +576,7 @@ plus pre-computed energy fields (§CR.6, §CR.10.4, §CR.13).
 ```rust
 pub struct ContourRange<C: Coordinate, V: Accumulator> {
     pub start: C,
-    pub end: C,
+    pub end: Endpoint<C>,
     pub basis: Vec<BasisElement<C, V>>,
     pub energy: V,
     pub exact_energy: V,
@@ -585,8 +597,12 @@ pub struct ContourRange<C: Coordinate, V: Accumulator> {
 | `cross_plateau_energy` | Cross-plateau energy (§CR.10.4): `energy − plateau_energy`. Captures the net effect of basis consolidation (ancestor `.own` energy gained when the multi-plateau decomposition selects spanning nodes) minus interior thatching resolved by that consolidation. Sign is **indeterminate** under non-negative `g.own` |
 | `plateau_count`        | Number of plateaus whose basis edge lies in `[start, end)` — i.e. `plateaus.range(start..end).count()`. Every plateau fully contained in the range is counted; boundary semantics follow the half-open interval (start-inclusive, end-exclusive)                                                                     |
 
-The identity `energy = plateau_energy + cross_plateau_energy` holds
-by construction.
+`cross_plateau_energy` is computed by subtraction from `energy`.
+The corresponding additive identity is exact only where the value
+arithmetic supports it; IEEE rounding and nonfinite values can prevent
+native scalar equality. The name `exact_energy` refers to the requested
+spatial interval rather than exact arithmetic: boundary pro-rating can
+truncate or round.
 
 #### `ContourRangeEnergy<V>` — `Copy`
 
@@ -879,7 +895,7 @@ Cost: $O(\text{depth})$ — equivalently $O(d_{\text{geo}})$, at most $O(N)$.
 > returning a `Cell` — observation-level truth at $O(d_{\text{geo}})$.
 > The **plateau point query** is a floor-key lookup on the `BTreeMap`
 > returned by `plateaus()`:
-> `plateaus.range(..=BasisEdge(coord)).next_back()` — structural
+> `plateaus.range(..=BasisEdge(Endpoint::Value(coord))).next_back()` — structural
 > truth returning a `Plateau` at $O(\log P)$. The two have different
 > costs, return types, and semantics; see §IDEA M-5.6.7 for the full
 > distinction.
@@ -901,7 +917,7 @@ The standard `BTreeMap` query surface is available directly:
 - **Range query:** `plateaus.range(a..b)`
 - **Iteration:** `for (_, p) in &*plateaus`
 - **Length:** `plateaus.len()`
-- **Floor-key lookup:** `plateaus.range(..=BasisEdge(coord)).next_back()`
+- **Floor-key lookup:** `plateaus.range(..=BasisEdge(Endpoint::Value(coord))).next_back()`
 
 #### Range sum
 
@@ -927,13 +943,13 @@ sentinel $2^N$).
 
 $0$ is **always** in the endpoint lattice. The G-root covers
 $[0, 2^N)$ and can never be evicted; the leftmost basis element in
-the DFS therefore always has `BasisEdge(0)`. A freshly constructed
-graph has a single root plateau at `BasisEdge(0)`, and no sequence
+the DFS therefore always has `BasisEdge(Endpoint::Value(0))`. A freshly constructed
+graph has a single root plateau at `BasisEdge(Endpoint::Value(0))`, and no sequence
 of splits or evictions can remove it: splits only add children (whose
 leftmost terminal still starts at $0$), and the merge pass in
-`build_plateaus` preserves `BasisEdge(0)` as the first key since
+`build_plateaus` preserves `BasisEdge(Endpoint::Value(0))` as the first key since
 there is never a left neighbour to absorb it into. Consequently,
-`contour_range(BasisEdge(0), BasisEdge(domain_max))` always
+`contour_range(BasisEdge(Endpoint::Value(0)), BasisEdge(Coordinate::domain_end(N)))` always
 succeeds (full-domain query).
 
 ```rust
@@ -1334,12 +1350,12 @@ and observation types are compatible.
 pub trait Coordinate: Copy + PartialOrd + Debug + Default + Send + Sync + 'static {
     const BITS: u32;
     fn zero() -> Self;
-    fn domain_max(n: u32) -> Self;
-    fn midpoint(a: Self, b: Self) -> Self;
-    fn width(start: Self, end: Self) -> Self;
-    fn is_final(start: Self, end: Self, depth: u32, n: u32) -> bool;
+    fn domain_end(n: u32) -> Endpoint<Self>;
+    fn midpoint(lo: Self, depth: u32, n: u32) -> Option<Self>;
+    fn cell_end(lo: Self, depth: u32, n: u32) -> Endpoint<Self>;
+    fn width(start: Self, end: Endpoint<Self>) -> Extent<Self>;
     fn from_u64(v: u64) -> Self;
-    fn next_value(self) -> Self;
+    fn next_value(self) -> Endpoint<Self>;
     fn to_f64(self) -> f64;
     fn is_nan(self) -> bool;
     fn total_cmp(&self, other: &Self) -> std::cmp::Ordering;
@@ -1347,7 +1363,15 @@ pub trait Coordinate: Copy + PartialOrd + Debug + Default + Send + Sync + 'stati
 ```
 
 Provided for `u8`, `u16`, `u32`, `u64`, `u128`, `f32`, `f64`.
-Integer finality: `end − start == 1`. Float finality: `depth == n`.
+`BITS` is storage width for unsigned types and exact dyadic resolution
+for floats (24 for `f32`, 53 for `f64`). A cell is identified by its
+aligned start and geometric depth; finality is `depth == n` for both
+families. `Endpoint::AboveMax` represents the finite exclusive boundary
+above an unsigned maximum, and `Extent::Full` represents its full-domain
+width. Neither tag is valid for a float domain. A full-width unsigned
+graph therefore includes `MAX` as an ordinary coordinate; it is not an
+end sentinel. Float graphs stop at unit cells, even where finer
+floating subdivision would be representable.
 
 #### `Accumulator`
 
@@ -1406,6 +1430,21 @@ NaN own values and nonnegative-domain copy corruption are violations;
 matching NaN stored aggregates arising from admitted mixed-sign infinite
 arithmetic in a signed graph remain indeterminate. A NaN versus finite
 aggregate copy is a mismatch.
+
+For IEEE values the graph keeps per-derived-value error radii and the
+checked operation count with its history flags. The radius encloses the
+exact combination of currently represented leaves, not the original
+observation stream. Count evidence remains an independent companion;
+its premise may fail or its count may exhaust while a fresh radius still
+supports an assessment. `WithinBound` means the compared intervals
+overlap under applicable evidence, not exact scalar equality. Missing,
+unsupported or nonfinite evidence yields `Indeterminate`, never a
+numerical success. Signed cancellation can make an otherwise finite
+bound too broad to certify a useful relation. Exact policies retain
+native checked equality; `Opaque` does not certify sums. Radii and
+evidence storage are internal capabilities: no public bound reader,
+constructor or image extension exposes them. `Debug` and finding text
+may show evidence for diagnosis but are unstable and must not be parsed.
 
 Additional capabilities are gated behind independent sub-traits
 (ADR-M-009 Addendum 3, ADR-M-033). All built-in types implement all
@@ -1602,9 +1641,10 @@ in the method index.
 
 > **Implementation note.** The `Inspectable` requirement on
 > `plateaus()` is itself an implementation-level restriction — the
-> dynamic-contour-tracking mirror's debug-assertion path calls
-> `to_f64_approx()` for consistency checks and tracing output; the
-> core accessor (`Cow::Borrowed(&self.plateaus)`) does not need it.
+> dynamic-contour-tracking mirror's debug-assertion path rebuilds
+> plateau state and assesses native values with policy evidence; it
+> does not compare `to_f64_approx()` projections. The core accessor
+> (`Cow::Borrowed(&self.plateaus)`) does not need that projection.
 > A future refactoring that conditions the diagnostic path on a
 > separate bound could close this gap at source, making
 > `SpatialRead`'s impl require only `Accumulator`.

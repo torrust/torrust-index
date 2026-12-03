@@ -1,5 +1,12 @@
 # ADR-S-018: Generic Domain Parameters · `rec:sentinel:generic-coordinate-accumulator-and-domain-width`
 
+**2.0 qualification:** ADR-M-042 supersedes the scalar end and
+`domain_max` examples below. Sentinel's cell, analysis and report ends
+are tagged `Endpoint<C>` values, with `AboveMax` for a full-width
+unsigned exclusive end. The suffix width remains `N - depth`, and
+trained state keyed by the older geometry must be rebuilt from original
+observations.
+
 **Status:** Accepted **Date:** 2026-03-13 **Spec:** §ALGO S-2.1 (domain), §ALGO S-1.6 (what sentinel owns), §ALGO S-2.4 (suffix encoding), §ALGO S-13.3 (G-V Graph config) **Supersedes:** [ADR-S-003](003-mudlark-integration.md) Part A (type parameters) **Relates to:** [ADR-S-003](003-mudlark-integration.md) (mudlark integration — Part B on Cargo features is unchanged), [ADR-S-002](002-feed-forward-invariant.md) (feed-forward invariant), mudlark [ADR-M-006](../../mudlark/adr/006-generic-parameters.md) (generic parameters), mudlark [ADR-M-009](../../mudlark/adr/009-trait-decomposition.md) (trait decomposition)
 
 ## Context · `sec:sentinel:domainparams-context`

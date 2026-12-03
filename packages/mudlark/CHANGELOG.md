@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.0] - Unreleased
 
 ### Breaking changes
 
@@ -13,16 +13,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Built-in floats use counted IEEE evidence; exact values use checked native equality. Checker reports retain indeterminate assessments beside established violations.
+- Built-in floats use per-derived-value error radii and companion count evidence; exact values use checked native equality. Checker reports retain indeterminate assessments beside established violations. Unknown history and signed cancellation do not become numerical successes.
 - Refuse negative or unordered prospective own values in nonnegative graphs before writes in every profile. Signed float wrappers admit negative values while retaining the existing signed governance limitations. Decay validates all prospective own values before committing them.
 - Preserve admitted infinite decay and report infinity-dependent consistency relations as indeterminate. Unknown observation work prevents plateau certification until a completed decay rebuild restores its history.
 - Add fallible scalar and graph-backed reconstruction. Nonnegative rounded spans clamp certified negative rounding noise silently and refuse larger or unsupported negatives; exact nonnegative values refuse negative spans, while signed residuals remain computed. A scalar image carries no certificate: a nonnegative float span that rounds negative now panics through `Pewei::reconstruct` even on an untouched in-memory extraction. Use `GvGraph::try_reconstruct` to retain the private bound, or handle refusal through `Pewei::try_reconstruct`; serde round trips likewise cannot recover evidence.
 - Check float cell alignment from exponent and significand bits, avoiding runtime powers and remainders during geometry queries.
 - Release tracing reports plateau and rebalance findings without panicking; explicit invariant assertions still panic on established violations.
 
-## [2.0.0] - Unreleased
+### Geometry
 
-### Changed
+#### Changed
 
 - Derive dyadic cell boundaries from each node's start and depth, including the full unsigned domain.
 - Publish tagged exclusive endpoints and exact extents for cells, snapshots and contour ranges.
@@ -32,13 +32,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Pass `(start, depth, resolution)` to `Coordinate::midpoint` and use `Endpoint` and `Extent` for public interval bounds and widths.
 - Reject not-a-number coordinates in `observe` and select infinite-weight children uniformly while preserving proportional sampling when finite weights overflow their sum.
 
-### Added
+#### Added
 
 - Add `Accumulator::checked_sub` so custom accumulator implementations can report unrepresentable subtraction without panicking; float implementations preserve IEEE infinity and NaN results.
 
-### Removed
+#### Removed
 
 - Remove `Coordinate::domain_max` and `Coordinate::is_final`. Use `domain_end` and compare a validated cell's depth with the graph resolution. Float `BITS` is now 24 or 53, so callers must use unit-cell resolution or lower.
+
+### Withdrawn or narrowed 1.x promises
+
+- Reconstruction no longer promises exact scalar total-energy conservation at every truncation: integer pro-rating truncates, and IEEE subtraction, pro-rating and folding round. It still tiles the valid domain and retains ancestral baselines.
+- `energy = plateau_energy + cross_plateau_energy` is no longer promised as native scalar equality for all values: subtraction followed by addition can round or become nonfinite. `exact_energy` names the requested spatial interval, not exact numerical arithmetic.
+- The Fibonacci depth and entropy-ordering claims require the exact nonnegative Standard premises. Signed values lack the nonnegative premise; IEEE addition lacks exact associativity, and rounded scalar sampling probabilities do not inherit an exact bound. Finite nonnegative IEEE governance instead orders exact represented-leaf keys.
+- The earlier README's complexity classes and relative timings are not general 2.0 latency guarantees: G/V refolding, evidence maintenance, actual repair and near-tie exact fallback add work. There is no height-only repair bound.
+- Normal-range float representation alone no longer qualifies a coordinate resolution: right-edge integer midpoints above 24 (`f32`) or 53 (`f64`) significand bits can round to an endpoint. Full-width unsigned saturation is also withdrawn because it shifted cell seams and excluded the top point from published half-open bounds.
+
+### Migration from 1.x
+
+- Replace custom `Coordinate::domain_max`, two-argument `midpoint`, width and finality implementations with depth-derived `midpoint`/`cell_end`, tagged `Endpoint`/`Extent` and tagged `next_value`. Handle `AboveMax` explicitly: a full-width `MAX` coordinate is in the domain, while `Value(MAX)` excludes it as an end. Use `<u64 as Coordinate>::midpoint(lo, depth, n)` when the inherent primitive method would shadow the trait call. Float graphs above exact resolution 24 (`f32`) or 53 (`f64`) must reduce `N` or use an explicit integer address mapping; sub-unit refinement is unavailable in this graph type.
+- Wrap plateau-map and contour-range keys in `BasisEdge(Endpoint::Value(coord))`, and use `BasisEdge(Endpoint::AboveMax)` for a full-width domain end. `BasisEdge` now holds `Endpoint<C>`; a bare `BasisEdge(coord)` from 1.x does not compile. Floor lookups use `plateaus.range(..=BasisEdge(Endpoint::Value(coord))).next_back()`.
+- Add `checked_add`, `checked_sub`, `type Consistency` and `const DOMAIN` to custom accumulators. Choose `Exact` for canonical `Eq` values and `Opaque` for custom values whose sums cannot be certified. Built-in floats select nonnegative IEEE policies; use signed wrappers for negative own values. Negative or unordered prospective own values in a nonnegative graph panic before the write in every profile. Signed graphs retain arithmetic expressibility without the Standard nonnegative sampling, depth or violation-free governance guarantees.
+- Handle both `violations` and `assessments` in `InvariantReport`. `Equal` and `WithinBound` have different meanings; `Indeterminate` means no numerical certificate, including unsupported or missing history. Per-value radii enclose sums of currently represented leaves, not original observation deltas. Count and flags remain companion evidence in the graph. Evidence values shown by `Debug` or findings are diagnostic and have no stable parse format; no public bound reading is available.
+- Select a stored container version before decoding a positional `Pewei` payload. Version 2 requires `geometry_version`, `domain_bits` and tagged ends; old full-width aggregates cannot be relabelled because their seams moved. Rebuild graph state and Sentinel trained cells from original observations or start a new epoch. A detached image is a scalar reading, not exact continuation; no exact-image API or public evidence extension exists. Use `GvGraph::try_reconstruct` while the graph is live for a certified nonnegative rounded clamp, and handle `Pewei::try_reconstruct` refusal for scalar or deserialized images. Assayer's absent source requires its own rebuild and integration verification.
 
 ## [1.1.0] - 2026-09-18
 
