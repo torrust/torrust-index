@@ -124,10 +124,9 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
             //    violated nodes; our queue must push eagerly.
             //    Cost: O(depth_v), matching propagate_v_sums.
             rebalance::push_changed_path_violations(&self.vnodes, entry_id, &mut self.violations);
-            if <V::Consistency as SealedPolicy<V>>::needs_restoration_scan(policy_permit())
-                && V::DOMAIN == crate::traits::ValueDomain::NonNegative
-                && prospective_own < old_entry
-            {
+            // A lowered entry weakens uncle shields under every
+            // nonnegative policy, including exact arithmetic.
+            if V::DOMAIN == crate::traits::ValueDomain::NonNegative && prospective_own < old_entry {
                 rebalance::push_leaf_removal_violations(&self.vnodes, entry_id, &mut self.violations);
             }
             if let Some(old) = &old_repair_candidates {
