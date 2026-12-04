@@ -358,23 +358,22 @@ without needing the original `GvGraph` or its `N` const generic.
 
 For integer `Accumulator` types, `prorate(1, 2)` performs
 truncating division: `11.prorate(1, 2) = 5`. Both halves
-receive 5, losing 1 unit of background per odd baseline per
-level. Over a reconstruction of depth $d$, each baseline can
-lose up to 1 unit, for a cumulative worst-case loss of $d$
-units across the entire domain.
+receive 5, losing 1 unit of background at that expanded two-child
+step. Several cells can expand at the same depth, so total loss is
+bounded by the number of such odd-background expansions, not by
+depth alone.
 
 This is acceptable:
 
-- For `u64` values, $d \leq 64$. A 64-unit rounding error on
-  a total that reached split threshold is negligible.
 - Reconstruction from a truncated PEWEI is already an
   approximation (detail below the truncation point is lost).
-  Integer rounding adds noise far below that truncation error.
+  Integer rounding adds further loss whose size depends on the
+  expanded cells.
 - Float types (`f32`, `f64`) do not truncate — they round to
   nearest, which is self-cancelling in expectation.
 
-Document the bound in a doc-comment on `reconstruct()`. No
-mitigation needed.
+Document the per-expansion loss in a doc-comment on `reconstruct()`.
+No mitigation is implemented.
 
 ## Consequences
 
@@ -387,8 +386,8 @@ mitigation needed.
   case and future delta/differencing operations.
 - `Pewei` gains `domain_start`/`domain_end` — self-contained
   snapshot, no dependency on `GvGraph` or `N` for reconstruction.
-- Integer rounding from `prorate(1, 2)` is bounded by tree depth
-  and documented. No mitigation required.
+- Integer rounding from `prorate(1, 2)` can lose one unit at each
+  odd-background two-child expansion and is documented.
 - The implementation uses a depth-bucketed `RegionLookup` keyed
   by `(g_depth, start)` with a Structure-of-Arrays layout, built
   once per `reconstruct()` call. Cost: $O(n \log n)$ build

@@ -698,9 +698,10 @@ impl<C: Coordinate, V: Accumulator + Proratable> Pewei<C, V> {
     /// # Integer rounding
     ///
     /// For integer `Accumulator` types, `prorate(1, 2)` truncates:
-    /// `11.prorate(1, 2) = 5`. Worst-case cumulative loss is bounded
-    /// by tree depth ($\le N$ units). Negligible relative to
-    /// truncation error (ADR-M-023 §Integer rounding note).
+    /// `11.prorate(1, 2) = 5`. Each expanded two-child step with an
+    /// odd background can lose one unit. Total loss grows with the
+    /// number of those steps, rather than with depth alone
+    /// (ADR-M-023 §Integer rounding note).
     ///
     /// # Panics
     ///
@@ -741,8 +742,8 @@ impl<C: Coordinate, V: Accumulator + Proratable> Pewei<C, V> {
     ///
     /// // Energy conservation: span intensities sum to total energy.
     /// let sum: u64 = spans.iter().map(|s| s.intensity).sum();
-    /// // Integer prorate truncation may lose at most N units.
-    /// assert!(pewei.total_energy().abs_diff(sum) <= 8);
+    /// // Integer prorate truncation can lose energy at expanded cells.
+    /// assert!(sum <= pewei.total_energy());
     /// ```
     #[must_use]
     pub fn reconstruct(&self, max_layer: usize) -> Vec<Span<C, V>> {
