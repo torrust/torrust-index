@@ -164,6 +164,20 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(grap
 
     // ── 3. Update parent's V-entry intensity ────────────────────
     if !zero_child {
+        // Withdraw the child's represented copy before raising the
+        // parent's copy. Their combined value is unchanged by absorption.
+        let old_child_entry = graph.vnodes.get(v_id.index()).intensity;
+        <V::Consistency as SealedPolicy<V>>::entry_change(
+            policy_permit(),
+            &mut graph.consistency_evidence,
+            Some(old_child_entry),
+            Some(V::zero()),
+        );
+        graph.vnodes.get_mut(v_id.index()).intensity = V::zero();
+        graph.vnodes.get_mut(v_id.index()).intensity_radius = crate::traits::consistency::leaf_radius(V::zero());
+        vtree::update_parent_cached_intensity(&mut graph.vnodes, v_id, V::zero());
+        vtree::propagate_v_sums(&mut graph.vnodes, v_id);
+
         let p_entry_id = graph
             .gnodes
             .get(parent_id.index())

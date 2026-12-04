@@ -984,6 +984,11 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
                     });
                 }
             }
+            (Err(left), Err(right)) => report.assessments.push(crate::ConsistencyFinding {
+                site: "C09",
+                context: format!("old={left}, new={right}"),
+                outcome: crate::ConsistencyOutcome::Indeterminate("plateau totals unrepresentable".to_string()),
+            }),
             (left, right) => report
                 .violations
                 .push(format!("C09: unrepresentable total: {left:?}, {right:?}")),

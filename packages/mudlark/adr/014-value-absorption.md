@@ -132,6 +132,11 @@ The selected fast path avoids redundant numerical work for a zero-identity absor
 After absorption, the parent's V-entry intensity must be updated to
 maintain G-I4:
 
+For a nonzero terminal child, first set its V-entry intensity to zero
+and propagate that decrease. The parent's increase then transfers the
+represented value without a transient V-sum above the graph's total.
+The zeroed entry remains structurally present until its later removal.
+
 ```rust
 let p_entry_id = gnodes.get(parent_id).entry
     .expect("parent must have V-entry (has dependents)");
@@ -163,8 +168,9 @@ while let Some(id) = check_id {
 }
 ```
 
-**(b) V-Tree structural removal (Steps 6–8).** Removing the V-entry
-via `vtree_remove_leaf` (Step 7) decreases ancestor intensities,
+**(b) Child withdrawal and V-Tree structural removal (Steps 3, 6–8).**
+Withdrawing the child's value before the parent's increase and then
+removing its zeroed entry can decrease ancestor intensities,
 weakening uncle shields. The spec defines four push functions
 dispatched by the V-parent's pre-removal child count:
 

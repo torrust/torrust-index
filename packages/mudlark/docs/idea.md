@@ -4523,9 +4523,14 @@ function evict(v):
     //   p.importance ← p.importance ⊕ g.importance
     // See §8.7.2 for the aliasing optimisation under identity
     // projection (where p.importance = p.own after ledger absorption).
+    // Withdraw the child's represented value from its V-entry and
+    // propagate that decrease before raising the parent's entry.
+    // The child's zeroed V-entry remains live until Step 7. This
+    // transfer avoids an unrepresentable intermediate V-sum.
+    v.int ← ν
+    propagate_v_sums(v)
     // G-I4 is maintained (the V-entry references p.importance, which
-    // is now correct). The child's V-entry is still live at this step
-    // (removed at Step 7).
+    // is now correct).
     p.importance ← p.importance ⊕ g.importance    // maintain G-I4 (§8.7)
     propagate_v_sums(p.entry)
 
@@ -4583,15 +4588,8 @@ function evict(v):
         change_point ← v_parent               // 3→2: parent survives
 
     // Step 7: Remove V-entry.
-    // Transient V-I1 inflation: between Step 3 (parent's importance
-    // increased) and this removal, the V-Tree's total importance is
-    // transiently inflated by v.int. The ancestor-walk in Step 4
-    // may push spurious violations from the inflated values. These
-    // are harmless: the rebalance loop's re-check (§11.8) filters
-    // them after this step corrects the sums. Safe under the
-    // sequential model (§7) — no sampling or external observation
-    // occurs during this transient window; see §12.5.1 for
-    // concurrent considerations.
+    // The child's value was withdrawn before the parent's increase,
+    // so this structural removal no longer subtracts it again.
     //
     // The Two-Path Coverage Lemma (§12.5.1) proves that Steps 4 and 8
     // together discover every violation that persists after both
@@ -4692,7 +4690,8 @@ paths:
   importances increased by Step 3's `propagate_v_sums`. Step 4 walks
   this path, catching self-violations (source (a)).
 - **Path 2** ($v$'s former V-parent $\to$ V-root): the ancestor chain
-  whose importances decreased by Step 7's `vtree_remove_leaf`. Step 8's
+  whose importances decreased by Step 3's withdrawal and Step 7's
+  `vtree_remove_leaf`. Step 8's
   `push_leaf_removal_violations` walks this path; its companion
   functions (`push_collapse_violations`, `push_remaining_sibling_violations`,
   `push_cousin_violations`) check the immediate neighbours at each
@@ -4717,7 +4716,8 @@ on neither Path 1 nor Path 2:
   unchanged, and $X$'s importance is unchanged. No violation.
 
 _(An uncle on both paths has competing effects — increased by
-Step 3, decreased by Step 7. Three cases: (1) net decrease → reduces
+the parent's Step 3 update, decreased by the child's Step 3 withdrawal.
+Three cases: (1) net decrease → reduces
 to Case C (uncle weakened, $X$ covered by push functions); (2) net
 increase → reduces to Case B (uncle strengthened, no violation
 possible); (3) net zero → uncle unchanged, reduces to Case D (no
@@ -4726,24 +4726,16 @@ between Steps 3 and 7, so transient intermediate states are not
 observable. The net effect at completion is what matters for violation
 detection.)_
 
-No off-path node escapes detection. False positives (from
-transient inflation) are filtered by the rebalance loop's
-re-check.
-
-**Monotone-overestimate principle.** Between Steps 3 and 7, the V-Tree
-total is transiently inflated by $v.\text{int}$. The inflation only
-_increases_ ancestor sums, so an ancestor can only appear _more_
-violated than its eventual correct state — never less. Transient
-inflation produces false positives (filtered by the rebalance loop's
-re-check) but never false negatives: no real violation escapes
-detection. Step 4 may push spurious violations from the inflated
-window; Step 8 catches violations that emerge only after deflation.
-Together the two steps have complementary coverage.
+No off-path node escapes detection. The child withdrawal precedes the
+parent increase, so the transfer never temporarily counts the child's
+value twice. Step 4 checks the increase path after the transfer;
+Step 8 checks weakened uncle shields along the decrease path and
+after structural removal. Rebalancing re-checks queued candidates.
 
 Under the sequential model (§8), no sampling occurs during this
 transient window — `observe()` completes atomically from the
-caller's perspective. For concurrent operation, the transient
-inflation must be handled by the locking strategy described in §17.3.
+caller's perspective. For concurrent operation, the intermediate
+transfer must be handled by the locking strategy described in §17.3.
 
 $\square$
 
@@ -4770,7 +4762,8 @@ structures behind the new contour edge are better defended.
 ancestors (§11.12 sources 1–2). The ancestor-walk in Step 4 enqueues
 these explicitly.
 
-(b) The V-Tree removal in Step 7 decreases ancestor importances, weakening
+(b) The child withdrawal in Step 3 and structural removal in Step 7 can
+decrease ancestor importances, weakening
 uncle shields at every level (§11.12 sources 6–9). Step 8 dispatches to
 the appropriate push functions based on the V-parent's pre-removal child
 count. In the **collapse case** (2-node parent destroyed), the change point
