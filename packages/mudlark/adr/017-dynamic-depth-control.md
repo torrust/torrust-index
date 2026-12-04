@@ -391,7 +391,7 @@ stored internally. D_create always equals `D_evict − buffer`.
 | -------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Hard floor** | `D_evict ≥ buffer + 1` | Ensures `D_create = D_evict − buffer ≥ 1`. At `D_create = 0`, no entry could ever split — not even the root's entry. `D_create ≥ 1` guarantees the root can always subdivide once. |
 | **Hard floor** | `D_create ≥ 1`         | (Implied by the above.)                                                                                                                                                            |
-| **Ceiling**    | No hard ceiling        | See below.                                                                                                                                                                         |
+| **Ceiling**    | No fixed depth ceiling | A finite budget still limits admissible convergence headroom.                                                                                                                                               |
 
 > **Strengthening D-I4.** The spec's D-I4 requires `D_evict ≥ 1`.
 > The floor adopted here (`D_evict ≥ buffer + 1`, i.e. `D_create ≥ 1`)
@@ -406,7 +406,7 @@ stored internally. D_create always equals `D_evict − buffer`.
 | ------------------------------------- | -------------------------------- | ------------------------------------------- |
 | **A. Capped at initial Config value** | `D_evict ≤ config.depth_evict`   | Tree never deeper than originally specified |
 | **B. Capped at N**                    | `D_evict ≤ N` (domain bit-width) | Tree can grow to maximum spatial resolution |
-| **C. No ceiling**                     | Unbounded (except u32::MAX)      | Maximum freedom                             |
+| **C. No fixed depth ceiling**         | Budget-feasible (and u32-limited) | Maximum freedom within reserved headroom    |
 
 **Option A** is the most conservative. However, it prevents the
 tree from recovering resolution after a pressure spike. Imagine:
@@ -435,32 +435,37 @@ structural levels; rebalancing also adds levels). V-depth is not
 bounded by N. So `N` is not a meaningful ceiling for V-tree depth
 gates.
 
-**Option C** imposes no ceiling beyond `u32::MAX`. The feedback loop
-naturally limits relaxation: `D_evict` only increases when
-`node_count < α_relax × soft_limit`, and it only increases by 1 per
-observation. The tree can only grow as fast as observations arrive.
-The budget itself is the effective ceiling — once the soft limit is
-exceeded, tightening restores the balance.
+**Option C** imposes no fixed ceiling at the initial configuration or
+coordinate resolution. The feedback loop limits relaxation:
+`D_evict` increases by at most 1 per observation while
+`node_count < α_relax × soft_limit`, and only if the next creation
+depth leaves positive soft-limit headroom under the hard budget.
+The budget itself is the effective ceiling; an inadmissible next
+depth is not entered.
 
-### Decision: No hard ceiling; hard floor at buffer + 1
+### Decision: No fixed depth ceiling; hard floor at buffer + 1
 
 - `D_evict` can relax above the initial `config.depth_evict` if
   budget headroom persists. The initial value is a starting point.
 - The hard floor `D_evict ≥ buffer + 1` guarantees D-I3 and
   `D_create ≥ 1` at all times.
+- A finite hard budget requires `soft_limit ≥ 1` after each relaxation.
+  The next depth is admitted only when its required headroom is below
+  that budget; this bound depends on the budget rather than the initial
+  depth or spatial resolution.
 - In practice, `D_evict` will rarely exceed its initial value by
   more than a few levels, because each relaxation requires ample
   headroom below `α_relax × soft_limit`.
 
 **Interaction with the hard budget guarantee.** Because `D_create`
-is unbounded above, the worst-case convergence overshoot —
-$2(D_c^{\text{live}} - 1)$ splits during gate tightening — is also
-unbounded. [ADR-M-018](018-hard-budget-guarantee.md) resolves this by
+is not capped by its initial value or `N`, the potential convergence
+overshoot — $2(D_c^{\text{live}} - 1)$ splits during gate tightening —
+grows with relaxation. [ADR-M-018](018-hard-budget-guarantee.md) resolves this by
 making the soft limit _dynamic_: it recomputes
 $S = H - \max(M, 2(D_c - 1))$ on every `adjust_depth_gates()` call.
 Deep relaxation lowers $S$ to reserve convergence headroom; the
 tree can still use the deeper resolution but triggers tightening
-earlier. This preserves unbounded relaxation without requiring a
+earlier. This preserves relaxation beyond the initial depth without requiring a
 per-split budget guard.
 
 ---
@@ -666,9 +671,9 @@ fn adjust_depth_gates(&mut self) {
     // Dynamic headroom: max(structural ceiling, convergence bound).
     // ADR-M-018: ensures S + 2(D_c − 1) ≤ H at every step.
     let convergence_bound =
-        2 * (self.live_depth_create.saturating_sub(1)) as usize;
+        (self.live_depth_create as usize).saturating_sub(1).saturating_mul(2);
     let required_headroom = self.headroom.max(convergence_bound);
-    let soft_limit = budget - required_headroom;
+    let soft_limit = budget.saturating_sub(required_headroom);
     assert!(
         soft_limit >= 1,
         "soft_limit must be >= 1 (budget={budget}, \
@@ -684,9 +689,16 @@ fn adjust_depth_gates(&mut self) {
             self.live_depth_create = self.live_depth_evict - self.depth_buffer;
         }
     } else if (count as f64) < soft_limit as f64 * self.config.alpha_relax {
-        // Relax: raise D_evict by 1 (no ceiling).
-        self.live_depth_evict += 1;
-        self.live_depth_create = self.live_depth_evict - self.depth_buffer;
+        // Admit the next gate only if its headroom leaves a positive soft limit.
+        let next_evict = self.live_depth_evict.saturating_add(1);
+        let next_create = next_evict - self.depth_buffer;
+        let next_headroom = self.headroom.max(
+            (next_create as usize).saturating_sub(1).saturating_mul(2)
+        );
+        if next_evict > self.live_depth_evict && next_headroom < budget {
+            self.live_depth_evict = next_evict;
+            self.live_depth_create = next_create;
+        }
     }
 }
 ```
@@ -728,7 +740,7 @@ pub fn observe<O: Observation<V>>(&mut self, coord: C, delta: O) {
 | **Q2: Rate**           | ±1 level per call                                   | Geometric convergence via exponentially growing eviction batches per level; avoids over-eviction; trivial to reason about                 |
 | **Q3: α_relax**        | 0.75 (configurable, validated ∈ (0, 1))             | 25% dead zone prevents gate churn and unnecessary scans; tree-level oscillation already prevented by benchmark compounding (§IDEA M-13.5) |
 | **Q4: Buffer**         | Fixed gap from initial Config                       | `buffer = config.depth_evict − config.depth_create`, preserved across all adjustments                                                     |
-| **Q5: Floor/ceiling**  | Floor: `D_evict ≥ buffer + 1`; no ceiling           | Floor ensures D-I3 + `D_create ≥ 1`; no ceiling allows recovery above initial depth                                                       |
+| **Q5: Floor/ceiling**  | Floor: `D_evict ≥ buffer + 1`; no fixed depth ceiling | Floor ensures D-I3 + `D_create ≥ 1`; budget-feasible relaxation allows recovery above initial depth                                         |
 | **Q6: Config surface** | Add `alpha_relax: f64` and `bounded_eviction: bool` | Minimal surface; buffer is derived, not configured                                                                                        |
 | **Q7: Mutability**     | Shadow fields on GvGraph; Config stays immutable    | Clean separation of specification (Config) from runtime state (live gates)                                                                |
 

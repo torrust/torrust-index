@@ -127,7 +127,8 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// `check_evictions()`. Only fires when `budget` is `Some`.
     ///
     /// - Over budget → tighten by 1 level (floor at `buffer + 1`).
-    /// - Under `α_relax × budget` → relax by 1 level (no ceiling).
+    /// - Under `α_relax × soft_limit` → relax by 1 level while the next
+    ///   convergence headroom still leaves a positive soft limit.
     /// - Inside the dead zone → no change.
     ///
     /// D-I3 is maintained at all times via the fixed buffer.
@@ -171,16 +172,20 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
             #[allow(clippy::cast_precision_loss)]
             let count_f = count as f64;
             if count_f < threshold {
-                // Relax: raise D_evict by 1 (no ceiling).
-                self.live_depth_evict = self.live_depth_evict.saturating_add(1);
-                self.live_depth_create = self.live_depth_evict - self.depth_buffer;
-                tracing::debug!(
-                    new_d_evict = self.live_depth_evict,
-                    new_d_create = self.live_depth_create,
-                    count,
-                    soft_limit,
-                    "depth gates relaxed",
-                );
+                let next_evict = self.live_depth_evict.saturating_add(1);
+                let next_create = next_evict - self.depth_buffer;
+                let next_headroom = crate::required_headroom(self.headroom, next_create.saturating_sub(1) as usize);
+                if next_evict > self.live_depth_evict && next_headroom < budget {
+                    self.live_depth_evict = next_evict;
+                    self.live_depth_create = next_create;
+                    tracing::debug!(
+                        new_d_evict = self.live_depth_evict,
+                        new_d_create = self.live_depth_create,
+                        count,
+                        soft_limit,
+                        "depth gates relaxed",
+                    );
+                }
             }
         }
     }

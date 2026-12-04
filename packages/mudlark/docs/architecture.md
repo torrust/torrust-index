@@ -523,8 +523,9 @@ exist on the struct. All maintenance hooks compile to no-ops.
 - `D_evict` — minimum V-depth for eviction eligibility.
 - **Dynamic adjustment (ADR-M-017):** `adjust_depth_gates()` tightens
   when `node_count > soft_limit`, relaxes when
-  `node_count < α_relax × soft_limit`. Buffer `D_evict − D_create`
-  is fixed at construction. Floor at `buffer + 1`.
+  `node_count < α_relax × soft_limit` and the next gate still leaves
+  a positive soft limit. Buffer `D_evict − D_create` is fixed at
+  construction. Floor at `buffer + 1`; no fixed initial-depth ceiling.
 - **Hard budget guarantee (ADR-M-018):** `soft_limit = budget −
 max(headroom, 2*(D_c−1))` where `headroom = 3^(buffer+1)`.
   Recomputed dynamically on every `adjust_depth_gates()` call.

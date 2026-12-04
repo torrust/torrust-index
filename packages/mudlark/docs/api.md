@@ -817,7 +817,9 @@ adjustment (§IDEA M-7.4). When a `budget` is set, the system tightens
 both gates in lockstep (lowering `D_evict` and `D_create` by 1)
 whenever the node count exceeds the soft limit, but only _relaxes_ them
 (raising both by 1) once the count drops below
-`soft_limit × alpha_relax`. The buffer `D_evict − D_create` is invariant
+`soft_limit × alpha_relax` and the prospective creation depth leaves
+positive soft-limit headroom under the budget. The buffer
+`D_evict − D_create` is invariant
 (ADR-M-017). The gap between those two thresholds is a dead
 zone where the depth gates hold steady, preventing oscillation. Values
 near 0 make the system very reluctant to relax — once tightened it stays

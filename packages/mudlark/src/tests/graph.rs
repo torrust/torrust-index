@@ -31,9 +31,10 @@
 //! | [`dead_zone_no_change`] | gates unchanged inside the dead-zone band |
 //! | [`floor_prevents_excessive_tightening`] | repeated tightening bottoms out at the floor |
 //! | [`no_ceiling_relax_above_initial`] | relaxation can exceed initial config values |
+//! | [`quiet_observations_keep_soft_limit_admissible`] | a one-node graph cannot relax past its budget headroom |
 //! | [`noop_when_budget_is_none`] | adjustment is a no-op when `budget` is `None` |
 //! | [`dynamic_headroom_beyond_budget_fails_closed`] | oversized live depth cannot wrap the dynamic soft limit |
-//! | [`relaxation_at_maximum_evict_depth_preserves_buffer_invariant`] | relaxation at the maximum gate preserves D-I3 |
+//! | [`relaxation_at_maximum_evict_depth_preserves_buffer_invariant`] | a feasible saturated gate preserves D-I3 on wide targets |
 //! | [`di3_maintained_through_full_tighten_relax_cycle`] | D-I3 (`D_create < D_evict`) holds across a full tighten→relax cycle |
 //!
 //! ## `check_evictions` / `check_evictions_bounded`
@@ -159,6 +160,18 @@ fn no_ceiling_relax_above_initial() {
 }
 
 #[test]
+fn quiet_observations_keep_soft_limit_admissible() {
+    let mut graph: GvGraph<u64, u64, 32> = GvGraph::new(budget_config(160));
+    for _ in 0..160 {
+        graph.observe(42, 0u64);
+        assert_eq!(graph.node_count(), 1);
+        assert!(graph.soft_limit().expect("budgeted graph") >= 1);
+    }
+    assert_eq!(graph.depth_create(), 80);
+    assert_eq!(graph.soft_limit(), Some(2));
+}
+
+#[test]
 fn noop_when_budget_is_none() {
     let mut g: GvGraph<u64, u64, 32> = GvGraph::new(default_config());
     g.node_count = 1000;
@@ -175,13 +188,12 @@ fn dynamic_headroom_beyond_budget_fails_closed() {
     g.adjust_depth_gates();
 }
 
+#[cfg(target_pointer_width = "64")]
 #[test]
 fn relaxation_at_maximum_evict_depth_preserves_buffer_invariant() {
-    let mut g: GvGraph<u64, u64, 32> = GvGraph::new(budget_config(100));
+    let mut g: GvGraph<u64, u64, 32> = GvGraph::new(budget_config(usize::MAX));
     g.live_depth_evict = u32::MAX;
-    // Keep the pre-adjustment convergence term representable so the call
-    // reaches the saturated relaxation step under every pointer width.
-    g.live_depth_create = 3;
+    g.live_depth_create = g.live_depth_evict - g.depth_buffer;
     g.node_count = 1;
 
     g.adjust_depth_gates();
