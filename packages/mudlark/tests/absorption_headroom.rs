@@ -24,7 +24,8 @@ fn eviction_at_the_value_limit_conserves_the_total() {
         graph.observe(coordinate, weight);
     }
     assert_eq!(graph.total_sum(), u8::MAX);
-    assert!(check_all_invariants(&graph).violations.is_empty());
+    let before = check_all_invariants(&graph);
+    assert!(before.violations.is_empty(), "{:?}", before.violations);
 
     assert!(graph.check_evictions() > 0);
     assert_eq!(graph.total_sum(), u8::MAX);

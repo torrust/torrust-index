@@ -48,6 +48,7 @@ fn saturating_cross_type_observation_leaves_no_partial_write() {
     let outcome = catch_unwind(AssertUnwindSafe(|| graph.observe(0, 10.0f64)));
     if outcome.is_err() {
         assert_eq!(graph.total_sum(), 250);
-        assert!(check_all_invariants(&graph).violations.is_empty());
+        let report = check_all_invariants(&graph);
+        assert!(report.violations.is_empty(), "{:?}", report.violations);
     }
 }

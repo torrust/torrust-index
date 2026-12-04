@@ -28,7 +28,8 @@ fn exact_decrease_repairs_weakened_uncles() {
         graph.observe(coordinate, weight);
     }
     assert_eq!(graph.total_sum(), 29);
-    assert!(check_all_invariants(&graph).violations.is_empty());
+    let before = check_all_invariants(&graph);
+    assert!(before.violations.is_empty(), "{:?}", before.violations);
 
     graph.observe(0, -18.0f64);
     let report = check_all_invariants(&graph);
