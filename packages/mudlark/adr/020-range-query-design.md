@@ -137,14 +137,14 @@ f64 ratio arithmetic for all coordinate types:
 ```rust
 let node_width = C::width(node_lo, node_hi).to_f64();
 let overlap_width = C::width(overlap_lo, overlap_hi).to_f64();
-let own_prorated = V::from_f64(g.own.to_f64() * (overlap_width / node_width));
+let own_prorated = g.own.scale_by(overlap_width / node_width);
 ```
 
-This single code path handles both integer and float coordinates
-without branching. For integer accumulators, `V::from_f64` truncates
-toward zero (via `as` cast), matching the truncation semantics of
-`Accumulator::prorate`. The `prorate` trait method exists for other
-contexts but is not used by `range_sum`.
+This path handles both integer and float coordinates. For nonnegative
+values, a partial contribution is capped at `g.own`: conversion through
+`f64` can otherwise round a wide integer upward beyond its stored value.
+The `prorate` trait method exists for other contexts but is not used by
+`range_sum`.
 
 ## Consequences
 

@@ -993,6 +993,8 @@ pub fn range_sum<R: RangeBounds<C>>(&self, range: R) -> V;
 ```
 
 Recursive G-Tree descent with pro-rated `g.own` at partial overlaps.
+For nonnegative values, a partial contribution is capped at `g.own`
+when floating conversion would round it above the stored value.
 Accepts `a..b`, `a..=b`, `..b`, `a..`, `..`. Out-of-domain bounds are
 clamped. Empty ranges return `V::zero()`. NaN bounds panic.
 

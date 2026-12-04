@@ -441,6 +441,13 @@ impl<C: Coordinate, V: Accumulator + Proratable, const N: u32> GvGraph<C, V, N> 
         let node_width = C::width(node_lo, node_hi).to_f64();
         let overlap_width = C::width(overlap_lo, overlap_hi).to_f64();
         let own_prorated = g.own.scale_by(overlap_width / node_width);
+        // A partial overlap cannot contribute more than the cell's own
+        // nonnegative value. Wide integers can round upward through f64.
+        let own_prorated = if V::DOMAIN == crate::traits::ValueDomain::NonNegative && own_prorated > g.own {
+            g.own
+        } else {
+            own_prorated
+        };
         let own_tracked =
             crate::traits::consistency::Tracked::stored(own_prorated, crate::traits::consistency::unavailable_radius::<V>());
 
