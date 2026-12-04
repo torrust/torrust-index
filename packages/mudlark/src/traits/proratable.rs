@@ -25,9 +25,10 @@ use super::Accumulator;
 /// # Contract
 ///
 /// [`prorate`](Self::prorate) returns [`zero()`](Accumulator::zero)
-/// when `total == 0`.  Integer impls use `u128` intermediate
-/// arithmetic and truncate toward zero.  Float impls use native
-/// arithmetic.
+/// when `total == 0`. Integer impls truncate toward zero; the `u128`
+/// impl decomposes a nonamplifying ratio before multiplication so a
+/// representable result does not require a wider intermediate. Float
+/// impls use native arithmetic.
 ///
 /// # Implementations
 ///
@@ -84,8 +85,9 @@ use super::Accumulator;
 pub trait Proratable: Accumulator {
     /// Pro-rate: `self × (portion / total)`.
     ///
-    /// Integer impls use `u128` intermediate arithmetic and truncate
-    /// toward zero.  Float impls use native arithmetic.
+    /// Integer impls truncate toward zero, using `u128` intermediates
+    /// or quotient and remainder for `u128` nonamplifying ratios. Float
+    /// impls use native arithmetic.
     /// Returns `zero()` when `total == 0`.
     #[must_use]
     fn prorate(self, portion: u64, total: u64) -> Self;
@@ -107,6 +109,15 @@ macro_rules! impl_proratable_uint {
             #[allow(clippy::cast_possible_truncation, clippy::cast_lossless)]
             fn prorate(self, portion: u64, total: u64) -> Self {
                 if total == 0 { return <Self as Accumulator>::zero(); }
+                if Self::BITS == u128::BITS && portion <= total {
+                    // self = q * total + r. Each product fits u128 when
+                    // portion <= total, even if self * portion does not.
+                    let value = self as u128;
+                    let portion = u128::from(portion);
+                    let total = u128::from(total);
+                    let (q, r) = (value / total, value % total);
+                    return (q * portion + r * portion / total) as Self;
+                }
                 ((self as u128) * (portion as u128) / (total as u128)) as Self
             }
 

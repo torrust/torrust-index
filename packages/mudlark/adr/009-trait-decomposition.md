@@ -474,8 +474,9 @@ types (`u8`–`u128`, `f32`, `f64`):
 - `Attenuatable`: `Self::from_f64(self.to_f64() * factor)` (using
   the type's own conversion, identical to today's decay path).
 - `Weighable`: `self as f64` (direct cast).
-- `Proratable`: `prorate` via `u128` intermediate for integers,
-  native arithmetic for floats. `scale_by` via f64 round-trip.
+- `Proratable`: `prorate` via `u128` intermediates for narrower integers
+  and quotient/remainder for nonamplifying `u128` ratios, native
+  arithmetic for floats. `scale_by` via f64 round-trip.
 - `Inspectable`: `self as f64` (same as `Weighable` for built-ins,
   but semantically distinct — one is for correctness, the other
   for humans).
