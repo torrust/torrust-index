@@ -2,6 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Torrust project contributors
 
 //! Mutation-scoped count of accumulator additions.
+//!
+//! Each mutation owns a counter frame. A callback may mutate another graph
+//! on the same thread; its frame restores the enclosing count even on unwind.
+//! Internal eviction steps share their batch frame without opening another.
 
 use std::cell::Cell;
 
@@ -23,10 +27,11 @@ pub fn stage() {
 }
 
 pub fn observation<T>(stages: Option<u32>, compute: impl FnOnce() -> T) -> T {
-    let active = ACTIVE.with(|active| active.replace(false));
+    let active = ActivePause(ACTIVE.with(|active| active.replace(false)));
     let value = compute();
-    ACTIVE.with(|flag| flag.set(active));
-    if active && let Some(stages) = stages {
+    let was_active = active.0;
+    drop(active);
+    if was_active && let Some(stages) = stages {
         COUNT.with(|count| {
             count.set(count.get().and_then(|current| current.checked_add(u64::from(stages))));
         });
@@ -34,7 +39,20 @@ pub fn observation<T>(stages: Option<u32>, compute: impl FnOnce() -> T) -> T {
     value
 }
 
-pub struct Scope;
+struct ActivePause(bool);
+
+impl Drop for ActivePause {
+    fn drop(&mut self) {
+        ACTIVE.with(|active| active.set(self.0));
+    }
+}
+
+pub struct Scope {
+    active: bool,
+    count: Option<u64>,
+    suppressed: u32,
+    detached: Option<u64>,
+}
 
 pub struct Pause {
     #[cfg(feature = "dynamic-contour-tracking")]
@@ -86,24 +104,27 @@ pub fn pending() -> PendingCount {
 }
 
 impl Scope {
-    pub fn begin_if_idle() -> Option<Self> {
-        if ACTIVE.with(Cell::get) { None } else { Some(Self::begin()) }
-    }
-
     pub fn begin() -> Self {
-        ACTIVE.with(|active| active.set(true));
-        COUNT.with(|count| count.set(Some(0)));
-        Self
+        Self {
+            active: ACTIVE.with(|active| active.replace(true)),
+            count: COUNT.with(|count| count.replace(Some(0))),
+            suppressed: SUPPRESSED.with(|suppressed| suppressed.replace(0)),
+            detached: DETACHED.with(|detached| detached.replace(Some(0))),
+        }
     }
 
     pub fn finish(self) -> Option<u64> {
+        let count = COUNT.with(Cell::get);
         drop(self);
-        COUNT.with(Cell::get)
+        count
     }
 }
 
 impl Drop for Scope {
     fn drop(&mut self) {
-        ACTIVE.with(|active| active.set(false));
+        COUNT.with(|count| count.set(self.count));
+        SUPPRESSED.with(|suppressed| suppressed.set(self.suppressed));
+        DETACHED.with(|detached| detached.set(self.detached));
+        ACTIVE.with(|active| active.set(self.active));
     }
 }

@@ -57,6 +57,8 @@
 //! | [`rebalance_creates_span`] | `rebalance` span present |
 //! | [`evict_tip_creates_span`] | `evict_tip` span under budget pressure |
 //! | [`decay_creates_span`] | `decay*` span on explicit decay call |
+//! | [`nested_eviction_from_decay_span_keeps_both_counts`] | a subscriber's second graph owns its eviction count |
+//! | [`observe_eviction_sees_pending_observation_stages`] | the budget batch sees the enclosing observation's pending stages |
 //! | [`eviction_pipeline_creates_spans`] | `evict_batch` + `scan_for_candidates` spans |
 //! | [`vtree_remove_leaf_creates_span`] | `vtree_remove_leaf` span during eviction |
 //! | [`normalize_plateaus_creates_span`] | `normalize_plateaus` span (dynamic-contour-tracking) |
@@ -90,6 +92,7 @@
 //! | [`pl_display_for_non_basis_node`] | non-basis node shows `not_basis` |
 //! | [`pl_display_contains_range_and_depth`] | full plateau display includes range + depth + sum |
 
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -250,6 +253,125 @@ where
     let result = tracing::subscriber::with_default(subscriber, f);
     let captured = names.lock().unwrap().clone();
     (captured, result)
+}
+
+thread_local! {
+    static NESTED_EVICTION_GRAPH: RefCell<Option<GvGraph<u64, f64, 8>>> = const { RefCell::new(None) };
+    static RUN_NESTED_EVICTION: Cell<bool> = const { Cell::new(false) };
+}
+
+struct EvictOnDecayEnter;
+
+impl<S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>> tracing_subscriber::Layer<S>
+    for EvictOnDecayEnter
+{
+    fn on_enter(&self, id: &tracing::span::Id, ctx: tracing_subscriber::layer::Context<'_, S>) {
+        if ctx.span(id).is_some_and(|span| span.name() == "decay")
+            && matches!(
+                crate::rounding_count::pending(),
+                crate::rounding_count::PendingCount::Count(_)
+            )
+            && RUN_NESTED_EVICTION.with(|pending| pending.replace(false))
+        {
+            NESTED_EVICTION_GRAPH.with(|slot| {
+                let mut slot = slot.borrow_mut();
+                let graph = slot.as_mut().expect("nested graph");
+                let before = graph.consistency_evidence.count;
+                assert!(graph.check_evictions() > 0);
+                assert!(graph.consistency_evidence.count > before);
+            });
+        }
+    }
+}
+
+fn float_graph_for_nested_eviction() -> GvGraph<u64, f64, 8> {
+    let mut config = crate::testing::f64_default_config();
+    config.depth_evict = 4;
+    let mut graph = GvGraph::new(config);
+    for coordinate in [0, 128, 64, 192, 32, 96, 160, 224] {
+        graph.observe(coordinate, 6.0);
+    }
+    graph.live_depth_evict = 2;
+    graph.live_depth_create = 1;
+    graph
+}
+
+#[test]
+fn nested_eviction_from_decay_span_keeps_both_counts() {
+    let template = float_graph_for_nested_eviction();
+    let mut plain_inner = template.clone();
+    let inner_before = plain_inner.consistency_evidence.count.expect("float count");
+    assert!(plain_inner.check_evictions() > 0);
+    let expected_inner = plain_inner.consistency_evidence.count.expect("float count");
+    assert!(expected_inner > inner_before);
+
+    let mut plain_outer = GvGraph::<u64, f64, 8>::new(crate::testing::f64_default_config());
+    plain_outer.observe(42, 10.0);
+    let mut nested_outer = plain_outer.clone();
+    let plain_root = plain_outer.g_root();
+    plain_outer.decay(plain_root, 0.5, 0.0);
+    let expected_outer = plain_outer.consistency_evidence.count;
+
+    NESTED_EVICTION_GRAPH.with(|slot| *slot.borrow_mut() = Some(template));
+    RUN_NESTED_EVICTION.with(|pending| pending.set(true));
+    keep_capture_callsites_interested();
+    let subscriber = tracing_subscriber::registry().with(EvictOnDecayEnter);
+    let nested_root = nested_outer.g_root();
+    tracing::subscriber::with_default(subscriber, || nested_outer.decay(nested_root, 0.5, 0.0));
+    assert!(!RUN_NESTED_EVICTION.with(Cell::get), "decay span did not trigger callback");
+    assert_eq!(nested_outer.consistency_evidence.count, expected_outer);
+    NESTED_EVICTION_GRAPH.with(|slot| {
+        let nested_inner = slot.borrow_mut().take().expect("nested graph");
+        assert_eq!(nested_inner.consistency_evidence.count, Some(expected_inner));
+    });
+}
+
+thread_local! {
+    static OBSERVE_EVICTION_PENDING: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+struct CaptureObserveEvictionCount;
+
+impl<S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>> tracing_subscriber::Layer<S>
+    for CaptureObserveEvictionCount
+{
+    fn on_enter(&self, id: &tracing::span::Id, ctx: tracing_subscriber::layer::Context<'_, S>) {
+        if ctx.span(id).is_some_and(|span| span.name() == "evict_batch") {
+            let before = crate::observe::PENDING_BEFORE_BUDGET_EVICTION
+                .with(Cell::get)
+                .expect("pending observation stages");
+            let crate::rounding_count::PendingCount::Count(during) = crate::rounding_count::pending() else {
+                panic!("expected active count during eviction");
+            };
+            assert!(before > 0, "observation must have staged rounding work");
+            assert_eq!(during, before, "eviction batch lost the observation's pending stages");
+            OBSERVE_EVICTION_PENDING.with(|pending| pending.set(Some(during)));
+        }
+    }
+}
+
+#[test]
+fn observe_eviction_sees_pending_observation_stages() {
+    let mut config = crate::testing::f64_default_config();
+    config.depth_create = 5;
+    config.depth_evict = 7;
+    config.budget = Some(48);
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(config);
+    OBSERVE_EVICTION_PENDING.with(|pending| pending.set(None));
+    keep_capture_callsites_interested();
+    let subscriber = tracing_subscriber::registry().with(CaptureObserveEvictionCount);
+    tracing::subscriber::with_default(subscriber, || {
+        for step in 0..400u64 {
+            graph.observe((step * 73) % 256, 1.1);
+            if OBSERVE_EVICTION_PENDING.with(Cell::get).is_some() {
+                break;
+            }
+        }
+    });
+    assert!(
+        OBSERVE_EVICTION_PENDING.with(Cell::get).is_some(),
+        "observation did not enter a budget eviction batch"
+    );
 }
 
 // ═════════════════════════════════════════════════════════════════

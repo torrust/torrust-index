@@ -13,6 +13,11 @@ use crate::traits::consistency::private::SealedPolicy;
 use crate::traits::{Accumulator, Coordinate, Inspectable, Observation};
 use crate::{gtree, rebalance, split, vtree};
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static PENDING_BEFORE_BUDGET_EVICTION: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
 impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N> {
     /// Record an observation of `delta` at coordinate `coord`.
     ///
@@ -213,11 +218,16 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         if let Some(soft_limit) = self.soft_limit
             && self.node_count as usize > soft_limit
         {
-            if self.config.bounded_eviction {
-                self.check_evictions_bounded(self.node_count as usize - soft_limit);
-            } else {
-                self.check_evictions();
-            }
+            #[cfg(test)]
+            PENDING_BEFORE_BUDGET_EVICTION.with(|pending| {
+                let count = match crate::rounding_count::pending() {
+                    crate::rounding_count::PendingCount::Count(count) => Some(count),
+                    _ => None,
+                };
+                pending.set(count);
+            });
+            let stop_at = self.config.bounded_eviction.then_some(self.node_count as usize - soft_limit);
+            self.check_evictions_within_observe(stop_at);
         }
     }
 

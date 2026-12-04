@@ -223,14 +223,23 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// ```
     pub fn check_evictions(&mut self) -> u32 {
         let _span = tracing::debug_span!("check_evictions", d_evict = self.live_depth_evict).entered();
-        self.evict_candidates(None)
+        self.evict_candidates(None, true)
     }
 
     /// Evict candidates up to a budget-derived limit (bounded mode).
     ///
     /// Like `check_evictions()` but stops after `stop_at` evictions.
+    #[cfg(test)]
     pub(crate) fn check_evictions_bounded(&mut self, stop_at: usize) -> u32 {
-        self.evict_candidates(Some(stop_at))
+        self.evict_candidates(Some(stop_at), true)
+    }
+
+    /// Run budget eviction inside the caller's mutation count frame.
+    pub(crate) fn check_evictions_within_observe(&mut self, stop_at: Option<usize>) -> u32 {
+        let _span = stop_at
+            .is_none()
+            .then(|| tracing::debug_span!("check_evictions", d_evict = self.live_depth_evict).entered());
+        self.evict_candidates(stop_at, false)
     }
 
     /// Shared implementation for bounded and unbounded eviction.
@@ -242,10 +251,10 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     ///    then call `evict_tip()`.
     /// 3. Trailing `rebalance()` if any evictions occurred.
     #[allow(clippy::too_many_lines)]
-    fn evict_candidates(&mut self, stop_at: Option<usize>) -> u32 {
+    fn evict_candidates(&mut self, stop_at: Option<usize>, own_count: bool) -> u32 {
         let governance_guard = <V::Consistency as SealedPolicy<V>>::begin_mutation(policy_permit(), &self.consistency_evidence);
         self.prepare_governance();
-        let count_scope = crate::rounding_count::Scope::begin_if_idle();
+        let count_scope = own_count.then(crate::rounding_count::Scope::begin);
         let candidates = evict::scan_for_candidates(self);
         let _span = tracing::debug_span!("evict_batch", candidate_count = candidates.len(),).entered();
         let mut evicted: u32 = 0;

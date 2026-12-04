@@ -38,7 +38,6 @@ use crate::{rebalance, vtree};
 /// - If the G-node has no parent (G-root eviction is forbidden).
 #[allow(clippy::too_many_lines)] // Plateau maintenance adds ~40 lines.
 pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(graph: &mut GvGraph<C, V, N>, v_id: VSlotPointer) {
-    let count_scope = crate::rounding_count::Scope::begin_if_idle();
     let span = tracing::debug_span!(
         "evict_tip",
         v_id = v_id.index(),
@@ -385,9 +384,6 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(grap
                 }),
             );
         }
-    }
-    if let Some(scope) = count_scope {
-        <V::Consistency as SealedPolicy<V>>::record(policy_permit(), &mut graph.consistency_evidence, scope.finish());
     }
     #[cfg(test)]
     rebalance::assert_producer_queue_coverage(&graph.vnodes, &graph.violations);

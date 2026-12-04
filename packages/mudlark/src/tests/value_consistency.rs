@@ -33,8 +33,12 @@
 //! | [`decay_validates_whole_buffer_once`] | Custom attenuation is evaluated once before any write |
 //! | [`exact_evidence_has_no_layout_cost`] | Evidence and node layouts |
 //! | [`diagnostic_folds_do_not_advance_mutation_count`] | Check arithmetic is excluded from mutation history |
+//! | [`nested_observation_preserves_outer_count`] | A callback's second graph keeps its own count frame |
+//! | [`nested_count_scope_restores_after_unwind`] | Unwinding restores an enclosing frame |
+//! | [`nested_count_scope_restores_after_completion`] | Completed inner work stays in its own frame |
 //! | [`eviction_rebuilds_every_affected_plateau_reference`] | Distinct path keys enclose represented leaves after eviction |
 
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::invariants::{ConsistencyOutcome, InvariantReport, assert_invariants, assess};
@@ -44,6 +48,93 @@ use crate::traits::consistency::radius_permit;
 use crate::traits::consistency::{FloatEvidence, RelationKind, checked_fold, policy_permit};
 use crate::traits::{Accumulator, Attenuatable, Exact, Inspectable, Observation, Opaque, SignedF64, ValueDomain};
 use crate::{Config, GvGraph};
+
+fn counted_evict_tip<V: Accumulator + Inspectable, const N: u32>(
+    graph: &mut GvGraph<u64, V, N>,
+    entry: crate::handle::VSlotPointer,
+) {
+    let scope = crate::rounding_count::Scope::begin();
+    crate::evict::evict_tip(graph, entry);
+    <V::Consistency as SealedPolicy<V>>::record(policy_permit(), &mut graph.consistency_evidence, scope.finish());
+}
+
+thread_local! {
+    static NESTED_GRAPH: RefCell<Option<GvGraph<u64, u64, 8>>> = const { RefCell::new(None) };
+    static NEST_ONCE: Cell<bool> = const { Cell::new(false) };
+    static FIRST_ACCUMULATION_SEEN: Cell<bool> = const { Cell::new(false) };
+}
+
+#[derive(Clone, Copy, Debug)]
+struct NestedObservation;
+
+impl Observation<f64> for NestedObservation {
+    const ROUNDING_STAGES: Option<u32> = Some(1);
+
+    fn accumulate(current: f64, _: Self) -> f64 {
+        if NEST_ONCE.with(Cell::get) && FIRST_ACCUMULATION_SEEN.with(|seen| seen.replace(true)) {
+            NEST_ONCE.with(|flag| flag.set(false));
+            NESTED_GRAPH.with(|graph| {
+                let mut graph = graph.borrow_mut();
+                let graph = graph.as_mut().expect("nested graph");
+                graph.observe(7, 1u64);
+                assert_eq!(graph.check_evictions(), 0);
+            });
+        }
+        current + 1.0
+    }
+}
+
+#[test]
+fn nested_observation_preserves_outer_count() {
+    let config = crate::testing::f64_default_config();
+    let mut baseline: GvGraph<u64, f64, 8> = GvGraph::new(config.clone());
+    baseline.observe(42, NestedObservation);
+    let expected = baseline.consistency_evidence.count;
+    NESTED_GRAPH.with(|slot| *slot.borrow_mut() = Some(GvGraph::new(crate::testing::default_config())));
+    let mut outer: GvGraph<u64, f64, 8> = GvGraph::new(config);
+    FIRST_ACCUMULATION_SEEN.with(|seen| seen.set(false));
+    NEST_ONCE.with(|flag| flag.set(true));
+    outer.observe(42, NestedObservation);
+    assert_eq!(outer.consistency_evidence.count, expected);
+    NESTED_GRAPH.with(|slot| {
+        let nested = slot.borrow_mut().take().expect("nested graph");
+        assert_eq!(nested.total_sum(), 1);
+    });
+}
+
+#[test]
+fn nested_count_scope_restores_after_unwind() {
+    let outer = crate::rounding_count::Scope::begin();
+    crate::rounding_count::stage();
+    let interrupted = std::panic::catch_unwind(|| {
+        let _inner = crate::rounding_count::Scope::begin();
+        crate::rounding_count::stage();
+        panic!("interrupted nested count");
+    });
+    assert!(interrupted.is_err());
+    assert!(matches!(
+        crate::rounding_count::pending(),
+        crate::rounding_count::PendingCount::Count(1)
+    ));
+    crate::rounding_count::stage();
+    assert_eq!(outer.finish(), Some(2));
+}
+
+#[test]
+fn nested_count_scope_restores_after_completion() {
+    let outer = crate::rounding_count::Scope::begin();
+    crate::rounding_count::stage();
+    let inner = crate::rounding_count::Scope::begin();
+    crate::rounding_count::stage();
+    crate::rounding_count::stage();
+    assert_eq!(inner.finish(), Some(2));
+    assert!(matches!(
+        crate::rounding_count::pending(),
+        crate::rounding_count::PendingCount::Count(1)
+    ));
+    crate::rounding_count::stage();
+    assert_eq!(outer.finish(), Some(2));
+}
 
 #[test]
 fn diagnostic_folds_do_not_advance_mutation_count() {
@@ -586,7 +677,7 @@ fn queue_oracle_covers_absorption_and_removal() {
             .find(|id| graph.gnodes.get(id.index()).sum > 0.0)
             .expect("nonzero terminal child");
         let entry = graph.gnodes.get(child.index()).entry.expect("child entry");
-        crate::evict::evict_tip(&mut graph, entry);
+        counted_evict_tip(&mut graph, entry);
         crate::rebalance::rebalance(
             &mut graph.vnodes,
             &mut graph.gnodes,
@@ -607,7 +698,7 @@ fn queue_oracle_covers_absorption_and_removal() {
             panic!("V parent must be structural");
         };
         assert_eq!(children.len(), 2, "second removal should collapse a two-child V parent");
-        crate::evict::evict_tip(&mut graph, entry);
+        counted_evict_tip(&mut graph, entry);
         crate::rebalance::rebalance(
             &mut graph.vnodes,
             &mut graph.gnodes,
@@ -647,7 +738,7 @@ fn queue_oracle_covers_three_to_two_removal() {
         })
         .expect("terminal entry under a three-child V parent");
     crate::rebalance::with_queue_oracle(|| {
-        crate::evict::evict_tip(&mut graph, entry);
+        counted_evict_tip(&mut graph, entry);
         crate::rebalance::rebalance(
             &mut graph.vnodes,
             &mut graph.gnodes,
@@ -820,7 +911,7 @@ fn queue_oracle_covers_zero_absorption() {
         let root = graph.gnodes.get(graph.g_root.index());
         let child = root.left.expect("bootstrap left child");
         let entry = graph.gnodes.get(child.index()).entry.expect("zero child entry");
-        crate::evict::evict_tip(&mut graph, entry);
+        counted_evict_tip(&mut graph, entry);
         crate::rebalance::rebalance(
             &mut graph.vnodes,
             &mut graph.gnodes,
@@ -938,7 +1029,7 @@ fn queue_oracle_covers_legacy_promotion() {
 
     let child = graph.gnodes.get(parent.index()).left.expect("nested child");
     let child_entry = graph.gnodes.get(child.index()).entry.expect("child entry");
-    crate::evict::evict_tip(&mut graph, child_entry);
+    counted_evict_tip(&mut graph, child_entry);
     graph.gnodes.get_mut(parent.index()).own = 1000.0;
     crate::gtree::recompute_g_sums(&mut graph.gnodes, parent);
     graph.vnodes.get_mut(parent_entry.index()).intensity = 1000.0;
@@ -1067,12 +1158,12 @@ fn eviction_rebuilds_every_affected_plateau_reference() {
         let Some(disposable) = disposable else {
             break;
         };
-        crate::evict::evict_tip(&mut graph, disposable);
+        counted_evict_tip(&mut graph, disposable);
         check_plateaus(&graph);
     }
     let child = find_candidate(&graph).expect("eviction below distinct plateau keys");
     let entry = graph.gnodes.get(child.index()).entry.expect("terminal entry");
-    crate::evict::evict_tip(&mut graph, entry);
+    counted_evict_tip(&mut graph, entry);
     check_plateaus(&graph);
 }
 
@@ -1194,7 +1285,7 @@ fn float_c07_detects_one_corrupted_pre_eviction_sum() {
         .expect("nonzero terminal child");
     let entry = graph.gnodes.get(child.index()).entry.expect("child entry");
     graph.gnodes.get_mut(root.index()).sum += 1e-14;
-    crate::evict::evict_tip(&mut graph, entry);
+    counted_evict_tip(&mut graph, entry);
 }
 
 #[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
