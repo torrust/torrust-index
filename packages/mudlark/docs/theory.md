@@ -1102,9 +1102,9 @@ Current represented leaf weights are fixed throughout a drain (one `rebalance` c
 
 **Lemma.** Steps 4 and 8 of eviction together detect every persisting V-I3 violation.
 
-**Sketch.** Violations require either (a) self-importance increased past uncle, or (b) uncle decreased below self. Step 3's absorption increases importances along **Path 1** (parent → V-root); Step 4 walks Path 1 catching (a). Step 7's removal decreases importances along **Path 2** (removed entry's parent → V-root); Step 8's push functions walk Path 2 checking siblings' children, catching (b).
+**Sketch.** Violations require either (a) self-importance increased past uncle, or (b) uncle decreased below self. Step 3 withdraws the child's represented value before increasing the parent's along **Path 1** (parent → V-root); Step 4 walks Path 1 catching (a). The withdrawal decreases importances along **Path 2** (removed entry's parent → V-root), and Step 7 removes the zeroed entry; Step 8's push functions walk Path 2 checking siblings' children, catching (b).
 
-Off-path node $X$: own importance unchanged (not on either path). Uncle on Path 1 → strengthened → no violation. Uncle on Path 2 → weakened → $X$ adjacent to Path 2, caught by push functions. Uncle on neither → unchanged → no violation. Transient inflation between Steps 3–7 can only produce false positives (filtered by re-check), never false negatives. $\square$
+Off-path node $X$: own importance unchanged (not on either path). Uncle on Path 1 → strengthened → no violation. Uncle on Path 2 → weakened → $X$ adjacent to Path 2, caught by push functions. Uncle on neither → unchanged → no violation. The withdrawal-first transfer avoids a transient double count for nonnegative values; Step 8 checks the decrease path after the transfer and structural removal, and rebalancing re-checks queued candidates. $\square$
 
 ---
 

@@ -988,15 +988,16 @@ pub fn push_contraction_child_violations<V: Accumulator>(
 }
 
 /// Walk ancestors from `start` to the root, pushing siblings' children
-/// that are newly violated after a leaf removal.
+/// that are newly violated after an entry decrease or leaf removal.
 ///
-/// `vtree_remove_leaf` calls `propagate_v_sums_from`, which decreases
-/// the intensity of every structural ancestor from the change point to
-/// the root.  At each level, the decreased ancestor may now be a weaker
-/// uncle to its siblings' children.  See §IDEA M-11.11.3.
+/// Eviction withdraws the child's intensity before structural removal;
+/// an observation can also lower an entry directly. Either decrease can
+/// weaken an ancestor as an uncle to its siblings' children. See
+/// §IDEA M-11.11.3.
 ///
-/// `start` should be the structural change point: the parent in the
-/// 3→2 case, or the grandparent in the 2-node collapse case.
+/// `start` is the changed entry after an observation. After eviction it
+/// is the structural change point: the parent in the 3→2 case, or the
+/// grandparent in the 2-node collapse case.
 ///
 /// See §IDEA M-11.11.3.
 pub fn push_leaf_removal_violations<V: Accumulator>(

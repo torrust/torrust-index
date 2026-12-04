@@ -129,15 +129,18 @@ The selected fast path avoids redundant numerical work for a zero-identity absor
 
 ### V-entry intensity update (§IDEA M-12.5 Step 3)
 
-After absorption, the parent's V-entry intensity must be updated to
-maintain G-I4:
-
-For a nonzero terminal child, first set its V-entry intensity to zero
-and propagate that decrease. The parent's increase then transfers the
-represented value without a transient V-sum above the graph's total.
-The zeroed entry remains structurally present until its later removal.
+After absorption, the child's represented V-entry value is withdrawn
+before the parent's V-entry is updated to maintain G-I4. For a
+nonnegative terminal child, this order transfers the value without a
+transient V-sum above the graph's total. The zeroed entry remains
+structurally present until its later removal. A signed child can have
+different intermediate headroom requirements.
 
 ```rust
+vnodes.get_mut(v_id).intensity = V::zero();
+vtree::update_parent_cached_intensity(&mut vnodes, v_id, V::zero());
+vtree::propagate_v_sums(&mut vnodes, v_id);
+
 let p_entry_id = gnodes.get(parent_id).entry
     .expect("parent must have V-entry (has dependents)");
 let p_own = gnodes.get(parent_id).own;
@@ -145,6 +148,9 @@ vnodes.get_mut(p_entry_id).intensity = p_own;
 vtree::update_parent_cached_intensity(&mut vnodes, p_entry_id, p_own);
 vtree::propagate_v_sums(&mut vnodes, p_entry_id);
 ```
+
+Each intensity write also updates the consistency evidence and the
+entry's error radius in the implementation.
 
 The `expect` on `p.entry` is safe: the parent had dependents during
 Phase 1's scan (it contained `c`), so it was not in the candidate

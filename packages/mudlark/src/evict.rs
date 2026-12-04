@@ -164,8 +164,10 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(grap
 
     // ── 3. Update parent's V-entry intensity ────────────────────
     if !zero_child {
-        // Withdraw the child's represented copy before raising the
-        // parent's copy. Their combined value is unchanged by absorption.
+        // Withdraw the child's represented copy before changing the
+        // parent's copy. For nonnegative values this avoids transient
+        // double-counting; signed values can still exceed their range
+        // during the intermediate transfer.
         let old_child_entry = graph.vnodes.get(v_id.index()).intensity;
         <V::Consistency as SealedPolicy<V>>::entry_change(
             policy_permit(),
@@ -267,9 +269,9 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(grap
     graph.v_root = vtree::vtree_remove_leaf(&mut graph.vnodes, &mut graph.gnodes, v_id, graph.v_root);
 
     // ── 6b. Leaf-removal violation walk (§IDEA M-11.11.3, source 6) ─────
-    // The intensity decrease propagates to all ancestors; at each
-    // level the decreased ancestor may be a weaker uncle.  Walk
-    // from the change point to the root, checking siblings' children.
+    // The child's intensity was withdrawn before the parent's update.
+    // After structural removal, walk from the change point to the root:
+    // a decreased ancestor may be a weaker uncle to siblings' children.
     if let Some(start) = change_point {
         rebalance::push_leaf_removal_violations(&graph.vnodes, start, &mut graph.violations);
     }

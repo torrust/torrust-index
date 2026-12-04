@@ -24,17 +24,18 @@ invariant.
 
 ### Spec divergence
 
-§§IDEA M-7.4–7.5 define **two** user-facing parameters: `budget`
-(soft node-count target, triggers depth adjustment) and $H$
-(hard ceiling, $H > \text{budget}$). The hard guarantee is
-achieved via semi-internal count tracking: $|G| + S + 2 \leq H$,
-where $S$ is the live semi-internal G-node count.
+§IDEA M-7.5 derives a two-parameter model: a soft node-count target
+and a separate hard ceiling $H$ above it. Its proposed invariant is
+$|G| + S + 2 \leq H$, where $S$ is the live semi-internal G-node count.
+§IDEA M-7.4 describes the current single-parameter gate calculation;
+its derived soft limit is a trigger, not a second configured ceiling.
 
-This ADR **collapses** `budget` and $H$ into a single
-`Config.budget` that serves as the hard ceiling. The soft trigger
+The implementation exposes one `Config.budget`, intended to serve as
+the hard ceiling. The soft trigger
 is derived internally as `soft_limit = budget − required_headroom`.
-The hard guarantee is achieved via structural/convergence headroom
-analysis rather than semi-internal tracking. This simplifies the
+Structural/convergence headroom replaces semi-internal tracking in the
+intended guarantee. Its progress premise under every workload remains
+open, as §IDEA M-7.5 states. This simplifies the
 user-facing API (one parameter instead of two) and avoids
 maintaining the semi-internal counter.
 
@@ -326,31 +327,29 @@ $S = H - \max(M, 2(D_c^{\text{live}} - 1))$, recomputed on every
 4. The budget guard in `observe()` step 8 triggers on
    `node_count > soft_limit`.
 
-5. The `Config.budget` doc comment remains "hard ceiling on live
-   G-node count" — because it now _is_ a hard ceiling.
+5. The `Config.budget` doc comment states the intended hard ceiling
+   on live G-node count; OPEN-BUDGET-PROGRESS limits that claim.
 
 6. A public accessor `soft_limit() -> Option<usize>` is provided
    for observability. The returned value may differ between
    consecutive `observe()` calls as $D_c$ changes.
 
-7. **No split guard.** The dynamic headroom reservation is
-   provably sufficient: $S + 2(D_c - 1) \leq H$ holds at every
-   step by construction. No per-split budget check is needed in
-   `attempt_split()`.
+7. **No split guard in the implementation.** The dynamic headroom
+   reservation maintains $S + 2(D_c - 1) \leq H$ by construction.
+   Whether that suffices without a per-split guard depends on
+   OPEN-BUDGET-PROGRESS.
 
 ## Consequences
 
 The guarantee statements below retain the OPEN-BUDGET-PROGRESS proof obligation recorded in Context; they do not discharge it.
 
-- **Budget is a true hard ceiling.** `node_count` will never
-  exceed `budget` under any observation sequence, proven by
-  induction on the dynamic headroom invariant.
+- **Intended hard ceiling.** The induction from dynamic headroom to
+  `node_count <= budget` under every observation sequence requires
+  OPEN-BUDGET-PROGRESS; the headroom formula alone does not prove it.
 
-- **Plateau count bounded by the hard ceiling (§IDEA M-12.1.1).** The
-  Plateau–Node-Count Bound $P \leq |G| \leq H$ is a direct
-  corollary: the hard budget limits not only node count but also
-  the maximum number of plateaus — and therefore structural
-  complexity — under all conditions.
+- **Plateau count follows node count (§IDEA M-12.1.1).** The
+  unconditional part is $P \leq |G|$; the further $|G| \leq H$
+  depends on the open hard-ceiling progress premise.
 
 - **Minimum budget validation.** Users must set `budget >
 max(3^(buffer+1), 2*(depth_create - 1))`. For example, with
@@ -369,16 +368,16 @@ max(3^(buffer+1), 2*(depth_create - 1))`. For example, with
   is comparable to $D_c$ (the common case), $M$ dominates $K$ and
   the soft limit is effectively static at $H - M$.
 
-- **Clean proof of correctness.** The hard guarantee follows from
-  a single inductive step: $S_{\text{now}} + 2(D_c^{\text{now}} - 1) \leq H$.
-  No split guard, no per-call emergency check. The budget contract
-  is upheld by the feedback loop's own headroom reservation.
+- **Headroom relation.** The implementation maintains
+  $S_{\text{now}} + 2(D_c^{\text{now}} - 1) \leq H$ without a split guard.
+  Deriving the node-count ceiling also requires progress by eligible
+  evictions within the call; that premise remains open.
 
 - **No API change.** The user-facing `Config` is unchanged. The
   dynamic soft limit is an internal implementation detail.
 
-- **Split semantics preserved.** Because the hard guarantee is
-  structural (not enforced by refusing splits), the V-tree's
+- **Split semantics preserved.** Because the current mechanism does
+  not refuse splits at the budget boundary, the V-tree's
   competitive tournament governs all splits. No region is
   artificially suppressed at the budget boundary. This avoids
   benchmark inflation from suppressed splits and preserves normal

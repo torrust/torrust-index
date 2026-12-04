@@ -2045,7 +2045,7 @@ decremented on destruction — enables runtime adjustment.
 
 | Parameter               | Type    | Constraint   | Role                               |
 | ----------------------- | ------- | ------------ | ---------------------------------- |
-| $\text{budget}$         | integer | Above initial required headroom | Hard node-count budget; its derived soft limit drives gate adjustment |
+| $\text{budget}$         | integer | Above initial required headroom | Budget parameter whose derived soft limit drives gate adjustment |
 | $\alpha_{\text{relax}}$ | real    | $\in (0, 1)$ | Hysteresis fraction for relaxation |
 
 ```
@@ -2102,8 +2102,10 @@ Memory pressure falls
     → tree expands where warranted
 ```
 
-This yields a soft memory bound with graceful degradation, governed by a
-single integer that the system adjusts automatically. No garbage collection,
+This feedback gives a soft memory target with graceful degradation,
+governed by one configured integer and the live gates. Whether that
+integer bounds every observation stream is the progress question in
+§7.5. No garbage collection,
 no LRU eviction, no complex memory pooling. The existing split and eviction
 machinery does all the work.
 
@@ -2116,11 +2118,13 @@ machinery does all the work.
 
 ### 7.5 Hard Budget Guarantee
 
-**OPEN-BUDGET-PROGRESS (single-call restoration).** The stated budget guarantee requires a progress premise independent of hypothesis (C) and the static-policy fixed-point theorem. When a split spends two units of $|G|+S$ headroom, the same call must restore sufficient headroom before a later split can spend it again. Only an eviction that turns a semi-internal parent terminal lowers $|G|+S$ (by two); internal-to-semi-internal eviction and legacy promotion are neutral. The accounting alone does not prove that the required eviction occurs within that call. This is an open proof obligation for the existing guarantee; the budget formula and behavior are unchanged.
+**OPEN-BUDGET-PROGRESS (single-call restoration).** The stated budget guarantee requires a progress premise independent of hypothesis (C) and the static-policy fixed-point theorem. When a split spends two units of $|G|+S$ headroom, the same call must restore sufficient headroom before a later split can spend it again. Only an eviction that turns a semi-internal parent terminal lowers $|G|+S$ (by two); internal-to-semi-internal eviction and legacy promotion are neutral. The accounting alone does not prove that the required eviction occurs within that call. This is an open proof obligation; the current single-parameter gate calculation in §7.4 does not settle it.
 
-A hard ceiling $G_{\max}$ must accommodate the maximum transient G-node count
-from a single `observe()` call. This section derives the budget invariant
-that guarantees no call can exceed $G_{\max}$.
+A separate hard ceiling $G_{\max}$ in this derivation must accommodate the
+maximum transient G-node count from a single `observe()` call. The
+current API exposes one `Config.budget` parameter and uses the gate
+calculation in §7.4; the derivation below states the invariant that
+would establish a hard ceiling if its progress premise holds.
 
 **Parameters.**
 
