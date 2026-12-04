@@ -172,6 +172,7 @@ as the index grows:
 #     budget: None, alpha_relax: 0.75, bounded_eviction: true };
 # let mut g = GvGraph::<u64, u64, 3>::new(config);
 # g.observe(3, 10u64);
+# #[cfg(feature = "rand")]
 let cell = g.sample(&mut rand::rng()).unwrap();
 ```
 
