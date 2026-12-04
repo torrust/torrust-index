@@ -12,13 +12,13 @@ Every call to `SubspaceTracker::observe()` invokes `evolve_subspace()`, which pe
 
 `evolve_subspace()` built the composite matrix
 
-$$M = \bigl[\;\sqrt{\lambda}\, U_k \operatorname{diag}(\sigma_{1..k}) \;\big|\; X^\top\;\bigr] \;\in\; \mathbb{R}^{d \times (k+b)}$$
+$$M = \bigl[\mskip 5mu\sqrt{\lambda}\thinspace U_k \mathop{\mathrm{diag}}(\sigma_{1..k}) \mskip 5mu\big|\mskip 5mu X^\top\mskip 5mu\bigr] \mskip 5mu\in\mskip 5mu \mathbb{R}^{d \times (k+b)}$$
 
-and computed a **full dense thin SVD** of $M$ via `faer::Mat::thin_svd()`.  This produced all $\min(d,\, k{+}b)$ singular triplets, of which only the top $n = \min(k{+}b,\, d,\, \text{cap})$ were retained.
+and computed a **full dense thin SVD** of $M$ via `faer::Mat::thin_svd()`.  This produced all $\min(d,\thinspace k{+}b)$ singular triplets, of which only the top $n = \min(k{+}b,\thinspace d,\thinspace \text{cap})$ were retained.
 
 ### Cost analysis · `sec:sentinel:brandsvd-cost-analysis`
 
-The thin SVD of a $d \times c$ matrix (where $c = k{+}b$) via bidiagonalisation + divide-and-conquer costs $O(d \, c^2)$ flops, plus $O(d \, c \, n)$ for back-transforming the $n$ left singular vectors from Householder form.
+The thin SVD of a $d \times c$ matrix (where $c = k{+}b$) via bidiagonalisation + divide-and-conquer costs $O(d \thinspace c^2)$ flops, plus $O(d \thinspace c \thinspace n)$ for back-transforming the $n$ left singular vectors from Householder form.
 
 At representative dimensions:
 
@@ -51,29 +51,29 @@ Given the current rank-$k$ model $(U_k, \sigma_{1..k})$ and a new batch $X \in \
 
 **Step 1 — Project onto current basis:**
 
-$$P = U_k^\top X^\top \;\in\; \mathbb{R}^{k \times b}$$
+$$P = U_k^\top X^\top \mskip 5mu\in\mskip 5mu \mathbb{R}^{k \times b}$$
 
 **Step 2 — Compute orthogonal residual:**
 
-$$Q = X^\top - U_k\, P \;\in\; \mathbb{R}^{d \times b}$$
+$$Q = X^\top - U_k\thinspace P \mskip 5mu\in\mskip 5mu \mathbb{R}^{d \times b}$$
 
 **Step 3 — Thin QR of residual:**
 
-$$Q = Q_\perp\, R_\perp, \quad Q_\perp \in \mathbb{R}^{d \times b},\; R_\perp \in \mathbb{R}^{b \times b}$$
+$$Q = Q_\perp\thinspace R_\perp, \quad Q_\perp \in \mathbb{R}^{d \times b},\mskip 5mu R_\perp \in \mathbb{R}^{b \times b}$$
 
 **Step 4 — Small-kernel SVD:**
 
-$$K = \begin{bmatrix} \sqrt{\lambda}\,\operatorname{diag}(\sigma_{1..k}) & P \\ 0 & R_\perp \end{bmatrix} \;\in\; \mathbb{R}^{(k+b) \times (k+b)}$$
+$$K = \begin{bmatrix} \sqrt{\lambda}\thinspace\mathop{\mathrm{diag}}(\sigma_{1..k}) & P \cr 0 & R_\perp \end{bmatrix} \mskip 5mu\in\mskip 5mu \mathbb{R}^{(k+b) \times (k+b)}$$
 
-$$\hat{U}_K,\; \hat{\sigma},\; \hat{V}_K = \operatorname{thin\_svd}(K)$$
+$$\hat{U}_K,\mskip 5mu \hat{\sigma},\mskip 5mu \hat{V}_K = \mathop{\mathrm{thin\char95 svd}}(K)$$
 
 This SVD is on a **$(k{+}b) \times (k{+}b)$** matrix — e.g. 18×18 instead of 128×18.
 
 **Step 5 — Back-transform to full basis:**
 
-$$U_\text{new} = \bigl[\, U_k \;\big|\; Q_\perp \,\bigr] \;\hat{U}_K[:,\, :n] \;\in\; \mathbb{R}^{d \times n}$$
+$$U_\text{new} = \bigl[\thinspace U_k \mskip 5mu\big|\mskip 5mu Q_\perp \thinspace\bigr] \mskip 5mu\hat{U}_K[:,\thinspace :n] \mskip 5mu\in\mskip 5mu \mathbb{R}^{d \times n}$$
 
-where $n = \min(k{+}b,\, d,\, \text{cap})$.
+where $n = \min(k{+}b,\thinspace d,\thinspace \text{cap})$.
 
 ### Cost comparison · `sec:sentinel:brandsvd-cost-comparison`
 

@@ -14,7 +14,7 @@
 
 Let $[0, 2^N)$ be a discrete domain. A **complete dyadic partition** $\mathcal{C}$ of this domain is a collection of half-open dyadic intervals
 
-$$\mathcal{C} = \bigl\{[l_i, r_i) : r_i - l_i = 2^{k_i},\; k_i \geq 0\bigr\}$$
+$$\mathcal{C} = \bigl\lbrace[l_i, r_i) : r_i - l_i = 2^{k_i},\mskip 5mu k_i \geq 0\bigr\rbrace$$
 
 that tile the domain without gaps or overlaps:
 
@@ -24,7 +24,7 @@ Define the **depth** of each cell as $d_i = N - k_i$ (the number of bisections f
 
 $$\sum_{i} 2^{-d_i} = \sum_{i} \frac{r_i - l_i}{2^N} = \frac{1}{2^N}\sum_{i}(r_i - l_i) = \frac{2^N}{2^N} = 1$$
 
-This is the **Kraft equality**. Not an inequality — an equality. The partition is complete (no unused codewords) and prefix-free (no cell is a prefix of another, because they tile disjointly). Every complete dyadic partition satisfies this identity. Every set of depths $\{d_i\}$ satisfying Kraft with equality corresponds to a unique complete dyadic partition.
+This is the **Kraft equality**. Not an inequality — an equality. The partition is complete (no unused codewords) and prefix-free (no cell is a prefix of another, because they tile disjointly). Every complete dyadic partition satisfies this identity. Every set of depths $\lbrace d_i\rbrace$ satisfying Kraft with equality corresponds to a unique complete dyadic partition.
 
 **This is the foundational identity of the entire architecture.** A binary tree's leaf set, viewed as an adaptive partition of the domain, is isomorphic to a complete prefix-free binary code. The leaf depths are the codeword lengths. The partition is the code. The code is the partition. This is not an analogy.
 
@@ -185,7 +185,7 @@ The V-Tree is a tree with branching factor 2 or 3 where:
 
 The tournament maintains a single structural invariant:
 
-$$\textbf{V-I3 (Max-Uncle):}\quad c.\text{int} \leq \max\{u.\text{int} : u \in \text{uncles}(c)\}$$
+$$\textbf{V-I3 (Max-Uncle):}\quad c.\text{int} \leq \max\lbrace u.\text{int} : u \in \text{uncles}(c)\rbrace$$
 
 For finite NonNegative IEEE values the operative comparison uses the exact
 represented-leaf key $K$ in place of each rounded `int`; see §THEORY M-A.8.4.
@@ -249,7 +249,7 @@ No separate threshold, no explicit "regrowth" operation. The same competitive me
 
 **Theorem.** In any V-Tree satisfying V-I3 (max-uncle) and V-I2 (branching factor 2 or 3), with P1 (bounded below) and P5 (associativity), an entry with weight fraction $w_i = v_i.\text{int} / I_{\text{total}}$ has depth:
 
-$$d_i \leq \log_\varphi\!\left(\frac{1}{w_i}\right) + 1$$
+$$d_i \leq \log_\varphi\negthinspace\left(\frac{1}{w_i}\right) + 1$$
 
 where $\varphi = \frac{1+\sqrt{5}}{2}$.
 
@@ -265,7 +265,7 @@ This uses P1 (non-negative importance, so additional siblings cannot decrease th
 
 $$\frac{1}{w_i} = \frac{I_{\text{total}}}{I_d} = \frac{I_0}{I_d} \geq F_{d+1} \geq \varphi^{d-1}$$
 
-$$\boxed{d_i \leq \log_\varphi\!\left(\frac{1}{w_i}\right) + 1}$$
+$$\boxed{d_i \leq \log_\varphi\negthinspace\left(\frac{1}{w_i}\right) + 1}$$
 
 $\blacksquare$
 
@@ -275,20 +275,20 @@ The Fibonacci depth bound is an entropy bound in disguise. Every step down the V
 
 $$\text{depth to reach entry } i \leq \frac{\log_2(1/w_i)}{\log_2 \varphi} + O(1) = \frac{\text{self-information of } i}{\log_2 \varphi} + O(1)$$
 
-The self-information $\log_2(1/w_i)$ is the minimum number of bits needed to specify entry $i$ from the distribution $\{w_i\}$. The Fibonacci bound says the V-Tree requires at most $1/\log_2\varphi \approx 1.44$ times this minimum. **The V-Tree is a near-optimal probability routing structure.**
+The self-information $\log_2(1/w_i)$ is the minimum number of bits needed to specify entry $i$ from the distribution $\lbrace w_i\rbrace$. The Fibonacci bound says the V-Tree requires at most $1/\log_2\varphi \approx 1.44$ times this minimum. **The V-Tree is a near-optimal probability routing structure.**
 
 ### 4.3 Expected Sampling Cost
 
 **Corollary.** Proportional sampling — choosing entry $i$ with probability $w_i$ — has expected cost:
 
-$$E[\text{cost}] = \sum_i w_i \cdot d_i \leq \sum_i w_i \cdot \left(\frac{\log_2(1/w_i)}{\log_2\varphi} + 1\right) = \frac{H}{\log_2\varphi} + 1 \approx 1.44\,H + 1$$
+$$E[\text{cost}] = \sum_i w_i \cdot d_i \leq \sum_i w_i \cdot \left(\frac{\log_2(1/w_i)}{\log_2\varphi} + 1\right) = \frac{H}{\log_2\varphi} + 1 \approx 1.44\thinspace H + 1$$
 
 where $H = \sum_i w_i \log_2(1/w_i)$ is the Shannon entropy. $\square$
 
 **Comparison to optimal:**
 
-- **Information-theoretic lower bound:** $H / \log_2 3 \approx 0.63\,H$ (maximum $\log_2 3$ bits per step at a 3-node)
-- **V-Tree upper bound:** $1.44\,H + 1$
+- **Information-theoretic lower bound:** $H / \log_2 3 \approx 0.63\thinspace H$ (maximum $\log_2 3$ bits per step at a 3-node)
+- **V-Tree upper bound:** $1.44\thinspace H + 1$
 - **Gap:** $\log_\varphi 3 \approx 2.28$
 
 The 2.28× gap is the cost of maintaining the ranking through purely local operations (the uncle constraint). A globally optimal structure would achieve the lower bound but would require non-local restructuring on every update. The V-Tree's locality — every violation is resolved by touching $O(1)$ nodes in a bounded neighbourhood — is what makes the structure practical.
@@ -305,7 +305,7 @@ The Fibonacci recurrence appears in both AVL trees and V-Trees:
 
 |                | AVL                                     | V-Tree                                  |
 | -------------- | --------------------------------------- | --------------------------------------- |
-| **Constraint** | Height-balance ($\|h_L - h_R\| \leq 1$) | Max-uncle ($c \leq \max\{u\}$)          |
+| **Constraint** | Height-balance ($\Vert h_L - h_R\Vert \leq 1$) | Max-uncle ($c \leq \max\lbrace u\rbrace$)          |
 | **Nature**     | Structural (heights)                    | Value-based (importances)               |
 | **Recurrence** | $N_h \geq N_{h-1} + N_{h-2} + 1$        | $I_{k-2} \geq I_{k-1} + I_k$            |
 | **Growth**     | Minimum nodes grow as $\varphi^h$       | Minimum importance grows as $\varphi^d$ |
@@ -700,7 +700,7 @@ The first two learn per-axis feature vocabularies. The third discovers significa
 
 For an element at position $k$ in a vocabulary of size $p$, define the **rank–co-rank pair**:
 
-$$\hat{k} = (k, \; p - 1 - k)$$
+$$\hat{k} = (k, \mskip 5mu p - 1 - k)$$
 
 The pair lies on the anti-diagonal $k + (p - 1 - k) = p - 1$. When the vocabulary changes:
 
@@ -725,7 +725,7 @@ On observation $(x, y, \Delta)$:
 
 $$\mathcal{G}_x.\text{observe}(x, \Delta) \to k = \text{ord}_x(x), \quad p_x = |P_x|$$
 $$\mathcal{G}_y.\text{observe}(y, \Delta) \to j = \text{ord}_y(y), \quad p_y = |P_y|$$
-$$\mathcal{G}_z.\text{observe}\!\left(\zeta\bigl((k, p_x{-}1{-}k),\;(j, p_y{-}1{-}j)\bigr), \Delta\right)$$
+$$\mathcal{G}_z.\text{observe}\negthinspace\left(\zeta\bigl((k, p_x{-}1{-}k),\mskip 5mu(j, p_y{-}1{-}j)\bigr), \Delta\right)$$
 
 Each tree is a standard unmodified code. Only the routing (coordinate computation) is novel.
 
@@ -745,7 +745,7 @@ Every property of the base code holds for the joint code — because the joint c
 | --- | --- |
 | Kraft equality        | $\sum 2^{-d_i} = 1$ over joint codewords                        |
 | Fibonacci depth bound | $d_i \leq \log_\varphi(1/w_i) + 1$ for joint entries            |
-| Sampling cost         | $\leq 1.44\,H_z + 1$ expected                                   |
+| Sampling cost         | $\leq 1.44\thinspace H_z + 1$ expected                                   |
 | Eviction accounting | Finite event bound under §A.7; height estimates conditional; actual drain costs follow §§A.8.3–A.8.6 |
 | Energy conservation   | $\mathcal{G}_z.\text{root.sum}$ conserved through all mutations |
 | Vocabulary coherence  | Total cascade → all live entries reference current vocabulary   |
@@ -771,7 +771,7 @@ The two views have complementary representation costs. Structures that are simpl
 
 ### 12.2 The Five-Code Architecture
 
-$$\boxed{(x,y,\Delta)} \xrightarrow{\text{marginals + Hilbert}} \underbrace{\mathcal{G}_x \otimes \mathcal{G}_y}_{\text{axis features}} \;\Big\|\; \underbrace{\mathcal{G}_H}_{\text{spatial features}} \xrightarrow{\zeta(\text{r-cr})} \underbrace{\mathcal{G}_z}_{\text{interactions}} \;\Big\|\; \mathcal{G}_H \xrightarrow{\zeta(\text{r-cr})} \underbrace{\mathcal{G}_\mu}_{\text{cross-view}}$$
+$$\boxed{(x,y,\Delta)} \xrightarrow{\text{marginals + Hilbert}} \underbrace{\mathcal{G}_x \otimes \mathcal{G}_y}_{\text{axis features}} \mskip 5mu\Big\Vert\mskip 5mu \underbrace{\mathcal{G}_H}_{\text{spatial features}} \xrightarrow{\zeta(\text{r-cr})} \underbrace{\mathcal{G}_z}_{\text{interactions}} \mskip 5mu\Big\Vert\mskip 5mu \mathcal{G}_H \xrightarrow{\zeta(\text{r-cr})} \underbrace{\mathcal{G}_\mu}_{\text{cross-view}}$$
 
 Five independent 1D codes in two layers:
 
@@ -1000,11 +1000,11 @@ The theorem concerns the repair recurrence, not an iteration ceiling. The source
 
 ### A.8.1 Binary-expansion cost
 
-For each ternary node, expand it conceptually into a binary node isolating its heaviest child and a binary node joining the other two. Apply this throughout the tree without changing the entries. Let $F$ be the exact weighted external path length of this expanded binary tree. Equivalently, if $W(x)$ is the exact sum of the entry weights below $x$ and $d(e)$ is an entry's actual depth, then $F = \sum_e W(e)d(e) + \sum_{p:\,|\operatorname{children}(p)|=3}(W(p)-\max_{x\in\operatorname{children}(p)}W(x))$.
+For each ternary node, expand it conceptually into a binary node isolating its heaviest child and a binary node joining the other two. Apply this throughout the tree without changing the entries. Let $F$ be the exact weighted external path length of this expanded binary tree. Equivalently, if $W(x)$ is the exact sum of the entry weights below $x$ and $d(e)$ is an entry's actual depth, then $F = \sum_e W(e)d(e) + \sum_{p:\thinspace|\mathop{\mathrm{children}}(p)|=3}(W(p)-\max_{x\in\mathop{\mathrm{children}}(p)}W(x))$.
 
 **Derived.** Contraction preserves $F$: lowering its two merged subtrees adds precisely the ternary correction it removes. Standard promotion of children of weights $a,b$ beside a sibling of weight $s$ changes $F$ by $s-\max(a,b,s)\leq0$. Skip promotion of subtrees of weights $c,s$ beside uncle $u$ changes $F$ by $u-\max(c,s,u)$. An ordinary skip has $c>u$ after the final recheck, so its change is strictly negative. An escalation skip has either the isolated child or its merged sibling strictly heavier than the current uncle, so its change is also strictly negative; this includes indirect escalation and a grandparent contraction that reparents the affected nodes. These formulas depend on exact subtree weights, not on the rounded structural scalars.
 
-Legacy promotion need not decrease $F$. There are at most $S$ such promotions, where $S$ is the initial semi-internal count (§THEORY M-A.12). Divide the execution at these finitely many events. Within each resulting interval the entry multiset is fixed. With $n$ entries a binary expansion has depth at most $n-1$, so $F$ takes only finitely many values: each is a sum of the fixed weights times integer depths in $\{0,\ldots,n-1\}$. This supplies well-foundedness even for arbitrary fixed real weights; boundedness alone would not. For same-format finite IEEE leaves considered as exact real numbers, $F$ is additionally an integer multiple of that format's smallest positive subnormal.
+Legacy promotion need not decrease $F$. There are at most $S$ such promotions, where $S$ is the initial semi-internal count (§THEORY M-A.12). Divide the execution at these finitely many events. Within each resulting interval the entry multiset is fixed. With $n$ entries a binary expansion has depth at most $n-1$, so $F$ takes only finitely many values: each is a sum of the fixed weights times integer depths in $\lbrace 0,\ldots,n-1\rbrace$. This supplies well-foundedness even for arbitrary fixed real weights; boundedness alone would not. For same-format finite IEEE leaves considered as exact real numbers, $F$ is additionally an integer multiple of that format's smallest positive subnormal.
 
 ### A.8.2 Neutral repairs cannot continue indefinitely
 
@@ -1014,13 +1014,13 @@ Only contraction of $p$ and standard promotion into $p$ can now change its child
 
 The children of this ternary $p$ are all at most $U$, so none can trigger contraction by being violated. A grandchild can trigger contraction of $p$ only through its uniquely heaviest child $h$ of weight $H$: every descendant of either other child has weight at most that child's weight, which is at most an uncle's weight. This reasoning covers grandparent contractions in both ordinary resolve and escalation. If the maximum is tied, no grandchild can violate against the other maximum and contraction cannot occur at all. In the remaining case let $B=\max(a,b)$; just before contraction, some direct child of $h$ has weight greater than $B$.
 
-That contraction isolates $h$ and creates its sibling $m$ of weight $M=a+b$, whose children have weights $a,b$. While $p$ remains binary, no direct child of $h$ can be promoted by standard promotion: every such weight is at most $H<M$, its sole uncle's weight. No direct child of $m$ can be promoted either, since $a,b\leq H$. Skips are excluded by strict decrease. The only possible change to the direct child list of $h$ is therefore contraction of $h$, which preserves its maximum child and cannot lower the maximum. Changes deeper down preserve these child weights. The condition $\max\{W(x):x\text{ child of }h\}>B$ persists.
+That contraction isolates $h$ and creates its sibling $m$ of weight $M=a+b$, whose children have weights $a,b$. While $p$ remains binary, no direct child of $h$ can be promoted by standard promotion: every such weight is at most $H<M$, its sole uncle's weight. No direct child of $m$ can be promoted either, since $a,b\leq H$. Skips are excluded by strict decrease. The only possible change to the direct child list of $h$ is therefore contraction of $h$, which preserves its maximum child and cannot lower the maximum. Changes deeper down preserve these child weights. The condition $\max\lbrace W(x):x\text{ child of }h\rbrace>B$ persists.
 
 The only possible standard promotion back into $p$ is now promotion of $m$: $h$ is not violated because $H\leq U$. That promotion restores the same three subtree roots and necessarily triggers indirect escalation, because a child of $h$ still exceeds $B$. As above, the merged node has weight $M>U$, forcing an ancestor change or a strict-decrease skip. This contradicts the assumed neutral interval. Thus $p$ cannot change infinitely often, and there is no infinite neutral repair sequence. Together with the finite number of strict decreases and legacy events, this proves termination. $\square$
 
 ### A.8.3 Scope, cost and witnesses
 
-**Derived cost bound.** The proof is qualitative rather than a logarithmic repair bound. A deliberately loose finite bound follows from the same argument: with $N=n+S$ possible entry identities, there are at most $T_N=2N\,16^N N!$ ordered entry-labelled tree shapes with at most $2N-1$ nodes. In an interval without legacy creation, a productive resolve cannot revisit a shape: exact weights and semi-internal flags are fixed, and repeating the intervening choices would otherwise give an infinite repair sequence. Hence at most $(S+1)T_N+S$ productive resolves occur. Each resolve uses at most five primitives. This combinatorial bound is not a practical iteration budget, an amortized height bound, or a justification for the source ceiling.
+**Derived cost bound.** The proof is qualitative rather than a logarithmic repair bound. A deliberately loose finite bound follows from the same argument: with $N=n+S$ possible entry identities, there are at most $T_N=2N\thinspace 16^N N!$ ordered entry-labelled tree shapes with at most $2N-1$ nodes. In an interval without legacy creation, a productive resolve cannot revisit a shape: exact weights and semi-internal flags are fixed, and repeating the intervening choices would otherwise give an infinite repair sequence. Hence at most $(S+1)T_N+S$ productive resolves occur. Each resolve uses at most five primitives. This combinatorial bound is not a practical iteration budget, an amortized height bound, or a justification for the source ceiling.
 
 For $k$ elementary regroupings, refolding and complete rechecking at bounded fanout adds $O(\sum_{i=1}^{k}h_i)\subseteq O(kh_{\max})$ arithmetic, cache and candidate work. A finite initial queue of size $Q_0$ incurs at most $Q_0$ plus the number of appended candidates in pops, including stale entries. This counts the added refold/recheck work only; existing depth invalidation and other structural maintenance are separate. Exact and Opaque implementations need no additional refold walks for this theorem.
 
@@ -1076,9 +1076,9 @@ Current represented leaf weights are fixed throughout a drain (one `rebalance` c
 
 ## A.10 Bounded Plateau Change Per Eviction
 
-**Lemma.** $\Delta P \in \{-2, -1, 0, +1, +2\}$ per eviction.
+**Lemma.** $\Delta P \in \lbrace-2, -1, 0, +1, +2\rbrace$ per eviction.
 
-**Sketch.** Eviction at depth $d$ changes the contour to $d-1$ at coordinates $[l, r)$. Two boundary points, each contributing $\Delta \in \{-1, 0, +1\}$ depending on whether the far-side depth equals $d$ (new transition: $+1$), $d-1$ (removed transition: $-1$), or neither (unchanged: $0$). Sum of two such contributions gives $\Delta P \in \{-2, \ldots, +2\}$. All five values are constructively achievable. $\square$
+**Sketch.** Eviction at depth $d$ changes the contour to $d-1$ at coordinates $[l, r)$. Two boundary points, each contributing $\Delta \in \lbrace-1, 0, +1\rbrace$ depending on whether the far-side depth equals $d$ (new transition: $+1$), $d-1$ (removed transition: $-1$), or neither (unchanged: $0$). Sum of two such contributions gives $\Delta P \in \lbrace-2, \ldots, +2\rbrace$. All five values are constructively achievable. $\square$
 
 ---
 
@@ -1088,7 +1088,7 @@ Current represented leaf weights are fixed throughout a drain (one `rebalance` c
 
 **OPEN-BUDGET-PROGRESS.** The sketch asserts that evictions restore headroom within the call. A split adds two to $|G|+S$; only removal of the last child of a semi-internal parent subtracts two, while other evictions and legacy promotions are neutral. Sufficient such progress before another split is an unproved premise (§IDEA M-7.5), not a consequence of §A.7 or hypothesis (C). The invariant remains the stated contract; this note records its proof obligation without changing the budget mechanism.
 
-**Sketch.** Per `observe()`: the catalytic split adds 2 G-nodes ($\Delta(|G|+S) = +2$). Legacy promotions: $\Delta|G| = +1$, $\Delta S = -1$, net $\Delta(|G|+S) = 0$. Evictions: $\Delta|G| = -1$, $\Delta S \in \{-1, +1\}$, net $\Delta(|G|+S) \leq 0$. So the only positive change is the split's $+2$. The $+2$ headroom in the invariant absorbs exactly one split. The soft trigger fires before headroom is exhausted; evictions restore it. Minimum $G_{\max} \geq 5$: initialization gives $1 + 0 + 2 = 3$; bootstrap split pushes to $3 + 0 + 2 = 5$. $\square$
+**Sketch.** Per `observe()`: the catalytic split adds 2 G-nodes ($\Delta(|G|+S) = +2$). Legacy promotions: $\Delta|G| = +1$, $\Delta S = -1$, net $\Delta(|G|+S) = 0$. Evictions: $\Delta|G| = -1$, $\Delta S \in \lbrace-1, +1\rbrace$, net $\Delta(|G|+S) \leq 0$. So the only positive change is the split's $+2$. The $+2$ headroom in the invariant absorbs exactly one split. The soft trigger fires before headroom is exhausted; evictions restore it. Minimum $G_{\max} \geq 5$: initialization gives $1 + 0 + 2 = 3$; bootstrap split pushes to $3 + 0 + 2 = 5$. $\square$
 
 ---
 
@@ -1149,7 +1149,7 @@ These invariants hold throughout the system's lifecycle:
 | --- | --- | --- |
 | **Kraft Equality**             | $\sum_{\text{contour}} 2^{-d_i} = 1$                           | Structural: dyadic partition completeness |
 | **Energy Conservation**        | Root sum = total observed mass                                 | G-I1: summation invariant                 |
-| **Tournament Ordering**        | $c.\text{int} \leq \max\{u.\text{int}\}$ at all non-root nodes | V-I3: max-uncle constraint                |
+| **Tournament Ordering**        | $c.\text{int} \leq \max\lbrace u.\text{int}\rbrace$ at all non-root nodes | V-I3: max-uncle constraint                |
 | **Depth Bound**                | $d_i \leq \log_\varphi(1/w_i) + 1$ (when P1 + P5)              | Fibonacci recurrence from V-I3            |
 | **Sampling Bound**             | $E[\text{cost}] \leq 1.44H + 1$ (when P1 + P5)                 | Corollary of depth bound                  |
 | **Budget Ceiling** | $\lvert G\rvert+S+2\leq G_{\max}$ | Per-observe accounting; OPEN-BUDGET-PROGRESS (§A.11) |

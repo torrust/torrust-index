@@ -623,17 +623,17 @@ where
 | ------------------------- | ------------- | --------------------- | ------------------------------------------- |
 | `new`                     | Construction  | $O(w)$ noise          | Validated config → warmed root tracker      |
 | `ingest`                  | Observation   | $O(n × \text{cells})$ | Batch processing, returns `BatchReport`     |
-| `decay`                   | Temporal      | $O(\|G\|)$            | Global importance attenuation               |
-| `decay_subtree`           | Temporal      | $O(\|G_{sub}\|)$      | Subtree importance attenuation              |
+| `decay`                   | Temporal      | $O(\Vert G\Vert)$            | Global importance attenuation               |
+| `decay_subtree`           | Temporal      | $O(\Vert G_{sub}\Vert)$      | Subtree importance attenuation              |
 | `reset`                   | Lifecycle     | $O(w)$                | Re-initialise to fresh state                |
-| `health`                  | Diagnostic    | $O(\|cells\|)$        | Operational health snapshot                 |
+| `health`                  | Diagnostic    | $O(\Vert cells\Vert)$        | Operational health snapshot                 |
 | `config`                  | Accessor      | $O(1)$                | Read-only config reference                  |
 | `graph`                   | Accessor      | $O(1)$                | Read-only G-V Graph reference               |
 | `analysis_set`            | Accessor      | $O(1)$                | Current analysis set                        |
 | `cells_tracked`           | Accessor      | $O(1)$                | Number of active trackers                   |
 | `lifetime_observations`   | Accessor      | $O(1)$                | Total real observations                     |
 | `degenerate_cells_skipped`| Accessor      | $O(1)$                | Cells excluded for width < 2                |
-| `cell_gnodes`             | Accessor      | $O(\|cells\|)$        | List all tracked cell handles               |
+| `cell_gnodes`             | Accessor      | $O(\Vert cells\Vert)$        | List all tracked cell handles               |
 | `inspect_cell`            | Diagnostic    | $O(1)$                | Detailed cell state snapshot                |
 
 #### `new(config: SentinelConfig<V>) -> Result<Self, ConfigErrors>` · `sec:sentinel:api-spectral-sentinel-new`

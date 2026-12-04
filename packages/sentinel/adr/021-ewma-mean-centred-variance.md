@@ -8,17 +8,17 @@ The algorithm specification (§ALGO S-4.2, Phase 3) has been amended to replace 
 
 ### Problem · `sec:sentinel:latentvar-problem`
 
-The within-batch population variance $\operatorname{Var}(Z_{:,j}) = \frac{1}{b}\sum_i (z_{ij} - \bar{Z}_j)^2$ has a systematic negative bias of $\frac{b-1}{b}$ relative to the surprise numerator's expected value:
+The within-batch population variance $\mathop{\mathrm{Var}}(Z_{:,j}) = \frac{1}{b}\sum_i (z_{ij} - \bar{Z}_j)^2$ has a systematic negative bias of $\frac{b-1}{b}$ relative to the surprise numerator's expected value:
 
 | Batch size $b$ | Bias          | Effect                                              |
 | -------------- | ------------- | --------------------------------------------------- |
-| 1              | $-100\%$      | Variance erodes to $\varepsilon$; surprise → $10^5$ |
-| 2              | $-50\%$       | Severe underestimate; surprise doubled               |
-| 4              | $-25\%$       | Material; surprise inflated by 33%                   |
-| 16             | $-6.25\%$     | Significant at precision targets                     |
-| 64+            | $< -1.6\%$    | Negligible                                           |
+| 1              | $-100\char37$      | Variance erodes to $\varepsilon$; surprise → $10^5$ |
+| 2              | $-50\char37$       | Severe underestimate; surprise doubled               |
+| 4              | $-25\char37$       | Material; surprise inflated by 33%                   |
+| 16             | $-6.25\char37$     | Significant at precision targets                     |
+| 64+            | $< -1.6\char37$    | Negligible                                           |
 
-The surprise score divides by $\nu^{(z)}_j + \varepsilon$, so the underestimate inflates surprise scores.  At $b = 1$ (which occurs at per-cell trackers receiving one observation per ingestion cycle), the variance collapses to zero every batch, the EWMA decays toward $\varepsilon$, and per-dimension surprise contributions reach $O(10^5)$.  At $b = 2$ (coordination trackers with two contributing cells), the $-50\%$ bias produces a sustained $2\times$ surprise overestimate.
+The surprise score divides by $\nu^{(z)}_j + \varepsilon$, so the underestimate inflates surprise scores.  At $b = 1$ (which occurs at per-cell trackers receiving one observation per ingestion cycle), the variance collapses to zero every batch, the EWMA decays toward $\varepsilon$, and per-dimension surprise contributions reach $O(10^5)$.  At $b = 2$ (coordination trackers with two contributing cells), the $-50\char37$ bias produces a sustained $2\times$ surprise overestimate.
 
 This is not a hypothetical concern in practice: a host that ingests **one observation per call** ($b = 1$ always at the root tracker) operates at the worst-case batch size for this bias.
 
@@ -28,11 +28,11 @@ The amended formula computes deviations from the **EWMA mean** $\mu^{(z)}_j$ rat
 
 **Subsequent batches ($t > 0$):**
 
-$$\nu^{(z)}_j \leftarrow \lambda\,\nu^{(z)}_j + \alpha \cdot \max\!\left(\frac{1}{b}\sum_{i=1}^{b}(z_{ij} - \mu^{(z)}_j)^2,\;\varepsilon\right)$$
+$$\nu^{(z)}_j \leftarrow \lambda\thinspace\nu^{(z)}_j + \alpha \cdot \max\negthinspace\left(\frac{1}{b}\sum_{i=1}^{b}(z_{ij} - \mu^{(z)}_j)^2,\mskip 5mu\varepsilon\right)$$
 
 **First batch ($t = 0$):**
 
-$$\nu^{(z)}_j \leftarrow \max\!\left(\frac{1}{b}\sum_{i=1}^{b} z_{ij}^2,\;\varepsilon\right)$$
+$$\nu^{(z)}_j \leftarrow \max\negthinspace\left(\frac{1}{b}\sum_{i=1}^{b} z_{ij}^2,\mskip 5mu\varepsilon\right)$$
 
 (using the pre-allocated $\mu^{(z)} = \mathbf{0}$ as centring reference, which makes the $t = 0$ formula a special case of the $t > 0$ formula).
 
@@ -46,7 +46,7 @@ The spec also mandates:
 
 The within-batch component contributes $\frac{b-1}{b}\sigma^2$ (same as the old formula).  The batch-mean-vs.-EWMA-mean component contributes $\frac{\sigma^2}{b}$.  They sum to $\sigma^2$ regardless of $b$ — exact cancellation of the $\frac{b-1}{b}$ bias.
 
-The residual bias is $\operatorname{Var}(\mu^{(z)}_j) \approx \frac{\alpha}{b(1+\lambda)}\sigma^2$ — positive (safe direction: dampens surprise), small, worst-case $+0.5\%$ at $b = 1$, $\lambda = 0.99$.
+The residual bias is $\mathop{\mathrm{Var}}(\mu^{(z)}_j) \approx \frac{\alpha}{b(1+\lambda)}\sigma^2$ — positive (safe direction: dampens surprise), small, worst-case $+0.5\char37$ at $b = 1$, $\lambda = 0.99$.
 
 ### Trade-offs accepted · `sec:sentinel:latentvar-accepted-tradeoffs`
 
@@ -140,7 +140,7 @@ The implementation has **5 gaps** between the current code and the amended spec:
    }
    ```
 
-   The floor is $25\times$ below the null-hypothesis variance of $0.25$ and may bind on degenerate streams. For cell inputs in $\{-1/2,1/2\}^{d}$, unit basis columns give $|z_j| \leq \sqrt{d}/2$; a mean initialized at zero and subsequently seeded or convexly averaged from such coordinates obeys the same bound. Thus $(z_j-\mu_j)^2 \leq d$, giving each contribution and its rank average the bound $d/(0.01+\varepsilon) \leq 100d$ for $\varepsilon>0$, up to floating-point roundoff.
+   The floor is $25\times$ below the null-hypothesis variance of $0.25$ and may bind on degenerate streams. For cell inputs in $\lbrace-1/2,1/2\rbrace^{d}$, unit basis columns give $|z_j| \leq \sqrt{d}/2$; a mean initialized at zero and subsequently seeded or convexly averaged from such coordinates obeys the same bound. Thus $(z_j-\mu_j)^2 \leq d$, giving each contribution and its rank average the bound $d/(0.01+\varepsilon) \leq 100d$ for $\varepsilon>0$, up to floating-point roundoff.
 
 5. **Test expectations.** Several existing tests assert against the old formula's behaviour:
 
@@ -163,7 +163,7 @@ The implementation has **5 gaps** between the current code and the amended spec:
 | `b2_no_systematic_surprise_inflation`               | At $b = 2$, surprise ratio near 1.0 (no 2× inflation)                      |
 | `runtime_floor_prevents_degenerate_collapse`        | Constant-observation stream: `lat_var` ≥ $10^{-2}$                          |
 | `update_order_variance_before_mean`                 | Variance update uses pre-update mean (white-box: instrument `lat_mean` read) |
-| `batch_size_invariant_surprise_ratio`               | Surprise ratio $\approx 1.0$ at $b \in \{1, 2, 4, 16, 64\}$ (self-consistency) |
+| `batch_size_invariant_surprise_ratio`               | Surprise ratio $\approx 1.0$ at $b \in \lbrace 1, 2, 4, 16, 64\rbrace$ (self-consistency) |
 
 ### Impact on hosts · `sec:sentinel:latentvar-host-impact`
 
@@ -173,7 +173,7 @@ Behavioural effects for hosts operating at small batch sizes:
 
 - **$b = 1$:** Surprise scores drop from potentially $O(10^5)$ to $O(1)$.  Any confidence quality factor derived from surprise will be dramatically more stable during warm-up and during production when the distribution is well-behaved.
 
-- **Confidence convergence:** Faster.  At $b = 1$ the old formula inflated surprise by no fixed factor at all: the variance collapsed every batch and the EWMA decayed toward $\varepsilon$, so per-dimension surprise reached $O(10^5)$ and baseline settling was delayed for as long as that erosion ran.  The bounded factors the bias table derives belong to the larger batches — $2\times$ at $b = 2$, $33\%$ at $b = 4$.  The new formula's self-consistency property means surprise starts near $1.0$ immediately.
+- **Confidence convergence:** Faster.  At $b = 1$ the old formula inflated surprise by no fixed factor at all: the variance collapsed every batch and the EWMA decayed toward $\varepsilon$, so per-dimension surprise reached $O(10^5)$ and baseline settling was delayed for as long as that erosion ran.  The bounded factors the bias table derives belong to the larger batches — $2\times$ at $b = 2$, $33\char37$ at $b = 4$.  The new formula's self-consistency property means surprise starts near $1.0$ immediately.
 
 - **CUSUM sensitivity:** Unchanged in steady state (the CUSUM reference tracks the same signal).  During transitions, surprise CUSUM drift is shorter-lived (the $\nu$ co-adaptation described in §ALGO S-4.2 dampens sustained elevation).
 
@@ -202,6 +202,6 @@ No consumer code changes are required.  The surprise formula references $\nu^{(z
 
 - **Regime-transition behaviour changes.**  Surprise spikes after mean shifts are shorter-lived.  The first batch fires at full strength; subsequent batches' $\nu$ co-adapts, progressively dampening the ratio.  Displacement inherits the primary detection role during transitions.
 
-- **Convergence benchmarks (ADR-S-013) may need updating.** Convergence times at $b_{\text{noise}} = 4$ may improve (the $-25\%$ bias that contributed to displacement bimodality is eliminated).  At $b_{\text{noise}} \geq 16$, changes are negligible.
+- **Convergence benchmarks (ADR-S-013) may need updating.** Convergence times at $b_{\text{noise}} = 4$ may improve (the $-25\char37$ bias that contributed to displacement bimodality is eliminated).  At $b_{\text{noise}} \geq 16$, changes are negligible.
 
 - **Runtime floor gives a dimension-dependent bound for cell inputs.** With centred bits, unit basis columns and convex mean updates from an initial zero, each surprise contribution and their rank average are at most $d/(0.01+\varepsilon) \leq 100d$, up to roundoff. This replaces the corresponding $d/\varepsilon$ bound from an epsilon-only variance floor; it does not bound surprise for unbounded coordination-score vectors.

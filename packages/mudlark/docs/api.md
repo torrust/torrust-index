@@ -1034,7 +1034,7 @@ semi-internal or internal (with frozen pre-split intensity — see
   `intensity = g.own` (frozen baseline from before the split).
   Both halves have children, so no narrowing occurs.
 
-Expected cost: $\leq 1.44\,H + O(1)$ node visits, where $H$ is the
+Expected cost: $\leq 1.44\thinspace H + O(1)$ node visits, where $H$ is the
 Shannon entropy of the weight distribution. See §THEORY M-4.3 for
 the tight bound and §IDEA M-18.1 for the Fibonacci overhead analysis.
 

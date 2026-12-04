@@ -20,7 +20,7 @@ decomposition, accumulator sub-traits),
 accumulation type `V`, and the domain bit-width `N`.
 
 The spec defines the importance interface as a value space
-$\mathcal{V} = (I,\; \oplus,\; \nu,\; \preceq)$ with a base axiom
+$\mathcal{V} = (I,\mskip 5mu \oplus,\mskip 5mu \nu,\mskip 5mu \preceq)$ with a base axiom
 set **P0** (§IDEA M-2.2) and five optional properties P1–P5 (§IDEA M-2.3).
 Features are enabled by individual properties, not by membership in
 a named tier:
@@ -28,11 +28,11 @@ a named tier:
 | Property | Statement                                                                        | Enables                                                                    |
 | -------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | **P0**   | Closure + Commutativity + Compatibility + Totality + Well-typing                 | Governance: compare, aggregate, rebalance, promote, evict                  |
-| **P1**   | Bounded below: $\exists\, \bot \in I : \forall\, x,\; \bot \preceq x$            | Proportional sampling                                                      |
-| **P2**   | Grounded: $\forall\, a \in I : \nu \preceq a$ (implies P1)                       | Violation-free insertion                                                   |
+| **P1**   | Bounded below: $\exists\thinspace \bot \in I : \forall\thinspace x,\mskip 5mu \bot \preceq x$            | Proportional sampling                                                      |
+| **P2**   | Grounded: $\forall\thinspace a \in I : \nu \preceq a$ (implies P1)                       | Violation-free insertion                                                   |
 | **P3**   | Idempotent ground: $\nu \oplus \nu = \nu$                                        | Violation-free structural nodes after split                                |
-| **P4**   | Identity element: $\forall\, a \in I : \nu \oplus a = a$ (implies P3)            | Ghost eviction fast path, sum-propagation early termination                |
-| **P5**   | Associativity: $\forall\, a,b,c : (a \oplus b) \oplus c = a \oplus (b \oplus c)$ | Propagation-free structural rearrangement; Fibonacci depth bound (with P1) |
+| **P4**   | Identity element: $\forall\thinspace a \in I : \nu \oplus a = a$ (implies P3)            | Ghost eviction fast path, sum-propagation early termination                |
+| **P5**   | Associativity: $\forall\thinspace a,b,c : (a \oplus b) \oplus c = a \oplus (b \oplus c)$ | Propagation-free structural rearrangement; Fibonacci depth bound (with P1) |
 
 The spec identifies four named configurations (§IDEA M-8.6.1), each with a
 different property profile:
@@ -200,7 +200,7 @@ All provided implementations satisfy P0–P5 by construction: `zero()`
 is always `0` / `0.0`, which is both the additive identity and the
 minimum of the unsigned / non-negative range. Under the additive
 collapse theorem (§IDEA M-2.5.1), this uniquely determines the Standard
-configuration $(\mathbb{R}_{\geq 0},\; +,\; 0,\; \leq)$.
+configuration $(\mathbb{R}_{\geq 0},\mskip 5mu +,\mskip 5mu 0,\mskip 5mu \leq)$.
 
 A user may implement `Accumulator` for a custom newtype (e.g. a
 saturating or fixed-point type) provided it upholds the full Standard

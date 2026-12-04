@@ -138,8 +138,8 @@ essentially $O(1)$.
 
 ### 4.3 Sampling — `sample(&mut rng)`
 
-**Design claim:** Expected node visits $\leq 1.44\,H + \log_\varphi\!\sqrt{5}
-\approx 1.44\,H + 1.67$ where $H$ is the Shannon entropy of the weight
+**Design claim:** Expected node visits $\leq 1.44\thinspace H + \log_\varphi\negthinspace\sqrt{5}
+\approx 1.44\thinspace H + 1.67$ where $H$ is the Shannon entropy of the weight
 distribution (§IDEA M-18.2, §THEORY M-4.3). Lower entropy → fewer
 coin flips → faster.
 
@@ -506,7 +506,7 @@ floating-point arithmetic overhead from the depth effect.
 | #   | Claim                                        | Source        | Verdict                                                 |
 | --- | -------------------------------------------- | ------------- | ------------------------------------------------------- |
 | 1 | $O(d_\text{geo})$ amortised observe | §IDEA M-18.8–M-18.9 | Empirically consistent on measured workloads; repair-cost premise remains unproved |
-| 2   | $O(1.44\,H + 1.67)$ entropy-optimal sampling | §IDEA M-18.2  | **Confirmed**                                           |
+| 2   | $O(1.44\thinspace H + 1.67)$ entropy-optimal sampling | §IDEA M-18.2  | **Confirmed**                                           |
 | 3   | $O(d_{\text{geo}})$ point query (at most $O(N)$) | §IDEA M-5.2    | **Confirmed**                                           |
 | 4   | $O(1)$ plateau borrow                        | §API M-3.3    | **Confirmed**                                           |
 | 5   | $O(N)$ range sum                             | §IDEA M-4.6   | **Confirmed**                                           |

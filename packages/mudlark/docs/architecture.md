@@ -353,7 +353,7 @@ Weighted random walk from V-root to leaf entry, choosing each child
 with probability proportional to its cached intensity via
 cumulative-sum scan over `PackedChildren::intensities`. Returns
 `Option<Cell<C, V>>` — `None` when total intensity is zero.
-Expected cost: $O(1.44\,H)$ where $H$ is the Shannon entropy.
+Expected cost: $O(1.44\thinspace H)$ where $H$ is the Shannon entropy.
 Requires `V: Weighable`.
 
 ### 5.5 Evictable flag propagation — `vtree::propagate_evictable_flags`

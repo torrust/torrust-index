@@ -66,7 +66,7 @@ Eviction requires `depth > D_evict`. When `D_evict` reaches its
 floor (`buffer + 1`), the maximum number of entries that can exist
 at depth $\leq$ floor is bounded by:
 
-$$n_{\max} = 3^{\,\text{buffer} + 1}$$
+$$n_{\max} = 3^{\thinspace\text{buffer} + 1}$$
 
 This is the theoretical hard wall: beyond this count, the V-tree
 must contain entries deeper than the floor, and those become
@@ -155,7 +155,7 @@ The induction below uses OPEN-BUDGET-PROGRESS: its maximum-further-overshoot ste
 The solution is to recompute $S$ on every `adjust_depth_gates()`
 call, tracking the current $D_c$:
 
-$$S = H - \max\bigl(M,\; 2(D_c^{\text{live}} - 1)\bigr)$$
+$$S = H - \max\bigl(M,\mskip 5mu 2(D_c^{\text{live}} - 1)\bigr)$$
 
 This is self-consistent because the proof is inductive:
 

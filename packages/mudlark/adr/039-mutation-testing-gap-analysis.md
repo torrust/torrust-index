@@ -76,7 +76,7 @@ reconstruction output is never checked against known expected values.
 independently computed expected values. Assert the energy
 conservation identity:
 
-$$\sum_i \text{span}_i.\text{intensity} \times \text{span}_i.\text{width} = \text{total\_sum}()$$
+$$\sum_i \text{span}_i.\text{intensity} \times \text{span}_i.\text{width} = \text{total\char95 sum}()$$
 
 Tests belong in `src/tests/` (crate-level, since `reconstruct` is
 Surface 3).

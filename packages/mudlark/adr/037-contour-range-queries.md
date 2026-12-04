@@ -138,10 +138,10 @@ The implementation currently sets `energy = range_sum(start..end)`.
 The spec defines two different quantities:
 
 - **Contour range energy** (§CR.6): $E(\mathcal{R}) = \sum_{\text{basis}} R.\text{sum}$
-- **Exact energy** (§CR.13): $\text{exact\_energy}(a_s, a_{e+1}) = \text{range\_sum}(a_s, a_{e+1})$
+- **Exact energy** (§CR.13): $\text{exact\char95 energy}(a_s, a_{e+1}) = \text{range\char95 sum}(a_s, a_{e+1})$
 
 The two measures are **not generally ordered** (§CR.13.6):
-$E(\mathcal{R}) = \text{exact\_energy} + B - A$, where $B \geq 0$
+$E(\mathcal{R}) = \text{exact\char95 energy} + B - A$, where $B \geq 0$
 (boundary thatching) and $A \geq 0$ (ancestor pro-ration) under P1.
 The sign of $B - A$ is indeterminate.
 
