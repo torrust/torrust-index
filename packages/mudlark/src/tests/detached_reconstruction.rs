@@ -19,13 +19,34 @@
 //!   bounded extraction returns an error when checked subtraction refuses a transition.
 //! - `bounded_reconstruction_extracts_only_requested_layers`:
 //!   bounded extraction validates and matches the full image prefix.
+//! - `graph_reconstruction_refuses_until_revalidation`:
+//!   an interrupted IEEE nonnegative graph cannot certify a reconstruction until reuse succeeds.
 
 use crate::pewei::{BoundLayer, BoundSnapshot, Layer, Pewei, ReconstructionError, Terminal, Transition};
-use crate::traits::consistency::Tracked;
+use crate::traits::consistency::private::SealedPolicy;
+use crate::traits::consistency::{Tracked, policy_permit};
 use crate::{Endpoint, SignedF32};
 
 thread_local! {
     static REFUSE_REFINEMENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[test]
+fn graph_reconstruction_refuses_until_revalidation() {
+    let mut graph: crate::GvGraph<u64, f64, 8> = crate::GvGraph::new(crate::testing::f64_default_config());
+    let needs_revalidation = |graph: &crate::GvGraph<u64, f64, 8>| {
+        <crate::IeeeF64 as SealedPolicy<f64>>::needs_establishment(policy_permit(), &graph.consistency_evidence)
+    };
+    assert!(!needs_revalidation(&graph));
+    graph.observe(42, 10.0);
+    crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(42, 1.0)));
+    assert!(interrupted.is_err());
+    assert!(needs_revalidation(&graph));
+    assert_eq!(graph.try_reconstruct(8), Err(ReconstructionError::GraphNeedsRevalidation));
+    graph.observe(220, 0.0);
+    assert!(!needs_revalidation(&graph));
+    assert!(graph.try_reconstruct(8).is_ok());
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]

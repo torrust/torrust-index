@@ -118,9 +118,9 @@ use crate::traits::{Accumulator, Coordinate, Proratable, ValueDomain, Weighable}
 use crate::view::Span;
 use crate::{Endpoint, Extent, GeometryError};
 
-/// A detached image could not yield a valid span.
+/// A fallible reconstruction could not yield a valid span.
 ///
-/// More variants may be added as detached arithmetic gains supported forms.
+/// More variants may be added as reconstruction validation evolves.
 ///
 /// # Examples
 ///
@@ -132,6 +132,9 @@ use crate::{Endpoint, Extent, GeometryError};
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReconstructionError {
+    /// The graph's last mutation was interrupted and its coherence has not
+    /// been revalidated by a later successful mutation.
+    GraphNeedsRevalidation,
     /// The scalar image has invalid geometry or an invalid subtraction path.
     InvalidGeometry(GeometryError),
     /// A detached subtraction was not representable. Geometry validation
@@ -152,6 +155,7 @@ pub enum ReconstructionError {
 impl std::fmt::Display for ReconstructionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::GraphNeedsRevalidation => f.write_str("graph needs revalidation after an interrupted mutation"),
             Self::InvalidGeometry(error) => write!(f, "invalid PEWEI geometry: {error}"),
             Self::UnrepresentableSubtraction => f.write_str("unrepresentable detached subtraction"),
             Self::NegativeExact => f.write_str("negative exact intensity in a nonnegative domain"),

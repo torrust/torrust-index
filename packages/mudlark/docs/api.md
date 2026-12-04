@@ -393,6 +393,10 @@ Methods (require `V: Proratable`):
 on refusal. A scalar image has no arithmetic certificate, so a negative
 nonnegative-domain rounded residual is refused. `GvGraph::try_reconstruct(max_layer)`
 builds an internal bound snapshot and applies the same layer truncation.
+It returns `GraphNeedsRevalidation` while an IEEE nonnegative graph is
+unestablished after an interrupted mutation; a later successful mutation
+revalidates the graph before this certifying read can succeed. Exact,
+opaque and signed graphs do not enter that reuse protocol.
 It silently clamps a negative residual only within its certified bound
 and refuses one beyond that bound; exact nonnegative values are never
 clamped. Signed residuals remain computed, including negative values,
@@ -773,7 +777,9 @@ format to parse.
 #### `ReconstructionError`
 
 `ReconstructionError` is the non-exhaustive error from fallible
-reconstruction. `InvalidGeometry(GeometryError)` carries image validation
+reconstruction. `GraphNeedsRevalidation` refuses graph-backed reconstruction
+while an interrupted IEEE nonnegative graph awaits reuse validation.
+`InvalidGeometry(GeometryError)` carries image validation
 failure or an internal reconstructed span depth that cannot fit `u32`;
 `UnrepresentableSubtraction` denotes a checked subtraction that
 cannot be represented; `NegativeExact`, `NegativeBeyondBound` and
@@ -1480,12 +1486,15 @@ pub fn check_all_invariants<C: Coordinate, V: Accumulator + Inspectable, const N
 
 `assert_invariants` still returns unit and panics on established
 violations; it prints indeterminate assessments without treating them
-as failures. Count evidence assumes a completed, nonnested graph
-mutation. After a caught mutation panic on an IEEE nonnegative graph,
+as failures. Count evidence assumes a completed graph mutation;
+same-thread callback mutations use separate count frames. After a caught
+mutation panic on an IEEE nonnegative graph,
 the count is withdrawn on reuse; assessments use the radii without
 intersecting the lost count. Partial writes are not rolled back. All
-reads, including extraction and reconstruction, are unspecified until
-a later mutation successfully revalidates an IEEE nonnegative graph.
+infallible reads, including `extract`, `extract_to`, `layers` and `layers_to`,
+are unspecified until a later mutation successfully revalidates the graph;
+`GvGraph::try_reconstruct` instead returns `GraphNeedsRevalidation` while
+the graph is unestablished.
 Exact, opaque and signed graphs have no reuse validation, so partial
 writes persist.
 NaN own values and nonnegative-domain copy corruption are violations;

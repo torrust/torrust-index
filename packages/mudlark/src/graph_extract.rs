@@ -8,7 +8,8 @@
 
 use crate::graph::{Config, GvGraph};
 use crate::handle::VSlotPointer;
-use crate::traits::consistency::Tracked;
+use crate::traits::consistency::private::SealedPolicy;
+use crate::traits::consistency::{Tracked, policy_permit};
 use crate::traits::{Accumulator, Coordinate, Inspectable, Proratable};
 
 impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N> {
@@ -225,12 +226,16 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// # Errors
     ///
     /// Returns a reconstruction error if detached geometry or arithmetic is
-    /// invalid, evidence is mismatched, or a nonnegative residual cannot be
-    /// certified as rounding noise.
+    /// invalid, evidence is mismatched, a nonnegative residual cannot be
+    /// certified as rounding noise, or an interrupted IEEE nonnegative
+    /// mutation has not yet been revalidated.
     pub fn try_reconstruct(&self, max_layer: usize) -> Result<Vec<crate::view::Span<C, V>>, crate::pewei::ReconstructionError>
     where
         V: Proratable,
     {
+        if <V::Consistency as SealedPolicy<V>>::needs_establishment(policy_permit(), &self.consistency_evidence) {
+            return Err(crate::pewei::ReconstructionError::GraphNeedsRevalidation);
+        }
         let depth_limit = u32::try_from(max_layer).unwrap_or(u32::MAX);
         self.extract_internal::<true>(depth_limit)?.try_reconstruct(max_layer)
     }
