@@ -700,6 +700,10 @@ fn adjust_depth_gates(&mut self) {
             self.live_depth_create = next_create;
         }
     }
+    let current_steps = (self.live_depth_create as usize).saturating_sub(1);
+    self.soft_limit = Some(budget.saturating_sub(
+        self.headroom.max(current_steps.saturating_mul(2))
+    ));
 }
 ```
 

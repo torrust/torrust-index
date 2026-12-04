@@ -291,13 +291,17 @@ fn adjust_depth_gates(&mut self) {
             }
         }
     }
+    let current_steps = (self.live_depth_create as usize).saturating_sub(1);
+    self.soft_limit = Some(budget.saturating_sub(
+        self.headroom.max(current_steps.saturating_mul(2))
+    ));
 }
 ```
 
 The structural headroom `M = 3^(buffer+1)` is still computed once
 in `GvGraph::new()` and stored as `self.headroom`. The soft limit
-is recomputed each call — O(1) additional cost (one subtraction,
-one comparison).
+is recomputed after any gate adjustment so it describes the live gates.
+The computation remains O(1).
 
 ## Decision
 

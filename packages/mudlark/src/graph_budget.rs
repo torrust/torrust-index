@@ -188,6 +188,11 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
                 }
             }
         }
+
+        // The decision used the incoming gates' limit. Expose the limit
+        // of the gates left by this call, including after relaxation.
+        let current_steps = (self.live_depth_create as usize).saturating_sub(1);
+        self.soft_limit = Some(budget.saturating_sub(crate::required_headroom(self.headroom, current_steps)));
     }
 
     // ── Eviction wiring (Step 7, ADR-M-015) ───────────────────────
