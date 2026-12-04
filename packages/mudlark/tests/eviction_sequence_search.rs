@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Torrust project contributors
 
-//! Short small-parameter search over observation and eviction prefixes.
+//! Short small-parameter search over observation and eviction prefixes
+//! without a configured node budget.
 //!
 //! | Test | Focus |
 //! | --- | --- |

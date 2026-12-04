@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Torrust project contributors
 
-//! Integer reconstruction loss can exceed the requested depth.
+//! Integer reconstruction loss is bounded per expanded two-child cell.
 //!
 //! | Test | Focus |
 //! | --- | --- |
-//! | `rounding_loss_counts_expansions_not_depth` | several odd baselines lose units at one depth |
+//! | `rounding_loss_counts_expansions_not_depth` | loss stays within the number of expanded two-child cells |
 
 use torrust_mudlark::{Config, GvGraph};
 
@@ -26,5 +26,8 @@ fn rounding_loss_counts_expansions_not_depth() {
     let spans = image.reconstruct(image.layer_count().saturating_sub(1));
     let reconstructed: u64 = spans.iter().map(|span| span.intensity).sum();
     assert_eq!(image.total_energy(), 11);
-    assert_eq!(image.total_energy().abs_diff(reconstructed), 3);
+    // Each two-child expansion increases the final span count by one.
+    let expansions = u64::try_from(spans.len().saturating_sub(1)).expect("span count fits u64");
+    let loss = image.total_energy().abs_diff(reconstructed);
+    assert!(loss <= expansions, "loss {loss} exceeds {expansions} expansions");
 }

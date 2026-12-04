@@ -29,7 +29,7 @@ fn dominant_path_stays_within_budget() {
     for weight in [6u64, 18, 54, 162, 486, 1458, 4374, 13122, 39366] {
         graph.observe(0, weight);
         graph.observe(0, 1u64);
-        assert!(graph.node_count() <= 10);
+        assert!(graph.node_count() <= u32::try_from(budget).expect("budget fits node count"));
     }
 }
 
@@ -46,9 +46,8 @@ fn saturating_cross_type_observation_leaves_no_partial_write() {
     });
     graph.observe(0, 250u8);
     let outcome = catch_unwind(AssertUnwindSafe(|| graph.observe(0, 10.0f64)));
-    if outcome.is_err() {
-        assert_eq!(graph.total_sum(), 250);
-        let report = check_all_invariants(&graph);
-        assert!(report.violations.is_empty(), "{:?}", report.violations);
-    }
+    let expected_total = if outcome.is_ok() { 255 } else { 250 };
+    assert_eq!(graph.total_sum(), expected_total);
+    let report = check_all_invariants(&graph);
+    assert!(report.violations.is_empty(), "{:?}", report.violations);
 }
