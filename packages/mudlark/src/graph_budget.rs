@@ -20,6 +20,15 @@ thread_local! {
     pub(crate) static GOVERNANCE_ESTABLISHMENT_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static GOVERNANCE_REVALIDATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static PANIC_BEFORE_REBALANCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static PANIC_BEFORE_V_PROPAGATION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub fn panic_before_v_propagation() {
+    assert!(
+        !PANIC_BEFORE_V_PROPAGATION.with(|flag| flag.replace(false)),
+        "interrupted before V propagation"
+    );
 }
 
 impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N> {
@@ -40,23 +49,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
             structural.is_empty(),
             "unestablished graph failed structure or copy validation: {structural:?}"
         );
-        let mut order = Vec::new();
-        let mut stack = vec![self.g_root];
-        while let Some(id) = stack.pop() {
-            order.push(id);
-            let node = self.gnodes.get(id.index());
-            stack.extend([node.left, node.right].into_iter().flatten());
-        }
-        gtree::recompute_g_sums_subtree(&mut self.gnodes, &order);
-        if let Some(root) = self.v_root {
-            vtree::recompute_all_v_intensities(&mut self.vnodes, root);
-        }
-        self.plateau_recompute_sums("governance reuse");
-        #[cfg(feature = "dynamic-contour-tracking")]
-        {
-            self.plateaus_dirty = true;
-        }
-        self.normalize_plateaus();
+        self.refold_for_governance();
         let (report, structural) = crate::invariants::check_coherence_parts(self);
         assert!(
             structural.is_empty() && report.violations.is_empty(),
@@ -80,6 +73,28 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
             GOVERNANCE_ESTABLISHMENT_SCANS.with(|count| count.set(count.get() + 1));
         }
         <V::Consistency as SealedPolicy<V>>::mark_governance_pending(policy_permit(), &self.consistency_evidence);
+    }
+
+    fn refold_for_governance(&mut self) {
+        let mut order = Vec::new();
+        let mut stack = vec![self.g_root];
+        while let Some(id) = stack.pop() {
+            order.push(id);
+            let node = self.gnodes.get(id.index());
+            stack.extend([node.left, node.right].into_iter().flatten());
+        }
+        gtree::recompute_g_sums_subtree(&mut self.gnodes, &order);
+        if let Some(root) = self.v_root {
+            vtree::recompute_all_v_intensities(&mut self.vnodes, root);
+        }
+        self.plateau_recompute_sums("governance reuse");
+        #[cfg(feature = "dynamic-contour-tracking")]
+        {
+            self.plateaus_dirty = true;
+        }
+        self.normalize_plateaus();
+        // Normalization can re-key a basis element and expose a thatch hop.
+        self.repair_p_i4();
     }
 
     /// Handle new G-nodes created by `legacy_promote` during rebalance.

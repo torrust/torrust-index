@@ -27,6 +27,8 @@ use std::fmt::Debug;
 /// The root starts at zero and ends at `domain_end(n)`. Invalid resolution,
 /// depth, start, alignment, or interval order panics in every build profile.
 /// NaN is never a valid coordinate or boundary.
+/// A conforming coordinate may be unordered only when it is NaN.
+/// Every pair of non-NaN values must have a successful partial comparison.
 ///
 /// | Property | Unsigned integer | Floating point |
 /// |----------|------------------|----------------|
@@ -86,8 +88,6 @@ use std::fmt::Debug;
 /// };
 /// let _graph = GvGraph::<f64, u64, 54>::new(config);
 /// ```
-/// A conforming coordinate may be unordered only when it is NaN.
-/// Every pair of non-NaN values must have a successful partial comparison.
 pub trait Coordinate: Copy + PartialOrd + Debug + Default + Send + Sync + 'static {
     /// Maximum exact dyadic resolution admitted for this coordinate.
     const BITS: u32;

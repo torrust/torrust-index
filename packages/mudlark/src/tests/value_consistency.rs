@@ -406,7 +406,7 @@ fn interrupted_mutation_refolds_before_reuse() {
         graph.observe(coordinate, 10.0);
     }
     graph.config.split_threshold = f64::MAX;
-    crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
+    crate::graph_budget::PANIC_BEFORE_V_PROPAGATION.with(|flag| flag.set(true));
     let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(20, 100.0)));
     assert!(interrupted.is_err());
     graph.observe(220, 0.0);

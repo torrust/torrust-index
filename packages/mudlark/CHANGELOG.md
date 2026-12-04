@@ -19,7 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add fallible scalar and graph-backed reconstruction. Nonnegative rounded spans clamp certified negative rounding noise silently and refuse larger or unsupported negatives; exact nonnegative values refuse negative spans, while signed residuals remain computed. A scalar image carries no certificate: a nonnegative float span that rounds negative now panics through `Pewei::reconstruct` even on an untouched in-memory extraction. Use `GvGraph::try_reconstruct` to retain the private bound, or handle refusal through `Pewei::try_reconstruct`; serde round trips likewise cannot recover evidence.
 - Check float cell alignment from exponent and significand bits, avoiding runtime powers and remainders during geometry queries.
 - Release tracing reports plateau and rebalance findings without panicking; explicit invariant assertions still panic on established violations.
-- After a caught mutation panic, partial writes remain and all reads, including reconstruction, are unspecified until a later mutation successfully revalidates the graph. Reuse refolds derived values and withdraws count evidence whose pending stages were lost.
+- After a caught mutation panic, partial writes remain. On IEEE nonnegative graphs all reads, including reconstruction, are unspecified until a later mutation successfully revalidates the graph; reuse refolds derived values and withdraws count evidence whose pending stages were lost. Exact, opaque and signed graphs have no reuse validation, so partial writes persist.
+- Depth-limited fallible graph-backed reconstruction traverses and validates only the requested layers; malformed layers below the requested depth are outside that result.
 
 ### Geometry
 

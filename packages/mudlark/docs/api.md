@@ -1424,11 +1424,13 @@ pub fn check_all_invariants<C: Coordinate, V: Accumulator + Inspectable, const N
 `assert_invariants` still returns unit and panics on established
 violations; it prints indeterminate assessments without treating them
 as failures. Count evidence assumes a completed, nonnested graph
-mutation. After a caught mutation panic, the count is withdrawn on
-reuse; assessments use the radii without intersecting the lost count.
-Partial writes are not rolled back. All reads, including extraction and
-reconstruction, are unspecified until a later mutation successfully
-revalidates the graph.
+mutation. After a caught mutation panic on an IEEE nonnegative graph,
+the count is withdrawn on reuse; assessments use the radii without
+intersecting the lost count. Partial writes are not rolled back. All
+reads, including extraction and reconstruction, are unspecified until
+a later mutation successfully revalidates an IEEE nonnegative graph.
+Exact, opaque and signed graphs have no reuse validation, so partial
+writes persist.
 NaN own values and nonnegative-domain copy corruption are violations;
 matching NaN stored aggregates arising from admitted mixed-sign infinite
 arithmetic in a signed graph remain indeterminate. A NaN versus finite

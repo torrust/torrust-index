@@ -108,9 +108,9 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
             // Commit the validated result once so both leaves stay identical.
             v.intensity = prospective_own;
             v.intensity_radius = crate::traits::consistency::leaf_radius(prospective_own);
-            let new_intensity = prospective_own;
-
-            vtree::update_parent_cached_intensity(&mut self.vnodes, entry_id, new_intensity);
+            vtree::update_parent_cached_intensity(&mut self.vnodes, entry_id, prospective_own);
+            #[cfg(test)]
+            crate::graph_budget::panic_before_v_propagation();
             vtree::propagate_v_sums(&mut self.vnodes, entry_id);
 
             // 2b (cont). Violation check — enqueue entry and all
