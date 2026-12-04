@@ -7,6 +7,17 @@ use std::fmt::Debug;
 
 use crate::traits::{Accumulator, Coordinate, Inspectable};
 
+/// Compute a dyadic midpoint without overflowing the integer product.
+///
+/// # Panics
+///
+/// Panics only if the caller supplies a midpoint outside `u64` or a zero
+/// denominator; the workload builders supply neither.
+fn dyadic_midpoint(j: u64, domain: u64, denom: u64) -> u64 {
+    let numerator = (2 * u128::from(j) + 1) * u128::from(domain);
+    u64::try_from(numerator / u128::from(denom)).expect("dyadic midpoint stays in domain")
+}
+
 /// A replayable, serializable observation plan.
 ///
 /// Holds a sequence of `(coordinate, delta)` pairs.  The `Config` is
@@ -306,21 +317,28 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
     }
 
     /// Dense neighborhood burst: `n` observations within
-    /// `[center − radius, center + radius] ∩ [0, domain)` with
+    /// `[center − radius, center + radius]` clipped to `u64` with
     /// intensity proportional to proximity to `center`.
     ///
     /// Creates a dense cluster of violations in a small spatial
     /// region, forcing multiple concurrent violations with shared
     /// ancestors.
+    ///
+    /// # Panics
+    ///
+    /// The checked conversions panic only if a `usize` index cannot fit
+    /// in `u128` or a bounded coordinate cannot fit in `u64`; the
+    /// supported integer ranges cannot arrange either case.
     #[must_use]
     pub fn neighborhood_burst(mut self, center: u64, radius: u64, base: V, n: usize) -> Self {
         let lo = center.saturating_sub(radius);
-        let hi = center + radius;
-        let width = hi - lo + 1;
+        let hi = center.saturating_add(radius);
+        let width = u128::from(hi) - u128::from(lo) + 1;
         for i in 0..n {
-            let offset = i as u64 % width;
-            let coord = C::from_u64(lo + offset);
-            let dist = (lo + offset).abs_diff(center);
+            let offset = u128::try_from(i).expect("index fits u128") % width;
+            let position = u64::try_from(u128::from(lo) + offset).expect("burst coordinate stays in domain");
+            let coord = C::from_u64(position);
+            let dist = position.abs_diff(center);
             #[allow(clippy::cast_precision_loss)]
             let delta = V::from_f64(base.to_f64_approx() * (1.0 + (radius as f64 - dist as f64)));
             self.observations.push((coord, delta));
@@ -348,7 +366,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
             let denom = 1u64 << (d + 1);
             let count = 1u64 << d;
             for k in 0..count {
-                let coord = (2 * k + 1) * domain / denom;
+                let coord = dyadic_midpoint(k, domain, denom);
                 if coord < domain {
                     self.observations.push((C::from_u64(coord), delta));
                 }
@@ -370,7 +388,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
             let denom = 1u64 << (level + 1);
             let count = 1u64 << level;
             for j in 0..count {
-                let coord = (2 * j + 1) * domain / denom;
+                let coord = dyadic_midpoint(j, domain, denom);
                 if coord < domain {
                     self.observations
                         .extend(std::iter::repeat_n((C::from_u64(coord), delta), burst_per_level));
