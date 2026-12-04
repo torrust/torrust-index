@@ -22,6 +22,7 @@
 //! | [`u64_zero`] | `zero()` returns 0 for `u64` and `u8` |
 //! | [`u64_domain_end`] | tagged domain end for `u64` |
 //! | [`u128_domain_end_full`] | full-width `u128` boundary |
+//! | [`tagged_boundaries_are_hash_keys`] | integer endpoint and extent tags remain distinct in hash sets |
 //! | [`u64_midpoint`] | integer midpoint and final depth |
 //! | [`f64_midpoint`] | floating-point midpoint |
 //! | [`f32_midpoint`] | `f32` midpoint |
@@ -48,6 +49,7 @@
 //! |------|-------|
 //! | [`u64_accumulator_zero_add`] | `zero()` identity and `add` for `u64` |
 //! | [`f64_accumulator_zero_add`] | `add` and `zero` identity for `f64` |
+//! | [`signed_values_display_in_budget_runner`] | signed wrappers satisfy diagnostic runner formatting |
 //! | [`u64_sub`] | basic unsigned subtraction |
 //! | [`u8_sub`] | `u8` subtraction |
 //! | [`f64_sub`] | floating-point subtraction |
@@ -111,10 +113,11 @@
 //! | [`cross_type_f64_to_f32`] | `f64 → f32` accumulate and scale |
 //! | [`observation_total_zero_edge`] | accumulate on zero, scale by zero |
 
-use crate::testing::{FixedRng, SeqRng, TestLcgRng};
+use crate::testing::{FixedRng, Plan, SeqRng, TestLcgRng, run_budget_checked};
 use crate::traits::Coordinate;
 use crate::{
-    Accumulator, Attenuatable, Endpoint, Extent, Inspectable, Observation, Proratable, Rng, ScalableObservation, Weighable,
+    Accumulator, Attenuatable, Config, Endpoint, Extent, Inspectable, Observation, Proratable, Rng, ScalableObservation,
+    SignedF32, SignedF64, Weighable,
 };
 
 // ── Coordinate tests ────────────────────────────────────────
@@ -135,6 +138,42 @@ fn u64_domain_end() {
 fn u128_domain_end_full() {
     assert_eq!(<u128 as Coordinate>::domain_end(128), Endpoint::AboveMax);
     assert_eq!(<u128 as Coordinate>::domain_end(64), Endpoint::Value(1u128 << 64));
+}
+
+#[test]
+fn tagged_boundaries_are_hash_keys() {
+    let endpoints = std::collections::HashSet::from([Endpoint::Value(u8::MAX), Endpoint::AboveMax]);
+    assert_eq!(endpoints.len(), 2);
+    assert!(endpoints.contains(&Endpoint::AboveMax));
+    let extents = std::collections::HashSet::from([Extent::Value(u8::MAX), Extent::Full]);
+    assert_eq!(extents.len(), 2);
+    assert!(extents.contains(&Extent::Full));
+}
+
+#[test]
+fn signed_values_display_in_budget_runner() {
+    assert_eq!(SignedF32(1.5).to_string(), "1.5");
+    assert_eq!(SignedF64(-2.25).to_string(), "-2.25");
+    let config32 = Config {
+        split_threshold: SignedF32(5.0),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    };
+    let plan32 = Plan::new().observe(42u64, SignedF32(1.0));
+    let _graph32 = run_budget_checked::<u64, SignedF32, 8>(config32, &plan32, 10, 1);
+    let config64 = Config {
+        split_threshold: SignedF64(5.0),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    };
+    let plan64 = Plan::new().observe(42u64, SignedF64(1.0));
+    let _graph64 = run_budget_checked::<u64, SignedF64, 8>(config64, &plan64, 10, 1);
 }
 
 #[test]

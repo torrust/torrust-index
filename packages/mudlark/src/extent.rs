@@ -13,7 +13,7 @@ use crate::Coordinate;
 /// use torrust_mudlark::{Coordinate, Extent};
 /// assert_eq!(<u8 as Coordinate>::width(0, torrust_mudlark::Endpoint::AboveMax), Extent::Full);
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Extent<C> {
     /// A width representable as a coordinate.

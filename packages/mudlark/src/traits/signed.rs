@@ -19,6 +19,12 @@ pub struct SignedF64(pub f64);
 
 macro_rules! signed_float {
     ($wrapper:ident, $inner:ty, $policy:ty) => {
+        impl std::fmt::Display for $wrapper {
+            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                std::fmt::Display::fmt(&self.0, formatter)
+            }
+        }
+
         impl Accumulator for $wrapper {
             type Consistency = $policy;
             const DOMAIN: ValueDomain = ValueDomain::Signed;

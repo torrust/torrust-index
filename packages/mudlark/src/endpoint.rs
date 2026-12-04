@@ -16,7 +16,7 @@ use crate::Coordinate;
 /// use torrust_mudlark::Endpoint;
 /// assert!(Endpoint::AboveMax > Endpoint::Value(u8::MAX));
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Endpoint<C> {
     /// A boundary representable as a coordinate.
