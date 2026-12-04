@@ -13,7 +13,7 @@ use crate::handle::GSlotPointer;
 use crate::traits::consistency::policy_permit;
 use crate::traits::consistency::private::SealedPolicy;
 use crate::traits::{Accumulator, Coordinate, Inspectable};
-use crate::{evict, rebalance, required_headroom, vtree};
+use crate::{evict, gtree, rebalance, required_headroom, vtree};
 
 #[cfg(test)]
 thread_local! {
@@ -30,16 +30,39 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         if !<V::Consistency as SealedPolicy<V>>::needs_establishment(policy_permit(), &self.consistency_evidence) {
             return;
         }
+        // A caught mutation can commit arithmetic while losing its pending
+        // stage count. Subsequent assessments use radii without that count.
+        <V::Consistency as SealedPolicy<V>>::withdraw_count(policy_permit(), &mut self.consistency_evidence);
         #[cfg(test)]
         GOVERNANCE_REVALIDATIONS.with(|count| count.set(count.get() + 1));
-        let (report, structural) = crate::invariants::check_coherence_parts(self);
+        let (_, structural) = crate::invariants::check_coherence_parts(self);
         assert!(
             structural.is_empty(),
             "unestablished graph failed structure or copy validation: {structural:?}"
         );
-        if !report.violations.is_empty() {
-            crate::invariants::emit_mutation_report(&report, "governance establishment");
+        let mut order = Vec::new();
+        let mut stack = vec![self.g_root];
+        while let Some(id) = stack.pop() {
+            order.push(id);
+            let node = self.gnodes.get(id.index());
+            stack.extend([node.left, node.right].into_iter().flatten());
         }
+        gtree::recompute_g_sums_subtree(&mut self.gnodes, &order);
+        if let Some(root) = self.v_root {
+            vtree::recompute_all_v_intensities(&mut self.vnodes, root);
+        }
+        self.plateau_recompute_sums("governance reuse");
+        #[cfg(feature = "dynamic-contour-tracking")]
+        {
+            self.plateaus_dirty = true;
+        }
+        self.normalize_plateaus();
+        let (report, structural) = crate::invariants::check_coherence_parts(self);
+        assert!(
+            structural.is_empty() && report.violations.is_empty(),
+            "unestablished graph failed coherence validation: {structural:?}, {:?}",
+            report.violations
+        );
         let nonfinite = self.vnodes.iter_occupied().try_fold(0u64, |count, (_, node)| {
             if matches!(node.kind, crate::vnode::VKind::Entry { .. })
                 && !<V::Consistency as SealedPolicy<V>>::finite_entry(policy_permit(), node.intensity)
@@ -260,8 +283,8 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
             }
         }
 
-        // Trailing rebalance to resolve any absorption violations.
-        if evicted > 0 {
+        // A reuse scan can seed the queue even when no tip is eligible.
+        if evicted > 0 || !self.violations.is_empty() {
             let all_entries_finite = self.entries_finite();
             let new_gnodes = rebalance::rebalance_with_entry_state(
                 &mut self.vnodes,

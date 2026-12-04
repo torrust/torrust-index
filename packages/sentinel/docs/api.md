@@ -72,8 +72,8 @@ See §ALGO S-1.4–1.5 for the full architecture specification.
 pub type Sentinel128 = SpectralSentinel<u128, u64, 128>;
 pub type Sentinel64 = SpectralSentinel<u64, u64, 64>;
 
-// Re-exported from mudlark for decay_subtree() handles.
-pub use torrust_mudlark::GNodeId;
+// Re-exported from mudlark for decay_subtree() handles and report boundaries.
+pub use torrust_mudlark::{Endpoint, GNodeId};
 
 // Modules are crate-private.
 pub(crate) mod analysis_set;

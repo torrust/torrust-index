@@ -15,10 +15,115 @@
 //!   method delegates refusal to a documented panic.
 //! - `fresh_local_image_producer_bounds_survive_eviction_and_truncation`:
 //!   extracted transitions match fresh G folds and satisfy the reserved local producer bound.
+//! - `graph_reconstruction_reports_unrepresentable_refinement`:
+//!   bounded extraction returns an error when checked subtraction refuses a transition.
+//! - `bounded_reconstruction_extracts_only_requested_layers`:
+//!   bounded extraction validates and matches the full image prefix.
 
 use crate::pewei::{BoundLayer, BoundSnapshot, Layer, Pewei, ReconstructionError, Terminal, Transition};
 use crate::traits::consistency::Tracked;
 use crate::{Endpoint, SignedF32};
+
+thread_local! {
+    static REFUSE_REFINEMENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct RefusingValue(u64);
+
+impl crate::Accumulator for RefusingValue {
+    type Consistency = crate::Exact;
+    const DOMAIN: crate::ValueDomain = crate::ValueDomain::NonNegative;
+
+    fn zero() -> Self {
+        Self(0)
+    }
+    fn add(self, right: Self) -> Self {
+        Self(self.0 + right.0)
+    }
+    fn checked_add(self, right: Self) -> Option<Self> {
+        self.0.checked_add(right.0).map(Self)
+    }
+    fn sub(self, right: Self) -> Self {
+        self.checked_sub(right).unwrap()
+    }
+    fn checked_sub(self, right: Self) -> Option<Self> {
+        if REFUSE_REFINEMENT.with(std::cell::Cell::get) && self.0 > right.0 {
+            None
+        } else {
+            self.0.checked_sub(right.0).map(Self)
+        }
+    }
+}
+
+impl crate::Inspectable for RefusingValue {
+    fn to_f64_approx(self) -> f64 {
+        <u64 as crate::Inspectable>::to_f64_approx(self.0)
+    }
+    fn from_f64(value: f64) -> Self {
+        Self(<u64 as crate::Inspectable>::from_f64(value))
+    }
+}
+
+impl crate::Proratable for RefusingValue {
+    fn prorate(self, portion: u64, total: u64) -> Self {
+        Self(<u64 as crate::Proratable>::prorate(self.0, portion, total))
+    }
+    fn scale_by(self, factor: f64) -> Self {
+        Self(<u64 as crate::Proratable>::scale_by(self.0, factor))
+    }
+}
+
+#[test]
+fn graph_reconstruction_reports_unrepresentable_refinement() {
+    let mut graph: crate::GvGraph<u64, RefusingValue, 8> = crate::GvGraph::new(crate::Config {
+        split_threshold: RefusingValue(5),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    });
+    graph.observe(42, RefusingValue(10));
+    graph.observe(200, RefusingValue(10));
+    let transition_layer = graph
+        .extract()
+        .layers
+        .iter()
+        .position(|layer| {
+            layer
+                .transitions
+                .iter()
+                .any(|transition| transition.total.0 > transition.baseline.0)
+        })
+        .expect("graph has a transition with represented refinement");
+    REFUSE_REFINEMENT.with(|flag| flag.set(true));
+    let result = graph.try_reconstruct(transition_layer);
+    REFUSE_REFINEMENT.with(|flag| flag.set(false));
+    assert_eq!(result, Err(ReconstructionError::UnrepresentableSubtraction));
+}
+
+#[test]
+fn bounded_reconstruction_extracts_only_requested_layers() {
+    let mut graph: crate::GvGraph<u64, f32, 8> = crate::GvGraph::new(crate::Config {
+        split_threshold: 5.0,
+        depth_create: 4,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    });
+    for coordinate in [20, 70, 140, 220, 30, 80, 150, 230] {
+        graph.observe(coordinate, 10.0);
+    }
+    let full = graph.extract_internal::<true>(u32::MAX).unwrap();
+    assert!(full.image.layers.len() > 2);
+    let limited = graph.extract_internal::<true>(1).unwrap();
+    assert_eq!(limited.image.layers, full.image.layers[..limited.image.layers.len()]);
+    assert_eq!(limited.image.v_depth_limit, Some(1));
+    assert!(limited.image.validate().is_ok());
+    assert_eq!(limited.try_reconstruct(1), full.try_reconstruct(1));
+}
 
 fn local_upper(value: f64) -> f64 {
     if value == 0.0 {

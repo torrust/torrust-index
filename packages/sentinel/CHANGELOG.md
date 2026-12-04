@@ -7,6 +7,7 @@
 - Use Mudlark's exact tagged exclusive endpoints for scoring cells and interval reports.
 - Rebuild trained state from observations when upgrading from the prior full-width geometry.
 - Expose tagged exclusive ends in cell reports, coordination reports, cell inspections, member scores and analysis entries; callers compare `Endpoint` values directly instead of treating an unsigned maximum as the domain end.
+- Re-export Mudlark's `Endpoint` at the Sentinel crate root so callers can name `Endpoint::AboveMax` without a direct Mudlark dependency.
 - Score the same depth-derived dyadic cells that Mudlark routes to, including the full-width seam and `MAX`. The suffix analysis dimension remains `N - depth`; selection and ancestry closure retain their existing policy.
 
 ### Removed

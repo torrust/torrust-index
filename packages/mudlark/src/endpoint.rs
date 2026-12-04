@@ -89,7 +89,7 @@ impl<C: Coordinate> Endpoint<C> {
     /// assert!(!Endpoint::Value(128u8).contains_from(0, 128));
     /// ```
     pub fn contains_from(self, start: C, x: C) -> bool {
-        if start.is_nan() || x.is_nan() || x < start {
+        if start.is_nan() || x.is_nan() || !matches!(x.partial_cmp(&start), Some(Ordering::Equal | Ordering::Greater)) {
             return false;
         }
         match self {

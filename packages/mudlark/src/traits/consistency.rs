@@ -539,6 +539,9 @@ mod radius_comparison_tests {
     #[test]
     fn count_and_radius_intersection_uses_tighter_certificate() {
         let mut evidence = super::FloatEvidence::new();
+        evidence
+            .governance
+            .store(super::ESTABLISHED, std::sync::atomic::Ordering::Relaxed);
         evidence.count = Some(1_000_000);
         let narrow = super::intersect_float_certificates(
             (100.0, FloatRadius(0.001)),
@@ -1057,7 +1060,9 @@ fn intersect_float_certificates(
 
 #[cfg(test)]
 pub fn fresh_float_evidence() -> FloatEvidence {
-    FloatEvidence::new()
+    let evidence = FloatEvidence::new();
+    evidence.governance.store(ESTABLISHED, std::sync::atomic::Ordering::Relaxed);
+    evidence
 }
 
 pub fn checked_fold<V: Accumulator>(values: impl IntoIterator<Item = V>) -> Result<(V, u64), String> {
@@ -1181,6 +1186,9 @@ fn ieee_assess(
 }
 
 fn effective_count(evidence: &FloatEvidence, extra_stages: u64) -> Option<u64> {
+    if evidence.needs_establishment() {
+        return None;
+    }
     let count = evidence.count?;
     let count = match crate::rounding_count::pending() {
         crate::rounding_count::PendingCount::Inactive => count,
@@ -1260,6 +1268,7 @@ pub mod private {
         fn needs_establishment(_: super::PolicyPermit, _: &Self::Evidence) -> bool {
             false
         }
+        fn withdraw_count(_: super::PolicyPermit, _: &mut Self::Evidence) {}
         fn recount_entries(_: super::PolicyPermit, _: &mut Self::Evidence, _: Option<u64>) {}
         fn mark_governance_pending(_: super::PolicyPermit, _: &Self::Evidence) {}
         fn finite_entry(_: super::PolicyPermit, _: V) -> bool {
@@ -1458,6 +1467,9 @@ pub mod private {
                 }
                 fn needs_establishment(_: super::PolicyPermit, evidence: &FloatEvidence) -> bool {
                     <$value as Accumulator>::DOMAIN == crate::traits::ValueDomain::NonNegative && evidence.needs_establishment()
+                }
+                fn withdraw_count(_: super::PolicyPermit, evidence: &mut FloatEvidence) {
+                    evidence.count = None;
                 }
                 fn recount_entries(_: super::PolicyPermit, evidence: &mut FloatEvidence, count: Option<u64>) {
                     evidence.nonfinite_entries = count;

@@ -85,7 +85,7 @@
 //! - **Surface 2 — Engine:** Opaque operational API users configure and
 //!   drive: [`SpectralSentinel`], [`SentinelConfig`], [`NoiseSchedule`],
 //!   [`SvdStrategy`], [`Sentinel128`], [`Sentinel64`],
-//!   [`CentredBitSource`], and [`GNodeId`] for subtree decay calls.
+//!   [`CentredBitSource`], [`GNodeId`] for subtree decay calls, and [`Endpoint`] for report boundaries.
 //! - **Surface 3 — Internals:** EWMA state, SVD update plumbing, tracker
 //!   machinery, staging, CUSUM, and warming-thread implementation details.
 
@@ -138,7 +138,7 @@ mod tests;
 //   observation:  CentredBitSource
 //   sentinel:     SpectralSentinel
 //   aliases:      Sentinel128, Sentinel64
-//   mudlark:      GNodeId for subtree-oriented operations
+//   mudlark:      GNodeId for subtree-oriented operations, Endpoint for report boundaries
 pub use analysis_set::{AnalysisEntry, AnalysisSet};
 pub use config::{ConfigError, ConfigErrors, ConfigWarning, NoiseSchedule, SentinelConfig};
 pub use maths::SvdStrategy;
@@ -150,8 +150,14 @@ pub use report::{
     TrackerMaturity,
 };
 pub use sentinel::SpectralSentinel;
-// Re-export the G-V Graph node handle for use with `decay_subtree()`.
-pub use torrust_mudlark::GNodeId;
+/// Mudlark's node handle and tagged report boundary.
+///
+/// ```
+/// use torrust_sentinel::Endpoint;
+/// let end: Endpoint<u64> = Endpoint::AboveMax;
+/// assert!(matches!(end, Endpoint::AboveMax));
+/// ```
+pub use torrust_mudlark::{Endpoint, GNodeId};
 
 /// 128-bit sentinel: full `u128` domain, `u64` counts, 128-bit width.
 pub type Sentinel128 = SpectralSentinel<u128, u64, 128>;

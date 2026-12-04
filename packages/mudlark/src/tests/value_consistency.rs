@@ -12,6 +12,9 @@
 //! | [`entry_radius_copy_is_checked_independently`] | G-entry radius copy |
 //! | [`cached_radius_copy_is_checked_independently`] | V-cache radius copy |
 //! | [`copy_failures_block_governance_reuse`] | Entry and cache copies remain fatal after interruption |
+//! | [`interrupted_mutation_withdraws_count_on_reuse`] | Lost pending stages cannot certify later checks |
+//! | [`interrupted_mutation_refolds_before_reuse`] | Cached G, V and plateau sums recover before key establishment |
+//! | [`eviction_drains_recovered_queue_without_eligible_tip`] | Reuse can repair keys with no eviction |
 //! | [`queue_oracle_covers_observation_raise_and_lower`] | Candidate coverage across local entry changes |
 //! | [`queue_oracle_covers_absorption_and_removal`] | Candidate coverage across entry replacement and removal |
 //! | [`queue_oracle_covers_repair_regrouping`] | Candidate coverage across repair topology changes |
@@ -380,6 +383,59 @@ fn caught_graph_mutation_reestablishes_from_full_key_scan() {
     let scans_after = crate::graph_budget::GOVERNANCE_ESTABLISHMENT_SCANS.with(std::cell::Cell::get);
     assert_eq!(scans_after, scans_before + 1);
     assert_eq!(crate::rebalance::find_violated_nodes(&graph.vnodes), []);
+}
+
+#[test]
+fn interrupted_mutation_withdraws_count_on_reuse() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    for coordinate in [20, 70, 140, 220] {
+        graph.observe(coordinate, 10.0);
+    }
+    graph.config.split_threshold = f64::MAX;
+    crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(20, 100.0)));
+    assert!(interrupted.is_err());
+    graph.observe(220, 0.0);
+    assert_eq!(graph.consistency_evidence.count, None);
+}
+
+#[test]
+fn interrupted_mutation_refolds_before_reuse() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    for coordinate in [20, 70, 140, 220] {
+        graph.observe(coordinate, 10.0);
+    }
+    graph.config.split_threshold = f64::MAX;
+    crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(20, 100.0)));
+    assert!(interrupted.is_err());
+    graph.observe(220, 0.0);
+    let report = crate::invariants::check_all_invariants(&graph);
+    assert!(
+        report
+            .violations
+            .iter()
+            .all(|message| !message.starts_with("C01:") && !message.starts_with("C04:") && !message.starts_with("C15:")),
+        "fold violations after reuse: {:?}",
+        report.violations
+    );
+}
+
+#[test]
+fn eviction_drains_recovered_queue_without_eligible_tip() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    for coordinate in [20, 70, 140, 220] {
+        graph.observe(coordinate, 10.0);
+    }
+    graph.config.split_threshold = f64::MAX;
+    crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(20, 100.0)));
+    assert!(interrupted.is_err());
+    graph.violations.clear();
+    assert_eq!(graph.config.budget, None);
+    assert_eq!(graph.check_evictions(), 0);
+    assert_eq!(graph.violations, Vec::new());
+    assert_eq!(crate::rebalance::find_violated_nodes(&graph.vnodes), Vec::new());
 }
 
 #[test]
