@@ -2045,27 +2045,32 @@ decremented on destruction — enables runtime adjustment.
 
 | Parameter               | Type    | Constraint   | Role                               |
 | ----------------------- | ------- | ------------ | ---------------------------------- |
-| $\text{budget}$         | integer | $> 0$        | Soft node-count target             |
+| $\text{budget}$         | integer | Above initial required headroom | Hard node-count budget; its derived soft limit drives gate adjustment |
 | $\alpha_{\text{relax}}$ | real    | $\in (0, 1)$ | Hysteresis fraction for relaxation |
 
 ```
-total_nodes ← 0   // maintained O(1) per split/eviction
+total_nodes ← 1   // maintained O(1) per split/eviction
 
 function adjust_depth_gates():
-    if total_nodes > budget:
-        D_evict  ← max(1, D_evict − 1)          // maintain D-I4
-        D_create ← max(0, D_evict − buffer)      // maintain D-I3, D-I4
-    else if total_nodes < budget × α_relax:
-        D_evict  ← D_evict + 1
-        D_create ← max(0, D_evict − buffer)      // maintain D-I4
+    S ← budget − max(structural_headroom, 2(D_create − 1))
+    if total_nodes > S:
+        D_evict  ← max(buffer + 1, D_evict − 1)
+        D_create ← D_evict − buffer
+    else if total_nodes < S × α_relax:
+        next_evict  ← D_evict + 1
+        next_create ← next_evict − buffer
+        if max(structural_headroom, 2(next_create − 1)) < budget:
+            D_evict  ← next_evict
+            D_create ← next_create
+    S ← budget − max(structural_headroom, 2(D_create − 1))
 ```
 
-The `max(0, ...)` clamp on $D_{\text{create}}$ is necessary: when
-$\text{buffer} \geq D_{\text{evict}}$, the subtraction produces a negative
-value, violating D-I4. The clamp yields $D_{\text{create}} = 0$, which
-means only V-root children may split — the most restrictive possible
-creation policy, short of disabling splits entirely. D-I3 is maintained:
-$0 < D_{\text{evict}}$ holds since $D_{\text{evict}} \geq 1$.
+Here `structural_headroom` is the fixed reserve for a gate buffer
+(ADR-M-018); the second term reserves convergence headroom.
+The floor $D_{\text{evict}} \geq \text{buffer} + 1$ keeps
+$D_{\text{create}} \geq 1$. The prospective check stops relaxation
+before its convergence reserve would consume the whole budget, so
+the stored soft limit always describes the resulting gates.
 
 **Why this works.** Lowering $D_{\text{evict}}$ by 1 exposes one additional
 layer of unprotected contour cells to eviction. The next
@@ -2079,7 +2084,8 @@ competitive tournament.
 **Double effect.** Tightening $D_{\text{evict}}$ simultaneously tightens
 $D_{\text{create}}$ (via D-I3). The tree stops expanding and starts
 contracting in the same adjustment. When pressure eases, both thresholds
-relax and the tree can expand where the V-Tree authorises it.
+relax while the next depth leaves a positive soft limit, and the tree
+can expand where the V-Tree authorises it.
 
 **The feedback loop is stable:**
 
@@ -2473,15 +2479,16 @@ pushed in Step 3 and all sets must be in the queue before
 #### 8.3.6b Step 6b: Dynamic Depth Adjustment
 
 `adjust_depth_gates()` (§7.4) checks the current node count against
-the soft budget target and adjusts $D_{\text{evict}}$ and
+the soft limit derived from the hard budget and adjusts $D_{\text{evict}}$ and
 $D_{\text{create}}$ accordingly. It runs after rebalancing (which
 may have created nodes via legacy promotion) and before eviction
 (which uses the adjusted thresholds).
 
-When $|G| > \text{budget}$, the function lowers $D_{\text{evict}}$
+When $|G| > S$, the function lowers $D_{\text{evict}}$
 by 1, exposing one additional layer of unprotected contour cells to
-Phase 2 of `check_evictions`. When $|G| < \text{budget} \times
-\alpha_{\text{relax}}$, it raises $D_{\text{evict}}$ by 1, allowing
+Phase 2 of `check_evictions`. When $|G| < S \times
+\alpha_{\text{relax}}$ and the next depth leaves positive budget headroom,
+it raises $D_{\text{evict}}$ by 1, allowing
 the tree to retain more detail. In the common case (node count
 within the hysteresis band), the function is a no-op.
 

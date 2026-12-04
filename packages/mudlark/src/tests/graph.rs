@@ -161,7 +161,12 @@ fn no_ceiling_relax_above_initial() {
 
 #[test]
 fn quiet_observations_keep_soft_limit_admissible() {
-    let mut graph: GvGraph<u64, u64, 32> = GvGraph::new(budget_config(160));
+    let config = budget_config(160);
+    assert_eq!(config.budget, Some(160));
+    assert!(config.alpha_relax > 0.5);
+    let mut graph: GvGraph<u64, u64, 32> = GvGraph::new(config);
+    assert_eq!(graph.node_count(), 1);
+    assert!(graph.soft_limit().expect("budgeted graph") > 2);
     for _ in 0..160 {
         graph.observe(42, 0u64);
         assert_eq!(graph.node_count(), 1);

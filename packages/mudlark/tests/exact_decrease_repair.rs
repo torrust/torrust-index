@@ -32,6 +32,10 @@ fn exact_decrease_repairs_weakened_uncles() {
 
     graph.observe(0, -18.0f64);
     let report = check_all_invariants(&graph);
-    let max_uncle: Vec<_> = report.violations.iter().filter(|violation| violation.starts_with("V-I3")).collect();
+    let max_uncle: Vec<_> = report
+        .violations
+        .iter()
+        .filter(|violation| violation.starts_with("V-I3"))
+        .collect();
     assert!(max_uncle.is_empty(), "{max_uncle:?}");
 }
