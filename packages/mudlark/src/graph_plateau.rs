@@ -986,8 +986,8 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
             }
             (Err(left), Err(right)) => report.assessments.push(crate::ConsistencyFinding {
                 site: "C09",
-                context: format!("old={left}, new={right}"),
-                outcome: crate::ConsistencyOutcome::Indeterminate("plateau totals unrepresentable".to_string()),
+                context: "plateau normalization conservation".to_string(),
+                outcome: crate::ConsistencyOutcome::Indeterminate(format!("old fold: {left}; new fold: {right}")),
             }),
             (left, right) => report
                 .violations
