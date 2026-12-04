@@ -69,7 +69,7 @@ When a transition is expanded (at least one G-child visible in the
 PEWEI at ≤ `max_layer`) but only _one_ child is visible, the
 invisible sibling's energy can be computed from G-I1:
 
-$$\text{remainder} = \text{total} - \text{baseline} - \text{visible\_child.total}$$
+$$\text{remainder} = \text{total} - \text{baseline} - \text{visible\char95 child.total}$$
 
 This requires **subtraction** on the value type. The `Accumulator`
 trait (at the time of this decision) provided `add`, `prorate`,

@@ -336,10 +336,7 @@ child. Handles 3→2 node contraction and root-entry removal.
 
 ### 5.3 Rebalancing — `rebalance::rebalance` (ADR-M-003)
 
-Eager violation tracking with `Vec<VSlotPointer>` work queue. Ten
-violation sources (§IDEA M-11.12). The `rebalance` loop drains
-the queue with stale/resolved guards. Always empty when a mutation
-batch returns.
+Eager violation tracking uses a `Vec<VSlotPointer>` work queue and the producer sites in §IDEA M-11.12. Successful drains on valid trees exhaust it under the applicable exact or selected finite NonNegative IEEE premises in §§THEORY M-A.8–M-A.8.6. Structural failure does not certify an empty boundary; Q-I1 and recovery requirements are specified in §IDEA M-11.1.3 and V-K4.
 
 Operations:
 
@@ -356,7 +353,7 @@ Weighted random walk from V-root to leaf entry, choosing each child
 with probability proportional to its cached intensity via
 cumulative-sum scan over `PackedChildren::intensities`. Returns
 `Option<Cell<C, V>>` — `None` when total intensity is zero.
-Expected cost: $O(1.44\,H)$ where $H$ is the Shannon entropy.
+Expected cost: $O(1.44\thinspace H)$ where $H$ is the Shannon entropy.
 Requires `V: Weighable`.
 
 ### 5.5 Evictable flag propagation — `vtree::propagate_evictable_flags`
@@ -526,8 +523,9 @@ exist on the struct. All maintenance hooks compile to no-ops.
 - `D_evict` — minimum V-depth for eviction eligibility.
 - **Dynamic adjustment (ADR-M-017):** `adjust_depth_gates()` tightens
   when `node_count > soft_limit`, relaxes when
-  `node_count < α_relax × soft_limit`. Buffer `D_evict − D_create`
-  is fixed at construction. Floor at `buffer + 1`.
+  `node_count < α_relax × soft_limit` and the next gate still leaves
+  a positive soft limit. Buffer `D_evict − D_create` is fixed at
+  construction. Floor at `buffer + 1`; no fixed initial-depth ceiling.
 - **Hard budget guarantee (ADR-M-018):** `soft_limit = budget −
 max(headroom, 2*(D_c−1))` where `headroom = 3^(buffer+1)`.
   Recomputed dynamically on every `adjust_depth_gates()` call.

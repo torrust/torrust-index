@@ -1,5 +1,11 @@
 # ADR-M-009: Trait Decomposition
 
+**2.0 qualification:** ADR-M-042 replaces endpoint and width operations
+on `Coordinate` with depth-derived tagged geometry. ADR-M-043 removes
+diagnostic `to_f64_approx` projection as a justification for numerical
+identity checks: sealed policies compare native exact values or assess
+IEEE evidence. `Inspectable` remains for diagnostics and value synthesis.
+
 **Status:** Decided (trait surface revised — see Addendum 2;
 accumulator sub-traits added — see Addendum 3)  
 **Date:** 2026-02-24  

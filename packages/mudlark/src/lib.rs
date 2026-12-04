@@ -102,6 +102,9 @@ fn required_headroom(structural_headroom: usize, convergence_steps: usize) -> us
 // Modules are private; types are re-exported flat from the crate
 // root so there is exactly one canonical path per public type.
 pub(crate) mod contour_range;
+mod endpoint;
+mod extent;
+mod geometry_error;
 pub(crate) mod gnode; // also hosts GNode (Surface 3) — see module header
 pub(crate) mod handle;
 pub(crate) mod pewei;
@@ -121,6 +124,7 @@ pub(crate) mod arena;
 pub(crate) mod decay;
 pub(crate) mod diagnostic;
 pub(crate) mod evict;
+pub(crate) mod exact_reference;
 pub(crate) mod graph_budget;
 pub(crate) mod graph_extract;
 pub(crate) mod graph_plateau;
@@ -138,6 +142,8 @@ pub(crate) mod vtree;
 // (The other exception is `testing` below.)
 #[doc(hidden)]
 pub mod invariants;
+mod rounding_count;
+pub use invariants::{ConsistencyFinding, ConsistencyOutcome, InvariantReport};
 
 // Testing affordance (2 of 2, ADR-M-032 §E2): shared test
 // infrastructure (config presets, plan runner, fluent builder,
@@ -172,6 +178,12 @@ mod _readme {}
 //   plateau:  BasisEdge, Plateau  (contour map)
 //   view:     Cell, Node, Span    (spot readings)
 //
+// Shared boundary and error types:
+//   endpoint: Endpoint      (tagged exclusive interval boundary)
+//   extent:   Extent        (tagged exact interval width)
+//   geometry_error: GeometryError (detached image validation error)
+//   pewei:    ReconstructionError (fallible reconstruction error)
+//
 // Surface 2 — Film (ADR-M-032 §S2, operational types):
 //   graph:    Config, GvGraph, StructuralMutationCounts
 //   traits:   Accumulator, Attenuatable, Coordinate, Inspectable,
@@ -179,15 +191,19 @@ mod _readme {}
 //             SpatialWrite, TemporalDecay, Weighable,
 //             WeightedSampler
 pub use contour_range::{BasisElement, ContourRange, ContourRangeEnergy};
+pub use endpoint::Endpoint;
+pub use extent::Extent;
+pub use geometry_error::GeometryError;
 pub use gnode::GState;
 #[doc(hidden)]
 pub use graph::GNodeChildren;
 pub use graph::{Config, GvGraph, StructuralMutationCounts};
 pub use handle::GNodeId;
-pub use pewei::{Layer, Pewei, Terminal, Transition};
+pub use pewei::{Layer, Pewei, ReconstructionError, Terminal, Transition};
 pub use plateau::{BasisEdge, Plateau};
 pub use traits::{
-    Accumulator, Attenuatable, Coordinate, Inspectable, Observation, Proratable, Rng, ScalableObservation, SpatialRead,
-    SpatialWrite, TemporalDecay, Weighable, WeightedSampler,
+    Accumulator, Attenuatable, ConsistencyPolicy, Coordinate, Exact, IeeeF32, IeeeF64, Inspectable, Observation, Opaque,
+    Proratable, Rng, ScalableObservation, SignedF32, SignedF64, SpatialRead, SpatialWrite, TemporalDecay, ValueDomain, Weighable,
+    WeightedSampler,
 };
 pub use view::{Cell, Node, Span};

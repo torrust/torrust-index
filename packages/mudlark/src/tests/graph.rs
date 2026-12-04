@@ -31,9 +31,10 @@
 //! | [`dead_zone_no_change`] | gates unchanged inside the dead-zone band |
 //! | [`floor_prevents_excessive_tightening`] | repeated tightening bottoms out at the floor |
 //! | [`no_ceiling_relax_above_initial`] | relaxation can exceed initial config values |
+//! | [`quiet_observations_keep_soft_limit_admissible`] | a one-node graph cannot relax past its budget headroom |
 //! | [`noop_when_budget_is_none`] | adjustment is a no-op when `budget` is `None` |
 //! | [`dynamic_headroom_beyond_budget_fails_closed`] | oversized live depth cannot wrap the dynamic soft limit |
-//! | [`relaxation_at_maximum_evict_depth_preserves_buffer_invariant`] | relaxation at the maximum gate preserves D-I3 |
+//! | [`relaxation_at_maximum_evict_depth_preserves_buffer_invariant`] | a feasible saturated gate preserves D-I3 on wide targets |
 //! | [`di3_maintained_through_full_tighten_relax_cycle`] | D-I3 (`D_create < D_evict`) holds across a full tighten→relax cycle |
 //!
 //! ## `check_evictions` / `check_evictions_bounded`
@@ -50,7 +51,7 @@
 //!
 //! | Test | Focus |
 //! |------|-------|
-//! | [`gnode_depth_method_matches_free_function`] | method agrees with the free `gnode_depth_from_interval` function |
+//! | [`gnode_depth_reads_stored_depth`] | method reads stored geometric depth |
 //!
 //! ## Semi-internal `get` (needs `build_evictable_graph`)
 //!
@@ -159,6 +160,18 @@ fn no_ceiling_relax_above_initial() {
 }
 
 #[test]
+fn quiet_observations_keep_soft_limit_admissible() {
+    let mut graph: GvGraph<u64, u64, 32> = GvGraph::new(budget_config(160));
+    for _ in 0..160 {
+        graph.observe(42, 0u64);
+        assert_eq!(graph.node_count(), 1);
+        assert!(graph.soft_limit().expect("budgeted graph") >= 1);
+    }
+    assert_eq!(graph.depth_create(), 80);
+    assert_eq!(graph.soft_limit(), Some(2));
+}
+
+#[test]
 fn noop_when_budget_is_none() {
     let mut g: GvGraph<u64, u64, 32> = GvGraph::new(default_config());
     g.node_count = 1000;
@@ -175,13 +188,12 @@ fn dynamic_headroom_beyond_budget_fails_closed() {
     g.adjust_depth_gates();
 }
 
+#[cfg(target_pointer_width = "64")]
 #[test]
 fn relaxation_at_maximum_evict_depth_preserves_buffer_invariant() {
-    let mut g: GvGraph<u64, u64, 32> = GvGraph::new(budget_config(100));
+    let mut g: GvGraph<u64, u64, 32> = GvGraph::new(budget_config(usize::MAX));
     g.live_depth_evict = u32::MAX;
-    // Keep the pre-adjustment convergence term representable so the call
-    // reaches the saturated relaxation step under every pointer width.
-    g.live_depth_create = 3;
+    g.live_depth_create = g.live_depth_evict - g.depth_buffer;
     g.node_count = 1;
 
     g.adjust_depth_gates();
@@ -260,7 +272,7 @@ fn check_evictions_noop_when_none_eligible() {
 // ── gnode_depth (pub(crate)) ────────────────────────────────
 
 #[test]
-fn gnode_depth_method_matches_free_function() {
+fn gnode_depth_reads_stored_depth() {
     let cfg = Config {
         split_threshold: 1,
         depth_create: 3,
@@ -278,10 +290,7 @@ fn gnode_depth_method_matches_free_function() {
     let root = g.gnodes.get(g.g_root().index());
     if let Some(left_id) = root.left {
         let left = g.gnodes.get(left_id.index());
-        assert_eq!(
-            g.gnode_depth(left_id),
-            crate::gtree::gnode_depth_from_interval(left.lo, left.hi, 8)
-        );
+        assert_eq!(g.gnode_depth(left_id), left.depth);
         assert_eq!(g.gnode_depth(left_id), 1);
     }
 }
@@ -297,10 +306,10 @@ fn get_semi_internal_left_child_trims_right() {
     let mut found = false;
     for (_idx, gn) in g.gnodes.iter_occupied() {
         if gn.state() == crate::gnode::GState::SemiInternal && gn.left.is_some() {
-            let mid = u64::midpoint(gn.lo, gn.hi);
+            let mid = gn.midpoint(8);
             let cell = g.get(mid);
             assert_eq!(cell.start, mid);
-            assert_eq!(cell.end, gn.hi);
+            assert_eq!(cell.end, gn.end(8));
             found = true;
             break;
         }
@@ -308,10 +317,10 @@ fn get_semi_internal_left_child_trims_right() {
     if !found {
         for (_idx, gn) in g.gnodes.iter_occupied() {
             if gn.state() == crate::gnode::GState::SemiInternal && gn.right.is_some() {
-                let mid = u64::midpoint(gn.lo, gn.hi);
+                let mid = gn.midpoint(8);
                 let cell = g.get(gn.lo);
                 assert_eq!(cell.start, gn.lo);
-                assert_eq!(cell.end, mid);
+                assert_eq!(cell.end, crate::Endpoint::Value(mid));
                 found = true;
                 break;
             }
@@ -329,10 +338,10 @@ fn get_semi_internal_right_child_trims_left() {
     let mut found = false;
     for (_idx, gn) in g.gnodes.iter_occupied() {
         if gn.state() == crate::gnode::GState::SemiInternal && gn.right.is_some() {
-            let mid = u64::midpoint(gn.lo, gn.hi);
+            let mid = gn.midpoint(8);
             let cell = g.get(gn.lo);
             assert_eq!(cell.start, gn.lo);
-            assert_eq!(cell.end, mid);
+            assert_eq!(cell.end, crate::Endpoint::Value(mid));
             found = true;
             break;
         }
@@ -340,10 +349,10 @@ fn get_semi_internal_right_child_trims_left() {
     if !found {
         for (_idx, gn) in g.gnodes.iter_occupied() {
             if gn.state() == crate::gnode::GState::SemiInternal && gn.left.is_some() {
-                let mid = u64::midpoint(gn.lo, gn.hi);
+                let mid = gn.midpoint(8);
                 let cell = g.get(mid);
                 assert_eq!(cell.start, mid);
-                assert_eq!(cell.end, gn.hi);
+                assert_eq!(cell.end, gn.end(8));
                 found = true;
                 break;
             }
@@ -360,8 +369,8 @@ fn get_semi_internal_depth_is_trimmed_depth() {
 
     for (_idx, gn) in g.gnodes.iter_occupied() {
         if gn.state() == crate::gnode::GState::SemiInternal {
-            let mid = u64::midpoint(gn.lo, gn.hi);
-            let arena_depth = crate::gtree::gnode_depth_from_interval(gn.lo, gn.hi, 8);
+            let mid = gn.midpoint(8);
+            let arena_depth = gn.depth;
             let trimmed_depth = arena_depth + 1;
             let coord = if gn.left.is_some() { mid } else { gn.lo };
             let cell = g.get(coord);

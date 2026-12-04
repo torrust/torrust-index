@@ -137,7 +137,7 @@ fn layers_empty_tree() {
     assert_eq!(node.own, 0);
     assert_eq!(node.sum, 0);
     assert_eq!(node.start, 0);
-    assert_eq!(node.end, 256); // 2^8
+    assert_eq!(node.end, torrust_mudlark::Endpoint::Value(256)); // 2^8
 }
 
 #[test]
@@ -270,17 +270,20 @@ fn layers_order_matches_extract() {
     // compare the set of (start, end) per layer.
     let mut layers_by_idx: std::collections::BTreeMap<usize, Vec<(u64, u64)>> = std::collections::BTreeMap::new();
     for (idx, node) in &from_layers {
-        layers_by_idx.entry(*idx).or_default().push((node.start, node.end));
+        layers_by_idx
+            .entry(*idx)
+            .or_default()
+            .push((node.start, node.end.value().unwrap()));
     }
 
     let mut extract_by_idx: std::collections::BTreeMap<usize, Vec<(u64, u64)>> = std::collections::BTreeMap::new();
     for (layer_idx, layer) in pewei.layers.iter().enumerate() {
         let mut entries = Vec::new();
         for tr in &layer.transitions {
-            entries.push((tr.start, tr.end));
+            entries.push((tr.start, tr.end.value().unwrap()));
         }
         for term in &layer.terminals {
-            entries.push((term.start, term.end));
+            entries.push((term.start, term.end.value().unwrap()));
         }
         if !entries.is_empty() {
             extract_by_idx.insert(layer_idx, entries);
@@ -312,7 +315,7 @@ fn layers_start_lt_end() {
     let g = build_range_tree();
     for (_layer, node) in g.layers() {
         assert!(
-            node.start < node.end,
+            torrust_mudlark::Endpoint::Value(node.start) < node.end,
             "start ({:?}) must be < end ({:?})",
             node.start,
             node.end
@@ -379,7 +382,10 @@ fn layers_to_span() {
 fn layers_width() {
     let g = build_range_tree();
     for (_layer, node) in g.layers() {
-        assert_eq!(node.width(), node.end - node.start);
+        assert_eq!(
+            node.width(),
+            torrust_mudlark::Extent::Value(node.end.value().unwrap() - node.start)
+        );
     }
 }
 

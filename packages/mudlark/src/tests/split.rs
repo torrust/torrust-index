@@ -108,7 +108,7 @@ fn no_split_when_below_threshold() {
     graph.vnodes.get_mut(entry_id.index()).intensity = 3;
     // Manual sum change → keep plateau consistent.
     #[cfg(feature = "dynamic-contour-tracking")]
-    graph.recompute_plateau(&crate::plateau::BasisEdge(0u64));
+    graph.recompute_plateau(&crate::plateau::BasisEdge(crate::Endpoint::Value(0u64)));
     attempt_split(&mut graph, root.slot());
     // sum=3 < θ=5, no split.
     assert_eq!(graph.node_count(), 1);
@@ -125,7 +125,7 @@ fn no_split_when_at_exact_threshold() {
     let entry_id = graph.gnodes.get(root.index()).entry.unwrap();
     graph.vnodes.get_mut(entry_id.index()).intensity = 5;
     #[cfg(feature = "dynamic-contour-tracking")]
-    graph.recompute_plateau(&crate::plateau::BasisEdge(0u64));
+    graph.recompute_plateau(&crate::plateau::BasisEdge(crate::Endpoint::Value(0u64)));
     attempt_split(&mut graph, root.slot());
     // sum=5 == θ=5, guard uses `>` so no split.
     assert_eq!(graph.node_count(), 1);
@@ -140,7 +140,7 @@ fn no_split_when_width_1() {
     // Manually set range to [3,4) — width 1, can't split.
     let g = graph.gnodes.get_mut(root.index());
     g.lo = 3;
-    g.hi = 4;
+    g.depth = 3;
     g.own = 100;
     g.sum = 100;
     let entry_id = graph.gnodes.get(root.index()).entry.unwrap();
@@ -194,9 +194,9 @@ fn bootstrap_split_creates_correct_structure() {
     let left = graph.gnodes.get(left_id.index());
     let right = graph.gnodes.get(right_id.index());
     assert_eq!(left.lo, 0);
-    assert_eq!(left.hi, 4);
+    assert_eq!(left.end(3), crate::Endpoint::Value(4));
     assert_eq!(right.lo, 4);
-    assert_eq!(right.hi, 8);
+    assert_eq!(right.end(3), crate::Endpoint::Value(8));
     assert_eq!(left.sum, 0);
     assert_eq!(right.sum, 0);
 
@@ -274,6 +274,7 @@ fn catalytic_split_after_bootstrap() {
         &mut graph.gnodes,
         &mut graph.violations,
         graph.live_depth_evict,
+        3,
     );
     graph.handle_legacy_promotes(&new_gnodes);
 
@@ -372,7 +373,7 @@ fn depth_gate_rejects_deep_split() {
     crate::vtree::propagate_v_sums(&mut graph.vnodes, le_entry);
     // Manual sum change → keep plateau consistent.
     #[cfg(feature = "dynamic-contour-tracking")]
-    graph.recompute_plateau(&crate::plateau::BasisEdge(0u64));
+    graph.recompute_plateau(&crate::plateau::BasisEdge(crate::Endpoint::Value(0u64)));
 
     // Manual state setup may create max-uncle violations; enqueue
     // and rebalance just as observe() would.
@@ -391,6 +392,7 @@ fn depth_gate_rejects_deep_split() {
         &mut graph.gnodes,
         &mut graph.violations,
         graph.live_depth_evict,
+        3,
     );
     graph.handle_legacy_promotes(&new_gnodes);
     // Should NOT have split — depth gate denied.
@@ -480,7 +482,7 @@ fn bootstrap_split_plateau_count() {
     let entry_id = graph.gnodes.get(root.index()).entry.unwrap();
     graph.vnodes.get_mut(entry_id.index()).intensity = 10;
     crate::vtree::propagate_v_sums(&mut graph.vnodes, entry_id);
-    graph.recompute_plateau(&crate::plateau::BasisEdge(0u64));
+    graph.recompute_plateau(&crate::plateau::BasisEdge(crate::Endpoint::Value(0u64)));
 
     attempt_split(&mut graph, root.slot());
     crate::invariants::assert_invariants(&graph);
@@ -499,7 +501,7 @@ fn bootstrap_split_plateau_depth() {
     let entry_id = graph.gnodes.get(root.index()).entry.unwrap();
     graph.vnodes.get_mut(entry_id.index()).intensity = 10;
     crate::vtree::propagate_v_sums(&mut graph.vnodes, entry_id);
-    graph.recompute_plateau(&crate::plateau::BasisEdge(0u64));
+    graph.recompute_plateau(&crate::plateau::BasisEdge(crate::Endpoint::Value(0u64)));
 
     attempt_split(&mut graph, root.slot());
     crate::invariants::assert_invariants(&graph);

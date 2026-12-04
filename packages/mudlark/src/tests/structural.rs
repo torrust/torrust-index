@@ -61,8 +61,10 @@ fn semi_internal_surviving_child_unaffected() {
     let root = g.gnodes().get(g.g_root().index());
     if let Some(child_id) = root.left.or(root.right) {
         let child_sum = g.gnodes().get(child_id.index()).sum;
-        let child_hi = g.gnodes().get(child_id.index()).hi;
-        if child_hi < 256 {
+        let child_hi = g.gnodes().get(child_id.index()).end(8);
+        if let crate::Endpoint::Value(child_hi) = child_hi
+            && crate::Endpoint::Value(child_hi) < <u64 as crate::Coordinate>::domain_end(8)
+        {
             let mut g = g;
             g.observe(child_hi, 2u64);
             assert_eq!(g.gnodes().get(child_id.index()).sum, child_sum);
@@ -189,7 +191,7 @@ fn get_all_terminals_covered() {
         if gn.state() == GState::Terminal {
             let cell = g.get(gn.lo);
             assert!(
-                cell.start <= gn.lo && gn.lo < cell.end,
+                cell.end.contains_from(cell.start, gn.lo),
                 "get({:?}) returned [{:?}, {:?}) which does not contain lo",
                 gn.lo,
                 cell.start,

@@ -144,7 +144,7 @@ pub trait SpatialRead {
     /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
     /// g.observe(42, 3u64);
     /// let cell = SpatialRead::get(&g, 42);
-    /// assert!(cell.start <= 42 && 42 < cell.end);
+    /// assert!(cell.end.contains_from(cell.start, 42));
     /// assert_eq!(cell.intensity, 3);
     /// ```
     fn get(&self, coord: Self::Coord) -> crate::view::Cell<Self::Coord, Self::Accum>;

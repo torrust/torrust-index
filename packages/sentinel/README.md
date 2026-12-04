@@ -36,14 +36,14 @@ Or add it manually to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-torrust-sentinel = "1.0"
+torrust-sentinel = "2"
 ```
 
 The base build has no default feature flags. The `serde` feature is opt-in and enables serialisation for configuration, SVD strategy, and report snapshot types:
 
 ```toml
 [dependencies]
-torrust-sentinel = { version = "1.0", features = ["serde"] }
+torrust-sentinel = { version = "2", features = ["serde"] }
 ```
 
 ## Quick start · `sec:sentinel:readme-quick-start`
@@ -53,6 +53,14 @@ torrust-sentinel = { version = "1.0", features = ["serde"] }
 ### Create the sentinel · `sec:sentinel:readme-create-the-sentinel`
 
 `Sentinel128` is the convenience alias for `SpectralSentinel<u128, u64, 128>`: a full 128-bit coordinate domain with `u64` volume counters. New trackers are automatically warmed with synthetic noise before real observations are scored.
+
+At this full width, Mudlark and Sentinel share exact depth-derived
+cell seams. Published interval ends are tagged and exclusive:
+`Endpoint::AboveMax` includes `u128::MAX` in the rightmost cell without
+turning `MAX` into an end sentinel. A host upgrading trained cell state
+or stored reports from the earlier geometry must rebuild them from
+original observations or start a new epoch; old regional totals cannot
+recover which side of a moved seam received each value.
 
 ```rust
 use torrust_sentinel::{NoiseSchedule, Sentinel128, SentinelConfig};
@@ -120,7 +128,7 @@ Each cell report carries the same four raw scoring axes. Higher values mean grea
 for cell in report.cell_reports.iter().chain(report.ancestor_reports.iter()) {
     let scores = &cell.scores;
     println!(
-        "depth {} [{:#034x}, {:#034x}) novelty z={:.2} displacement z={:.2}",
+        "depth {} [{:#034x}, {:?}) novelty z={:.2} displacement z={:.2}",
         cell.depth,
         cell.start,
         cell.end,

@@ -3,7 +3,7 @@ categories = ["algorithms", "data-structures"]
 description = "φ-Bounded Geometric-Value Graph"
 keywords = ["adaptive", "data-structure", "dual-tree", "sampling", "spatial-index"]
 name = "torrust-mudlark"
-version = "1.1.0"
+version = "2.0.0"
 
 authors.workspace = true
 documentation.workspace = true
@@ -24,6 +24,7 @@ rand = ["dep:rand_core"]
 serde = ["dep:serde"]
 
 [dependencies]
+num-traits = "0.2"
 rand_core = { version = "0.10", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 tracing = "0.1"

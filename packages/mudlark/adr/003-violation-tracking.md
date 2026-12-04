@@ -350,13 +350,11 @@ pub struct ViolationSources {
   the ancestor walk pushes O(h_V) per observation; the
   leaf-removal walk pushes O(h_V) per eviction.
 - No `HashSet` needed: duplicates are harmless (guard skips them).
-- Queue is always empty when a mutation batch returns — no leaked
-  state across `observe()`, `check_evictions()`, or `decay()` calls.
+- Successful mutation batches on valid trees within the applicable stopping theorem’s scope drain the queue before returning; structural failure does not establish boundary emptiness. See Q-I1 in §IDEA M-11.1.3 and the exact/finite-IEEE theorems in §§THEORY M-A.8–M-A.8.6.
 - No full-tree scan required in release builds for observe/evict;
   debug-only audit catches any push-site omissions during
   development. Decay uses the full-tree scan by design.
-- Escalation (§IDEA M-11.10) prevents infinite cycles without limiting the
-  rebalance loop's ability to make forward progress.
+- Escalation (§IDEA M-11.10) participates in the neutral-repair exclusion under the full premises of §THEORY M-A.8; the selected finite IEEE protocol uses §THEORY M-A.8.6. Escalation alone is not a termination proof for arbitrary configurations.
 - Ten violation sources (§IDEA M-11.12) cover three contexts:
   observation (sources 1–2), rebalancing (sources 3–5, 10),
   and leaf removal (sources 6–9). Source 5b (post-split under

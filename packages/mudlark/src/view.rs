@@ -23,6 +23,7 @@
 use crate::gnode::GState;
 use crate::handle::GNodeId;
 use crate::traits::{Accumulator, Coordinate};
+use crate::{Endpoint, Extent};
 
 // ── Span ─────────────────────────────────────────────────────────────
 
@@ -68,7 +69,7 @@ pub struct Span<C: Coordinate, V: Accumulator> {
     /// Lower bound of the dyadic range (inclusive).
     pub start: C,
     /// Upper bound of the dyadic range (exclusive).
-    pub end: C,
+    pub end: Endpoint<C>,
     /// Intensity value for this interval.
     pub intensity: V,
     /// G-Tree depth at which this interval lives.
@@ -93,11 +94,11 @@ impl<C: Coordinate, V: Accumulator> Span<C, V> {
     /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
     /// # g.observe(42, 10u64);
     /// let span = g.get(42).to_span();
-    /// assert_eq!(span.width(), span.end - span.start);
+    /// assert_eq!(span.width(), torrust_mudlark::Extent::Value(span.end.value().unwrap() - span.start));
     /// ```
     #[inline]
     #[must_use]
-    pub fn width(&self) -> C {
+    pub fn width(&self) -> Extent<C> {
         C::width(self.start, self.end)
     }
 }
@@ -153,7 +154,7 @@ impl<C: Coordinate, V: Accumulator> Span<C, V> {
 ///
 /// // `get` always returns the contour cell containing the coordinate.
 /// let cell = g.get(42);
-/// assert!(cell.start <= 42 && 42 < cell.end);
+/// assert!(cell.end.contains_from(cell.start, 42));
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -161,7 +162,7 @@ pub struct Cell<C: Coordinate, V: Accumulator> {
     /// Lower bound of the dyadic range (inclusive).
     pub start: C,
     /// Upper bound of the dyadic range (exclusive).
-    pub end: C,
+    pub end: Endpoint<C>,
     /// Intensity: `g.own`. Equals `g.sum` for terminals; for
     /// semi-internal uncovered halves this is the node's direct
     /// accumulation only.
@@ -220,11 +221,11 @@ impl<C: Coordinate, V: Accumulator> Cell<C, V> {
     /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
     /// # g.observe(42, 10u64);
     /// let cell = g.get(42);
-    /// assert_eq!(cell.width(), cell.end - cell.start);
+    /// assert_eq!(cell.width(), torrust_mudlark::Extent::Value(cell.end.value().unwrap() - cell.start));
     /// ```
     #[inline]
     #[must_use]
-    pub fn width(&self) -> C {
+    pub fn width(&self) -> Extent<C> {
         C::width(self.start, self.end)
     }
 
@@ -233,8 +234,12 @@ impl<C: Coordinate, V: Accumulator> Cell<C, V> {
     ///
     /// A "final" cell covers a single unit interval and cannot be
     /// subdivided further. For integer coordinates in an 8-bit domain
-    /// (`N = 8`) that means `width() == 1` — a single point in
+    /// (`N = 8`) that means `width() == Extent::Value(1)` — a single point in
     /// `[0, 256)`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the cell depth exceeds the domain resolution.
     ///
     /// # Examples
     ///
@@ -259,7 +264,8 @@ impl<C: Coordinate, V: Accumulator> Cell<C, V> {
     #[inline]
     #[must_use]
     pub fn is_final(&self, n: u32) -> bool {
-        C::is_final(self.start, self.end, self.depth, n)
+        assert!(self.depth <= n, "cell depth exceeds domain resolution");
+        self.depth == n
     }
 }
 
@@ -292,7 +298,7 @@ impl<C: Coordinate, V: Accumulator> Cell<C, V> {
 /// let (_layer_index, node) = g.layers().next().unwrap();
 ///
 /// // Every node covers a non-empty dyadic interval.
-/// assert!(node.start < node.end);
+/// assert!(node.end.contains_from(node.start, node.start));
 /// // `sum` is always >= `own` (sum includes children's contributions).
 /// assert!(node.sum >= node.own);
 /// ```
@@ -302,7 +308,7 @@ pub struct Node<C: Coordinate, V: Accumulator> {
     /// Lower bound of the dyadic range (inclusive).
     pub start: C,
     /// Upper bound of the dyadic range (exclusive).
-    pub end: C,
+    pub end: Endpoint<C>,
     /// Direct accumulation at this node.
     pub own: V,
     /// Total value: `own + children.sum`.
@@ -500,11 +506,11 @@ impl<C: Coordinate, V: Accumulator> Node<C, V> {
     /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
     /// # g.observe(42, 10u64);
     /// let (_layer, node) = g.layers().next().unwrap();
-    /// assert_eq!(node.width(), node.end - node.start);
+    /// assert_eq!(node.width(), torrust_mudlark::Extent::Value(node.end.value().unwrap() - node.start));
     /// ```
     #[inline]
     #[must_use]
-    pub fn width(&self) -> C {
+    pub fn width(&self) -> Extent<C> {
         C::width(self.start, self.end)
     }
 }

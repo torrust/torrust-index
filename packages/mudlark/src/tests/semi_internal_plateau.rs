@@ -177,8 +177,9 @@ fn alloc_gnode(arena: &mut Arena<GNode<u64, u64>>, lo: u64, hi: u64) -> GSlotPoi
         arena
             .alloc(GNode {
                 lo,
-                hi,
+                depth: 8 - (hi - lo).trailing_zeros(),
                 sum: 0,
+                sum_radius: crate::traits::consistency::unavailable_radius::<u64>(),
                 own: 0,
                 left: None,
                 right: None,
@@ -222,6 +223,7 @@ fn make_graph_with_topology(build_tree: impl FnOnce(&mut Arena<GNode<u64, u64>>)
     let mut vnodes: Arena<VNode<u64>> = Arena::new();
     let v_entry = VNode {
         intensity: 0,
+        intensity_radius: crate::traits::consistency::unavailable_radius::<u64>(),
         parent: None,
         cached_depth: AtomicU32::new(0),
         kind: VKind::Entry {
@@ -260,6 +262,7 @@ fn make_graph_with_topology(build_tree: impl FnOnce(&mut Arena<GNode<u64, u64>>)
     // But build_plateaus is a method on GvGraph. So construct the graph
     // first with empty plateaus, then rebuild.
     let mut graph = GvGraph {
+        consistency_evidence: crate::traits::consistency::erased(),
         gnodes,
         vnodes,
         g_root: root,
@@ -275,6 +278,7 @@ fn make_graph_with_topology(build_tree: impl FnOnce(&mut Arena<GNode<u64, u64>>)
         headroom,
         soft_limit: None,
         plateaus: BTreeMap::new(),
+        plateau_radii: crate::traits::consistency::erased(),
         pending_p_i4: Vec::new(),
         plateau_basis: PlateauBasis::new(),
         plateaus_dirty: false,
@@ -310,10 +314,10 @@ fn rebuild_plateau_basis(graph: &mut GvGraph<u64, u64, 8>) {
         let g = graph.gnodes.get(gid.index());
         match g.state() {
             GState::Terminal => {
-                basis.push((gid, BasisEdge(g.lo)));
+                basis.push((gid, BasisEdge(crate::Endpoint::Value(g.lo))));
             }
             GState::SemiInternal => {
-                basis.push((gid, basis_edge_of(g)));
+                basis.push((gid, basis_edge_of(g, 8)));
                 if let Some(l) = g.left {
                     stack.push(l);
                 }
@@ -322,8 +326,8 @@ fn rebuild_plateau_basis(graph: &mut GvGraph<u64, u64, 8>) {
                 }
             }
             GState::Internal => {
-                if uniform_contour_depth_of(&graph.gnodes, gid, 8).is_some() {
-                    basis.push((gid, basis_edge_of(g)));
+                if uniform_contour_depth_of(&graph.gnodes, gid).is_some() {
+                    basis.push((gid, basis_edge_of(g, 8)));
                 } else {
                     if let Some(l) = g.left {
                         stack.push(l);
@@ -415,7 +419,7 @@ fn assert_plateaus_eq(label: &str, expected: &PlateauMap, actual: &PlateauMap) {
         );
         assert_eq!(
             exp.end, act.end,
-            "{label}: end mismatch at key {key:?}: expected {}, got {}",
+            "{label}: end mismatch at key {key:?}: expected {:?}, got {:?}",
             exp.end, act.end,
         );
     }
@@ -448,16 +452,16 @@ fn shape_a_si_left_child_only() {
     assert_eq!(built.len(), 2, "Shape A: expected 2 plateaus");
 
     // Plateau at edge=0: terminal [0,128), depth=1.
-    let p0 = &built[&BasisEdge(0u64)];
+    let p0 = &built[&BasisEdge(crate::Endpoint::Value(0u64))];
     assert_eq!(p0.depth, 1);
     assert_eq!(p0.start, 0);
-    assert_eq!(p0.end, 128);
+    assert_eq!(p0.end, crate::Endpoint::Value(128));
 
     // Plateau at edge=128: SI [0,256), depth=0.
-    let p128 = &built[&BasisEdge(128u64)];
+    let p128 = &built[&BasisEdge(crate::Endpoint::Value(128u64))];
     assert_eq!(p128.depth, 0);
     assert_eq!(p128.start, 0);
-    assert_eq!(p128.end, 256);
+    assert_eq!(p128.end, crate::Endpoint::Value(256));
 
     // Compare build vs collect+place.
     let (build_map, incr_map) = compare_build_vs_collect_place(&mut graph);
@@ -511,15 +515,15 @@ fn shape_b_si_right_child_only() {
     let built = graph.build_plateaus();
     assert_eq!(built.len(), 2, "Shape B: expected 2 plateaus");
 
-    let p0 = &built[&BasisEdge(0u64)];
+    let p0 = &built[&BasisEdge(crate::Endpoint::Value(0u64))];
     assert_eq!(p0.depth, 0);
     assert_eq!(p0.start, 0);
-    assert_eq!(p0.end, 256);
+    assert_eq!(p0.end, crate::Endpoint::Value(256));
 
-    let p128 = &built[&BasisEdge(128u64)];
+    let p128 = &built[&BasisEdge(crate::Endpoint::Value(128u64))];
     assert_eq!(p128.depth, 1);
     assert_eq!(p128.start, 128);
-    assert_eq!(p128.end, 256);
+    assert_eq!(p128.end, crate::Endpoint::Value(256));
 
     // Test-methodology artifact: collect+place misses SI child.
     let (build_map, incr_map) = compare_build_vs_collect_place(&mut graph);
@@ -573,22 +577,22 @@ fn shape_c_thatch_thatch_sandwich() {
     assert_eq!(built.len(), 3, "Shape C: expected 3 plateaus");
 
     // P1: edge=0, depth=1, covers [0,128) (the left SI's uncovered half).
-    let p0 = &built[&BasisEdge(0u64)];
+    let p0 = &built[&BasisEdge(crate::Endpoint::Value(0u64))];
     assert_eq!(p0.depth, 1);
     assert_eq!(p0.start, 0);
-    assert_eq!(p0.end, 128);
+    assert_eq!(p0.end, crate::Endpoint::Value(128));
 
     // P2: edge=64, depth=2, covers [64,192) (two terminals merged).
-    let p64 = &built[&BasisEdge(64u64)];
+    let p64 = &built[&BasisEdge(crate::Endpoint::Value(64u64))];
     assert_eq!(p64.depth, 2);
     assert_eq!(p64.start, 64);
-    assert_eq!(p64.end, 192);
+    assert_eq!(p64.end, crate::Endpoint::Value(192));
 
     // P3: edge=192, depth=1, covers [128,256) (the right SI's uncovered half).
-    let p192 = &built[&BasisEdge(192u64)];
+    let p192 = &built[&BasisEdge(crate::Endpoint::Value(192u64))];
     assert_eq!(p192.depth, 1);
     assert_eq!(p192.start, 128);
-    assert_eq!(p192.end, 256);
+    assert_eq!(p192.end, crate::Endpoint::Value(256));
 
     // Compare build vs collect+place.
     let (build_map, incr_map) = compare_build_vs_collect_place(&mut graph);
@@ -647,16 +651,16 @@ fn shape_d_multi_layer_overlap_start() {
     assert_eq!(built.len(), 2, "Shape D: expected 2 plateaus");
 
     // P1: deeper terminal at start.
-    let p0 = &built[&BasisEdge(0u64)];
+    let p0 = &built[&BasisEdge(crate::Endpoint::Value(0u64))];
     assert_eq!(p0.depth, 2);
     assert_eq!(p0.start, 0);
-    assert_eq!(p0.end, 64);
+    assert_eq!(p0.end, crate::Endpoint::Value(64));
 
     // P2: depth-1 run covering the SI and right terminal.
-    let p64 = &built[&BasisEdge(64u64)];
+    let p64 = &built[&BasisEdge(crate::Endpoint::Value(64u64))];
     assert_eq!(p64.depth, 1);
     assert_eq!(p64.start, 0);
-    assert_eq!(p64.end, 256);
+    assert_eq!(p64.end, crate::Endpoint::Value(256));
 
     // Test-methodology artifact: SI child not independently placed.
     let (build_map, incr_map) = compare_build_vs_collect_place(&mut graph);
@@ -707,16 +711,16 @@ fn shape_e_multi_layer_overlap_end() {
     assert_eq!(built.len(), 2, "Shape E: expected 2 plateaus");
 
     // P1: depth-1 run covering left terminal and the SI.
-    let p0 = &built[&BasisEdge(0u64)];
+    let p0 = &built[&BasisEdge(crate::Endpoint::Value(0u64))];
     assert_eq!(p0.depth, 1);
     assert_eq!(p0.start, 0);
-    assert_eq!(p0.end, 256);
+    assert_eq!(p0.end, crate::Endpoint::Value(256));
 
     // P2: deeper terminal at end.
-    let p192 = &built[&BasisEdge(192u64)];
+    let p192 = &built[&BasisEdge(crate::Endpoint::Value(192u64))];
     assert_eq!(p192.depth, 2);
     assert_eq!(p192.start, 192);
-    assert_eq!(p192.end, 256);
+    assert_eq!(p192.end, crate::Endpoint::Value(256));
 
     // Test-methodology artifact: SI child not independently placed.
     let (build_map, incr_map) = compare_build_vs_collect_place(&mut graph);
@@ -761,20 +765,20 @@ fn shape_f_nested_si_chain() {
     let built = graph.build_plateaus();
     assert_eq!(built.len(), 3, "Shape F: expected 3 plateaus");
 
-    let p0 = &built[&BasisEdge(0u64)];
+    let p0 = &built[&BasisEdge(crate::Endpoint::Value(0u64))];
     assert_eq!(p0.depth, 2);
     assert_eq!(p0.start, 0);
-    assert_eq!(p0.end, 64);
+    assert_eq!(p0.end, crate::Endpoint::Value(64));
 
-    let p64 = &built[&BasisEdge(64u64)];
+    let p64 = &built[&BasisEdge(crate::Endpoint::Value(64u64))];
     assert_eq!(p64.depth, 1);
     assert_eq!(p64.start, 0);
-    assert_eq!(p64.end, 128);
+    assert_eq!(p64.end, crate::Endpoint::Value(128));
 
-    let p128 = &built[&BasisEdge(128u64)];
+    let p128 = &built[&BasisEdge(crate::Endpoint::Value(128u64))];
     assert_eq!(p128.depth, 0);
     assert_eq!(p128.start, 0);
-    assert_eq!(p128.end, 256);
+    assert_eq!(p128.end, crate::Endpoint::Value(256));
 
     // Test-methodology artifact: root is SI → emits (root, d=0) →
     // 1 element → 1 plateau.  Both nested children are missing
@@ -845,28 +849,28 @@ fn shape_g_thatch_sandwich() {
     assert_eq!(built.len(), 4, "Shape G: expected 4 plateaus");
 
     // P1: [0,64) terminal at depth 2.
-    let p0 = &built[&BasisEdge(0u64)];
+    let p0 = &built[&BasisEdge(crate::Endpoint::Value(0u64))];
     assert_eq!(p0.depth, 2);
     assert_eq!(p0.start, 0);
-    assert_eq!(p0.end, 64);
+    assert_eq!(p0.end, crate::Endpoint::Value(64));
 
     // P2: [64,96) terminal at depth 3.
-    let p64 = &built[&BasisEdge(64u64)];
+    let p64 = &built[&BasisEdge(crate::Endpoint::Value(64u64))];
     assert_eq!(p64.depth, 3);
     assert_eq!(p64.start, 64);
-    assert_eq!(p64.end, 96);
+    assert_eq!(p64.end, crate::Endpoint::Value(96));
 
     // P3: [64,128) SI at depth 2, edge=96.
-    let p96 = &built[&BasisEdge(96u64)];
+    let p96 = &built[&BasisEdge(crate::Endpoint::Value(96u64))];
     assert_eq!(p96.depth, 2);
     assert_eq!(p96.start, 64);
-    assert_eq!(p96.end, 128);
+    assert_eq!(p96.end, crate::Endpoint::Value(128));
 
     // P4: [128,256) terminal at depth 1.
-    let p128 = &built[&BasisEdge(128u64)];
+    let p128 = &built[&BasisEdge(crate::Endpoint::Value(128u64))];
     assert_eq!(p128.depth, 1);
     assert_eq!(p128.start, 128);
-    assert_eq!(p128.end, 256);
+    assert_eq!(p128.end, crate::Endpoint::Value(256));
 
     // Test-methodology artifact: SI child not independently placed.
     let (build_map, incr_map) = compare_build_vs_collect_place(&mut graph);
@@ -939,22 +943,22 @@ fn shape_h_double_thatch_gap() {
     assert_eq!(built.len(), 3, "Shape H: expected 3 plateaus");
 
     // P1: depth 2 at start, covers [0,128) (left terminal + left SI's uncovered half).
-    let p0 = &built[&BasisEdge(0u64)];
+    let p0 = &built[&BasisEdge(crate::Endpoint::Value(0u64))];
     assert_eq!(p0.depth, 2);
     assert_eq!(p0.start, 0);
-    assert_eq!(p0.end, 128);
+    assert_eq!(p0.end, crate::Endpoint::Value(128));
 
     // P2: depth 3 in the middle (thatches merged), covers [96,160).
-    let p96 = &built[&BasisEdge(96u64)];
+    let p96 = &built[&BasisEdge(crate::Endpoint::Value(96u64))];
     assert_eq!(p96.depth, 3);
     assert_eq!(p96.start, 96);
-    assert_eq!(p96.end, 160);
+    assert_eq!(p96.end, crate::Endpoint::Value(160));
 
     // P3: depth 2 at end, covers [128,256) (right SI's uncovered half + right terminal).
-    let p160 = &built[&BasisEdge(160u64)];
+    let p160 = &built[&BasisEdge(crate::Endpoint::Value(160u64))];
     assert_eq!(p160.depth, 2);
     assert_eq!(p160.start, 128);
-    assert_eq!(p160.end, 256);
+    assert_eq!(p160.end, crate::Endpoint::Value(256));
 
     // Test-methodology artifact: SI children not independently placed.
     let (build_map, incr_map) = compare_build_vs_collect_place(&mut graph);
@@ -1015,22 +1019,22 @@ fn shape_i_multi_layer_deep_overlap() {
     assert_eq!(built.len(), 3, "Shape I: expected 3 plateaus");
 
     // P1: deepest terminal at start.
-    let p0 = &built[&BasisEdge(0u64)];
+    let p0 = &built[&BasisEdge(crate::Endpoint::Value(0u64))];
     assert_eq!(p0.depth, 3);
     assert_eq!(p0.start, 0);
-    assert_eq!(p0.end, 32);
+    assert_eq!(p0.end, crate::Endpoint::Value(32));
 
     // P2: depth 2 (SI + right terminal merged).
-    let p32 = &built[&BasisEdge(32u64)];
+    let p32 = &built[&BasisEdge(crate::Endpoint::Value(32u64))];
     assert_eq!(p32.depth, 2);
     assert_eq!(p32.start, 0);
-    assert_eq!(p32.end, 128);
+    assert_eq!(p32.end, crate::Endpoint::Value(128));
 
     // P3: depth 1 right terminal.
-    let p128 = &built[&BasisEdge(128u64)];
+    let p128 = &built[&BasisEdge(crate::Endpoint::Value(128u64))];
     assert_eq!(p128.depth, 1);
     assert_eq!(p128.start, 128);
-    assert_eq!(p128.end, 256);
+    assert_eq!(p128.end, crate::Endpoint::Value(256));
 
     // Test-methodology artifact: SI child not independently placed.
     let (build_map, incr_map) = compare_build_vs_collect_place(&mut graph);
@@ -1087,21 +1091,21 @@ fn shape_j_symmetric_outward_thatches() {
     let built = graph.build_plateaus();
     assert_eq!(built.len(), 3, "Shape J: expected 3 plateaus");
 
-    let p0 = &built[&BasisEdge(0u64)];
+    let p0 = &built[&BasisEdge(crate::Endpoint::Value(0u64))];
     assert_eq!(p0.depth, 2);
     assert_eq!(p0.start, 0);
-    assert_eq!(p0.end, 64);
+    assert_eq!(p0.end, crate::Endpoint::Value(64));
 
-    let p64 = &built[&BasisEdge(64u64)];
+    let p64 = &built[&BasisEdge(crate::Endpoint::Value(64u64))];
     assert_eq!(p64.depth, 1);
     // SI [0,128) merged with SI [128,256) ─ covers [0,256).
     assert_eq!(p64.start, 0);
-    assert_eq!(p64.end, 256);
+    assert_eq!(p64.end, crate::Endpoint::Value(256));
 
-    let p192 = &built[&BasisEdge(192u64)];
+    let p192 = &built[&BasisEdge(crate::Endpoint::Value(192u64))];
     assert_eq!(p192.depth, 2);
     assert_eq!(p192.start, 192);
-    assert_eq!(p192.end, 256);
+    assert_eq!(p192.end, crate::Endpoint::Value(256));
 
     // Test-methodology artifact: SI children not independently placed.
     let (build_map, incr_map) = compare_build_vs_collect_place(&mut graph);
@@ -1161,15 +1165,15 @@ fn shape_k_si_child_is_uniform_internal() {
     let built = graph.build_plateaus();
     assert_eq!(built.len(), 2, "Shape K: expected 2 plateaus");
 
-    let p0 = &built[&BasisEdge(0u64)];
+    let p0 = &built[&BasisEdge(crate::Endpoint::Value(0u64))];
     assert_eq!(p0.depth, 3);
     assert_eq!(p0.start, 0);
-    assert_eq!(p0.end, 64);
+    assert_eq!(p0.end, crate::Endpoint::Value(64));
 
-    let p64 = &built[&BasisEdge(64u64)];
+    let p64 = &built[&BasisEdge(crate::Endpoint::Value(64u64))];
     assert_eq!(p64.depth, 1);
     assert_eq!(p64.start, 0);
-    assert_eq!(p64.end, 256);
+    assert_eq!(p64.end, crate::Endpoint::Value(256));
 
     // Test-methodology artifact: root Internal non-uniform → decompose.
     //   Left SI: emit (left_si, d=1). No child recurse.
@@ -1229,15 +1233,15 @@ fn shape_k2_si_right_child_is_uniform_internal() {
     let built = graph.build_plateaus();
     assert_eq!(built.len(), 2, "Shape K2: expected 2 plateaus");
 
-    let p0 = &built[&BasisEdge(0u64)];
+    let p0 = &built[&BasisEdge(crate::Endpoint::Value(0u64))];
     assert_eq!(p0.depth, 1);
     assert_eq!(p0.start, 0);
-    assert_eq!(p0.end, 256);
+    assert_eq!(p0.end, crate::Endpoint::Value(256));
 
-    let p192 = &built[&BasisEdge(192u64)];
+    let p192 = &built[&BasisEdge(crate::Endpoint::Value(192u64))];
     assert_eq!(p192.depth, 3);
     assert_eq!(p192.start, 192);
-    assert_eq!(p192.end, 256);
+    assert_eq!(p192.end, crate::Endpoint::Value(256));
 
     // Test-methodology artifact: root Internal non-uniform → decompose.
     //   Left T: emit (left_t, d=1).
@@ -1282,10 +1286,10 @@ fn shape_l_all_terminal_control() {
     // Uniform depth 1 → 1 plateau.
     assert_eq!(built.len(), 1, "Shape L: expected 1 plateau");
 
-    let p0 = &built[&BasisEdge(0u64)];
+    let p0 = &built[&BasisEdge(crate::Endpoint::Value(0u64))];
     assert_eq!(p0.depth, 1);
     assert_eq!(p0.start, 0);
-    assert_eq!(p0.end, 256);
+    assert_eq!(p0.end, crate::Endpoint::Value(256));
 
     // Control: collect+place should match exactly.
     let (build_map, incr_map) = compare_build_vs_collect_place(&mut graph);
@@ -1342,10 +1346,10 @@ fn shape_m_nonuniform_internal_no_si() {
     let built = graph.build_plateaus();
     assert_eq!(built.len(), 2, "Shape M: expected 2 plateaus");
 
-    let p0 = &built[&BasisEdge(0u64)];
+    let p0 = &built[&BasisEdge(crate::Endpoint::Value(0u64))];
     assert_eq!(p0.depth, 2);
 
-    let p192 = &built[&BasisEdge(192u64)];
+    let p192 = &built[&BasisEdge(crate::Endpoint::Value(192u64))];
     assert_eq!(p192.depth, 3);
 
     // Control: collect+place should match exactly (no SIs).

@@ -61,7 +61,7 @@ fn assert_clean_rebalance(
     let mut gnodes = make_dummy_gnodes();
     let root_intensity_before = vnodes.get(root.index()).intensity;
 
-    rebalance(vnodes, &mut gnodes, violations, u32::MAX);
+    rebalance(vnodes, &mut gnodes, violations, u32::MAX, 8);
 
     assert!(
         find_violated_nodes(vnodes).is_empty(),

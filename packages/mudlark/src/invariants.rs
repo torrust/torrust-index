@@ -9,17 +9,187 @@
 //! The function itself is unconditionally compiled so integration
 //! tests in `tests/` can call it.
 
+use std::io::Write;
+
 use crate::gnode::GState;
 use crate::graph::GvGraph;
 #[cfg(feature = "dynamic-contour-tracking")]
 use crate::graph::uniform_contour_depth_of;
-use crate::gtree::gnode_depth_from_interval;
 use crate::handle::{GSlotPointer, VSlotPointer};
 #[cfg(feature = "dynamic-contour-tracking")]
 use crate::plateau::BasisEdge;
-use crate::rebalance::is_violated;
+#[cfg(feature = "dynamic-contour-tracking")]
+use crate::traits::consistency::RadiusMap;
+use crate::traits::consistency::private::SealedPolicy;
+#[cfg(feature = "dynamic-contour-tracking")]
+use crate::traits::consistency::radius_permit;
+use crate::traits::consistency::{RelationKind, Tracked, assess_radius, checked_fold, policy_permit};
 use crate::traits::{Accumulator, Coordinate, Inspectable};
 use crate::vnode::VKind;
+
+type Evidence<V> = <<V as Accumulator>::Consistency as SealedPolicy<V>>::Evidence;
+
+/// Assessment of one value relation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConsistencyOutcome {
+    /// Native values agree.
+    Equal,
+    /// Rounded values have overlapping certified enclosures.
+    WithinBound,
+    /// Certified values disagree.
+    Mismatch,
+    /// Checked arithmetic could not represent a result.
+    InvalidArithmetic(String),
+    /// The available evidence cannot establish the relation.
+    Indeterminate(String),
+}
+
+/// A located value assessment with its arithmetic context.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConsistencyFinding {
+    /// Predicate identifier from the site inventory.
+    pub site: &'static str,
+    /// Diagnostic operands, history and bounds. Text may change and is not a format to parse.
+    pub context: String,
+    /// Result of the assessment.
+    pub outcome: ConsistencyOutcome,
+}
+
+/// Structural violations and numerical assessments of a graph.
+#[must_use]
+#[derive(Clone, Debug, Default)]
+pub struct InvariantReport {
+    /// Diagnostic structural or numerical failures. Text may change and is not a format to parse.
+    pub violations: Vec<String>,
+    /// Every numerical assessment, including indeterminate ones.
+    pub assessments: Vec<ConsistencyFinding>,
+}
+
+pub(crate) fn assess<V: Accumulator>(
+    site: &'static str,
+    expected: V,
+    actual: V,
+    evidence: &Evidence<V>,
+    stages: u64,
+    kind: RelationKind,
+    report: &mut InvariantReport,
+) {
+    let outcome = <V::Consistency as SealedPolicy<V>>::assess(policy_permit(), expected, actual, evidence, stages, kind);
+    let bounds = <V::Consistency as SealedPolicy<V>>::bound_context(policy_permit(), expected, actual, evidence, stages, kind);
+    let context = format!("expected={expected:?}, actual={actual:?}, stages={stages}, evidence={evidence:?}, {bounds}");
+    if matches!(
+        outcome,
+        ConsistencyOutcome::Mismatch | ConsistencyOutcome::InvalidArithmetic(_)
+    ) {
+        report.violations.push(format!("{site}: {context}: {outcome:?}"));
+    }
+    report.assessments.push(ConsistencyFinding { site, context, outcome });
+}
+
+pub(crate) fn assess_tracked<V: Accumulator>(
+    site: &'static str,
+    expected: Tracked<V>,
+    actual: Tracked<V>,
+    evidence: &Evidence<V>,
+    stages: u64,
+    kind: RelationKind,
+    report: &mut InvariantReport,
+) {
+    let (expected_value, expected_radius) = expected.parts();
+    let (actual_value, actual_radius) = actual.parts();
+    let count_outcome =
+        <V::Consistency as SealedPolicy<V>>::assess(policy_permit(), expected_value, actual_value, evidence, stages, kind);
+    let radius_outcome = if <V::Consistency as SealedPolicy<V>>::radius_assess_allowed(policy_permit(), evidence, kind) {
+        assess_radius(expected_value, expected_radius, actual_value, actual_radius)
+    } else {
+        None
+    };
+    let intersection = <V::Consistency as SealedPolicy<V>>::intersect_certificates(
+        policy_permit(),
+        (expected_value, expected_radius),
+        (actual_value, actual_radius),
+        evidence,
+        stages,
+        kind,
+    );
+    let outcome = intersection.unwrap_or_else(|| match (&count_outcome, &radius_outcome) {
+        (ConsistencyOutcome::Mismatch | ConsistencyOutcome::InvalidArithmetic(_), _) => count_outcome,
+        (_, Some(ConsistencyOutcome::Mismatch)) => ConsistencyOutcome::Mismatch,
+        (ConsistencyOutcome::Indeterminate(_), Some(radius)) => radius.clone(),
+        (ConsistencyOutcome::WithinBound, Some(ConsistencyOutcome::Equal)) => ConsistencyOutcome::Equal,
+        _ => count_outcome,
+    });
+    let bounds =
+        <V::Consistency as SealedPolicy<V>>::bound_context(policy_permit(), expected_value, actual_value, evidence, stages, kind);
+    let context = format!(
+        "expected={expected_value:?}, actual={actual_value:?}, stages={stages}, evidence={evidence:?}, {bounds}, expected_radius={expected_radius:?}, actual_radius={actual_radius:?}, radius_outcome={radius_outcome:?}"
+    );
+    if matches!(
+        outcome,
+        ConsistencyOutcome::Mismatch | ConsistencyOutcome::InvalidArithmetic(_)
+    ) {
+        report.violations.push(format!("{site}: {context}: {outcome:?}"));
+    }
+    report.assessments.push(ConsistencyFinding { site, context, outcome });
+}
+
+pub(crate) fn assess_tracked_fold<V: Accumulator>(
+    site: &'static str,
+    values: impl IntoIterator<Item = Tracked<V>>,
+    actual: Tracked<V>,
+    evidence: &Evidence<V>,
+    kind: RelationKind,
+    report: &mut InvariantReport,
+) {
+    let _pause = crate::rounding_count::Pause::new();
+    let values = values.into_iter().collect::<Vec<_>>();
+    match checked_fold(values.iter().map(|value| value.parts().0)) {
+        Ok((_, stages)) => {
+            let expected = values.into_iter().fold(Tracked::leaf(V::zero()), Tracked::add);
+            assess_tracked(site, expected, actual, evidence, stages, kind, report);
+        }
+        Err(reason) => {
+            report.violations.push(format!("{site}: {reason}"));
+            report.assessments.push(ConsistencyFinding {
+                site,
+                context: format!("actual={:?}, evidence={evidence:?}", actual.parts().0),
+                outcome: ConsistencyOutcome::InvalidArithmetic(reason),
+            });
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn assess_fold<V: Accumulator>(
+    site: &'static str,
+    values: impl IntoIterator<Item = V>,
+    actual: V,
+    evidence: &Evidence<V>,
+    kind: RelationKind,
+    report: &mut InvariantReport,
+) {
+    match checked_fold(values) {
+        Ok((expected, stages)) => assess(site, expected, actual, evidence, stages, kind, report),
+        Err(reason) => {
+            report.violations.push(format!("{site}: {reason}"));
+            report.assessments.push(ConsistencyFinding {
+                site,
+                context: format!("actual={actual:?}, evidence={evidence:?}"),
+                outcome: ConsistencyOutcome::InvalidArithmetic(reason),
+            });
+        }
+    }
+}
+
+pub(crate) fn emit_mutation_report(report: &InvariantReport, label: &str) {
+    for finding in &report.assessments {
+        tracing::debug!(label, ?finding, "value consistency assessment");
+    }
+    for violation in &report.violations {
+        tracing::error!(label, violation, "value consistency violation");
+    }
+    debug_assert!(report.violations.is_empty(), "{label}: {:?}", report.violations);
+}
 
 // ── Formatting helpers ──────────────────────────────────────────────
 
@@ -59,10 +229,15 @@ fn ancestor_name(depth: usize) -> String {
 /// violated.  The panic message includes all failures, not just the
 /// first.
 pub fn assert_invariants<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(graph: &GvGraph<C, V, N>) {
-    let errors = check_all_invariants(graph);
-    if !errors.is_empty() {
-        let msg = errors.join("\n");
-        panic!("Invariant violations ({} total):\n{msg}", errors.len());
+    let report = check_all_invariants(graph);
+    for finding in &report.assessments {
+        if matches!(finding.outcome, ConsistencyOutcome::Indeterminate(_)) {
+            let _write_result = writeln!(std::io::stderr().lock(), "{finding:?}");
+        }
+    }
+    if !report.violations.is_empty() {
+        let msg = report.violations.join("\n");
+        panic!("Invariant violations ({} total):\n{msg}", report.violations.len());
     }
 }
 
@@ -161,7 +336,7 @@ pub fn dump_gtree<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(gra
     for (idx, g) in graph.gnodes().iter_occupied() {
         let gnode_id = GSlotPointer::from_index(idx);
         let state = state_label(g.state());
-        let depth = gnode_depth_from_interval(g.lo, g.hi, N);
+        let depth = g.depth;
         let parent_str = fmt_optional_gnode(g.parent, "None");
         let left_str = fmt_optional_gnode(g.left, "_");
         let right_str = fmt_optional_gnode(g.right, "_");
@@ -176,7 +351,7 @@ pub fn dump_gtree<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(gra
 
         writeln!(out,
             "  G({idx:>3}) {state} [{:>6.1}, {:>6.1})  d={depth}  par={parent_str}  L={left_str} R={right_str}  sum={:>8.1} own={:>8.1}  {basis_str}{lineage}",
-            g.lo.to_f64(), g.hi.to_f64(), g.sum.to_f64_approx(), g.own.to_f64_approx(),
+            g.lo.to_f64(), g.end(N).to_f64(), g.sum.to_f64_approx(), g.own.to_f64_approx(),
         ).unwrap();
     }
     out
@@ -242,7 +417,7 @@ pub fn dump_plateaus<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
             }
             let g = graph.gnodes().get(gid.index());
             let state = state_label(g.state());
-            let g_depth = gnode_depth_from_interval(g.lo, g.hi, N);
+            let g_depth = g.depth;
             let contour_depth = match g.state() {
                 GState::Terminal | GState::SemiInternal => g_depth,
                 GState::Internal => g_depth + 1,
@@ -254,7 +429,7 @@ pub fn dump_plateaus<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
 
             writeln!(out,
                 "    G({:>3}) {state} [{:>6.1}, {:>6.1})  d={g_depth} contour_d={contour_depth}  par={parent_str} L={left_str} R={right_str}  sum={:.1}{lineage}",
-                gid.index(), g.lo.to_f64(), g.hi.to_f64(), g.sum.to_f64_approx(),
+                gid.index(), g.lo.to_f64(), g.end(N).to_f64(), g.sum.to_f64_approx(),
             ).unwrap();
         }
     }
@@ -300,20 +475,49 @@ pub fn dump_plateaus<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
 /// Useful for programmatic testing — the caller can inspect which
 /// invariants failed and dump diagnostic info before asserting.
 #[allow(dead_code)]
-pub fn check_all_invariants<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(graph: &GvGraph<C, V, N>) -> Vec<String> {
-    let mut errors: Vec<String> = Vec::new();
+pub fn check_all_invariants<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
+    graph: &GvGraph<C, V, N>,
+) -> InvariantReport {
+    let (mut report, structural) = check_invariants(graph, true);
+    report.violations.extend(structural);
+    report
+}
 
-    check_g_i1_summation(graph, &mut errors);
+/// Keep structural and copy failures distinct from numerical findings during reuse.
+pub(crate) fn check_coherence_parts<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
+    graph: &GvGraph<C, V, N>,
+) -> (InvariantReport, Vec<String>) {
+    check_invariants(graph, false)
+}
+
+fn check_invariants<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
+    graph: &GvGraph<C, V, N>,
+    include_governance: bool,
+) -> (InvariantReport, Vec<String>) {
+    let mut report = InvariantReport::default();
+    let mut errors: Vec<String> = Vec::new();
+    let evidence = graph.consistency_snapshot();
+
+    for (index, node) in graph.gnodes().iter_occupied() {
+        if node.own.partial_cmp(&node.own).is_none() || (V::DOMAIN == crate::ValueDomain::NonNegative && node.own < V::zero()) {
+            errors.push(format!("stored own value at G-node {index} is outside the declared domain"));
+        }
+    }
+
+    check_g_geometry(graph, &mut errors);
+    check_g_i1_summation(graph, &evidence, &mut report);
     check_g_i2_variable_fanout(graph, &mut errors);
-    check_g_i4_entry_consistency(graph, &mut errors);
-    check_v_i1_structural_sum(graph, &mut errors);
+    check_g_i4_entry_consistency(graph, &evidence, &mut errors, &mut report);
+    check_v_i1_structural_sum(graph, &evidence, &mut errors, &mut report);
     check_v_i2_branching_factor(graph, &mut errors);
-    check_v_i3_max_uncle(graph, &mut errors);
+    if include_governance {
+        check_v_i3_max_uncle(graph, &mut errors);
+    }
     check_v_i5_entry_leaf(graph, &mut errors);
     check_v_i6_exposed_flag(graph, &mut errors);
     check_v_i6b_evictable_flag(graph, &mut errors);
     check_v_i7_structural_flag(graph, &mut errors);
-    check_clean_accounting(graph, &mut errors);
+    check_clean_accounting(graph, &evidence, &mut report);
     check_parent_link_consistency(graph, &mut errors);
     check_v_root_consistency(graph, &mut errors);
     check_node_count_consistency(graph, &mut errors);
@@ -324,7 +528,7 @@ pub fn check_all_invariants<C: Coordinate, V: Accumulator + Inspectable, const N
     {
         check_plateau_btreemap_key_consistency(graph, &mut errors);
         check_plateau_basis_consistency(graph, &mut errors);
-        check_plateau_sum_consistency(graph, &mut errors);
+        check_plateau_sum_consistency(graph, &evidence, &mut errors, &mut report);
         check_plateau_depth_consistency(graph, &mut errors);
         check_p_i1_i_keys_are_contour_steps(graph, &mut errors);
         check_p_i1_ii_tile_contiguity(graph, &mut errors);
@@ -335,28 +539,90 @@ pub fn check_all_invariants<C: Coordinate, V: Accumulator + Inspectable, const N
         check_p_i5_thatch_depth(graph, &mut errors);
     }
 
-    errors
+    (report, errors)
 }
 
 // ── G-I1: Summation invariant ───────────────────────────────────────
 
-#[allow(clippy::float_cmp)] // Intentional: ∞ == ∞ short-circuits before ∞ − ∞ = NaN.
-fn check_g_i1_summation<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
+fn check_g_geometry<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     graph: &GvGraph<C, V, N>,
     errors: &mut Vec<String>,
 ) {
-    for (idx, g) in graph.gnodes().iter_occupied() {
-        let left_sum = g.left.map_or(0.0, |l| graph.gnodes().get(l.index()).sum.to_f64_approx());
-        let right_sum = g.right.map_or(0.0, |r| graph.gnodes().get(r.index()).sum.to_f64_approx());
-        let expected = g.own.to_f64_approx() + left_sum + right_sum;
-        let actual = g.sum.to_f64_approx();
-        if expected != actual && (expected - actual).abs() > 1e-9 {
-            errors.push(format!(
-                "G-I1 violated at G-node {idx}: expected sum={expected}, actual sum={actual} \
-                 (own={}, left_sum={left_sum}, right_sum={right_sum})",
-                g.own.to_f64_approx()
-            ));
+    let root = graph.gnodes().get(graph.g_root().index());
+    if root.lo != C::zero() || root.depth != 0 || root.parent.is_some() {
+        errors.push(format!(
+            "G geometry: root has start {:?}, depth {}, parent {:?}",
+            root.lo, root.depth, root.parent
+        ));
+    }
+    for (index, parent) in graph.gnodes().iter_occupied() {
+        if parent.depth > N {
+            errors.push(format!("G geometry: node {index} has depth {} above {N}", parent.depth));
+            continue;
         }
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| C::cell_end(parent.lo, parent.depth, N))).is_err() {
+            errors.push(format!(
+                "G geometry: node {index} has misaligned or invalid start {:?}",
+                parent.lo
+            ));
+            continue;
+        }
+        let Some(midpoint) = C::midpoint(parent.lo, parent.depth, N) else {
+            if parent.left.is_some() || parent.right.is_some() {
+                errors.push(format!("G geometry: final node {index} has children"));
+            }
+            continue;
+        };
+        for (side, child_id, expected_start) in [("left", parent.left, parent.lo), ("right", parent.right, midpoint)] {
+            if let Some(child_id) = child_id {
+                if !graph.gnodes().is_occupied(child_id.index()) {
+                    errors.push(format!(
+                        "G geometry: {side} child {} of {index} is unoccupied",
+                        child_id.index()
+                    ));
+                    continue;
+                }
+                let child = graph.gnodes().get(child_id.index());
+                if child.depth != parent.depth + 1 || child.lo != expected_start {
+                    errors.push(format!(
+                        "G geometry: {side} child {} of {index} has start {:?}, depth {}; expected {:?}, {}",
+                        child_id.index(),
+                        child.lo,
+                        child.depth,
+                        expected_start,
+                        parent.depth + 1
+                    ));
+                }
+            }
+        }
+    }
+}
+
+fn check_g_i1_summation<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
+    graph: &GvGraph<C, V, N>,
+    evidence: &Evidence<V>,
+    report: &mut InvariantReport,
+) {
+    for (idx, g) in graph.gnodes().iter_occupied() {
+        let mut values = vec![Tracked::leaf(g.own)];
+        for child in [g.left, g.right].into_iter().flatten() {
+            if graph.gnodes().is_occupied(child.index()) {
+                let child = graph.gnodes().get(child.index());
+                values.push(Tracked::stored(child.sum, child.sum_radius));
+            } else {
+                report
+                    .violations
+                    .push(format!("C01 at G-node {idx}: child {} is unoccupied", child.index()));
+            }
+        }
+        assess_tracked_fold(
+            "C01",
+            values,
+            Tracked::stored(g.sum, g.sum_radius),
+            evidence,
+            RelationKind::Sum,
+            report,
+        );
     }
 }
 
@@ -378,7 +644,9 @@ fn check_g_i2_variable_fanout<C: Coordinate, V: Accumulator + Inspectable, const
 
 fn check_g_i4_entry_consistency<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     graph: &GvGraph<C, V, N>,
+    evidence: &Evidence<V>,
     errors: &mut Vec<String>,
+    report: &mut InvariantReport,
 ) {
     for (idx, g) in graph.gnodes().iter_occupied() {
         if let Some(v_id) = g.entry {
@@ -392,13 +660,17 @@ fn check_g_i4_entry_consistency<C: Coordinate, V: Accumulator + Inspectable, con
             let v = graph.vnodes().get(v_id.index());
 
             // Intensity must match own.
-            let g_own = g.own.to_f64_approx();
-            let v_int = v.intensity.to_f64_approx();
-            #[allow(clippy::float_cmp)] // Intentional: ∞ == ∞ short-circuit.
-            if g_own != v_int && (g_own - v_int).abs() > 1e-9 {
-                errors.push(format!(
-                    "G-I4 violated at G-node {idx}: g.own={g_own}, entry.intensity={v_int}"
-                ));
+            assess("C02", g.own, v.intensity, evidence, 0, RelationKind::Copy, report);
+            if matches!(
+                report.assessments.last().map(|finding| &finding.outcome),
+                Some(ConsistencyOutcome::Mismatch | ConsistencyOutcome::InvalidArithmetic(_))
+            ) {
+                errors.push(format!("C02: G-node {idx} entry intensity differs from own"));
+            }
+            if crate::traits::consistency::leaf_radius(g.own) != v.intensity_radius {
+                let finding = format!("C02: G-node {idx} entry radius differs from own leaf radius");
+                errors.push(finding.clone());
+                report.violations.push(finding);
             }
 
             // Back-link: entry must be a VKind::Entry pointing back.
@@ -423,15 +695,15 @@ fn check_g_i4_entry_consistency<C: Coordinate, V: Accumulator + Inspectable, con
 
 // ── V-I1: Structural sum consistency ────────────────────────────────
 
-#[allow(clippy::float_cmp)] // Intentional: ∞ == ∞ short-circuits before ∞ − ∞ = NaN.
 fn check_v_i1_structural_sum<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     graph: &GvGraph<C, V, N>,
+    evidence: &Evidence<V>,
     errors: &mut Vec<String>,
+    report: &mut InvariantReport,
 ) {
     for (idx, v) in graph.vnodes().iter_occupied() {
         if let VKind::Structural { children, .. } = &v.kind {
-            // Check that node intensity equals sum of children's intensities.
-            let mut sum = 0.0_f64;
+            let mut authoritative = Vec::new();
             for i in 0..children.len() {
                 let (child_id, cached_int) = children.get(i);
 
@@ -443,27 +715,35 @@ fn check_v_i1_structural_sum<C: Coordinate, V: Accumulator + Inspectable, const 
                     ));
                     continue;
                 }
-                let actual_int = graph.vnodes().get(child_id.index()).intensity;
-                if (cached_int.to_f64_approx() != actual_int.to_f64_approx())
-                    && (cached_int.to_f64_approx() - actual_int.to_f64_approx()).abs() > 1e-9
-                {
-                    errors.push(format!(
-                        "V-I1 cached intensity mismatch at V-node {idx}, child {}: \
-                         cached={}, actual={}",
-                        child_id.index(),
-                        cached_int.to_f64_approx(),
-                        actual_int.to_f64_approx()
-                    ));
+                let actual_child = graph.vnodes().get(child_id.index());
+                let actual_int = actual_child.intensity;
+                let kind = if V::DOMAIN == crate::traits::ValueDomain::Signed {
+                    RelationKind::CachedSumCopy
+                } else {
+                    RelationKind::Copy
+                };
+                assess("C03", cached_int, actual_int, evidence, 0, kind, report);
+                if matches!(
+                    report.assessments.last().map(|finding| &finding.outcome),
+                    Some(ConsistencyOutcome::Mismatch | ConsistencyOutcome::InvalidArithmetic(_))
+                ) {
+                    errors.push(format!("C03: V-node {idx} child {i} cached intensity differs"));
                 }
-                sum += cached_int.to_f64_approx();
+                if children.radii[i] != actual_child.intensity_radius {
+                    let finding = format!("C03: V-node {idx} child {i} cached radius differs");
+                    errors.push(finding.clone());
+                    report.violations.push(finding);
+                }
+                authoritative.push(Tracked::stored(actual_int, actual_child.intensity_radius));
             }
-
-            let node_int = v.intensity.to_f64_approx();
-            if node_int != sum && (node_int - sum).abs() > 1e-9 {
-                errors.push(format!(
-                    "V-I1 violated at V-node {idx}: intensity={node_int}, sum of children={sum}"
-                ));
-            }
+            assess_tracked_fold(
+                "C04",
+                authoritative,
+                Tracked::stored(v.intensity, v.intensity_radius),
+                evidence,
+                RelationKind::Sum,
+                report,
+            );
         }
     }
 }
@@ -492,10 +772,17 @@ fn check_v_i3_max_uncle<C: Coordinate, V: Accumulator + Inspectable, const N: u3
 ) {
     for (idx, v) in graph.vnodes().iter_occupied() {
         let v_id = VSlotPointer::from_index(idx);
-        if is_violated(graph.vnodes(), v_id) {
-            let int = v.intensity.to_f64_approx();
-            let uncle = crate::rebalance::max_uncle_intensity(graph.vnodes(), v_id).map_or(f64::NAN, Inspectable::to_f64_approx);
-            errors.push(format!("V-I3 violated at V-node {idx}: intensity={int}, max_uncle={uncle}"));
+        match crate::rebalance::check_key_violation(graph.vnodes(), v_id) {
+            Ok(true) => {
+                let center = v.intensity.to_f64_approx();
+                let cached_uncle =
+                    crate::rebalance::max_uncle_intensity(graph.vnodes(), v_id).map_or(f64::NAN, Inspectable::to_f64_approx);
+                errors.push(format!(
+                    "V-I3 key violation at V-node {idx}: scalar_center={center}, cached_uncle_scalar={cached_uncle}"
+                ));
+            }
+            Err(()) => errors.push(format!("V-I3 key comparison unavailable at V-node {idx}")),
+            Ok(false) => {}
         }
     }
 }
@@ -549,7 +836,7 @@ fn check_v_i6_exposed_flag<C: Coordinate, V: Accumulator + Inspectable, const N:
                 continue;
             }
             let g = graph.gnodes().get(gnode.index());
-            let expected = g.uncovered_range().is_some();
+            let expected = g.state() != GState::Internal;
             if *is_exposed != expected {
                 errors.push(format!(
                     "V-I6 violated at V-node {idx}: is_exposed={is_exposed}, \
@@ -628,23 +915,23 @@ fn check_v_i7_structural_flag<C: Coordinate, V: Accumulator + Inspectable, const
 
 // ── Clean accounting ────────────────────────────────────────────────
 
-#[allow(clippy::float_cmp)] // Intentional: ∞ == ∞ short-circuit.
 fn check_clean_accounting<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     graph: &GvGraph<C, V, N>,
-    errors: &mut Vec<String>,
+    evidence: &Evidence<V>,
+    report: &mut InvariantReport,
 ) {
-    let mut total_v = 0.0_f64;
-    for (_, v) in graph.vnodes().iter_occupied() {
-        if matches!(v.kind, VKind::Entry { .. }) {
-            total_v += v.intensity.to_f64_approx();
-        }
-    }
-    let g_root_sum = graph.gnodes().get(graph.g_root().index()).sum.to_f64_approx();
-    if total_v != g_root_sum && (total_v - g_root_sum).abs() > 1e-9 {
-        errors.push(format!(
-            "Clean accounting violated: V-entry sum={total_v}, G-root sum={g_root_sum}"
-        ));
-    }
+    let entries = graph.vnodes().iter_occupied().filter_map(|(_, node)| {
+        matches!(node.kind, VKind::Entry { .. }).then_some(Tracked::stored(node.intensity, node.intensity_radius))
+    });
+    let root = graph.gnodes().get(graph.g_root().index());
+    assess_tracked_fold(
+        "C05",
+        entries,
+        Tracked::stored(root.sum, root.sum_radius),
+        evidence,
+        RelationKind::Sum,
+        report,
+    );
 }
 
 // ── Parent link consistency ─────────────────────────────────────────
@@ -908,31 +1195,50 @@ fn check_plateau_basis_consistency<C: Coordinate, V: Accumulator + Inspectable, 
             basis_keys.len()
         ));
     }
+    if let Some(radius_count) = graph.plateau_radii.radius_len(radius_permit())
+        && radius_count != btree_keys.len()
+    {
+        errors.push(format!(
+            "Plateau radii: {radius_count} evidence entries for {} plateaus",
+            btree_keys.len()
+        ));
+    }
+    for key in btree_keys {
+        if !graph.plateau_radii.contains_radius(radius_permit(), &key) {
+            errors.push(format!("Plateau radii: missing evidence for {key:?}"));
+        }
+    }
 }
 
 // ── Plateau sum consistency ─────────────────────────────────────────
 
 /// For each plateau: `p.sum == Σ gnodes[r].sum for r in basis_elements(key)`.
 #[cfg(feature = "dynamic-contour-tracking")]
-#[allow(clippy::float_cmp)]
 fn check_plateau_sum_consistency<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     graph: &GvGraph<C, V, N>,
+    evidence: &Evidence<V>,
     errors: &mut Vec<String>,
+    report: &mut InvariantReport,
 ) {
     let pb = graph.plateau_basis();
     for (&key, plateau) in &graph.plateaus {
-        let expected: f64 = pb
-            .basis_elements(&key)
-            .iter()
-            .filter(|&&gid| graph.gnodes().is_occupied(gid.index()))
-            .map(|&gid| graph.gnodes().get(gid.index()).sum.to_f64_approx())
-            .sum();
-        let actual = plateau.sum.to_f64_approx();
-        if expected != actual && (expected - actual).abs() > 1e-9 {
-            errors.push(format!(
-                "Plateau sum: key {key:?}: expected sum={expected}, actual sum={actual}"
-            ));
+        let mut values = Vec::new();
+        for &gid in pb.basis_elements(&key) {
+            if graph.gnodes().is_occupied(gid.index()) {
+                let g = graph.gnodes().get(gid.index());
+                values.push(Tracked::stored(g.sum, g.sum_radius));
+            } else {
+                errors.push(format!("C06: plateau {key:?} has unoccupied basis node {}", gid.index()));
+            }
         }
+        assess_tracked_fold(
+            "C06",
+            values,
+            Tracked::stored(plateau.sum, graph.plateau_radii.get_radius(radius_permit(), &key)),
+            evidence,
+            RelationKind::Plateau,
+            report,
+        );
     }
 }
 
@@ -955,11 +1261,11 @@ fn check_plateau_depth_consistency<C: Coordinate, V: Accumulator + Inspectable, 
                 continue; // Liveness already checked above.
             }
             let g = graph.gnodes().get(gid.index());
-            let g_depth = gnode_depth_from_interval(g.lo, g.hi, N);
+            let g_depth = g.depth;
             let expected_depth = match g.state() {
                 GState::Terminal | GState::SemiInternal => g_depth,
                 GState::Internal => {
-                    let Some(d) = crate::graph::uniform_contour_depth_of(graph.gnodes(), gid, N) else {
+                    let Some(d) = crate::graph::uniform_contour_depth_of(graph.gnodes(), gid) else {
                         errors.push(format!(
                             "Plateau depth: key {key:?}, basis element {gid:?} (Internal): \
                              uniform_contour_depth_of returned None — internal basis \
@@ -990,10 +1296,10 @@ fn check_plateau_depth_consistency<C: Coordinate, V: Accumulator + Inspectable, 
 /// - Terminal / balanced internal: full `[lo, hi)`.
 /// - Semi-internal: the uncovered half-interval.
 #[cfg(feature = "dynamic-contour-tracking")]
-fn tile_of<C: Coordinate, V: Accumulator>(g: &crate::gnode::GNode<C, V>) -> (C, C) {
+fn tile_of<C: Coordinate, V: Accumulator>(g: &crate::gnode::GNode<C, V>, n: u32) -> (C, crate::Endpoint<C>) {
     match g.state() {
-        GState::Terminal | GState::Internal => (g.lo, g.hi),
-        GState::SemiInternal => g.uncovered_range().expect("semi-internal must have uncovered range"),
+        GState::Terminal | GState::Internal => (g.lo, g.end(n)),
+        GState::SemiInternal => g.uncovered_range(n).expect("semi-internal must have uncovered range"),
     }
 }
 
@@ -1002,8 +1308,6 @@ fn tile_of<C: Coordinate, V: Accumulator>(g: &crate::gnode::GNode<C, V>) -> (C, 
 /// (domain start).
 #[cfg(feature = "dynamic-contour-tracking")]
 fn contour_steps<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(graph: &GvGraph<C, V, N>) -> Vec<(C, u32)> {
-    use crate::gtree::gnode_depth_from_interval;
-
     // Collect (lo, depth) for every contour cell (terminal or
     // null-child semi-internal half).
     let mut cells: Vec<(C, u32)> = Vec::new();
@@ -1012,13 +1316,13 @@ fn contour_steps<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(grap
         let g = graph.gnodes().get(gid.index());
         match g.state() {
             GState::Terminal => {
-                let d = gnode_depth_from_interval(g.lo, g.hi, N);
+                let d = g.depth;
                 cells.push((g.lo, d));
             }
             GState::SemiInternal => {
                 // The uncovered half is a contour cell.
-                let (ulo, _uhi) = g.uncovered_range().unwrap();
-                let d = gnode_depth_from_interval(g.lo, g.hi, N);
+                let (ulo, _uhi) = g.uncovered_range(N).unwrap();
+                let d = g.depth;
                 cells.push((ulo, d));
                 // Recurse into the surviving child.
                 if let Some(l) = g.left {
@@ -1068,7 +1372,10 @@ fn check_p_i1_i_keys_are_contour_steps<C: Coordinate, V: Accumulator + Inspectab
     }
 
     let steps = contour_steps(graph);
-    let btree_keys: Vec<C> = plateaus.keys().map(|k| k.0).collect();
+    let btree_keys: Vec<C> = plateaus
+        .keys()
+        .map(|k| k.0.value().expect("basis key must be finite"))
+        .collect();
     let step_coords: Vec<C> = steps.iter().map(|&(c, _)| c).collect();
 
     if btree_keys.len() != step_coords.len() {
@@ -1087,7 +1394,7 @@ fn check_p_i1_i_keys_are_contour_steps<C: Coordinate, V: Accumulator + Inspectab
             ));
         }
         // Also verify depth matches.
-        if let Some(plateau) = plateaus.get(&BasisEdge(coord))
+        if let Some(plateau) = plateaus.get(&BasisEdge(crate::Endpoint::Value(coord)))
             && plateau.depth != depth
         {
             errors.push(format!(
@@ -1126,7 +1433,7 @@ fn check_p_i1_ii_tile_contiguity<C: Coordinate, V: Accumulator + Inspectable, co
     let plateaus = &graph.plateaus;
     let pb = graph.plateau_basis();
     let keys: Vec<BasisEdge<C>> = plateaus.keys().copied().collect();
-    let domain_max = C::domain_max(N);
+    let domain_max = C::domain_end(N);
 
     for (i, &key) in keys.iter().enumerate() {
         let next_start = if i + 1 < keys.len() { keys[i + 1].0 } else { domain_max };
@@ -1138,20 +1445,20 @@ fn check_p_i1_ii_tile_contiguity<C: Coordinate, V: Accumulator + Inspectable, co
         }
 
         // Collect tile intervals and sort.
-        let mut tiles: Vec<(f64, f64)> = Vec::new();
+        let mut tiles: Vec<(C, crate::Endpoint<C>)> = Vec::new();
         for &gid in elements {
             if !graph.gnodes().is_occupied(gid.index()) {
                 continue;
             }
             let g = graph.gnodes().get(gid.index());
-            let (tlo, thi) = tile_of(g);
-            tiles.push((tlo.to_f64(), thi.to_f64()));
+            let (tlo, thi) = tile_of(g, N);
+            tiles.push((tlo, thi));
         }
         tiles.sort_by(|a, b| a.0.total_cmp(&b.0));
 
         // Union must be [key.0, next_start).
-        let expected_lo = key.0.to_f64();
-        let expected_hi = next_start.to_f64();
+        let expected_lo = key.0.value().expect("plateau keys are finite");
+        let expected_hi = next_start;
 
         if tiles.is_empty() {
             errors.push(format!("P-I1(ii): plateau {key:?}: no live basis tiles"));
@@ -1159,26 +1466,26 @@ fn check_p_i1_ii_tile_contiguity<C: Coordinate, V: Accumulator + Inspectable, co
         }
 
         // Check left boundary.
-        if (tiles[0].0 - expected_lo).abs() > 1e-12 {
+        if tiles[0].0 != expected_lo {
             errors.push(format!(
-                "P-I1(ii): plateau {key:?}: tile union starts at {}, expected {expected_lo}",
+                "P-I1(ii): plateau {key:?}: tile union starts at {:?}, expected {expected_lo:?}",
                 tiles[0].0
             ));
         }
 
         // Check right boundary.
         let last_hi = tiles.last().unwrap().1;
-        if (last_hi - expected_hi).abs() > 1e-12 {
+        if last_hi != expected_hi {
             errors.push(format!(
-                "P-I1(ii): plateau {key:?}: tile union ends at {last_hi}, expected {expected_hi}"
+                "P-I1(ii): plateau {key:?}: tile union ends at {last_hi:?}, expected {expected_hi:?}"
             ));
         }
 
         // Check no internal gaps (tiles must be contiguous).
         for w in tiles.windows(2) {
-            if w[1].0 - w[0].1 > 1e-12 {
+            if crate::Endpoint::Value(w[1].0) > w[0].1 {
                 errors.push(format!(
-                    "P-I1(ii): plateau {key:?}: gap in tiles between {} and {}",
+                    "P-I1(ii): plateau {key:?}: gap in tiles between {:?} and {:?}",
                     w[0].1, w[1].0
                 ));
             }
@@ -1198,7 +1505,7 @@ fn check_p_i1_iii_run_contains_tile<C: Coordinate, V: Accumulator + Inspectable,
     let plateaus = &graph.plateaus;
     let pb = graph.plateau_basis();
     let keys: Vec<BasisEdge<C>> = plateaus.keys().copied().collect();
-    let domain_max = C::domain_max(N);
+    let domain_max = C::domain_end(N);
 
     for (i, &key) in keys.iter().enumerate() {
         let plateau = &plateaus[&key];
@@ -1210,47 +1517,45 @@ fn check_p_i1_iii_run_contains_tile<C: Coordinate, V: Accumulator + Inspectable,
         }
 
         // Compute run from basis spans.
-        let mut min_lo = f64::INFINITY;
-        let mut max_hi = f64::NEG_INFINITY;
+        let mut min_lo: Option<C> = None;
+        let mut max_hi: Option<crate::Endpoint<C>> = None;
         for &gid in elements {
             if !graph.gnodes().is_occupied(gid.index()) {
                 continue;
             }
             let g = graph.gnodes().get(gid.index());
-            let lo = g.lo.to_f64();
-            let hi = g.hi.to_f64();
-            if lo < min_lo {
-                min_lo = lo;
-            }
-            if hi > max_hi {
-                max_hi = hi;
-            }
+            let lo = g.lo;
+            let hi = g.end(N);
+            min_lo = Some(min_lo.map_or(lo, |prior| if lo < prior { lo } else { prior }));
+            max_hi = Some(max_hi.map_or(hi, |prior| if hi > prior { hi } else { prior }));
         }
 
         // Verify plateau.start / plateau.end match basis span.
-        let p_start = plateau.start.to_f64();
-        let p_end = plateau.end.to_f64();
-        if (p_start - min_lo).abs() > 1e-12 {
+        let p_start = plateau.start;
+        let p_end = plateau.end;
+        if Some(p_start) != min_lo {
             errors.push(format!(
-                "P-I1(iii): plateau {key:?}: start={p_start}, expected min(basis.lo)={min_lo}"
+                "P-I1(iii): plateau {key:?}: start={p_start:?}, expected min(basis.lo)={min_lo:?}"
             ));
         }
-        if (p_end - max_hi).abs() > 1e-12 {
+        if Some(p_end) != max_hi {
             errors.push(format!(
-                "P-I1(iii): plateau {key:?}: end={p_end}, expected max(basis.hi)={max_hi}"
+                "P-I1(iii): plateau {key:?}: end={p_end:?}, expected max(basis.hi)={max_hi:?}"
             ));
         }
 
         // Verify run ⊇ tile range: [key, next_start).
-        let tile_lo = key.0.to_f64();
-        let tile_hi = next_start.to_f64();
-        if p_start - tile_lo > 1e-12 {
+        let tile_lo = key.0;
+        let tile_hi = next_start;
+        if crate::Endpoint::Value(p_start) > tile_lo {
             errors.push(format!(
-                "P-I1(iii): plateau {key:?}: run start {p_start} > tile start {tile_lo}"
+                "P-I1(iii): plateau {key:?}: run start {p_start:?} > tile start {tile_lo:?}"
             ));
         }
-        if tile_hi - p_end > 1e-12 {
-            errors.push(format!("P-I1(iii): plateau {key:?}: run end {p_end} < tile end {tile_hi}"));
+        if tile_hi > p_end {
+            errors.push(format!(
+                "P-I1(iii): plateau {key:?}: run end {p_end:?} < tile end {tile_hi:?}"
+            ));
         }
     }
 }
@@ -1294,7 +1599,7 @@ fn check_p_i2_basis_minimality<C: Coordinate, V: Accumulator + Inspectable, cons
             // expected_depth?  If so, R should have been consolidated
             // into the parent.
             if let Some(parent_id) = g.parent
-                && let Some(parent_depth) = uniform_contour_depth_of(graph.gnodes(), parent_id, N)
+                && let Some(parent_depth) = uniform_contour_depth_of(graph.gnodes(), parent_id)
                 && parent_depth == expected_depth
             {
                 errors.push(format!(
@@ -1325,15 +1630,15 @@ fn check_p_i3_basis_disjointness<C: Coordinate, V: Accumulator + Inspectable, co
 ) {
     // Collect (tile_lo, tile_hi, key) for all basis elements.
     let pb = graph.plateau_basis();
-    let mut tiles: Vec<(f64, f64, BasisEdge<C>)> = Vec::new();
+    let mut tiles: Vec<(C, crate::Endpoint<C>, BasisEdge<C>)> = Vec::new();
     for (&key, gnodes) in pb.iter() {
         for &gid in gnodes {
             if !graph.gnodes().is_occupied(gid.index()) {
                 continue;
             }
             let g = graph.gnodes().get(gid.index());
-            let (tlo, thi) = tile_of(g);
-            tiles.push((tlo.to_f64(), thi.to_f64(), key));
+            let (tlo, thi) = tile_of(g, N);
+            tiles.push((tlo, thi, key));
         }
     }
     tiles.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
@@ -1341,10 +1646,10 @@ fn check_p_i3_basis_disjointness<C: Coordinate, V: Accumulator + Inspectable, co
     for w in tiles.windows(2) {
         let (lo1, hi1, k1) = &w[0];
         let (lo2, _hi2, k2) = &w[1];
-        if k1 != k2 && *hi1 > *lo2 + 1e-12 {
+        if k1 != k2 && *hi1 > crate::Endpoint::Value(*lo2) {
             errors.push(format!(
-                "P-I3 tile disjointness: tile in plateau {k1:?} [{lo1}, {hi1}) \
-                 overlaps tile in plateau {k2:?} [{lo2}, ..)"
+                "P-I3 tile disjointness: tile in plateau {k1:?} [{lo1:?}, {hi1:?}) \
+                 overlaps tile in plateau {k2:?} [{lo2:?}, ..)"
             ));
         }
     }
@@ -1384,7 +1689,11 @@ fn check_p_i4_thatch_one_hop<C: Coordinate, V: Accumulator + Inspectable, const 
 
             // Route through the BTreeMap to find which plateau covers
             // child.lo.
-            let child_plateau_key = graph.plateaus.range(..=BasisEdge(child_lo)).next_back().map(|(&k, _)| k);
+            let child_plateau_key = graph
+                .plateaus
+                .range(..=BasisEdge(crate::Endpoint::Value(child_lo)))
+                .next_back()
+                .map(|(&k, _)| k);
 
             match child_plateau_key {
                 Some(ck) if ck == key => {
@@ -1440,7 +1749,8 @@ fn check_p_i5_thatch_depth<C: Coordinate, V: Accumulator + Inspectable, const N:
                     return false;
                 }
                 let g = graph.gnodes().get(gid.index());
-                g.lo.total_cmp(x) != std::cmp::Ordering::Greater && x.total_cmp(&g.hi) == std::cmp::Ordering::Less
+                g.lo.total_cmp(x) != std::cmp::Ordering::Greater
+                    && crate::Endpoint::Value(*x).total_cmp(&g.end(N)) == std::cmp::Ordering::Less
             });
             if covers {
                 thatch_count += 1;
@@ -1466,9 +1776,9 @@ fn route_to_depth<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(gra
     for _ in 0..=N + 1 {
         let g = graph.gnodes().get(cur.index());
         if g.is_terminal() {
-            return gnode_depth_from_interval(g.lo, g.hi, N);
+            return g.depth;
         }
-        let mid = C::midpoint(g.lo, g.hi);
+        let mid = g.midpoint(N);
         let next = if x.total_cmp(&mid) == std::cmp::Ordering::Less {
             g.left
         } else {
@@ -1476,9 +1786,9 @@ fn route_to_depth<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(gra
         };
         match next {
             Some(child) => cur = child,
-            None => return gnode_depth_from_interval(g.lo, g.hi, N),
+            None => return g.depth,
         }
     }
     let g = graph.gnodes().get(cur.index());
-    gnode_depth_from_interval(g.lo, g.hi, N)
+    g.depth
 }

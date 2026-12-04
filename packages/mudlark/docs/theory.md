@@ -14,7 +14,7 @@
 
 Let $[0, 2^N)$ be a discrete domain. A **complete dyadic partition** $\mathcal{C}$ of this domain is a collection of half-open dyadic intervals
 
-$$\mathcal{C} = \bigl\{[l_i, r_i) : r_i - l_i = 2^{k_i},\; k_i \geq 0\bigr\}$$
+$$\mathcal{C} = \bigl\lbrace[l_i, r_i) : r_i - l_i = 2^{k_i},\mskip 5mu k_i \geq 0\bigr\rbrace$$
 
 that tile the domain without gaps or overlaps:
 
@@ -24,7 +24,7 @@ Define the **depth** of each cell as $d_i = N - k_i$ (the number of bisections f
 
 $$\sum_{i} 2^{-d_i} = \sum_{i} \frac{r_i - l_i}{2^N} = \frac{1}{2^N}\sum_{i}(r_i - l_i) = \frac{2^N}{2^N} = 1$$
 
-This is the **Kraft equality**. Not an inequality — an equality. The partition is complete (no unused codewords) and prefix-free (no cell is a prefix of another, because they tile disjointly). Every complete dyadic partition satisfies this identity. Every set of depths $\{d_i\}$ satisfying Kraft with equality corresponds to a unique complete dyadic partition.
+This is the **Kraft equality**. Not an inequality — an equality. The partition is complete (no unused codewords) and prefix-free (no cell is a prefix of another, because they tile disjointly). Every complete dyadic partition satisfies this identity. Every set of depths $\lbrace d_i\rbrace$ satisfying Kraft with equality corresponds to a unique complete dyadic partition.
 
 **This is the foundational identity of the entire architecture.** A binary tree's leaf set, viewed as an adaptive partition of the domain, is isomorphic to a complete prefix-free binary code. The leaf depths are the codeword lengths. The partition is the code. The code is the partition. This is not an analogy.
 
@@ -163,6 +163,18 @@ Optional properties enable additional features:
 
 This theorem is important because it means the standard configuration is not a design choice — it is the unique algebraic optimum under addition. The architecture discovers the right importance type rather than imposing it.
 
+The theorem is about real addition. Binary floating addition is not
+associative, and a declaration of `ValueDomain::NonNegative` does not prove
+that every earlier mutation respected it. In the graph, `Exact` compares
+native checked sums. The sealed IEEE policies retain per-derived-value error
+radii relative to currently represented leaves, alongside count evidence
+and its history flags. An unsupported or missing certificate yields an
+indeterminate assessment. Finite NonNegative governance compares exact
+represented-leaf keys through certified intervals or exact fallback, as
+specified in §THEORY M-A.8.4–M-A.8.6. Signed graphs retain arithmetic
+results but do not inherit the Standard sampling or depth guarantees;
+cancellation can make a finite numerical enclosure uninformative.
+
 ### 3.3 The Tournament Structure
 
 The V-Tree is a tree with branching factor 2 or 3 where:
@@ -173,7 +185,10 @@ The V-Tree is a tree with branching factor 2 or 3 where:
 
 The tournament maintains a single structural invariant:
 
-$$\textbf{V-I3 (Max-Uncle):}\quad c.\text{int} \leq \max\{u.\text{int} : u \in \text{uncles}(c)\}$$
+$$\textbf{V-I3 (Max-Uncle):}\quad c.\text{int} \leq \max\lbrace u.\text{int} : u \in \text{uncles}(c)\rbrace$$
+
+For finite NonNegative IEEE values the operative comparison uses the exact
+represented-leaf key $K$ in place of each rounded `int`; see §THEORY M-A.8.4.
 
 A node may not outrank every one of its uncles. When it does, the tournament restructures — promoting the node toward the root.
 
@@ -234,7 +249,7 @@ No separate threshold, no explicit "regrowth" operation. The same competitive me
 
 **Theorem.** In any V-Tree satisfying V-I3 (max-uncle) and V-I2 (branching factor 2 or 3), with P1 (bounded below) and P5 (associativity), an entry with weight fraction $w_i = v_i.\text{int} / I_{\text{total}}$ has depth:
 
-$$d_i \leq \log_\varphi\!\left(\frac{1}{w_i}\right) + 1$$
+$$d_i \leq \log_\varphi\negthinspace\left(\frac{1}{w_i}\right) + 1$$
 
 where $\varphi = \frac{1+\sqrt{5}}{2}$.
 
@@ -250,7 +265,7 @@ This uses P1 (non-negative importance, so additional siblings cannot decrease th
 
 $$\frac{1}{w_i} = \frac{I_{\text{total}}}{I_d} = \frac{I_0}{I_d} \geq F_{d+1} \geq \varphi^{d-1}$$
 
-$$\boxed{d_i \leq \log_\varphi\!\left(\frac{1}{w_i}\right) + 1}$$
+$$\boxed{d_i \leq \log_\varphi\negthinspace\left(\frac{1}{w_i}\right) + 1}$$
 
 $\blacksquare$
 
@@ -260,20 +275,20 @@ The Fibonacci depth bound is an entropy bound in disguise. Every step down the V
 
 $$\text{depth to reach entry } i \leq \frac{\log_2(1/w_i)}{\log_2 \varphi} + O(1) = \frac{\text{self-information of } i}{\log_2 \varphi} + O(1)$$
 
-The self-information $\log_2(1/w_i)$ is the minimum number of bits needed to specify entry $i$ from the distribution $\{w_i\}$. The Fibonacci bound says the V-Tree requires at most $1/\log_2\varphi \approx 1.44$ times this minimum. **The V-Tree is a near-optimal probability routing structure.**
+The self-information $\log_2(1/w_i)$ is the minimum number of bits needed to specify entry $i$ from the distribution $\lbrace w_i\rbrace$. The Fibonacci bound says the V-Tree requires at most $1/\log_2\varphi \approx 1.44$ times this minimum. **The V-Tree is a near-optimal probability routing structure.**
 
 ### 4.3 Expected Sampling Cost
 
 **Corollary.** Proportional sampling — choosing entry $i$ with probability $w_i$ — has expected cost:
 
-$$E[\text{cost}] = \sum_i w_i \cdot d_i \leq \sum_i w_i \cdot \left(\frac{\log_2(1/w_i)}{\log_2\varphi} + 1\right) = \frac{H}{\log_2\varphi} + 1 \approx 1.44\,H + 1$$
+$$E[\text{cost}] = \sum_i w_i \cdot d_i \leq \sum_i w_i \cdot \left(\frac{\log_2(1/w_i)}{\log_2\varphi} + 1\right) = \frac{H}{\log_2\varphi} + 1 \approx 1.44\thinspace H + 1$$
 
 where $H = \sum_i w_i \log_2(1/w_i)$ is the Shannon entropy. $\square$
 
 **Comparison to optimal:**
 
-- **Information-theoretic lower bound:** $H / \log_2 3 \approx 0.63\,H$ (maximum $\log_2 3$ bits per step at a 3-node)
-- **V-Tree upper bound:** $1.44\,H + 1$
+- **Information-theoretic lower bound:** $H / \log_2 3 \approx 0.63\thinspace H$ (maximum $\log_2 3$ bits per step at a 3-node)
+- **V-Tree upper bound:** $1.44\thinspace H + 1$
 - **Gap:** $\log_\varphi 3 \approx 2.28$
 
 The 2.28× gap is the cost of maintaining the ranking through purely local operations (the uncle constraint). A globally optimal structure would achieve the lower bound but would require non-local restructuring on every update. The V-Tree's locality — every violation is resolved by touching $O(1)$ nodes in a bounded neighbourhood — is what makes the structure practical.
@@ -290,7 +305,7 @@ The Fibonacci recurrence appears in both AVL trees and V-Trees:
 
 |                | AVL                                     | V-Tree                                  |
 | -------------- | --------------------------------------- | --------------------------------------- |
-| **Constraint** | Height-balance ($\|h_L - h_R\| \leq 1$) | Max-uncle ($c \leq \max\{u\}$)          |
+| **Constraint** | Height-balance ($\Vert h_L - h_R\Vert \leq 1$) | Max-uncle ($c \leq \max\lbrace u\rbrace$)          |
 | **Nature**     | Structural (heights)                    | Value-based (importances)               |
 | **Recurrence** | $N_h \geq N_{h-1} + N_{h-2} + 1$        | $I_{k-2} \geq I_{k-1} + I_k$            |
 | **Growth**     | Minimum nodes grow as $\varphi^h$       | Minimum importance grows as $\varphi^d$ |
@@ -339,7 +354,7 @@ The additive collapse theorem (§3.2) restricts the landscape:
 | **Absolute**  | $\mathbb{R}_{\geq 0}$ | $0$          | $i +             | \Delta     | $                         | P0–P5 | None (importance ≠ own) |
 | **Signed**    | $\mathbb{R}$          | $0$          | $i + \Delta$     | P0, P3–P5  | Sampling, Fibonacci bound |
 
-The standard and absolute configurations share the same value space $(\mathbb{R}_{\geq 0}, +, 0, \leq)$ and differ only in projection. Both achieve P0–P5, giving all features including the Fibonacci bound. The signed configuration loses P1 (no lower bound in $\mathbb{R}$) and with it loses proportional sampling and the depth guarantee.
+The mathematical standard and absolute configurations share the same real value space $(\mathbb{R}_{\geq 0}, +, 0, \leq)$ and differ only in projection. Both achieve P0–P5, giving the exact-model features including the Fibonacci bound. IEEE floats approximate that model and do not satisfy exact P5. The signed configuration loses P1 (no lower bound in $\mathbb{R}$) and with it loses proportional sampling and the depth guarantee.
 
 The exhaustiveness theorem proves these three are the only non-dominated additive configurations: every other choice under ordinary addition on a connected carrier is either equivalent to one of these or strictly dominated by one.
 
@@ -350,7 +365,7 @@ Each observation updates exactly one V-entry's importance — the receiving code
 - Under standard configuration: $I_{\text{total}} = \sum_i \Delta_i = G_{\text{root}}.\text{sum}$
 - Under absolute configuration: $I_{\text{total}} = \sum_i |\Delta_i|$
 
-No double-counting. Clean accounting. **The code's total importance is a conserved quantity across all mutations** (splits, evictions, absorptions). This conservation is what makes the Fibonacci bound meaningful — the weight fractions $w_i$ always sum to 1.
+No double-counting in the exact model. **The represented total is conserved across exact structural mutations** (splits, evictions, absorptions), which makes the Fibonacci bound meaningful there. IEEE structural refolds can change rounded centers; their radii enclose exact combinations of current represented leaves, not a historically exact total. Observation and decay deliberately change those leaves.
 
 ---
 
@@ -418,7 +433,7 @@ When a codeword is evicted:
 3. The parent may re-enter the active contour
 4. The code shortens by one codeword
 
-**Energy conservation.** The root's sum is unchanged by eviction. The absorbed mass moves from child contribution to parent's own — the two terms swap, the total is invariant. No mass is created or destroyed. The Kraft equality is preserved (one fewer cell at depth $d$, the parent covers the vacated range at depth $d-1$).
+**Energy conservation.** Exact absorption moves a child's contribution into the parent's own without changing the root's represented total. For IEEE values, the new parent own is a represented leaf and G ancestors refold; their rounded centers can change, while radii follow the changed leaf reference. The Kraft equality is preserved geometrically (one fewer cell at depth $d$, the parent covers the vacated range at depth $d-1$).
 
 **Code contraction is the inverse of code lengthening.** Lengthening (split) allocates precision; eviction deallocates it. The two operations compose to create a self-regulating cycle where the code continuously reallocates its precision budget toward active regions.
 
@@ -438,19 +453,17 @@ Under temporal attenuation ($\lambda < 1$), benchmarks soften — the code forgi
 
 ### 6.6 Convergence to Fixed Point
 
-Under sustained contraction (no new observations, static eviction threshold), the code converges to a fixed point:
+Repeated unbounded eviction calls reach a fixed point under the full static-policy, nonnegative zero-identity, ghost-inertness and successful-drain premises of §A.7. The fixed point can retain protected or depth-ineligible entries; it need not be the root.
 
 **Potential function.** $\Phi = |G| + S$ where $S$ is the semi-internal count.
 
-| Event                                   | $\Delta | G    | $    | $\Delta S$ | $\Delta\Phi$ |
-| --------------------------------------- | ------- | ---- | ---- | ---------- | ------------ |
+| Event | $\Delta\lvert G\rvert$ | $\Delta S$ | $\Delta\Phi$ |
+| --- | --- | --- | --- |
 | Eviction (parent becomes semi-internal) | $-1$    | $+1$ | $0$  |
 | Eviction (parent becomes terminal)      | $-1$    | $-1$ | $-2$ |
 | Legacy promotion                        | $+1$    | $-1$ | $0$  |
 
-$\Phi$ is weakly non-increasing. Starting $\Phi_0 \leq 2|G_0| - 1$, the system converges to a fixed point where no eviction-eligible codewords remain.
-
-**Total contraction work (when P4 holds):** $O(|G_0| \cdot h_V)$ — linear in the initial code size times the tournament height. Each positive-importance eviction triggers at most $O(h_V)$ legacy promotions. Ghost evictions (zero importance) are $O(1)$ each via the identity element fast path.
+The potential is weakly non-increasing. Together with $S\leq|G|-1$ it bounds each drain's legacy quota by $N-1$, where $N=|G|_0$. Ghost-only batches cannot consume that quota, and at most $N-1$ batches contain a positive eviction. Thus §A.7 proves at most $(N-1)^2$ legacy promotions and $N-1+(N-1)^2$ evictions before the fixed point, with finite total work under the applicable drain theorem. Height-form estimates remain conditional on open hypothesis (C) and do not account for all repair work.
 
 ---
 
@@ -497,7 +510,7 @@ The per-depth exponent is log-linear, producing:
 
 ### 7.4 V-I3 Preservation Under Scaling
 
-**Uniform scaling** ($q = 0$, floating-point): all importances scale by the same factor. The ordering is preserved: $a \leq b \implies \lambda a \leq \lambda b$ for $\lambda > 0$. V-I3 is preserved without rebalancing. At $\lambda = 0$: all values collapse to zero; $0 \leq 0$ everywhere. **No rebalancing needed.**
+**Uniform scaling** ($q = 0$): exact common scaling preserves exact governance (§A.14). IEEE decay rounds represented leaves separately, so the selected key-based regime performs a bulk refold, eligibility update, key scan and drain (§§A.8.4–A.8.6); it does not skip repair on the basis of uniformity. A no-op preserves state, and built-in zero attenuation produces zero leaves even from infinite own.
 
 **Non-uniform scaling** ($q > 0$): different code depths receive different factors. An uncle at code depth 5 (strong attenuation) may weaken below a nephew at code depth 2 (mild attenuation). **V-I3 violations are expected.** The trailing rebalance restores the tournament.
 
@@ -553,7 +566,7 @@ The PEWEI supports truncation at any layer depth $k$. Reconstruction uses G-I1 (
 - **Expanded node** (children visible at truncation depth): the baseline persists as uniform background. Children add finer structure additively.
 - **Truncated node** (children not visible): the total $g.\text{sum}$ serves as a lump substitute. No spatial detail below this codeword.
 
-This additive reconstruction preserves total energy exactly (by G-I1). Each additional layer refines the estimate by splitting coarse regions into sub-regions with confirmed structure.
+This additive reconstruction covers the domain while preserving ancestral baselines as background. Integer pro-rating truncates and IEEE subtraction, pro-rating and folding can round, so emitted scalar totals need not equal the represented root total. A nonnegative negative residual needs a graph-backed certificate for silent clamping, while a scalar image refuses it. Each additional layer refines the estimate by splitting coarse regions into sub-regions with confirmed structure.
 
 **Replacement is wrong.** Stamping a parent's total and then overwriting with children's values loses the parent's baseline — the pre-refinement energy that persists as background. The additive property is a consequence of the catalytic split: the parent was not consumed, so its energy persists.
 
@@ -687,7 +700,7 @@ The first two learn per-axis feature vocabularies. The third discovers significa
 
 For an element at position $k$ in a vocabulary of size $p$, define the **rank–co-rank pair**:
 
-$$\hat{k} = (k, \; p - 1 - k)$$
+$$\hat{k} = (k, \mskip 5mu p - 1 - k)$$
 
 The pair lies on the anti-diagonal $k + (p - 1 - k) = p - 1$. When the vocabulary changes:
 
@@ -712,7 +725,7 @@ On observation $(x, y, \Delta)$:
 
 $$\mathcal{G}_x.\text{observe}(x, \Delta) \to k = \text{ord}_x(x), \quad p_x = |P_x|$$
 $$\mathcal{G}_y.\text{observe}(y, \Delta) \to j = \text{ord}_y(y), \quad p_y = |P_y|$$
-$$\mathcal{G}_z.\text{observe}\!\left(\zeta\bigl((k, p_x{-}1{-}k),\;(j, p_y{-}1{-}j)\bigr), \Delta\right)$$
+$$\mathcal{G}_z.\text{observe}\negthinspace\left(\zeta\bigl((k, p_x{-}1{-}k),\mskip 5mu(j, p_y{-}1{-}j)\bigr), \Delta\right)$$
 
 Each tree is a standard unmodified code. Only the routing (coordinate computation) is novel.
 
@@ -729,15 +742,15 @@ The instability is the point. It forces all joint entries to re-validate against
 Every property of the base code holds for the joint code — because the joint code is a base code:
 
 | Property              | Guarantee                                                       |
-| --------------------- | --------------------------------------------------------------- | --- | ------------------------------------------ |
+| --- | --- |
 | Kraft equality        | $\sum 2^{-d_i} = 1$ over joint codewords                        |
 | Fibonacci depth bound | $d_i \leq \log_\varphi(1/w_i) + 1$ for joint entries            |
-| Sampling cost         | $\leq 1.44\,H_z + 1$ expected                                   |
-| Eviction convergence  | $O(                                                             | G_z | _0 \cdot h_{V_z})$ total contraction work  |
+| Sampling cost         | $\leq 1.44\thinspace H_z + 1$ expected                                   |
+| Eviction accounting | Finite event bound under §A.7; height estimates conditional; actual drain costs follow §§A.8.3–A.8.6 |
 | Energy conservation   | $\mathcal{G}_z.\text{root.sum}$ conserved through all mutations |
 | Vocabulary coherence  | Total cascade → all live entries reference current vocabulary   |
 | Benchmark locality    | $\pm 1$ displacement → Z-adjacent stale/fresh pairs             |
-| Sparsity              | $                                                               | G_z | \leq \min(n\_{\text{obs}}, p_x \cdot p_y)$ |
+| Sparsity | $\lvert G_z\rvert\leq\min(n_{\text{obs}},p_x\cdot p_y)$ |
 
 ---
 
@@ -758,7 +771,7 @@ The two views have complementary representation costs. Structures that are simpl
 
 ### 12.2 The Five-Code Architecture
 
-$$\boxed{(x,y,\Delta)} \xrightarrow{\text{marginals + Hilbert}} \underbrace{\mathcal{G}_x \otimes \mathcal{G}_y}_{\text{axis features}} \;\Big\|\; \underbrace{\mathcal{G}_H}_{\text{spatial features}} \xrightarrow{\zeta(\text{r-cr})} \underbrace{\mathcal{G}_z}_{\text{interactions}} \;\Big\|\; \mathcal{G}_H \xrightarrow{\zeta(\text{r-cr})} \underbrace{\mathcal{G}_\mu}_{\text{cross-view}}$$
+$$\boxed{(x,y,\Delta)} \xrightarrow{\text{marginals + Hilbert}} \underbrace{\mathcal{G}_x \otimes \mathcal{G}_y}_{\text{axis features}} \mskip 5mu\Big\Vert\mskip 5mu \underbrace{\mathcal{G}_H}_{\text{spatial features}} \xrightarrow{\zeta(\text{r-cr})} \underbrace{\mathcal{G}_z}_{\text{interactions}} \mskip 5mu\Big\Vert\mskip 5mu \mathcal{G}_H \xrightarrow{\zeta(\text{r-cr})} \underbrace{\mathcal{G}_\mu}_{\text{cross-view}}$$
 
 Five independent 1D codes in two layers:
 
@@ -834,17 +847,17 @@ The Fibonacci recurrence $I_{k-2} \geq I_{k-1} + I_k$ is the tightest configurat
 ### 13.4 Cost Summary
 
 | Operation                        | Cost                                                          | Code-theoretic meaning          |
-| -------------------------------- | ------------------------------------------------------------- | ------------------------------- | ------------------- | ------------------------- |
+| --- | --- | --- |
 | Observation (route + accumulate) | $O(d_{\text{geo}})$                                           | Route to codeword, update mass  |
 | Tournament update                | $O(h_V)$                                                      | Update policy ranking           |
-| Rebalance per observation        | $O(h_V)$ typical, $O(1)$ amortised under proportional traffic | Restore tournament invariant    |
+| Rebalance per observation | Actual repair work; the proportional-traffic estimate in §IDEA M-18.8 needs an additional cost premise | Restore tournament invariant |
 | Code lengthening (split)         | $O(1)$ when P2+P3                                             | Create two new codewords        |
 | Code shortening (eviction)       | $O(h_V)$                                                      | Remove one codeword             |
 | Sampling                         | $O(1.44H + 1)$ expected                                       | Route through tournament        |
 | Point query                      | $O(\log P)$                                                   | Plateau lookup                  |
 | Range query                      | $O(N)$                                                        | Code-tree segment decomposition |
-| PEWEI extraction                 | $O(                                                           | V                               | )$                  | Single breadth-first walk |
-| Full contraction                 | $O(                                                           | G_0                             | \cdot h_V)$ with P4 | Drain all codewords       |
+| PEWEI extraction | $O(\lvert V\rvert)$ | Single breadth-first walk |
+| Repeated contraction | At most $N-1+(N-1)^2$ evictions under §A.7; charge actual drain work separately | Reach a static-policy fixed point |
 
 ---
 
@@ -887,7 +900,7 @@ Therefore:
 - A single 1D code over Z-interleaved rank–co-rank ordinals is a joint interaction discoverer.
 - Multiple 1D codes composed through derived coordinates form a multi-view analyser.
 
-In every case, the code maintains Kraft equality, the tournament provides $1.44\times$-efficient ranking, eviction converges, energy is conserved, and the PEWEI is extractable. The theorems don't change because the mathematics doesn't depend on coordinate semantics.
+In every case, the code maintains Kraft equality, the tournament provides $1.44\times$-efficient ranking, repair stopping has the premises of §A.8, static-policy eviction convergence has the separate premises of §A.7, energy is conserved, and the PEWEI is extractable. The theorems don't change because the mathematics doesn't depend on coordinate semantics.
 
 ### 14.4 The Fundamental Identity
 
@@ -963,31 +976,91 @@ Normalise: $\alpha_j = I_{d-j}/I_d$, with $\alpha_0 = 1$, $\alpha_1 \geq 1$. Ind
 
 ## A.7 Eviction Convergence
 
-**Theorem.** Under no observations, static $D_{\text{evict}}$, and P4: total contraction work is $O(|G|_0 \cdot h_V)$.
+**Theorem (static-policy eviction fixed point).** Start with a finite coherent G/V graph satisfying governance, with $N=|G|_0\geq1$ G-nodes. Permit no observations, splits, decay, gate changes or other external mutations; hold the eviction depth fixed. Values are nonnegative with zero identity, and zero removals have the ghost-inertness property of §IDEA M-12.9.3(B). Every trailing drain completes successfully with governance restored and complete dependency coverage; each unbounded `check_evictions()` scans all eligible entries, re-verifies them and finishes its finite maintenance. Only eviction and the four repair primitives mutate the graph. Then repeated calls reach a fixed point with no eligible entries. Total legacy promotions are at most $(N-1)^2$, and total evictions are at most $N-1+(N-1)^2$ (hence also at most $N+(N-1)^2$). This theorem does not require hypothesis (C) and does not assert contraction to the root.
 
-**Sketch.** Classify events: PIE (positive-importance eviction), LP (legacy promotion), GE (ghost eviction).
+**Proof.** Write $S$ for the current semi-internal count and $\Phi=|G|+S$. An eviction changes $\Phi$ by zero (internal parent becomes semi-internal) or $-2$ (semi-internal parent becomes terminal); a legacy promotion changes it by zero. Other repair primitives leave G unchanged. Thus $\Phi\leq\Phi_0\leq2N-1$. Since $S\leq|G|-1$, $2S+1\leq\Phi$, giving $S\leq N-1$ at every boundary, including the start of each drain. By §A.12 that drain performs at most $N-1$ legacy promotions.
 
-- **(A)** PIE $\leq |G|_0 - 1$ (each destroys a distinct non-root node).
-- **(B)** Ghost inertness (P4): absorbing $\nu$ is a no-op ($\nu \oplus a = a$). GE triggers zero violations, hence zero LPs. Per-GE cost: $O(1)$.
-- **(C)** Each PIE's cascade traverses $\leq O(h_V)$ V-levels, triggering $\leq O(h_V)$ LPs.
-- **(D)** GE $\leq$ LP (each ghost was created by exactly one LP).
-- **(E)** No self-excitation: ghosts (B) cannot seed cascades. Every LP traces to a PIE.
+Each batch starts governed: this is an initial premise and the successful postcondition of the preceding drain. A batch containing only zero evictions preserves governance by ghost inertness and performs no legacy promotion. Every batch with a legacy promotion therefore contains a positive-importance eviction. A new legacy heir is terminal and zero; without observations or splits it cannot acquire children, become semi-internal, receive absorption from a child, or become positive. Each positive eviction consequently removes a distinct original non-root G-node. There are at most $N-1$ such evictions and hence at most $N-1$ batches that can perform legacy promotions. Multiplying the batch count by the per-drain quota gives $\mathrm{LP}\leq(N-1)^2$.
 
-Total: PIE $\cdot O(h_V)$ cost + LP at $O(1)$ each + GE at $O(1)$ each = $O(|G|_0 \cdot h_V)$.
+Each eviction removes one original node or one created heir, once only; the original root survives. This counts initially present zero nodes as well as positive nodes, so $\mathrm{E}\leq N-1+\mathrm{LP}\leq N-1+(N-1)^2$. Every call returning a positive eviction count spends at least one of these events. A call returning zero makes no eviction or trailing repair; its complete scan found no eligible entry in an unchanged graph. With static conditions this is a fixed point. Thus at most $N-1+(N-1)^2$ nonempty calls precede the terminating zero-return call. $\square$
 
-Without P4: GE costs $O(h_V)$ each, total degrades to $O(|G|_0 \cdot h_V^2)$. $\square$
+**Finite work, not a practical polynomial work bound.** There are finitely many batches, scans and eviction-maintenance operations. Under the respective exact or finite NonNegative IEEE premises, charge each drain using §§A.8.3–A.8.6 and sum those finite costs, plus scanning and other maintenance. Finite event counts do not bound all resolver primitives by a height polynomial. A failed drain, a heuristic-ceiling exit or an incomplete candidate scan does not satisfy the theorem; zero identity alone does not establish ghost inertness for arbitrary arithmetic or value projections. The selected IEEE protocol must remain within its finite nonnegative regime throughout all batches.
+
+**Open height-form estimate (C).** §IDEA M-12.9.3(C) hypothesizes $O(h_V)$ legacy promotions per positive-importance eviction. Neither a proof nor a refutation is established. The source supplies the semi-internal quota above, but $S$ is not bounded by V height. A promoted entry moves upward, while later contractions and side-effect repairs can demote entries or revisit levels; the legacy branch also changes off-path uncle shields. Neither local upward movement nor finite repair stopping establishes (C). A proof needs an amortized charge for every legacy event across the entire eviction-induced cascade; a refutation needs a family of realizable G/V states and legal traces with an unbounded legacy-count-to-height ratio.
+
+With ghost inertness and (C), the height-form accounting estimates $O(|G|_0h_V)$ counted events and their listed local costs. It omits other resolver primitives and numerical/scheduling work, so even (C) alone would not prove the former total-work claim. Without the ghost-inertness premises neither this fixed-point theorem nor an $O(|G|_0h_V^2)$ replacement guarantee applies.
 
 ---
 
 ## A.8 Rebalance Termination
 
-**Theorem.** The `rebalance()` loop terminates finitely.
+**Theorem (exact repair).** Fix a finite V-tree with nonnegative real entry weights and exact addition and comparison, without arithmetic overflow. At repair entry, every authoritative structural intensity and every cached child intensity in a parent's child list equals that node's exact current entry-leaf sum (V-I1 and cache coherence). During repair, entries retain their weights, except that a legacy promotion may add a zero-weight entry and consume one of the initially semi-internal G-nodes. Structural nodes have two or three children; contraction isolates a maximum-weight child, ties following the existing child order. Use the source resolver's contraction, standard promotion, skip promotion and escalation rules, including its rechecks after contraction: indirect escalation tests the merged node after contraction, and after grandparent contraction continues if either that node or the isolated child remains violated. Every sequence of calls resolving a currently violated node is finite. A finite, complete work queue therefore drains and leaves V-I3 satisfied. The result permits zero weights and arbitrary ordering of pending violations; it does not assume that an individual entry is never demoted.
 
-**Sketch.**
+The theorem concerns the repair recurrence, not an iteration ceiling. The source's debug panic and release break at its heuristic ceiling do not establish that the queue has drained, and the bound below does not justify that ceiling. Queue coverage is a separate premise: termination alone cannot discover an omitted violation. The source facts used here are `rebalance::{contract,standard_promote,skip_promote,legacy_promote,resolve,escalate_after_promote}`, the strict `is_violated` predicate, and the semi-internal consumption lemma (§THEORY M-A.12). The initial sum/cache premise is maintained by `observe` copying the updated entry intensity to its parent cache before `vtree::propagate_v_sums`, which folds each ancestor with `recompute_structural_intensity` and refreshes its parent cache; `vtree_remove_leaf` similarly refolds the removal path. Bootstrap/catalytic split constructs zero entries and matching packed caches; the repair primitives copy child intensities into new packed lists, and legacy promotion explicitly refolds and refreshes its changed parent. Exact associativity preserves enclosing sums across the other regroupings. These are producer obligations starting from a coherent tree, not a claim that `rebalance` repairs arbitrary pre-existing sum/cache corruption. Exact arithmetic and nonnegative weights are mathematical premises; native floating addition does not supply them merely by implementing `Accumulator`.
 
-**When P2 holds:** Define $\Phi = \sum_\ell \ell.\text{int}\cdot d(\ell)$ over entries. Importances fixed during rebalancing. Skip/legacy promote: entry rises one level, $\Delta\Phi \leq -c.\text{int} < 0$ (under P2, $\nu = 0$ contributes nothing for legacy heirs). Standard promote: $\Delta\Phi \leq 0$; escalation (§IDEA M-11.10) breaks cycles via skip promote with $\Delta\Phi < 0$. Contraction paired with promotion: net $\Delta\Phi \leq 0$. Since $\Phi \geq 0$ and strictly decreases on each promotion, termination follows.
+### A.8.1 Binary-expansion cost
 
-**When P2 fails:** Legacy promotion may create entries with $\nu > 0$, so $\Phi$ may increase. Alternative: bound total operations by $(n + S) \cdot h_V$ — at most $n + S$ entries, each promoted at most $h_V$ times (depth bounded below by 0), $O(1)$ contractions per promotion. Finite. $\square$
+For each ternary node, expand it conceptually into a binary node isolating its heaviest child and a binary node joining the other two. Apply this throughout the tree without changing the entries. Let $F$ be the exact weighted external path length of this expanded binary tree. Equivalently, if $W(x)$ is the exact sum of the entry weights below $x$ and $d(e)$ is an entry's actual depth, then $F = \sum_e W(e)d(e) + \sum_{p:\thinspace|\mathop{\mathrm{children}}(p)|=3}(W(p)-\max_{x\in\mathop{\mathrm{children}}(p)}W(x))$.
+
+**Derived.** Contraction preserves $F$: lowering its two merged subtrees adds precisely the ternary correction it removes. Standard promotion of children of weights $a,b$ beside a sibling of weight $s$ changes $F$ by $s-\max(a,b,s)\leq0$. Skip promotion of subtrees of weights $c,s$ beside uncle $u$ changes $F$ by $u-\max(c,s,u)$. An ordinary skip has $c>u$ after the final recheck, so its change is strictly negative. An escalation skip has either the isolated child or its merged sibling strictly heavier than the current uncle, so its change is also strictly negative; this includes indirect escalation and a grandparent contraction that reparents the affected nodes. These formulas depend on exact subtree weights, not on the rounded structural scalars.
+
+Legacy promotion need not decrease $F$. There are at most $S$ such promotions, where $S$ is the initial semi-internal count (§THEORY M-A.12). Divide the execution at these finitely many events. Within each resulting interval the entry multiset is fixed. With $n$ entries a binary expansion has depth at most $n-1$, so $F$ takes only finitely many values: each is a sum of the fixed weights times integer depths in $\lbrace 0,\ldots,n-1\rbrace$. This supplies well-foundedness even for arbitrary fixed real weights; boundedness alone would not. For same-format finite IEEE leaves considered as exact real numbers, $F$ is additionally an integer multiple of that format's smallest positive subnormal.
+
+### A.8.2 Neutral repairs cannot continue indefinitely
+
+It remains to exclude an infinite interval of repairs preserving $F$. Such an interval has no skip or legacy promotion. Its only primitives are contractions and standard promotions with $s\geq\max(a,b)$. Suppose one existed. Since entry count bounds height and fanout, choose a shallowest node $p$ whose child list changes infinitely often, after discarding a finite prefix during which nodes above it still change. The node, its parent and its external uncle context are then fixed. Internal changes in a sibling subtree do not change that sibling's exact weight. Let $U$ be the maximum weight of the siblings of $p$, the uncle threshold for children of $p$. If $p$ is the root, its children cannot violate, so no standard promotion into $p$ is possible and $p$ can contract at most once; thus $p$ is not the root.
+
+Only contraction of $p$ and standard promotion into $p$ can now change its child list. They must alternate between two and three children. Consider a neutral standard promotion into $p$: a child of weight $M=a+b$ was violated, so $M>U$; its sibling has weight $H\geq\max(a,b)$. The resulting children have weights $a,b,H$. If escalation fires here, contracting $p$ cannot remove its trigger: a direct trigger still has weight greater than $U$, and an indirect trigger leaves the merged node of weight $M>U$. Escalation must therefore change a node above $p$ or perform a strict-decrease skip, both excluded in this interval. Consequently escalation does not fire, and $H\leq U<M$.
+
+The children of this ternary $p$ are all at most $U$, so none can trigger contraction by being violated. A grandchild can trigger contraction of $p$ only through its uniquely heaviest child $h$ of weight $H$: every descendant of either other child has weight at most that child's weight, which is at most an uncle's weight. This reasoning covers grandparent contractions in both ordinary resolve and escalation. If the maximum is tied, no grandchild can violate against the other maximum and contraction cannot occur at all. In the remaining case let $B=\max(a,b)$; just before contraction, some direct child of $h$ has weight greater than $B$.
+
+That contraction isolates $h$ and creates its sibling $m$ of weight $M=a+b$, whose children have weights $a,b$. While $p$ remains binary, no direct child of $h$ can be promoted by standard promotion: every such weight is at most $H<M$, its sole uncle's weight. No direct child of $m$ can be promoted either, since $a,b\leq H$. Skips are excluded by strict decrease. The only possible change to the direct child list of $h$ is therefore contraction of $h$, which preserves its maximum child and cannot lower the maximum. Changes deeper down preserve these child weights. The condition $\max\lbrace W(x):x\text{ child of }h\rbrace>B$ persists.
+
+The only possible standard promotion back into $p$ is now promotion of $m$: $h$ is not violated because $H\leq U$. That promotion restores the same three subtree roots and necessarily triggers indirect escalation, because a child of $h$ still exceeds $B$. As above, the merged node has weight $M>U$, forcing an ancestor change or a strict-decrease skip. This contradicts the assumed neutral interval. Thus $p$ cannot change infinitely often, and there is no infinite neutral repair sequence. Together with the finite number of strict decreases and legacy events, this proves termination. $\square$
+
+### A.8.3 Scope, cost and witnesses
+
+**Derived cost bound.** The proof is qualitative rather than a logarithmic repair bound. A deliberately loose finite bound follows from the same argument: with $N=n+S$ possible entry identities, there are at most $T_N=2N\thinspace 16^N N!$ ordered entry-labelled tree shapes with at most $2N-1$ nodes. In an interval without legacy creation, a productive resolve cannot revisit a shape: exact weights and semi-internal flags are fixed, and repeating the intervening choices would otherwise give an infinite repair sequence. Hence at most $(S+1)T_N+S$ productive resolves occur. Each resolve uses at most five primitives. This combinatorial bound is not a practical iteration budget, an amortized height bound, or a justification for the source ceiling.
+
+For $k$ elementary regroupings, refolding and complete rechecking at bounded fanout adds $O(\sum_{i=1}^{k}h_i)\subseteq O(kh_{\max})$ arithmetic, cache and candidate work. A finite initial queue of size $Q_0$ incurs at most $Q_0$ plus the number of appended candidates in pops, including stale entries. This counts the added refold/recheck work only; existing depth invalidation and other structural maintenance are separate. Exact and Opaque implementations need no additional refold walks for this theorem.
+
+**Witness against the simpler potential.** Let the root have children $p$ and an entry of weight $5$, and let $p$ have entry children $8,7,6$. Resolving the entry of weight $7$ contracts $p$ into $[8,[7,6]]$ and returns because $7\leq8$. The actual leaf-depth cost rises from $47$ to $60$ across that complete resolve, while $F$ remains $60$. This refutes per-resolve descent of the uncorrected potential, not termination. It also demonstrates why a bound on promotions must account for demotions.
+
+**Inexact boundary.** Neither the formulas for $F$ nor the neutral argument may substitute rounded structural values for exact subtree weights. A rounded heaviest-child choice need not maximize $W$, and a rounded violation need not imply the strict inequality used for a skip. Refolding can also change $U$ without changing its represented leaves. Therefore this theorem does not prove termination of native floating governance with or without refolding. The selected exact-reference rule and its separate stopping theorem follow in §§A.8.4–A.8.6; signed and nonfinite graphs do not acquire a nonnegative exact-arithmetic guarantee.
+
+### A.8.4 IEEE governance reference and comparison obligations
+
+**V-K1 (Represented-leaf reference).** In the finite NonNegative IEEE branch, the reference leaf is the authoritative stored V-entry intensity interpreted as an exact nonnegative binary32/binary64 number. Its backing G own value must be equal under the C02 copy-coherence contract for the standard branch; separately evaluating observation accumulation twice is permitted only if that equality is established. A mismatch is a copy-coherence failure, not permission to choose whichever carrier is convenient. Define $K(x)$ as the exact sum of these represented V-entry leaves below $x$. Input-delta history and rounded structural caches are not leaves of this reference. Other importance projections keep their declared entry/backing-importance relation. Regrouping preserves enclosing K because it partitions the same leaves; a legacy zero heir adds zero. This proves reference stability during structural repair.
+
+**V-KO (Comparison coherence).** Refold changed enclosing nodes through the root and copy authoritative scalar/radius pairs into all affected packed caches before any dependent filter, maximum-uncle, heaviest-child, escalation or recheck comparison. Every certificate used must enclose the current K of its referenced subtree. In particular, maximum-uncle reads through the grandparent's packed child list require that refresh; an old certificate is not a certificate of a changed reference. Use strict order when certified intervals are disjoint. Two finite valid zero-radius certificates are exact singleton keys, so their centers decide strict order or equality without widening or fallback; equal keys preserve leftmost child order. All other unresolved overlap, equality or unavailable evidence requires exact represented-leaf summation, never native center order or a tuned tolerance. These rules prove that each comparison equals exact K order: containment proves the disjoint case, singleton equality proves the zero-radius case, and exact summation proves the remaining cases.
+
+Decode binary32 leaves in integer units $2^{-149}$ and binary64 leaves in units $2^{-1074}$, adding without overflow. For $N=n+S$ possible leaves including legacy heirs, $277+\lceil\log_2N\rceil$ and $2098+\lceil\log_2N\rceil$ unsigned bits respectively suffice. Finite leaf keys remain valid when a derived scalar overflows; unavailable scalar evidence triggers fallback. Scalars and certificates follow [ADR-M-044](../adr/044-derived-value-error-radii.md)'s nearest-even, gradual-underflow, no-reassociation and outward-bound contracts. Certificates unavailable under an unsupported arithmetic environment cannot authorize the fast path.
+
+**V-I3-K (IEEE max-uncle governance).** For every node c with uncles, $K(c)\leq\max_u K(u)$. This replaces native scalar V-I3 in the finite NonNegative IEEE branch. All topology-steering comparisons, resolver rechecks, full scans, public invariant checks and diagnostic audits use this relation; producer filters may only discard certified satisfaction and must enqueue uncertainty. Copy equality, local fold checks, public scalar equality and scalar sampling remain distinct contracts. A center one rounding step above an uncle center is not a governance violation when their keys are ordered. Signed and admitted-nonfinite branches have no termination claim here; invalid negative/NaN own is refused under the domain contract. Exact and Opaque keep their existing paths and incur none of these IEEE walks or metadata.
+
+### A.8.5 Maintained coverage and mutation obligations
+
+**V-K2 (Governance state).** Maintain a checked count of nonfinite V-entry leaves and private states Unestablished, Established, TrackedPending and Ineligible. Established certifies V-I3-K everywhere. At coherent mutation boundaries, TrackedPending certifies that every violation is queued or is the single in-flight candidate owned by the resolver. Intermediate guarded writes may temporarily violate that coverage; no consumer may infer certification from the state while the mutation guard is active. Before the first leaf, cache or topology write, leave Established for TrackedPending and arm an unwind guard; complete cache refresh and producer enumeration before committing that guard. On a caught unwinding panic, poison certification to Unestablished. Ineligible records an admitted nonfinite entry without requiring reuse validation on every mutation; signed IEEE graphs use native comparison and carry no governance guard. Before reuse of a poisoned IEEE NonNegative graph, validate structural and copy coherence, rebuild G, V and plateau folds, repair plateau thatch hops after normalization, recheck coherence, withdraw count evidence for lost pending stages, recount entries and perform an establishment scan; failure cannot certify a repaired graph. This does not roll back partial writes. Guarding before the write and poisoning on unwind prevent a changed graph from retaining an Established mark or an incomplete queue from retaining certification.
+
+After a caught mutation panic, infallible readings of an IEEE NonNegative graph, including `extract`, `extract_to`, `layers` and `layers_to`, are unspecified until a later mutation successfully revalidates it; graph-backed `try_reconstruct` refuses with `GraphNeedsRevalidation` while the graph is Unestablished. Its count evidence is withdrawn on reuse. Partial writes are not rolled back. Exact, Opaque and signed graphs have no reuse validation, so their partial writes persist.
+
+Update the nonfinite count once for each entry replacement/allocation/removal, before choosing the regime for any later comparison; derived-scalar overflow does not count as a nonfinite leaf. Establish by a full key scan on first finite eligibility, when the last nonfinite entry leaves, after untrusted graph loading or recovery, and after untracked bulk replacement. Construction of a lone zero entry is the trivial scan. Clone preserves certification only with a coherent copy of leaves, topology, count, state and queue. Decay stages and validates prospective leaves, updates the count and performs its bulk refold and key scan once; a no-op preserves state. Built-in zero attenuation returns zero before multiplication, even for infinite own; an actual NaN prospective own from any other operation is a domain error rejected before committing the staged buffer. An empty covered queue is not an establishment boundary: ordinary observations must not rescan the graph merely because they call rebalance.
+
+**V-K3 (Dependency coverage).** A key predicate depends only on its node key, its uncle keys and uncle identities. For every possibly changed key or new node, enumerate that node and its old/new nephews; for topology changes enumerate reparented nodes and nodes through two child edges below changed child-list owners, retaining old adjacency before deallocation. Each node has at most six nephews. A node outside these sets has unchanged inputs and cannot newly violate. An increasing observation changes only its entry-to-root path and can only create violations on that path; a decreasing observation requires nephews of that path. Unknown direction uses both. Removal adds shrink/collapse neighborhoods; absorption/removal uses both receiving and removed paths without assuming rounded conservation. Zero splits and all four repair primitives cover their new/changed-uncle neighborhoods, including preprocessing contraction when a split is later declined. These arguments prove the producer sets in ADR-M-044's V-K3 table; G-only, flag and coherent cache/radius-only changes preserve K and uncle identities. A future uncovered producer must invalidate certification and scan before claiming governance.
+
+**V-K4 (Queue and return coverage).** Retain existing pending candidates across covered mutations, including batched evictions. Filters discard only certified satisfaction; uncertainty adds work. On every normal return from a single `resolve` call on a valid tree, a live key-violated popped candidate must be requeued before relinquishing its in-flight status; otherwise the candidate must be dead or satisfied. The no-grandparent-after-contraction incomplete exit is a structural failure: poison certification to Unestablished and end the drain unsuccessfully, without retrying that candidate as ordinary repair work. Preserve failure status until structural/copy validation or reconstruction and a fresh establishment scan permit reuse. Logging alone is insufficient; neither a failed drain nor an abandoned queue establishes governance. Revalidate queued identities after slot reuse and cover newly allocated nodes independently. Arm an ownership unwind guard before removing a candidate from the queue, so even a panic in comparison before the first primitive poisons certification. Maintain the queue-or-in-flight invariant at coherent mutation boundaries during a single `resolve` call and the queue-only invariant between such calls; guarded intermediate writes are subject to V-K2. An establishment scan supplies the base case; V-K3 and conservative filters preserve it through each mutation, and the return postcondition closes the gap created by popping. Thus a successfully drained queue with no failure, active mutation or in-flight candidate proves V-I3-K globally, independent of debug audits.
+
+Current represented leaf weights are fixed throughout a drain (one `rebalance` call), apart from legacy zero heirs. External covered producers, including batched evictions, may change them between drains while the queue is pending. The stopping theorem concerns a drain after the last of finitely many external mutations, not an infinite stream of observations. Mutation instrumentation, valid certificates, coherent caches and the return guard are normative obligations, not assertions that the current native source already satisfies them.
+
+### A.8.6 Float stopping theorem, proof and cost
+
+**Theorem (IEEE repair stopping).** For a finite structurally valid V-tree satisfying §§A.8.4–A.8.5, with finite nonnegative represented entry leaves and the source resolver's four primitives, dispatch and escalation structure, a drain after finitely many external mutations terminates and establishes V-I3-K. The finite branch must not panic or break merely on the heuristic iteration ceiling, discard remaining candidates, or count resource failure as successful completion.
+
+**Proof.** Construct an exact shadow tree on the same entry identities and topology, defining every authoritative structural weight and child cache as K. It satisfies the exact theorem's initial coherence premise by definition even though actual floating caches are rounded. V-KO makes every violation, maximum, heaviest child, tie, escalation and recheck identical to an exact shadow decision; the structural inputs (semi-internal state, V depth and the eviction depth passed once per drain) are also the same in the shadow tree. Fresh scalar refolds cannot alter K. With fixed leaves after the last external mutation, legacy adds only finitely many zero heirs, and §§A.8.1–A.8.3 exclude infinite productive repair sequences by finite potential levels and the neutral-repair argument. Every valid violated call is productive: without a parent/grandparent it could not initially violate; any contraction-only return already performed a primitive, and the remaining dispatch promotes. The source's no-grandparent-after-contraction exit is unreachable on a valid tree because contraction leaves each surviving child attached. This is not a termination argument for corrupted topology; such a failure must poison certification and end the drain unsuccessfully under V-K4. V-K4 adds at most one residual-target candidate per normal return on a valid tree, while every primitive and every external mutation adds finitely many candidates; satisfied or stale pops add none. Hence finitely many productive calls imply finitely many total pops. V-K4 at exhaustion proves V-I3-K. No supposed step or empirical iteration bound is used. $\square$
+
+**Cost and boundary.** Use h for maximum V height during the operation, Q for initial candidates, k for primitives, D for the sum of entry depths plus N, and B for the key width in machine words. Exponent-offset limb accumulation costs O(L+B) word operations per fallback over L leaves; simple full-width addition gives the conservative O(LB) bound. Ordinary established-state observations with well-separated certificates add O(h_G+h_V) work, or O(h_G log P+h_V) with plateau tracking, excluding structural work. Near ties add the sum of fallback costs; Q=O(h) initial observation candidates can cost O(Nh+hB), and k primitives add worst-case O(kh(N+B)). Establishment/bulk scans cost O(D+NB) by repeated streaming or O(NB) work and temporary storage by bottom-up keys. Diagnostic/debug audits add full key scans, even on ordinary observations, and are not included in the production-path bound. The exact theorem's finite combinatorial bound is not a practical latency guarantee. Key depth/entropy arguments do not become exact promises about rounded scalar sampling probabilities.
+
+**Native-float boundary witness.** Let q be $2^{-53}$ for binary64 or $2^{-24}$ for binary32, with root children $[0,p]$, p children $[1,s,0]$, and s children $[q,1]$. Native rounded heaviest selection ties at 1 and isolates the first child, although K(s)=1+q. Resolving s contracts p and returns satisfied by the rounded uncle; the exact binary-expansion cost rises from $6+3q$ to $6+4q$. Refolding alone therefore cannot use the exact descent proof; no native-floating cycle is asserted. Exact-reference heaviest selection instead isolates s. The selected rule, not a ceiling or absence of failures, supplies the shadow correspondence.
 
 ---
 
@@ -1001,9 +1074,9 @@ Without P4: GE costs $O(h_V)$ each, total degrades to $O(|G|_0 \cdot h_V^2)$. $\
 
 ## A.10 Bounded Plateau Change Per Eviction
 
-**Lemma.** $\Delta P \in \{-2, -1, 0, +1, +2\}$ per eviction.
+**Lemma.** $\Delta P \in \lbrace-2, -1, 0, +1, +2\rbrace$ per eviction.
 
-**Sketch.** Eviction at depth $d$ changes the contour to $d-1$ at coordinates $[l, r)$. Two boundary points, each contributing $\Delta \in \{-1, 0, +1\}$ depending on whether the far-side depth equals $d$ (new transition: $+1$), $d-1$ (removed transition: $-1$), or neither (unchanged: $0$). Sum of two such contributions gives $\Delta P \in \{-2, \ldots, +2\}$. All five values are constructively achievable. $\square$
+**Sketch.** Eviction at depth $d$ changes the contour to $d-1$ at coordinates $[l, r)$. Two boundary points, each contributing $\Delta \in \lbrace-1, 0, +1\rbrace$ depending on whether the far-side depth equals $d$ (new transition: $+1$), $d-1$ (removed transition: $-1$), or neither (unchanged: $0$). Sum of two such contributions gives $\Delta P \in \lbrace-2, \ldots, +2\rbrace$. All five values are constructively achievable. $\square$
 
 ---
 
@@ -1011,7 +1084,9 @@ Without P4: GE costs $O(h_V)$ each, total degrades to $O(|G|_0 \cdot h_V^2)$. $\
 
 **Invariant.** $|G| + S + 2 \leq G_{\max}$ at every call boundary.
 
-**Sketch.** Per `observe()`: the catalytic split adds 2 G-nodes ($\Delta(|G|+S) = +2$). Legacy promotions: $\Delta|G| = +1$, $\Delta S = -1$, net $\Delta(|G|+S) = 0$. Evictions: $\Delta|G| = -1$, $\Delta S \in \{-1, +1\}$, net $\Delta(|G|+S) \leq 0$. So the only positive change is the split's $+2$. The $+2$ headroom in the invariant absorbs exactly one split. The soft trigger fires before headroom is exhausted; evictions restore it. Minimum $G_{\max} \geq 5$: initialization gives $1 + 0 + 2 = 3$; bootstrap split pushes to $3 + 0 + 2 = 5$. $\square$
+**OPEN-BUDGET-PROGRESS.** The sketch asserts that evictions restore headroom within the call. A split adds two to $|G|+S$; only removal of the last child of a semi-internal parent subtracts two, while other evictions and legacy promotions are neutral. Sufficient such progress before another split is an unproved premise (§IDEA M-7.5), not a consequence of §A.7 or hypothesis (C). The invariant remains the stated contract; this note records its proof obligation without changing the budget mechanism.
+
+**Sketch.** Per `observe()`: the catalytic split adds 2 G-nodes ($\Delta(|G|+S) = +2$). Legacy promotions: $\Delta|G| = +1$, $\Delta S = -1$, net $\Delta(|G|+S) = 0$. Evictions: $\Delta|G| = -1$, $\Delta S \in \lbrace-1, +1\rbrace$, net $\Delta(|G|+S) \leq 0$. So the only positive change is the split's $+2$. The $+2$ headroom in the invariant absorbs exactly one split. The soft trigger fires before headroom is exhausted; evictions restore it. Minimum $G_{\max} \geq 5$: initialization gives $1 + 0 + 2 = 3$; bootstrap split pushes to $3 + 0 + 2 = 5$. $\square$
 
 ---
 
@@ -1035,11 +1110,9 @@ Off-path node $X$: own importance unchanged (not on either path). Uncle on Path 
 
 ## A.14 V-I3 Preservation Under Uniform Scaling
 
-**Theorem.** Uniform $\lambda \geq 0$ on float types preserves V-I3 without rebalancing.
+**Theorem (exact common scaling).** Multiplying every exact entry weight by the same finite $\lambda\geq0$ preserves exact max-uncle governance: exact subtree sums scale by that factor, so every inequality is preserved; zero makes all keys zero. $\square$
 
-**Sketch.** For $\lambda > 0$: $a \leq b \implies \lambda a \leq \lambda b$. Every importance and aggregate scales by the same factor. Ordering preserved. For $\lambda = 0$: all values become 0; $0 \leq 0$ everywhere.
-
-Fails for non-uniform scaling ($q > 0$): uncle at deep G-depth attenuates more than nephew at shallow G-depth, potentially inverting the ordering. Fails for integer uniform scaling: floor-truncation of aggregates $\sum\lfloor\lambda c_i\rfloor$ may differ from $\lfloor\lambda\sum c_i\rfloor$, creating violations from rounding discrepancies. $\square$
+Actual IEEE decay rounds each represented leaf separately, so fresh exact leaf keys need not share one common scale. It must use the bulk refold, count update, scan and drain obligations of §§A.8.4–A.8.6, even for uniform decay; the no-op factor one preserves state. Built-in factor zero returns zero before multiplying infinite own, but other invalid prospective own values remain domain errors. Nonuniform scaling and integer truncation likewise do not obtain preservation from the exact common-scaling proof.
 
 ---
 
@@ -1071,19 +1144,19 @@ Deletion symmetric with $-1$. Every element shifts in exactly one component. No 
 These invariants hold throughout the system's lifecycle:
 
 | Invariant                      | Statement                                                      | Origin                                    |
-| ------------------------------ | -------------------------------------------------------------- | ----------------------------------------- | -------------------------- | ------------------------------------ |
+| --- | --- | --- |
 | **Kraft Equality**             | $\sum_{\text{contour}} 2^{-d_i} = 1$                           | Structural: dyadic partition completeness |
 | **Energy Conservation**        | Root sum = total observed mass                                 | G-I1: summation invariant                 |
-| **Tournament Ordering**        | $c.\text{int} \leq \max\{u.\text{int}\}$ at all non-root nodes | V-I3: max-uncle constraint                |
+| **Tournament Ordering**        | $c.\text{int} \leq \max\lbrace u.\text{int}\rbrace$ at all non-root nodes | V-I3: max-uncle constraint                |
 | **Depth Bound**                | $d_i \leq \log_\varphi(1/w_i) + 1$ (when P1 + P5)              | Fibonacci recurrence from V-I3            |
 | **Sampling Bound**             | $E[\text{cost}] \leq 1.44H + 1$ (when P1 + P5)                 | Corollary of depth bound                  |
-| **Budget Ceiling**             | $                                                              | G                                         | + S + 2 \leq G\_{\max}$    | Per-observe accounting               |
-| **Contraction Convergence**    | Fixed point reached in $O(                                     | G_0                                       | \cdot h_V)$ work (when P4) | Potential function + ghost inertness |
+| **Budget Ceiling** | $\lvert G\rvert+S+2\leq G_{\max}$ | Per-observe accounting; OPEN-BUDGET-PROGRESS (§A.11) |
+| **Repair stopping** | Finite drains under the exact or selected finite NonNegative IEEE premises; no universal height-based work bound | §§A.8–A.8.6 |
 | **Compositional Universality** | All above hold under arbitrary coordinate substitution         | Code accepts any integer input            |
 
 The first invariant is structural — it holds unconditionally for any complete dyadic partition. The next five are maintained by the dynamic mechanisms (three shields, tournament rebalancing, budget control). The last is the universality property that enables self-composition.
 
-Together they constitute the complete information-theoretic content of the architecture: a dynamic prefix-free code with near-optimal governance, conserved energy, bounded resources, guaranteed convergence, and universal applicability.
+Together they constitute the complete information-theoretic content of the architecture: a dynamic prefix-free code with near-optimal governance, conserved energy, bounded resources and repair stopping under the stated premises.
 
 ---
 

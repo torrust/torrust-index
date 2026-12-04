@@ -282,7 +282,7 @@ fn analysis_set_summary_with_degenerate_skips() {
 fn member_score_has_cell_identity() {
     let ms = MemberScore::<u128> {
         cell_start: 0,
-        cell_end: u128::MAX / 2,
+        cell_end: torrust_mudlark::Endpoint::Value(u128::MAX / 2),
         cell_depth: 1,
         novelty: 0.5,
         displacement: 0.3,
@@ -293,7 +293,7 @@ fn member_score_has_cell_identity() {
         surprise_z: 2.1,
         coherence_z: 0.0,
     };
-    assert!(ms.cell_start < ms.cell_end);
+    assert!(ms.cell_end.contains_from(ms.cell_start, ms.cell_start));
     assert_eq!(ms.cell_depth, 1);
     assert!(!ms.novelty.is_nan());
     assert!(!ms.displacement.is_nan());

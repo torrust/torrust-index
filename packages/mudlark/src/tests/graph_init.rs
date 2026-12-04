@@ -78,7 +78,7 @@ fn g_root_covers_full_domain_n32() {
     let graph: GvGraph<u64, u64, 32> = GvGraph::new(default_config());
     let g = graph.gnodes().get(graph.g_root().index());
     assert_eq!(g.lo, 0);
-    assert_eq!(g.hi, 1u64 << 32);
+    assert_eq!(g.end(32), crate::Endpoint::Value(1u64 << 32));
 }
 
 #[test]
@@ -86,16 +86,16 @@ fn g_root_covers_full_domain_n8() {
     let graph: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
     let g = graph.gnodes().get(graph.g_root().index());
     assert_eq!(g.lo, 0);
-    assert_eq!(g.hi, 256);
+    assert_eq!(g.end(8), crate::Endpoint::Value(256));
 }
 
 #[test]
 fn g_root_covers_full_domain_n64() {
-    // N == C::BITS: `domain_max` returns `u64::MAX`.
+    // Full-width domain ends above the maximum coordinate.
     let graph: GvGraph<u64, u64, 64> = GvGraph::new(default_config());
     let g = graph.gnodes().get(graph.g_root().index());
     assert_eq!(g.lo, 0);
-    assert_eq!(g.hi, u64::MAX);
+    assert_eq!(g.end(64), crate::Endpoint::AboveMax);
 }
 
 #[test]

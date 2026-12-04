@@ -131,9 +131,9 @@ fn total_cmp_floats() {
 
 #[test]
 fn basis_edge_ord_eq() {
-    let a = BasisEdge(4u64);
-    let b = BasisEdge(8u64);
-    let c = BasisEdge(4u64);
+    let a = BasisEdge(crate::Endpoint::Value(4u64));
+    let b = BasisEdge(crate::Endpoint::Value(8u64));
+    let c = BasisEdge(crate::Endpoint::Value(4u64));
     assert!(a < b);
     assert_eq!(a, c);
     assert_ne!(a, b);
@@ -141,34 +141,44 @@ fn basis_edge_ord_eq() {
 
 #[test]
 fn basis_edge_copy() {
-    let a = BasisEdge(42u64);
+    let a = BasisEdge(crate::Endpoint::Value(42u64));
     let b = a; // Copy
     assert_eq!(a, b);
 }
 
 #[test]
 fn basis_edge_u64_matches_native_ord() {
-    let mut edges: Vec<BasisEdge<u64>> = vec![BasisEdge(8), BasisEdge(0), BasisEdge(4), BasisEdge(12)];
+    let mut edges: Vec<BasisEdge<u64>> = vec![
+        BasisEdge(crate::Endpoint::Value(8)),
+        BasisEdge(crate::Endpoint::Value(0)),
+        BasisEdge(crate::Endpoint::Value(4)),
+        BasisEdge(crate::Endpoint::Value(12)),
+    ];
     edges.sort();
-    let coords: Vec<u64> = edges.iter().map(|e| e.0).collect();
+    let coords: Vec<u64> = edges.iter().map(|e| e.0.value().unwrap()).collect();
     assert_eq!(coords, vec![0, 4, 8, 12]);
 }
 
 #[test]
 fn basis_edge_f64_nan_sorts_last() {
-    let mut edges: Vec<BasisEdge<f64>> = vec![BasisEdge(f64::NAN), BasisEdge(1.0), BasisEdge(f64::INFINITY), BasisEdge(0.0)];
+    let mut edges: Vec<BasisEdge<f64>> = vec![
+        BasisEdge(crate::Endpoint::Value(f64::NAN)),
+        BasisEdge(crate::Endpoint::Value(1.0)),
+        BasisEdge(crate::Endpoint::Value(f64::INFINITY)),
+        BasisEdge(crate::Endpoint::Value(0.0)),
+    ];
     edges.sort();
     // 0.0, 1.0, +∞, NaN
-    assert!((edges[0].0 - 0.0).abs() < f64::EPSILON);
-    assert!((edges[1].0 - 1.0).abs() < f64::EPSILON);
-    assert!(edges[2].0.is_infinite());
-    assert!(edges[3].0.is_nan());
+    assert!((edges[0].0.value().unwrap() - 0.0).abs() < f64::EPSILON);
+    assert!((edges[1].0.value().unwrap() - 1.0).abs() < f64::EPSILON);
+    assert!(edges[2].0.value().unwrap().is_infinite());
+    assert!(edges[3].0.value().unwrap().is_nan());
 }
 
 #[test]
 fn basis_edge_f64_neg_zero_vs_pos_zero() {
-    let neg = BasisEdge(-0.0f64);
-    let pos = BasisEdge(0.0f64);
+    let neg = BasisEdge(crate::Endpoint::Value(-0.0f64));
+    let pos = BasisEdge(crate::Endpoint::Value(0.0f64));
     // Under IEEE 754 totalOrder, -0.0 < +0.0
     assert!(neg < pos);
     assert_ne!(neg, pos);
@@ -177,10 +187,10 @@ fn basis_edge_f64_neg_zero_vs_pos_zero() {
 #[test]
 fn basis_edge_as_btreemap_key() {
     let mut map = BTreeMap::new();
-    map.insert(BasisEdge(4u64), "a");
-    map.insert(BasisEdge(0u64), "b");
-    map.insert(BasisEdge(8u64), "c");
-    let keys: Vec<u64> = map.keys().map(|k| k.0).collect();
+    map.insert(BasisEdge(crate::Endpoint::Value(4u64)), "a");
+    map.insert(BasisEdge(crate::Endpoint::Value(0u64)), "b");
+    map.insert(BasisEdge(crate::Endpoint::Value(8u64)), "c");
+    let keys: Vec<u64> = map.keys().map(|k| k.0.value().unwrap()).collect();
     assert_eq!(keys, vec![0, 4, 8]);
 }
 
@@ -189,15 +199,15 @@ fn basis_edge_f64_as_btreemap_key() {
     // This is the entire point of BasisEdge: f64 doesn't impl Ord,
     // but BasisEdge<f64> does via Coordinate::total_cmp.
     let mut map = BTreeMap::new();
-    map.insert(BasisEdge(4.0f64), "a");
-    map.insert(BasisEdge(0.0f64), "b");
+    map.insert(BasisEdge(crate::Endpoint::Value(4.0f64)), "a");
+    map.insert(BasisEdge(crate::Endpoint::Value(0.0f64)), "b");
     assert_eq!(map.len(), 2);
-    assert_eq!(map.keys().map(|k| k.0).collect::<Vec<_>>(), vec![0.0, 4.0]);
+    assert_eq!(map.keys().map(|k| k.0.value().unwrap()).collect::<Vec<_>>(), vec![0.0, 4.0]);
 }
 
 #[test]
 fn basis_edge_debug_format() {
-    let e = BasisEdge(42u64);
+    let e = BasisEdge(crate::Endpoint::Value(42u64));
     let s = format!("{e:?}");
     assert!(s.contains("42"), "Debug should include inner value, got: {s}");
 }
@@ -206,22 +216,18 @@ fn basis_edge_debug_format() {
 
 #[test]
 fn plateau_size() {
-    // basis_edge: 8, start: 8, end: 8, depth: 4, sum: 8,
-    // + alignment padding → verify ≤ 48.
+    // Tagged basis edge: 16, start: 8, tagged end: 16,
+    // depth: 4, sum: 8, plus alignment padding.
     let size = size_of::<Plateau<u64, u64>>();
-    assert!(
-        size <= 48,
-        "Plateau<u64, u64> is {size} bytes, expected ≤ 48 \
-             (well under cache line)"
-    );
+    assert_eq!(size, 56, "Plateau<u64, u64> layout changed");
 }
 
 #[test]
 fn plateau_copy_semantics() {
     let a = Plateau::<u64, u64> {
-        basis_edge: BasisEdge(0),
+        basis_edge: BasisEdge(crate::Endpoint::Value(0)),
         start: 0,
-        end: 8,
+        end: crate::Endpoint::Value(8),
         depth: 0,
         sum: 42,
     };
@@ -232,9 +238,9 @@ fn plateau_copy_semantics() {
 #[test]
 fn plateau_debug_clone_partialeq() {
     let p = Plateau::<u64, u64> {
-        basis_edge: BasisEdge(4),
+        basis_edge: BasisEdge(crate::Endpoint::Value(4)),
         start: 4,
-        end: 8,
+        end: crate::Endpoint::Value(8),
         depth: 2,
         sum: 100,
     };
@@ -246,9 +252,9 @@ fn plateau_debug_clone_partialeq() {
 #[test]
 fn plateau_ne_when_fields_differ() {
     let base = Plateau::<u64, u64> {
-        basis_edge: BasisEdge(0),
+        basis_edge: BasisEdge(crate::Endpoint::Value(0)),
         start: 0,
-        end: 8,
+        end: crate::Endpoint::Value(8),
         depth: 1,
         sum: 50,
     };
@@ -262,12 +268,15 @@ fn plateau_ne_when_fields_differ() {
     assert_ne!(base, different_depth);
 
     // Differ in end.
-    let different_end = Plateau { end: 16, ..base };
+    let different_end = Plateau {
+        end: crate::Endpoint::Value(16),
+        ..base
+    };
     assert_ne!(base, different_end);
 
     // Differ in basis_edge.
     let different_edge = Plateau {
-        basis_edge: BasisEdge(4),
+        basis_edge: BasisEdge(crate::Endpoint::Value(4)),
         ..base
     };
     assert_ne!(base, different_edge);
@@ -276,39 +285,39 @@ fn plateau_ne_when_fields_differ() {
 #[test]
 fn plateau_width_u64() {
     let p = Plateau::<u64, u64> {
-        basis_edge: BasisEdge(4),
+        basis_edge: BasisEdge(crate::Endpoint::Value(4)),
         start: 4,
-        end: 12,
+        end: crate::Endpoint::Value(12),
         depth: 1,
         sum: 50,
     };
-    assert_eq!(p.width(), 8);
+    assert_eq!(p.width(), crate::Extent::Value(8));
 }
 
 #[test]
 fn plateau_width_f64() {
     let p = Plateau::<f64, f64> {
-        basis_edge: BasisEdge(0.0),
+        basis_edge: BasisEdge(crate::Endpoint::Value(0.0)),
         start: 0.0,
-        end: 16.0,
+        end: crate::Endpoint::Value(16.0),
         depth: 0,
         sum: 3.5,
     };
-    assert!((p.width() - 16.0).abs() < f64::EPSILON);
+    assert!((p.width().to_f64() - 16.0).abs() < f64::EPSILON);
 }
 
 #[test]
 fn plateau_to_span() {
     let p = Plateau::<u64, u64> {
-        basis_edge: BasisEdge(2),
+        basis_edge: BasisEdge(crate::Endpoint::Value(2)),
         start: 2,
-        end: 6,
+        end: crate::Endpoint::Value(6),
         depth: 2,
         sum: 77,
     };
     let s = p.to_span();
     assert_eq!(s.start, 2);
-    assert_eq!(s.end, 6);
+    assert_eq!(s.end, crate::Endpoint::Value(6));
     assert_eq!(s.intensity, 77); // sum → intensity
     assert_eq!(s.depth, 2);
 }
@@ -317,25 +326,25 @@ fn plateau_to_span() {
 fn plateau_cross_types() {
     // u32 coordinate, u32 accumulator.
     let _ = Plateau::<u32, u32> {
-        basis_edge: BasisEdge(0),
+        basis_edge: BasisEdge(crate::Endpoint::Value(0)),
         start: 0,
-        end: 16,
+        end: crate::Endpoint::Value(16),
         depth: 0,
         sum: 100,
     };
     // f64 coordinate, f64 accumulator.
     let _ = Plateau::<f64, f64> {
-        basis_edge: BasisEdge(0.0),
+        basis_edge: BasisEdge(crate::Endpoint::Value(0.0)),
         start: 0.0,
-        end: 8.0,
+        end: crate::Endpoint::Value(8.0),
         depth: 1,
         sum: std::f64::consts::PI,
     };
     // u128 coordinate, u64 accumulator.
     let _ = Plateau::<u128, u64> {
-        basis_edge: BasisEdge(0),
+        basis_edge: BasisEdge(crate::Endpoint::Value(0)),
         start: 0,
-        end: 1 << 64,
+        end: crate::Endpoint::Value(1 << 64),
         depth: 0,
         sum: 42,
     };
@@ -347,9 +356,9 @@ fn plateau_cross_types() {
 #[test]
 fn plateau_serde_round_trip() {
     let p = Plateau::<u64, u64> {
-        basis_edge: BasisEdge(0),
+        basis_edge: BasisEdge(crate::Endpoint::Value(0)),
         start: 0,
-        end: 16,
+        end: crate::Endpoint::Value(16),
         depth: 0,
         sum: 999,
     };
@@ -361,7 +370,7 @@ fn plateau_serde_round_trip() {
 #[cfg(feature = "serde")]
 #[test]
 fn basis_edge_serde_round_trip() {
-    let e = BasisEdge(42u64);
+    let e = BasisEdge(crate::Endpoint::Value(42u64));
     let json = serde_json::to_string(&e).unwrap();
     let f: BasisEdge<u64> = serde_json::from_str(&json).unwrap();
     assert_eq!(e, f);
@@ -387,14 +396,14 @@ mod plateau_basis_tests {
         let g0 = GSlotPointer::from_index(0);
         let g1 = GSlotPointer::from_index(1);
 
-        pb.insert(BasisEdge(0), g0);
-        pb.insert(BasisEdge(0), g1);
+        pb.insert(BasisEdge(crate::Endpoint::Value(0)), g0);
+        pb.insert(BasisEdge(crate::Endpoint::Value(0)), g1);
 
         assert!(pb.contains(g0));
         assert!(pb.contains(g1));
-        assert_eq!(pb.plateau_key(g0), Some(BasisEdge(0)));
-        assert_eq!(pb.plateau_key(g1), Some(BasisEdge(0)));
-        assert_eq!(pb.basis_elements(&BasisEdge(0)).len(), 2);
+        assert_eq!(pb.plateau_key(g0), Some(BasisEdge(crate::Endpoint::Value(0))));
+        assert_eq!(pb.plateau_key(g1), Some(BasisEdge(crate::Endpoint::Value(0))));
+        assert_eq!(pb.basis_elements(&BasisEdge(crate::Endpoint::Value(0))).len(), 2);
         assert_eq!(pb.plateau_count(), 1);
         assert_eq!(pb.basis_count(), 2);
     }
@@ -405,20 +414,20 @@ mod plateau_basis_tests {
         let g0 = GSlotPointer::from_index(0);
         let g1 = GSlotPointer::from_index(1);
 
-        pb.insert(BasisEdge(0), g0);
-        pb.insert(BasisEdge(0), g1);
+        pb.insert(BasisEdge(crate::Endpoint::Value(0)), g0);
+        pb.insert(BasisEdge(crate::Endpoint::Value(0)), g1);
 
         // Remove g0.
         let key = pb.remove(g0);
-        assert_eq!(key, Some(BasisEdge(0)));
+        assert_eq!(key, Some(BasisEdge(crate::Endpoint::Value(0))));
         assert!(!pb.contains(g0));
         assert!(pb.contains(g1));
-        assert_eq!(pb.basis_elements(&BasisEdge(0)).len(), 1);
-        assert!(pb.basis_elements(&BasisEdge(0)).contains(&g1));
+        assert_eq!(pb.basis_elements(&BasisEdge(crate::Endpoint::Value(0))).len(), 1);
+        assert!(pb.basis_elements(&BasisEdge(crate::Endpoint::Value(0))).contains(&g1));
 
         // Remove g1 — last element, forward entry should be cleaned up.
         let key = pb.remove(g1);
-        assert_eq!(key, Some(BasisEdge(0)));
+        assert_eq!(key, Some(BasisEdge(crate::Endpoint::Value(0))));
         assert_eq!(pb.plateau_count(), 0);
         assert_eq!(pb.basis_count(), 0);
     }
@@ -437,17 +446,17 @@ mod plateau_basis_tests {
         let g1 = GSlotPointer::from_index(1);
         let g2 = GSlotPointer::from_index(2);
 
-        pb.insert(BasisEdge(0), g0); // plateau at key 0
-        pb.insert(BasisEdge(4), g1); // plateau at key 4
-        pb.insert(BasisEdge(4), g2); // another basis element for key 4
+        pb.insert(BasisEdge(crate::Endpoint::Value(0)), g0); // plateau at key 0
+        pb.insert(BasisEdge(crate::Endpoint::Value(4)), g1); // plateau at key 4
+        pb.insert(BasisEdge(crate::Endpoint::Value(4)), g2); // another basis element for key 4
 
         assert_eq!(pb.plateau_count(), 2);
         assert_eq!(pb.basis_count(), 3);
-        assert_eq!(pb.plateau_key(g0), Some(BasisEdge(0)));
-        assert_eq!(pb.plateau_key(g1), Some(BasisEdge(4)));
-        assert_eq!(pb.plateau_key(g2), Some(BasisEdge(4)));
-        assert_eq!(pb.basis_elements(&BasisEdge(0)).len(), 1);
-        assert_eq!(pb.basis_elements(&BasisEdge(4)).len(), 2);
+        assert_eq!(pb.plateau_key(g0), Some(BasisEdge(crate::Endpoint::Value(0))));
+        assert_eq!(pb.plateau_key(g1), Some(BasisEdge(crate::Endpoint::Value(4))));
+        assert_eq!(pb.plateau_key(g2), Some(BasisEdge(crate::Endpoint::Value(4))));
+        assert_eq!(pb.basis_elements(&BasisEdge(crate::Endpoint::Value(0))).len(), 1);
+        assert_eq!(pb.basis_elements(&BasisEdge(crate::Endpoint::Value(4))).len(), 2);
     }
 
     #[test]
@@ -455,11 +464,11 @@ mod plateau_basis_tests {
         let mut pb = PlateauBasis::<u64>::new();
         let gnodes: Vec<GSlotPointer> = (0..5).map(GSlotPointer::from_index).collect();
 
-        pb.insert(BasisEdge(0), gnodes[0]);
-        pb.insert(BasisEdge(0), gnodes[1]);
-        pb.insert(BasisEdge(8), gnodes[2]);
-        pb.insert(BasisEdge(8), gnodes[3]);
-        pb.insert(BasisEdge(12), gnodes[4]);
+        pb.insert(BasisEdge(crate::Endpoint::Value(0)), gnodes[0]);
+        pb.insert(BasisEdge(crate::Endpoint::Value(0)), gnodes[1]);
+        pb.insert(BasisEdge(crate::Endpoint::Value(8)), gnodes[2]);
+        pb.insert(BasisEdge(crate::Endpoint::Value(8)), gnodes[3]);
+        pb.insert(BasisEdge(crate::Endpoint::Value(12)), gnodes[4]);
 
         // Every back-pointer references a valid forward entry containing it.
         for (&gnode, &key) in pb.back_map() {
@@ -488,18 +497,18 @@ mod plateau_basis_tests {
     #[test]
     fn plateau_basis_iter_ordered() {
         let mut pb = PlateauBasis::<u64>::new();
-        pb.insert(BasisEdge(8), GSlotPointer::from_index(0));
-        pb.insert(BasisEdge(0), GSlotPointer::from_index(1));
-        pb.insert(BasisEdge(4), GSlotPointer::from_index(2));
+        pb.insert(BasisEdge(crate::Endpoint::Value(8)), GSlotPointer::from_index(0));
+        pb.insert(BasisEdge(crate::Endpoint::Value(0)), GSlotPointer::from_index(1));
+        pb.insert(BasisEdge(crate::Endpoint::Value(4)), GSlotPointer::from_index(2));
 
-        let keys: Vec<u64> = pb.iter().map(|(k, _)| k.0).collect();
+        let keys: Vec<u64> = pb.iter().map(|(k, _)| k.0.value().unwrap()).collect();
         assert_eq!(keys, vec![0, 4, 8]); // BTreeMap order via BasisEdge
     }
 
     #[test]
     fn plateau_basis_missing_key_returns_empty() {
         let pb = PlateauBasis::<u64>::new();
-        assert!(pb.basis_elements(&BasisEdge(42)).is_empty());
+        assert!(pb.basis_elements(&BasisEdge(crate::Endpoint::Value(42))).is_empty());
     }
 
     #[test]
@@ -510,23 +519,27 @@ mod plateau_basis_tests {
         let g2 = GSlotPointer::from_index(2);
 
         // Populate with initial state.
-        pb.insert(BasisEdge(0), g0);
-        pb.insert(BasisEdge(0), g1);
+        pb.insert(BasisEdge(crate::Endpoint::Value(0)), g0);
+        pb.insert(BasisEdge(crate::Endpoint::Value(0)), g1);
         assert_eq!(pb.plateau_count(), 1);
         assert_eq!(pb.basis_count(), 2);
 
         // Rebuild with entirely different assignments.
-        pb.rebuild(vec![(BasisEdge(10), g1), (BasisEdge(10), g2), (BasisEdge(20), g0)]);
+        pb.rebuild(vec![
+            (BasisEdge(crate::Endpoint::Value(10)), g1),
+            (BasisEdge(crate::Endpoint::Value(10)), g2),
+            (BasisEdge(crate::Endpoint::Value(20)), g0),
+        ]);
 
         // Old state is gone.
         assert_eq!(pb.plateau_count(), 2);
         assert_eq!(pb.basis_count(), 3);
-        assert_eq!(pb.plateau_key(g0), Some(BasisEdge(20)));
-        assert_eq!(pb.plateau_key(g1), Some(BasisEdge(10)));
-        assert_eq!(pb.plateau_key(g2), Some(BasisEdge(10)));
-        assert!(pb.basis_elements(&BasisEdge(0)).is_empty());
-        assert_eq!(pb.basis_elements(&BasisEdge(10)).len(), 2);
-        assert_eq!(pb.basis_elements(&BasisEdge(20)).len(), 1);
+        assert_eq!(pb.plateau_key(g0), Some(BasisEdge(crate::Endpoint::Value(20))));
+        assert_eq!(pb.plateau_key(g1), Some(BasisEdge(crate::Endpoint::Value(10))));
+        assert_eq!(pb.plateau_key(g2), Some(BasisEdge(crate::Endpoint::Value(10))));
+        assert!(pb.basis_elements(&BasisEdge(crate::Endpoint::Value(0))).is_empty());
+        assert_eq!(pb.basis_elements(&BasisEdge(crate::Endpoint::Value(10))).len(), 2);
+        assert_eq!(pb.basis_elements(&BasisEdge(crate::Endpoint::Value(20))).len(), 1);
     }
 } // mod plateau_basis_tests
 
@@ -536,8 +549,9 @@ mod plateau_basis_tests {
 fn make_terminal_gnode(lo: u64, hi: u64) -> GNode<u64, u64> {
     GNode {
         lo,
-        hi,
+        depth: 3 - (hi - lo).trailing_zeros(),
         sum: 0,
+        sum_radius: crate::traits::consistency::unavailable_radius::<u64>(),
         own: 0,
         left: None,
         right: None,
@@ -550,8 +564,9 @@ fn make_terminal_gnode(lo: u64, hi: u64) -> GNode<u64, u64> {
 fn make_internal_gnode(lo: u64, hi: u64) -> GNode<u64, u64> {
     GNode {
         lo,
-        hi,
+        depth: 3 - (hi - lo).trailing_zeros(),
         sum: 0,
+        sum_radius: crate::traits::consistency::unavailable_radius::<u64>(),
         own: 0,
         left: Some(GSlotPointer::from_index(100)),
         right: Some(GSlotPointer::from_index(101)),
@@ -564,8 +579,9 @@ fn make_internal_gnode(lo: u64, hi: u64) -> GNode<u64, u64> {
 fn make_semi_internal_gnode(lo: u64, hi: u64, child_on_left: bool) -> GNode<u64, u64> {
     GNode {
         lo,
-        hi,
+        depth: 3 - (hi - lo).trailing_zeros(),
         sum: 0,
+        sum_radius: crate::traits::consistency::unavailable_radius::<u64>(),
         own: 0,
         left: if child_on_left {
             Some(GSlotPointer::from_index(100))
@@ -586,21 +602,21 @@ fn make_semi_internal_gnode(lo: u64, hi: u64, child_on_left: bool) -> GNode<u64,
 fn basis_edge_of_terminal() {
     // Terminal [4, 8): edge = lo = 4
     let g = make_terminal_gnode(4, 8);
-    assert_eq!(basis_edge_of(&g), BasisEdge(4));
+    assert_eq!(basis_edge_of(&g, 3), BasisEdge(crate::Endpoint::Value(4)));
 }
 
 #[test]
 fn basis_edge_of_terminal_at_zero() {
     // Terminal [0, 8): edge = lo = 0
     let g = make_terminal_gnode(0, 8);
-    assert_eq!(basis_edge_of(&g), BasisEdge(0));
+    assert_eq!(basis_edge_of(&g, 3), BasisEdge(crate::Endpoint::Value(0)));
 }
 
 #[test]
 fn basis_edge_of_balanced_internal() {
     // Internal [0, 8) with both children: edge = lo = 0
     let g = make_internal_gnode(0, 8);
-    assert_eq!(basis_edge_of(&g), BasisEdge(0));
+    assert_eq!(basis_edge_of(&g, 3), BasisEdge(crate::Endpoint::Value(0)));
 }
 
 #[test]
@@ -608,7 +624,7 @@ fn basis_edge_of_semi_internal_child_left() {
     // Semi-internal [0, 8) with left child [0, 4):
     // Uncovered half is [4, 8) → edge = midpoint = 4
     let g = make_semi_internal_gnode(0, 8, true);
-    assert_eq!(basis_edge_of(&g), BasisEdge(4));
+    assert_eq!(basis_edge_of(&g, 3), BasisEdge(crate::Endpoint::Value(4)));
 }
 
 #[test]
@@ -616,14 +632,14 @@ fn basis_edge_of_semi_internal_child_right() {
     // Semi-internal [0, 8) with right child [4, 8):
     // Uncovered half is [0, 4) → edge = lo = 0
     let g = make_semi_internal_gnode(0, 8, false);
-    assert_eq!(basis_edge_of(&g), BasisEdge(0));
+    assert_eq!(basis_edge_of(&g, 3), BasisEdge(crate::Endpoint::Value(0)));
 }
 
 #[test]
 fn basis_edge_of_unit_terminal() {
     // Smallest possible terminal [7, 8): edge = 7
     let g = make_terminal_gnode(7, 8);
-    assert_eq!(basis_edge_of(&g), BasisEdge(7));
+    assert_eq!(basis_edge_of(&g, 3), BasisEdge(crate::Endpoint::Value(7)));
 }
 
 // ── Integration — GvGraph::plateaus() ───────────────────────
@@ -636,10 +652,10 @@ fn fresh_graph_single_plateau() {
 
     let only = p.values().next().unwrap();
     assert_eq!(only.start, 0);
-    assert_eq!(only.end, 256); // 2^8
+    assert_eq!(only.end, crate::Endpoint::Value(256)); // 2^8
     assert_eq!(only.depth, 0);
     assert_eq!(only.sum, 0);
-    assert_eq!(only.width(), 256);
+    assert_eq!(only.width(), crate::Extent::Value(256));
 }
 
 #[test]
@@ -667,20 +683,25 @@ fn plateaus_partition_full_domain() {
     let p = g.plateaus();
 
     // Verify the plateaus tile [0, 256) with no gaps or overlaps.
-    let mut expected_start = 0u64;
+    let mut expected_start = crate::Endpoint::Value(0u64);
     for plateau in p.values() {
         assert_eq!(
-            plateau.start, expected_start,
+            crate::Endpoint::Value(plateau.start),
+            expected_start,
             "gap or overlap: expected start {expected_start}, got {}",
             plateau.start
         );
         assert!(
-            plateau.start < plateau.end,
-            "empty plateau: [{}, {})",
+            crate::Endpoint::Value(plateau.start) < plateau.end,
+            "empty plateau: [{}, {:?})",
             plateau.start,
             plateau.end
         );
         expected_start = plateau.end;
     }
-    assert_eq!(expected_start, 256, "plateaus should cover up to 2^8 = 256");
+    assert_eq!(
+        expected_start,
+        crate::Endpoint::Value(256),
+        "plateaus should cover up to 2^8 = 256"
+    );
 }

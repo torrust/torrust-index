@@ -12,8 +12,61 @@ use std::sync::atomic::Ordering;
 use crate::arena::Arena;
 use crate::gnode::GNode;
 use crate::handle::VSlotPointer;
+use crate::traits::consistency::private::SealedPolicy;
+use crate::traits::consistency::{Tracked, policy_permit};
 use crate::traits::{Accumulator, Coordinate};
 use crate::vnode::{DEPTH_STALE, PackedChildren, VKind, VNode};
+
+/// Refresh a newly assembled structural node before it becomes visible.
+pub fn initialize_structural_radius<V: Accumulator>(vnodes: &Arena<VNode<V>>, node: &mut VNode<V>) {
+    if !<V::Consistency as SealedPolicy<V>>::needs_restoration_scan(policy_permit()) {
+        return;
+    }
+    let VKind::Structural { children, .. } = &mut node.kind else {
+        return;
+    };
+    let mut total = Tracked::leaf(V::zero());
+    for i in 0..children.len() {
+        let id = children.get(i).0;
+        let child = vnodes.get(id.index());
+        children.intensities[i] = child.intensity;
+        children.radii[i] = child.intensity_radius;
+        total = total.add(Tracked::stored(child.intensity, child.intensity_radius));
+    }
+    (node.intensity, node.intensity_radius) = total.parts();
+}
+
+/// Refresh changed enclosing IEEE nodes and their parent caches through the root.
+pub fn refold_to_root<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, start: VSlotPointer) {
+    if !<V::Consistency as SealedPolicy<V>>::needs_restoration_scan(policy_permit()) {
+        return;
+    }
+    let mut current = Some(start);
+    while let Some(id) = current {
+        let len = match &vnodes.get(id.index()).kind {
+            VKind::Entry { .. } => 0,
+            VKind::Structural { children, .. } => children.len(),
+        };
+        for i in 0..len {
+            let child_id = match &vnodes.get(id.index()).kind {
+                VKind::Structural { children, .. } => children.get(i).0,
+                VKind::Entry { .. } => unreachable!("structural child list changed during refold"),
+            };
+            let child = vnodes.get(child_id.index());
+            let (intensity, radius) = (child.intensity, child.intensity_radius);
+            if let VKind::Structural { children, .. } = &mut vnodes.get_mut(id.index()).kind {
+                children.intensities[i] = intensity;
+                children.radii[i] = radius;
+            }
+        }
+        if len != 0 {
+            recompute_structural_intensity(vnodes, id);
+        }
+        let intensity = vnodes.get(id.index()).intensity;
+        current = vnodes.get(id.index()).parent;
+        update_parent_cached_intensity(vnodes, id, intensity);
+    }
+}
 
 /// Remove a V-entry (leaf) from the V-Tree.
 ///
@@ -142,22 +195,27 @@ fn recompute_v_postorder<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, id: VSlot
     // 2. Refresh cached child intensities from children's current values.
     for (i, &child) in child_ids.iter().enumerate() {
         let child_int = vnodes.get(child.index()).intensity;
+        let child_radius = vnodes.get(child.index()).intensity_radius;
         let node = vnodes.get_mut(id.index());
         if let VKind::Structural { children, .. } = &mut node.kind {
             children.intensities[i] = child_int;
+            children.radii[i] = child_radius;
         }
     }
 
     // 3. Recompute own intensity = sum of children.
     let node = vnodes.get(id.index());
     if let VKind::Structural { children, .. } = &node.kind {
-        let mut total = V::zero();
-        for &intensity in &children.intensities[..children.len()] {
-            total = V::add(total, intensity);
+        let mut total = Tracked::leaf(V::zero());
+        for i in 0..children.len() {
+            total = total.add(Tracked::stored(children.intensities[i], children.radii[i]));
         }
+        let (intensity, radius) = total.parts();
         // Drop borrow before mutating.
         let _ = node;
-        vnodes.get_mut(id.index()).intensity = total;
+        let node = vnodes.get_mut(id.index());
+        node.intensity = intensity;
+        node.intensity_radius = radius;
     }
 }
 
@@ -255,12 +313,14 @@ pub fn invalidate_depth_subtree<V: Accumulator>(vnodes: &Arena<VNode<V>>, root: 
 /// No-op if `child_id` has no parent (i.e. it is the V-root).
 pub fn update_parent_cached_intensity<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, child_id: VSlotPointer, new_intensity: V) {
     let parent = vnodes.get(child_id.index()).parent;
+    let child_radius = vnodes.get(child_id.index()).intensity_radius;
     let Some(p_id) = parent else { return };
     let p = vnodes.get_mut(p_id.index());
     if let VKind::Structural { children, .. } = &mut p.kind
         && let Some(idx) = children.find_index(child_id)
     {
         children.update_intensity(idx, new_intensity);
+        children.radii[idx] = child_radius;
     }
 }
 
@@ -274,9 +334,13 @@ pub fn replace_child_in_parent<V: Accumulator>(
     new_child: VSlotPointer,
     new_intensity: V,
 ) {
+    let child_radius = vnodes.get(new_child.index()).intensity_radius;
     let p = vnodes.get_mut(parent.index());
     if let VKind::Structural { children, .. } = &mut p.kind {
         children.replace_child(old_child, new_child, new_intensity);
+        if let Some(idx) = children.find_index(new_child) {
+            children.radii[idx] = child_radius;
+        }
     }
 }
 
@@ -306,13 +370,16 @@ fn sole_sibling<V: Accumulator>(vnodes: &Arena<VNode<V>>, parent: VSlotPointer, 
 pub fn recompute_structural_intensity<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, id: VSlotPointer) {
     let node = vnodes.get(id.index());
     if let VKind::Structural { children, .. } = &node.kind {
-        let mut total = V::zero();
-        for &intensity in &children.intensities[..children.len()] {
-            total = V::add(total, intensity);
+        let mut total = Tracked::leaf(V::zero());
+        for i in 0..children.len() {
+            total = total.add(Tracked::stored(children.intensities[i], children.radii[i]));
         }
+        let (intensity, radius) = total.parts();
         // Must drop borrow before mutating.
         let _ = node;
-        vnodes.get_mut(id.index()).intensity = total;
+        let node = vnodes.get_mut(id.index());
+        node.intensity = intensity;
+        node.intensity_radius = radius;
     }
 }
 

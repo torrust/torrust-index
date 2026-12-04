@@ -226,6 +226,7 @@ impl ViolationSources {
 fn make_entry(vnodes: &mut Arena<VNode<u64>>, intensity: u64) -> VSlotPointer {
     let e = VNode {
         intensity,
+        intensity_radius: crate::traits::consistency::unavailable_radius::<u64>(),
         parent: None,
         cached_depth: AtomicU32::new(DEPTH_STALE),
         kind: VKind::Entry {
@@ -253,6 +254,7 @@ fn make_structural_2(vnodes: &mut Arena<VNode<u64>>, a: VSlotPointer, b: VSlotPo
     let b_int = vnodes.get(b.index()).intensity;
     let s = VNode {
         intensity: a_int + b_int,
+        intensity_radius: crate::traits::consistency::unavailable_radius::<u64>(),
         parent: None,
         cached_depth: AtomicU32::new(DEPTH_STALE),
         kind: VKind::Structural {
@@ -273,6 +275,7 @@ fn make_structural_3(vnodes: &mut Arena<VNode<u64>>, a: VSlotPointer, b: VSlotPo
     let c_int = vnodes.get(c.index()).intensity;
     let s = VNode {
         intensity: a_int + b_int + c_int,
+        intensity_radius: crate::traits::consistency::unavailable_radius::<u64>(),
         parent: None,
         cached_depth: AtomicU32::new(DEPTH_STALE),
         kind: VKind::Structural {
@@ -546,7 +549,7 @@ fn rebalance_resolves_single_violation() {
     let _g = make_structural_2(&mut vnodes, p, uncle);
 
     let mut violations = vec![c];
-    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX);
+    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX, 8);
 
     assert!(!is_violated(&vnodes, c));
     assert!(violations.is_empty(), "unexpected invariant violations: {violations:?}");
@@ -557,7 +560,7 @@ fn rebalance_empty_queue_is_noop() {
     let mut vnodes: Arena<VNode<u64>> = Arena::new();
     let mut gnodes = make_gnodes();
     let mut violations = vec![];
-    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX);
+    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX, 8);
     assert!(violations.is_empty(), "unexpected invariant violations: {violations:?}");
 }
 
@@ -569,7 +572,7 @@ fn rebalance_skips_destroyed_node() {
     vnodes.dealloc(e.index());
 
     let mut violations = vec![e];
-    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX);
+    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX, 8);
     assert!(violations.is_empty(), "unexpected invariant violations: {violations:?}");
 }
 
@@ -584,7 +587,7 @@ fn rebalance_skips_already_resolved() {
     let _g = make_structural_2(&mut vnodes, p, uncle);
 
     let mut violations = vec![c];
-    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX);
+    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX, 8);
     assert!(violations.is_empty(), "unexpected invariant violations: {violations:?}");
 }
 
@@ -600,7 +603,7 @@ fn resolve_with_contraction_first() {
     let _g = make_structural_2(&mut vnodes, p, uncle);
 
     let mut violations = vec![c];
-    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX);
+    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX, 8);
 
     assert!(!is_violated(&vnodes, c));
 }
@@ -657,7 +660,7 @@ fn structural_violation_resolved_by_rebalance() {
     let _gg = make_structural_2(&mut vnodes, g, uncle_gg);
 
     let mut violations = vec![p];
-    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX);
+    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX, 8);
 
     assert!(violations.is_empty(), "unexpected invariant violations: {violations:?}");
     assert!(find_violated_nodes(&vnodes).is_empty(), "all violations should be resolved");
@@ -874,7 +877,7 @@ fn escalation_direct_breaks_promote_cycle() {
 
     // Rebalance must terminate and leave no violations.
     let mut violations = vec![c];
-    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX);
+    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX, 8);
 
     assert!(violations.is_empty(), "unexpected invariant violations: {violations:?}");
     let remaining = find_violated_nodes(&vnodes);
@@ -925,7 +928,7 @@ fn escalation_with_structural_heaviest_child() {
     assert!(!is_violated(&vnodes, p), "p(37) <= uncle_gg(40)");
 
     let mut violations = vec![c];
-    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX);
+    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX, 8);
 
     assert!(violations.is_empty(), "unexpected invariant violations: {violations:?}");
     let remaining = find_violated_nodes(&vnodes);
@@ -971,7 +974,7 @@ fn escalation_indirect_child_of_heaviest_violated() {
     assert!(!is_violated(&vnodes, p), "p(25) <= uncle_gg(30)");
 
     let mut violations = vec![c];
-    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX);
+    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX, 8);
 
     assert!(violations.is_empty(), "unexpected invariant violations: {violations:?}");
     let remaining = find_violated_nodes(&vnodes);
@@ -1254,7 +1257,7 @@ fn source_10_full_rebalance_resolves_all() {
     // Seed all current violations and rebalance.
     let mut violations = find_violated_nodes(&vnodes);
     assert!(violations.contains(&x1), "x1 should be in initial violations");
-    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX);
+    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX, 8);
 
     let remaining = find_violated_nodes(&vnodes);
     assert!(
@@ -1361,7 +1364,7 @@ fn escalation_direct_resulting_structure() {
     let _gg = make_structural_2(&mut vnodes, g, uncle_gg);
 
     let mut violations = vec![c];
-    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX);
+    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX, 8);
 
     // Post-rebalance: no violations, and c1's intensity is preserved.
     let remaining = find_violated_nodes(&vnodes);
@@ -1410,7 +1413,7 @@ fn escalation_structural_heaviest_resulting_structure() {
     let _gg = make_structural_2(&mut vnodes, g, uncle_gg);
 
     let mut violations = vec![c];
-    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX);
+    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX, 8);
 
     let remaining = find_violated_nodes(&vnodes);
     assert!(remaining.is_empty(), "should have no violations: {remaining:?}");

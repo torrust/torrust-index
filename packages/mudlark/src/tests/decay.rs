@@ -88,6 +88,7 @@
 //! |------|-------|
 //! | [`decay_amplification_above_one`] | uniform amplification increases energy |
 //! | [`decay_amplification_selective`] | selective amplification increases energy |
+//! | [`f32_amplification_and_zero_attenuation`] | finite own becomes infinity, then represented zero |
 //!
 //! ## Extract after decay
 //!
@@ -434,7 +435,7 @@ fn decay_energy_conservation_selective() {
         .gnodes()
         .iter_occupied()
         .map(|(_, gn)| {
-            let depth = crate::gtree::gnode_depth_from_interval(gn.lo, gn.hi, 4);
+            let depth = gn.depth;
             gn.own.to_f64_approx() * factor(depth)
         })
         .sum();
@@ -723,12 +724,7 @@ fn decay_selective_two_level_per_depth() {
 
     // Compute expected factors per local depth.
     let d_root = 0u32;
-    let max_depth: u32 = g
-        .gnodes()
-        .iter_occupied()
-        .map(|(_, gn)| crate::gtree::gnode_depth_from_interval(gn.lo, gn.hi, 4))
-        .max()
-        .unwrap();
+    let max_depth: u32 = g.gnodes().iter_occupied().map(|(_, gn)| gn.depth).max().unwrap();
     let depth_range = max_depth - d_root;
     let ln_att = att.ln();
 
@@ -746,7 +742,7 @@ fn decay_selective_two_level_per_depth() {
         .gnodes()
         .iter_occupied()
         .map(|(idx, gn)| {
-            let d = crate::gtree::gnode_depth_from_interval(gn.lo, gn.hi, 4);
+            let d = gn.depth;
             (idx, d, gn.own)
         })
         .collect();
@@ -835,7 +831,7 @@ fn decay_selective_coarse_preserved_more_than_fine_per_node() {
         .iter_occupied()
         .filter(|(_, gn)| gn.own > 0)
         .map(|(idx, gn)| {
-            let d = crate::gtree::gnode_depth_from_interval(gn.lo, gn.hi, 4);
+            let d = gn.depth;
             (idx, d, gn.own.to_f64_approx())
         })
         .collect();
@@ -963,6 +959,37 @@ fn decay_selective_on_leaf_within_tree() {
     assert_invariants(&g);
 }
 
+// ── Binary32 amplification and zero reset ─────────────────────
+
+#[test]
+fn f32_amplification_and_zero_attenuation() {
+    let config = Config {
+        split_threshold: f32::MAX,
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    };
+    let mut graph: GvGraph<u64, f32, 8> = GvGraph::new(config);
+    let root = graph.g_root();
+    graph.observe(1, f32::MAX);
+    assert_eq!(graph.node_count(), 1);
+    let entry = graph.gnodes().get(root.index()).entry.expect("root must have an entry");
+
+    graph.decay(root, 2.0, 0.0);
+    assert!(graph.gnodes().get(root.index()).own.is_infinite());
+    assert!(graph.vnodes().get(entry.index()).intensity.is_infinite());
+    assert_eq!(graph.consistency_evidence.nonfinite_entries, Some(1));
+    assert!(!graph.consistency_evidence.domain_ok);
+
+    graph.decay(root, 0.0, 0.0);
+    assert_eq!(graph.gnodes().get(root.index()).own.to_bits(), 0);
+    assert_eq!(graph.vnodes().get(entry.index()).intensity.to_bits(), 0);
+    assert_eq!(graph.consistency_evidence.nonfinite_entries, Some(0));
+    assert!(!graph.consistency_evidence.domain_ok);
+}
+
 // ── Infinite amplification (f64) ────────────────────────────
 //
 // The `att.is_infinite()` branch in `decay_selective` computes
@@ -1016,14 +1043,9 @@ fn decay_infinite_selective_q1_f64_factor_table() {
 
     // Deepest nodes: factor = ∞ → nonzero own becomes ∞.
     let d_root = 0u32;
-    let max_depth: u32 = g
-        .gnodes()
-        .iter_occupied()
-        .map(|(_, gn)| crate::gtree::gnode_depth_from_interval(gn.lo, gn.hi, 4))
-        .max()
-        .unwrap();
+    let max_depth: u32 = g.gnodes().iter_occupied().map(|(_, gn)| gn.depth).max().unwrap();
     for (i, gn) in g.gnodes().iter_occupied() {
-        let d = crate::gtree::gnode_depth_from_interval(gn.lo, gn.hi, 4);
+        let d = gn.depth;
         if d == max_depth && d > d_root {
             // Deep node: exponent > 0 → ∞.
             if gn.own != 0.0 {

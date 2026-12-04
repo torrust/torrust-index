@@ -26,15 +26,7 @@ These choices interact: the trigger strategy constrains the cost
 model, which constrains acceptable per-pass counts, which constrains
 rebalance timing. This ADR resolves them as a unit.
 
-**Spec references:** §IDEA M-8 (Step 7 — `check_evictions()`),
-§IDEA M-12.6 (scan pseudocode / `scan_for_candidates`), §IDEA M-12.5 (tip
-eviction operation / absorption), §IDEA M-12.5.1 (Two-Path Coverage
-Lemma — violation correctness across intensity + structural
-mutations), §IDEA M-12.7 (bottom-up contraction / tides), §IDEA M-12.8 (two
-simplifications — direct + implicit), §IDEA M-12.9 (correctness,
-convergence to fixed point, finite-time bound), §IDEA M-12.9.3(G) (ghost
-fast path — normative $O(1)$ requirement), §IDEA M-7.4 (dynamic depth
-control / `adjust_depth_gates()`).
+**Spec references:** §IDEA M-8 (Step 7 — `check_evictions()`), §IDEA M-12.6 (scan pseudocode / `scan_for_candidates`), §IDEA M-12.5 (tip eviction operation / absorption), §IDEA M-12.5.1 (Two-Path Coverage Lemma — violation correctness across intensity + structural mutations), §IDEA M-12.7 (bottom-up contraction / tides), §IDEA M-12.8 (two simplifications — direct + implicit), §IDEA M-12.9 (correctness, scoped fixed-point theorem and conditional height estimates), §IDEA M-12.9.3(G.1) (ghost numerical fast path — redundant zero-update exclusion), §IDEA M-7.4 (dynamic depth control / `adjust_depth_gates()`).
 
 **Related ADRs:**
 
@@ -296,9 +288,7 @@ pub fn check_evictions(&mut self) -> u32 { ... }
 **Cost on hot path (under soft limit):** 1 branch on `Option`, 1
 integer comparison. Both predict well. Effectively zero.
 
-**Cost when triggered:** O(evictable_tips) for scan + eviction +
-O(violations) for post-eviction rebalance. Bounded by excess over
-soft limit.
+**Cost when triggered:** charge candidate scanning, eviction maintenance and actual post-eviction repair separately. The soft-limit excess does not bound all generated repair work. See §IDEA M-12.6 and §§THEORY M-A.8.3 and M-A.8.6 for the scoped stopping and cost statements; selected IEEE refolding, evidence maintenance and key comparison add ADR-M-044’s costs.
 
 ---
 
@@ -757,9 +747,7 @@ fn evict_candidates(&mut self, stop_at: Option<usize>) -> u32 {
   list is a snapshot; eviction loop re-verifies before acting.
 - **Single trailing rebalance:** amortizes violation resolution
   across all evictions in the pass.
-- **Return value enables multi-round contraction:** caller can loop
-  `while check_evictions() > 0 {}` for full contraction if desired
-  (§IDEA M-12.7 tides).
+- **Return value supports a finite static-policy contraction loop.** Under all premises of §THEORY M-A.7, `while check_evictions() > 0 {}` reaches a fixed point after at most $N-1+(N-1)^2$ nonempty calls, with finite total work charged to the individual drains. The theorem needs an initially governed graph, no external mutations, static eviction depth, nonnegative zero-identity values with ghost inertness, complete unbounded scans and successful drains. It does not imply root convergence or a height-form work bound; protected or depth-ineligible entries may remain.
 - **Excess-count early exit is configurable:** automatic eviction
   from `observe()` defaults to bounded
   (`check_evictions_bounded(excess)`), doing minimal work. Setting
@@ -771,16 +759,8 @@ fn evict_candidates(&mut self, stop_at: Option<usize>) -> u32 {
   even under transient overshoot from splits and gate convergence.
   The eviction scan fires at `soft_limit = H − headroom`, leaving
   room for the worst-case transient.
-- **Ghost fast path is normative (§IDEA M-12.9.3(G)):** Ghost evictions
-  ($g.\text{sum} = 0$) must skip Steps 3–4 of §IDEA M-12.5 (V-entry
-  intensity update and ancestor violation walk). Without this,
-  ghost evictions inflate total contraction work from
-  $O(|G|_0 \cdot h_V)$ to $O(|G|_0 \cdot h_V^2)$. The
-  `evict_tip` implementation must detect `g.sum == zero` and
-  bypass propagation — see §IDEA M-12.5 Step 2. _(Not yet implemented;
-  current `evict_tip` unconditionally executes Steps 3–4. The
-  optimisation is deferred until contraction benchmarks confirm
-  the quadratic inflation in practice.)_
+- **Ghost numerical fast path is implemented (§IDEA M-12.9.3(G.1)).** For a terminal child whose own and sum are both zero, `evict_tip` skips the receiving parent's scalar update, restoration scan and V-entry propagation and ancestor violation walk. It still removes the child and maintains structural governance. `zero_child_preserves_parent_scalar_bits` witnesses that zero absorption leaves the parent's own and sum bits, and its V-entry intensity bits, intact. This avoids numerical work that cannot change a represented value; it is no evidence for the conditional contraction estimates or a total O(1) eviction. Benchmark confirmation of quadratic inflation is not a precondition for the fast path: that inflation is unproved, while the redundant numerical work is identifiable directly. See ADR-M-044 for IEEE exact-zero eligibility.
+
 - **Phase 2 depth re-verification benefits from caching
   ([ADR-M-029](029-opportunistic-depth-caching.md)):** each
   `v_depth()` call walks to the V-root at O(h_V). With cached

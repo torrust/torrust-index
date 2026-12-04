@@ -246,7 +246,7 @@ fn heading(s: &str) {
 fn find_gnode_id(g: &GvGraph<u64, u64, 3>, start: u64, end: u64) -> GNodeId {
     g.layers()
         .find_map(|(_, n)| {
-            if n.start == start && n.end == end {
+            if n.start == start && n.end == torrust_mudlark::Endpoint::Value(end) {
                 Some(n.gnode_id)
             } else {
                 None
@@ -265,12 +265,12 @@ fn find_gnode_id(g: &GvGraph<u64, u64, 3>, start: u64, end: u64) -> GNodeId {
 /// This lattice is the valid argument domain for `contour_range()`:
 /// both start and end must lie on the lattice, or the query returns
 /// `None`.  The lattice always includes `0` (the G-root is never
-/// evicted, so `BasisEdge(0)` is always present — see §API M-5.2
+/// evicted, so `BasisEdge(torrust_mudlark::Endpoint::Value(0))` is always present — see §API M-5.2
 /// `contour_range` documentation).
 fn lattice_endpoints(g: &GvGraph<u64, u64, 3>) -> Vec<BasisEdge<u64>> {
     let plateaus = g.plateaus();
     let mut eps: Vec<BasisEdge<u64>> = plateaus.keys().copied().collect();
-    eps.push(BasisEdge(8u64)); // domain sentinel: 2^N = 2^3 = 8
+    eps.push(BasisEdge(torrust_mudlark::Endpoint::Value(8u64))); // domain sentinel: 2^N = 2^3 = 8
     eps
 }
 
@@ -431,7 +431,7 @@ fn step_3_gnode_info(g: &GvGraph<u64, u64, 3>) {
     let root_id = g.g_root();
     let root = g.gnode_info(root_id).expect("root must exist");
 
-    assert_eq!((root.start, root.end), (0, 8));
+    assert_eq!((root.start, root.end), (0, torrust_mudlark::Endpoint::Value(8)));
     assert_eq!(root.own, 10, "frozen at bootstrap split time (§IDEA M-16.3.2)");
     assert_eq!(root.sum, 59, "G-I1: contains all mass (§IDEA M-5.4)");
     assert_eq!(root.state, GState::Internal);
@@ -442,7 +442,7 @@ fn step_3_gnode_info(g: &GvGraph<u64, u64, 3>) {
     // accumulated 6 units since the split.
     let left_id = find_gnode_id(g, 0, 4);
     let left = g.gnode_info(left_id).unwrap();
-    assert_eq!((left.start, left.end), (0, 4));
+    assert_eq!((left.start, left.end), (0, torrust_mudlark::Endpoint::Value(4)));
     assert_eq!(left.own, 15, "frozen at catalytic split time (§IDEA M-16.3.3)");
     assert_eq!(left.sum, 21, "G-I1: 15 + 6 + 0 = 21");
     assert_eq!(left.state, GState::Internal);
@@ -668,7 +668,7 @@ fn step_6_endpoint_lattice(g: &GvGraph<u64, u64, 3>) {
 
     let eps = lattice_endpoints(g);
     assert_eq!(
-        eps.iter().map(|e| e.0).collect::<Vec<_>>(),
+        eps.iter().map(|e| e.0.value().unwrap()).collect::<Vec<_>>(),
         vec![0, 4, 6, 8],
         "lattice = plateau basis edges + domain sentinel",
     );
@@ -707,7 +707,10 @@ fn step_7_full_domain_contour_range(g: &GvGraph<u64, u64, 3>) {
     println!("  (§CR M-10.1 — full-domain case, §CR M-4 — basis consolidation)");
 
     let cr = g
-        .contour_range(BasisEdge(0u64), BasisEdge(8u64))
+        .contour_range(
+            BasisEdge(torrust_mudlark::Endpoint::Value(0u64)),
+            BasisEdge(torrust_mudlark::Endpoint::Value(8u64)),
+        )
         .expect("full domain is always valid");
 
     // §CR M-10.1: single basis element — the G-root.
@@ -754,12 +757,15 @@ fn step_8_sub_range_basis(g: &GvGraph<u64, u64, 3>) {
 
     // ── [0, 6): spans 2 plateaus (depth-2 [0,4) and depth-3 [4,6)) ──
     let cr = g
-        .contour_range(BasisEdge(0u64), BasisEdge(6u64))
+        .contour_range(
+            BasisEdge(torrust_mudlark::Endpoint::Value(0u64)),
+            BasisEdge(torrust_mudlark::Endpoint::Value(6u64)),
+        )
         .expect("[0,6) is on the lattice");
 
     assert_eq!(cr.basis.len(), 2, "[0,6) → 2 basis elements");
-    assert_eq!((cr.basis[0].start, cr.basis[0].end), (0, 4));
-    assert_eq!((cr.basis[1].start, cr.basis[1].end), (4, 6));
+    assert_eq!((cr.basis[0].start, cr.basis[0].end), (0, torrust_mudlark::Endpoint::Value(4)));
+    assert_eq!((cr.basis[1].start, cr.basis[1].end), (4, torrust_mudlark::Endpoint::Value(6)));
     assert_eq!(cr.energy, 41, "basis energy: 21 + 20 = 41");
     assert_eq!(cr.exact_energy, 52, "range_sum(0..6) = 52");
     assert_eq!(cr.plateau_count, 2);
@@ -774,7 +780,10 @@ fn step_8_sub_range_basis(g: &GvGraph<u64, u64, 3>) {
 
     // ── [4, 8): spans 2 plateaus, but a single G-node covers it ──
     let cr2 = g
-        .contour_range(BasisEdge(4u64), BasisEdge(8u64))
+        .contour_range(
+            BasisEdge(torrust_mudlark::Endpoint::Value(4u64)),
+            BasisEdge(torrust_mudlark::Endpoint::Value(8u64)),
+        )
         .expect("[4,8) is on the lattice");
 
     assert_eq!(cr2.basis.len(), 1, "[4,8) → single G-node [4,8)");
@@ -791,7 +800,10 @@ fn step_8_sub_range_basis(g: &GvGraph<u64, u64, 3>) {
     // §CR M-10.2: when s = e, the contour range basis equals the
     // individual plateau's basis.
     let cr3 = g
-        .contour_range(BasisEdge(4u64), BasisEdge(6u64))
+        .contour_range(
+            BasisEdge(torrust_mudlark::Endpoint::Value(4u64)),
+            BasisEdge(torrust_mudlark::Endpoint::Value(6u64)),
+        )
         .expect("[4,6) is on the lattice");
 
     assert_eq!(cr3.basis.len(), 1);
@@ -839,7 +851,7 @@ fn step_9_energy_additivity(g: &GvGraph<u64, u64, 3>) {
             );
 
             // §CR M-13.2: exact_energy = range_sum
-            let rs = g.range_sum(eps[i].0..eps[j].0);
+            let rs = g.range_sum(eps[i].0.value().unwrap()..eps[j].0.value().unwrap());
             assert_eq!(
                 cr.exact_energy, rs,
                 "exact_energy ≠ range_sum for [{}, {})",
@@ -902,24 +914,46 @@ fn step_11_invalid_endpoints(g: &GvGraph<u64, u64, 3>) {
 
     // Lattice = {0, 4, 6, 8}.  Coordinate 1 is not on the lattice.
     assert!(
-        g.contour_range(BasisEdge(1u64), BasisEdge(4u64)).is_none(),
+        g.contour_range(
+            BasisEdge(torrust_mudlark::Endpoint::Value(1u64)),
+            BasisEdge(torrust_mudlark::Endpoint::Value(4u64))
+        )
+        .is_none(),
         "start not on lattice"
     );
     assert!(
-        g.contour_range(BasisEdge(0u64), BasisEdge(3u64)).is_none(),
+        g.contour_range(
+            BasisEdge(torrust_mudlark::Endpoint::Value(0u64)),
+            BasisEdge(torrust_mudlark::Endpoint::Value(3u64))
+        )
+        .is_none(),
         "end not on lattice"
     );
 
     // Reversed range: start ≥ end.
-    assert!(g.contour_range(BasisEdge(8u64), BasisEdge(0u64)).is_none(), "reversed range");
+    assert!(
+        g.contour_range(
+            BasisEdge(torrust_mudlark::Endpoint::Value(8u64)),
+            BasisEdge(torrust_mudlark::Endpoint::Value(0u64))
+        )
+        .is_none(),
+        "reversed range"
+    );
 
     // Empty range: start = end.
-    assert!(g.contour_range(BasisEdge(4u64), BasisEdge(4u64)).is_none(), "empty range");
+    assert!(
+        g.contour_range(
+            BasisEdge(torrust_mudlark::Endpoint::Value(4u64)),
+            BasisEdge(torrust_mudlark::Endpoint::Value(4u64))
+        )
+        .is_none(),
+        "empty range"
+    );
 
     println!();
     println!("All invalid inputs return None:");
-    println!("  BasisEdge(1) — not on lattice  ✓");
-    println!("  BasisEdge(3) — not on lattice  ✓");
+    println!("  BasisEdge(torrust_mudlark::Endpoint::Value(1)) — not on lattice  ✓");
+    println!("  BasisEdge(torrust_mudlark::Endpoint::Value(3)) — not on lattice  ✓");
     println!("  (8, 0) — reversed  ✓");
     println!("  (4, 4) — empty  ✓");
     println!();
@@ -953,10 +987,20 @@ fn step_12_select_plateaus_snap(g: &GvGraph<u64, u64, 3>) {
     // ── (2, 6) straddles two plateaus ──
     // Coordinate 2 is inside plateau [0,4) (depth 2).
     // Coordinate 6 is the start of plateau [6,8) (depth 2).
-    // Snap outward: left → BasisEdge(0), right → BasisEdge(6).
-    let (lo, hi) = g.select_plateaus(2, 6).expect("valid selection");
-    assert_eq!(lo.0, 0, "snapped left to BasisEdge(0)");
-    assert_eq!(hi.0, 6, "snapped right to BasisEdge(6)");
+    // Snap outward: left → BasisEdge(torrust_mudlark::Endpoint::Value(0)), right → BasisEdge(torrust_mudlark::Endpoint::Value(6)).
+    let (lo, hi) = g
+        .select_plateaus(2, torrust_mudlark::Endpoint::Value(6))
+        .expect("valid selection");
+    assert_eq!(
+        lo.0,
+        torrust_mudlark::Endpoint::Value(0),
+        "snapped left to BasisEdge(torrust_mudlark::Endpoint::Value(0))"
+    );
+    assert_eq!(
+        hi.0,
+        torrust_mudlark::Endpoint::Value(6),
+        "snapped right to BasisEdge(torrust_mudlark::Endpoint::Value(6))"
+    );
 
     // Round-trip: the snapped endpoints are valid for contour_range.
     let cr = g.contour_range(lo, hi).expect("round-trip must succeed");
@@ -970,9 +1014,11 @@ fn step_12_select_plateaus_snap(g: &GvGraph<u64, u64, 3>) {
 
     // ── (1, 7) encompasses most of the domain ──
     // Snaps to (0, 8) — the full domain.
-    let (lo2, hi2) = g.select_plateaus(1, 7).expect("valid selection");
-    assert_eq!(lo2.0, 0);
-    assert_eq!(hi2.0, 8);
+    let (lo2, hi2) = g
+        .select_plateaus(1, torrust_mudlark::Endpoint::Value(7))
+        .expect("valid selection");
+    assert_eq!(lo2.0, torrust_mudlark::Endpoint::Value(0));
+    assert_eq!(hi2.0, torrust_mudlark::Endpoint::Value(8));
 
     println!();
     println!("(1, 7) → (0, 8):");
@@ -988,8 +1034,12 @@ fn step_13_select_plateaus_aligned(g: &GvGraph<u64, u64, 3>) {
 
     let cases: &[(u64, u64)] = &[(0, 8), (4, 6), (0, 4)];
     for &(lo, hi) in cases {
-        let (slo, shi) = g.select_plateaus(lo, hi).expect("valid");
-        assert_eq!((slo.0, shi.0), (lo, hi), "({lo}, {hi}) unchanged");
+        let (slo, shi) = g.select_plateaus(lo, torrust_mudlark::Endpoint::Value(hi)).expect("valid");
+        assert_eq!(
+            (slo.0, shi.0),
+            (torrust_mudlark::Endpoint::Value(lo), torrust_mudlark::Endpoint::Value(hi)),
+            "({lo}, {hi}) unchanged"
+        );
         println!("  ({lo}, {hi}) → ({}, {})  ✓", slo.0, shi.0);
     }
 }
@@ -1024,14 +1074,22 @@ fn step_14_reconstruct_partitions(g: &GvGraph<u64, u64, 3>) {
 
     // Domain boundaries.
     assert_eq!(spans.first().unwrap().start, 0u64, "starts at domain origin");
-    assert_eq!(spans.last().unwrap().end, 8u64, "ends at domain sentinel");
+    assert_eq!(
+        spans.last().unwrap().end,
+        torrust_mudlark::Endpoint::Value(8u64),
+        "ends at domain sentinel"
+    );
 
     // No gaps or overlaps: each span's end equals the next span's start.
     for w in spans.windows(2) {
         assert_eq!(
-            w[0].end, w[1].start,
+            w[0].end,
+            torrust_mudlark::Endpoint::Value(w[1].start),
             "gap or overlap: [{},{}) then [{},{})",
-            w[0].start, w[0].end, w[1].start, w[1].end,
+            w[0].start,
+            w[0].end,
+            torrust_mudlark::Endpoint::Value(w[1].start),
+            w[1].end,
         );
     }
 
@@ -1115,9 +1173,13 @@ fn step_16_reconstruct_truncation(g: &GvGraph<u64, u64, 3>) {
 
     // Still tiles the domain.
     assert_eq!(trunc_spans.first().unwrap().start, 0u64);
-    assert_eq!(trunc_spans.last().unwrap().end, 8u64);
+    assert_eq!(trunc_spans.last().unwrap().end, torrust_mudlark::Endpoint::Value(8u64));
     for w in trunc_spans.windows(2) {
-        assert_eq!(w[0].end, w[1].start, "no gaps in truncated reconstruction");
+        assert_eq!(
+            w[0].end,
+            torrust_mudlark::Endpoint::Value(w[1].start),
+            "no gaps in truncated reconstruction"
+        );
     }
 
     // Energy conserved within tolerance.

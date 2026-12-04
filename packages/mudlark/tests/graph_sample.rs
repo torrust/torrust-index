@@ -130,7 +130,7 @@ fn sample_single_root_entry() {
     // Any RNG value must return the root cell.
     let cell = g.sample(&mut FixedRng(0.0)).unwrap();
     assert_eq!(cell.start, 0);
-    assert_eq!(cell.end, 256);
+    assert_eq!(cell.end, torrust_mudlark::Endpoint::Value(256));
     assert_eq!(cell.intensity, 42);
     assert_eq!(cell.depth, 0);
 
@@ -172,8 +172,8 @@ fn sample_deterministic_low_picks_first_child() {
     let g = build_range_tree();
     let cell = g.sample(&mut FixedRng(0.0)).unwrap();
     // Must be a valid terminal within the domain.
-    assert!(cell.start < cell.end);
-    assert!(cell.end <= 256);
+    assert!(torrust_mudlark::Endpoint::Value(cell.start) < cell.end);
+    assert!(cell.end <= torrust_mudlark::Endpoint::Value(256));
     assert!(cell.depth > 0);
     // Repeated calls must return the same result.
     assert_eq!(cell, g.sample(&mut FixedRng(0.0)).unwrap());
@@ -185,7 +185,11 @@ fn sample_deterministic_high_picks_last_child() {
     let g = build_range_tree();
     let cell = g.sample(&mut FixedRng(0.999_999_9)).unwrap();
     // Should land on the rightmost terminal.
-    assert_eq!(cell.end, 256, "rng≈1.0 should pick the rightmost terminal");
+    assert_eq!(
+        cell.end,
+        torrust_mudlark::Endpoint::Value(256),
+        "rng≈1.0 should pick the rightmost terminal"
+    );
 }
 
 #[test]
@@ -197,8 +201,8 @@ fn sample_seq_rng_advances_per_call() {
     let mut rng = SeqRng::new(vec![0.0, 0.999]);
     let cell1 = g.sample(&mut rng).unwrap();
     let cell2 = g.sample(&mut rng).unwrap();
-    assert!(cell1.start < cell1.end);
-    assert!(cell2.start < cell2.end);
+    assert!(torrust_mudlark::Endpoint::Value(cell1.start) < cell1.end);
+    assert!(torrust_mudlark::Endpoint::Value(cell2.start) < cell2.end);
     assert_ne!(cell1, cell2, "extreme RNG values should pick different cells");
 }
 
@@ -211,8 +215,11 @@ fn sample_cell_within_domain() {
     for i in 0..100 {
         let rng_val = f64::from(i) / 100.0;
         let cell = g.sample(&mut FixedRng(rng_val)).unwrap();
-        assert!(cell.start < cell.end, "start must be < end");
-        assert!(cell.end <= 256, "cell must lie within domain [0, 256)");
+        assert!(torrust_mudlark::Endpoint::Value(cell.start) < cell.end, "start must be < end");
+        assert!(
+            cell.end <= torrust_mudlark::Endpoint::Value(256),
+            "cell must lie within domain [0, 256)"
+        );
     }
 }
 
@@ -224,7 +231,7 @@ fn sample_cell_interval_is_dyadic() {
     for i in 0..50 {
         let rng_val = f64::from(i) / 50.0;
         let cell = g.sample(&mut FixedRng(rng_val)).unwrap();
-        let width = cell.end - cell.start;
+        let width = cell.width().value().unwrap();
         assert!(width.is_power_of_two(), "width {width} must be a power of 2");
         assert_eq!(cell.start % width, 0, "start {} not aligned to width {width}", cell.start);
     }
@@ -319,7 +326,7 @@ fn sample_all_terminals_reachable() {
     for i in 0..10_000 {
         let rng_val = f64::from(i) / 10_000.0;
         let cell = g.sample(&mut FixedRng(rng_val)).unwrap();
-        seen.insert((cell.start, cell.end));
+        seen.insert((cell.start, cell.end.value().unwrap()));
     }
 
     // The range-tree plan has 3 observations (32, 96, 200) with
@@ -347,8 +354,8 @@ fn sample_deep_tree() {
     let mut rng = TestRng(99);
     for _ in 0..100 {
         let cell = g.sample(&mut rng).unwrap();
-        assert!(cell.start < cell.end);
-        assert!(cell.end <= 256);
+        assert!(torrust_mudlark::Endpoint::Value(cell.start) < cell.end);
+        assert!(cell.end <= torrust_mudlark::Endpoint::Value(256));
         assert!(cell.intensity > 0);
     }
 }
@@ -367,7 +374,7 @@ fn sample_after_spread() {
         if cell.start < 64 {
             saw_low = true;
         }
-        if cell.end > 192 {
+        if cell.end > torrust_mudlark::Endpoint::Value(192) {
             saw_high = true;
         }
     }
@@ -385,8 +392,8 @@ fn sample_budgeted_graph() {
     let mut rng = TestRng(123);
     for _ in 0..100 {
         let cell = g.sample(&mut rng).unwrap();
-        assert!(cell.start < cell.end);
-        assert!(cell.end <= 256);
+        assert!(torrust_mudlark::Endpoint::Value(cell.start) < cell.end);
+        assert!(cell.end <= torrust_mudlark::Endpoint::Value(256));
         assert!(cell.intensity > 0);
     }
 }
@@ -400,7 +407,7 @@ fn sample_f64_coordinate() {
     assert_invariants(&g);
 
     let cell = g.sample(&mut FixedRng(0.5)).unwrap();
-    assert!(cell.start < cell.end);
+    assert!(torrust_mudlark::Endpoint::Value(cell.start) < cell.end);
     assert!((cell.intensity - 10.0).abs() < f64::EPSILON);
     assert_eq!(cell.depth, 0); // single root (no split)
 }
@@ -441,8 +448,8 @@ fn sample_after_explicit_eviction() {
     let mut rng = TestRng(55);
     for _ in 0..100 {
         let cell = g.sample(&mut rng).unwrap();
-        assert!(cell.start < cell.end, "valid interval");
-        assert!(cell.end <= 256, "within domain");
+        assert!(torrust_mudlark::Endpoint::Value(cell.start) < cell.end, "valid interval");
+        assert!(cell.end <= torrust_mudlark::Endpoint::Value(256), "within domain");
         assert!(cell.intensity > 0, "positive intensity");
     }
 }
@@ -464,7 +471,7 @@ fn sample_consistent_with_get() {
         let got = g.get(sampled.start);
         let coord = sampled.start;
         assert!(
-            got.start <= coord && coord < got.end,
+            got.end.contains_from(got.start, coord),
             "get({coord}) returned [{}, {}), does not contain {coord}",
             got.start,
             got.end,

@@ -60,7 +60,7 @@ propagation), §IDEA M-12.3 (eligibility), §IDEA M-12.5 (the eviction operation
 A V-entry is eligible for eviction when **all three** conditions hold
 (D-I2, §IDEA M-7.2; elaborated in §IDEA M-12.3):
 
-$$\text{evict}(v) \iff \text{depth}_V(v) > D_{\text{evict}} \;\wedge\; \neg\,\text{has\_dependents}(v.\text{gnode}) \;\wedge\; v.\text{gnode} \neq G_{\text{root}}$$
+$$\text{evict}(v) \iff \text{depth}_V(v) > D_{\text{evict}} \mskip 5mu\wedge\mskip 5mu \neg\thinspace\text{has\char95 dependents}(v.\text{gnode}) \mskip 5mu\wedge\mskip 5mu v.\text{gnode} \neq G_{\text{root}}$$
 
 The implementation checks `v.is_evictable` — a cached form of
 `¬has_dependents(v.gnode)` stored on V-Entry (V-I6b, §IDEA M-4.2).

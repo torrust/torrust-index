@@ -3,12 +3,8 @@
 **Status:** Decided  
 **Date:** 2026-02-25  
 **Updated:** 2026-03-03  
-**Spec:** §§IDEA M-7.4–7.5 (dynamic depth control, hard budget
-guarantee), §IDEA M-12.1.1 (Plateau–Node-Count Bound: $P \leq |G| \leq H$),
-§IDEA M-12.6 (eviction scan — applies the §IDEA M-7.5.1 Semi-Internal Consumption
-Lemma to bound trailing-rebalance promotions), §IDEA M-12.9.3 (finite-time
-contraction bound:
-$O(|G|_0 \cdot h_V)$ total work)  
+**Spec:** §§IDEA M-7.4–7.5 (dynamic depth control and hard budget), §IDEA M-12.1.1 (plateau/node-count bound), §IDEA M-12.6 (eviction scan and finite per-drain semi-internal quota), §IDEA M-12.9.3 and §THEORY M-A.7 (conditional contraction estimates, not a work theorem).
+
 **Spec divergence:** Yes — see [below](#spec-divergence)  
 **API:** [§API M-5.1](../docs/api.md#51-configv) (budget validation),
 [§API M-5.2 Accessors](../docs/api.md#accessors) (`headroom`,
@@ -16,6 +12,8 @@ $O(|G|_0 \cdot h_V)$ total work)
 **Surface:** 3 (Emulsion)
 
 ## Context
+
+**OPEN-BUDGET-PROGRESS (single-call progress at the depth floor).** The hard-ceiling contract below retains an open proof obligation: once tightening reaches the floor, eviction and its trailing repair must supply sufficient net non-growth per observation to justify the overshoot induction. Entries deeper than the floor need not be eviction-eligible; `evict_tip` requires a terminal G-node, and `evict_candidates` checks `is_evictable`, root exclusion and depth. The bound $3^{\mathrm{buffer}+1}$ counts shallow entries, not all eviction-immune entries. §IDEA M-7.5.6 permits a positive node-count change per eviction pass, so neither the depth count nor that accounting establishes the required progress. The specification form (§IDEA M-7.5, §THEORY M-A.11) instead requires sufficient last-child evictions to restore $|G|+S$ headroom within the call. Neither form follows from the static-policy fixed-point theorem or (C). This records an unproved premise of the existing guarantee; formulas, split policy and the contract are unchanged.
 
 ADR-M-017 introduced dynamic depth control: when `node_count` exceeds
 `budget`, the system tightens `D_evict` by 1 per `observe()` and
@@ -68,7 +66,7 @@ Eviction requires `depth > D_evict`. When `D_evict` reaches its
 floor (`buffer + 1`), the maximum number of entries that can exist
 at depth $\leq$ floor is bounded by:
 
-$$n_{\max} = 3^{\,\text{buffer} + 1}$$
+$$n_{\max} = 3^{\thinspace\text{buffer} + 1}$$
 
 This is the theoretical hard wall: beyond this count, the V-tree
 must contain entries deeper than the floor, and those become
@@ -99,6 +97,8 @@ cannot guarantee this because it uses `budget` as both the hard
 ceiling promise and the soft trigger for depth control.
 
 ## Analysis
+
+**Dependency on repair estimates.** The hard-budget argument here is a node-count/headroom argument; it does not use hypothesis (C) or either former total contraction-work estimate. The citation to §IDEA M-12.9.3 supplies background only. Removing those work guarantees changes neither this record’s headroom formula nor its budget contract, and supplies no latency guarantee. Required drains must still complete under their applicable premises; a failed drain cannot be reported as a successful public boundary. This distinction does not independently re-prove the headroom analysis.
 
 ### Separate the hard limit from the soft trigger
 
@@ -138,9 +138,9 @@ The soft limit must absorb overshoot from two independent sources:
 A static soft limit using only $M$ (the structural term) works
 when $M \geq K$, which holds for typical configurations where
 `buffer ≈ depth_create`. But ADR-M-017 Q5 decided that $D_c$ has
-**no ceiling** — relaxation can raise $D_c$ above its initial
+**no fixed depth ceiling** — relaxation can raise $D_c$ above its initial
 value when budget headroom persists. This means $K$ can grow
-unboundedly at runtime, eventually exceeding $M$.
+beyond $M$ at runtime; a finite budget still limits admissible $K$.
 
 **Example.** $D_c^{\text{init}} = 3$, buffer = 1, $M = 9$. After
 a quiet period, $D_c$ relaxes to 30. $K = 2 \times 29 = 58$.
@@ -150,10 +150,12 @@ would be violated.
 
 ### The dynamic soft limit
 
+The induction below uses OPEN-BUDGET-PROGRESS: its maximum-further-overshoot step assumes sufficient net non-growth at the floor. Eventual convergence over arbitrarily many maintenance calls cannot replace this single-call premise.
+
 The solution is to recompute $S$ on every `adjust_depth_gates()`
 call, tracking the current $D_c$:
 
-$$S = H - \max\bigl(M,\; 2(D_c^{\text{live}} - 1)\bigr)$$
+$$S = H - \max\bigl(M,\mskip 5mu 2(D_c^{\text{live}} - 1)\bigr)$$
 
 This is self-consistent because the proof is inductive:
 
@@ -198,12 +200,11 @@ as the threat recedes.
    $D_c$), the convergence term never dominates and $S$ stays at
    $H - M$ — identical to a static soft limit.
 
-4. **Preserves unbounded relaxation.** ADR-M-017 Q5 allows $D_c$ to
-   grow without a ceiling. The dynamic soft limit accommodates this
-   without restricting adaptivity: deep relaxation simply lowers
-   $S$ to reserve more headroom. The tree _can_ use the deeper
-   resolution, but starts tightening earlier to ensure it can
-   converge in time.
+4. **Preserves relaxation beyond initial depth.** ADR-M-017 Q5 places
+   no fixed initial-depth or coordinate-resolution ceiling on $D_c$.
+   Deep relaxation lowers $S$ to reserve more headroom, but a further
+   raise stops when its required headroom would leave $S < 1$. The
+   tree _can_ use deeper resolution while the finite budget admits it.
 
 5. **No split guard needed.** Because $S$ is always set to ensure
    $S + 2(D_c - 1) \leq H$, the soft limit mechanism alone is
@@ -231,7 +232,7 @@ relaxation zone widens again.
 When $D_c$ has relaxed far above its initial value, $S$ drops
 significantly (e.g., from 91 to 42 in the worked example). The
 tree's effective operating range shrinks to `[0, S]`. This is the
-inherent trade-off of unbounded relaxation: deeper resolution
+inherent trade-off of budget-feasible relaxation: deeper resolution
 requires reserving more headroom to ensure safe convergence. Under
 the alternative of capping $D_c$ at its initial value, $S$ would
 remain static — but the tree could never discover finer resolution
@@ -240,7 +241,9 @@ trade-off explicit and automatic.
 
 ### Implementation
 
-`adjust_depth_gates()` recomputes $S$ on every call:
+`adjust_depth_gates()` recomputes $S$ on every call. Relaxation checks
+the prospective depth's required headroom before changing the gates,
+so the next call also has $S \geq 1$:
 
 ```rust
 fn adjust_depth_gates(&mut self) {
@@ -252,9 +255,9 @@ fn adjust_depth_gates(&mut self) {
     // Dynamic headroom: max(structural ceiling, convergence bound).
     // ADR-M-018: ensures S + 2(D_c − 1) ≤ H at every step.
     let convergence_bound =
-        2 * (self.live_depth_create as usize).saturating_sub(1);
+        (self.live_depth_create as usize).saturating_sub(1).saturating_mul(2);
     let required_headroom = self.headroom.max(convergence_bound);
-    let soft_limit = budget - required_headroom;
+    let soft_limit = budget.saturating_sub(required_headroom);
     assert!(
         soft_limit >= 1,
         "soft_limit must be >= 1 (budget={budget}, \
@@ -277,10 +280,15 @@ fn adjust_depth_gates(&mut self) {
         let threshold = soft_limit as f64 * self.config.alpha_relax;
         let count_f = count as f64;
         if count_f < threshold {
-            // Relax: raise D_evict by 1 (no ceiling).
-            self.live_depth_evict += 1;
-            self.live_depth_create =
-                self.live_depth_evict - self.depth_buffer;
+            let next_evict = self.live_depth_evict.saturating_add(1);
+            let next_create = next_evict - self.depth_buffer;
+            let next_headroom = self.headroom.max(
+                (next_create as usize).saturating_sub(1).saturating_mul(2)
+            );
+            if next_evict > self.live_depth_evict && next_headroom < budget {
+                self.live_depth_evict = next_evict;
+                self.live_depth_create = next_create;
+            }
         }
     }
 }
@@ -307,7 +315,9 @@ $S = H - \max(M, 2(D_c^{\text{live}} - 1))$, recomputed on every
 3. `adjust_depth_gates()` recomputes
    `soft_limit = budget - max(headroom, 2*(D_c_live - 1))`
    on every call, then triggers tightening or relaxation based
-   on `node_count` vs `soft_limit`.
+   on `node_count` vs `soft_limit`. A prospective relaxation must
+   leave the next required headroom below `budget`, preserving
+   `soft_limit ≥ 1`.
 
 4. The budget guard in `observe()` step 8 triggers on
    `node_count > soft_limit`.
@@ -325,6 +335,8 @@ $S = H - \max(M, 2(D_c^{\text{live}} - 1))$, recomputed on every
    `attempt_split()`.
 
 ## Consequences
+
+The guarantee statements below retain the OPEN-BUDGET-PROGRESS proof obligation recorded in Context; they do not discharge it.
 
 - **Budget is a true hard ceiling.** `node_count` will never
   exceed `budget` under any observation sequence, proven by
@@ -346,7 +358,7 @@ max(3^(buffer+1), 2*(depth_create - 1))`. For example, with
   relaxed well above its initial value, the soft limit drops to
   reserve convergence headroom. The tree triggers tightening
   sooner, giving it room to converge before hitting $H$. This
-  is the cost of unbounded relaxation — deeper resolution requires
+  is the cost of budget-feasible relaxation — deeper resolution requires
   more reserved headroom.
 
 - **No behavioral change for typical configs.** When the buffer
@@ -381,6 +393,6 @@ max(3^(buffer+1), 2*(depth_create - 1))`. For example, with
 - §IDEA M-19 (spray resistance — §IDEA M-19.3 relies on the hard
   budget from §IDEA M-7.5 for the resource bound)
 - ADR-M-017 (depth gate mechanics, ±1 rate, floor, buffer,
-  unbounded relaxation)
+  relaxation beyond initial depth)
 - ADR-M-015 (eviction scan design, budget guard)
 - §IDEA M-13.5 (benchmark compounding, self-dampening)

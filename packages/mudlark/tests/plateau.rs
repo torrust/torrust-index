@@ -107,10 +107,14 @@ fn fresh_graph_single_plateau() {
 
     assert_eq!(plateaus.len(), 1, "fresh graph must have exactly one plateau");
     let (&key, p) = plateaus.iter().next().unwrap();
-    assert_eq!(key, BasisEdge(0u64), "single plateau must start at origin");
+    assert_eq!(
+        key,
+        BasisEdge(torrust_mudlark::Endpoint::Value(0u64)),
+        "single plateau must start at origin"
+    );
     assert_eq!(p.depth, 0, "fresh plateau must be depth 0");
     assert_eq!(p.start, 0);
-    assert_eq!(p.end, 16, "N=4 → domain [0, 16)");
+    assert_eq!(p.end, torrust_mudlark::Endpoint::Value(16), "N=4 → domain [0, 16)");
     assert_invariants(&g);
 }
 
@@ -137,7 +141,7 @@ fn worked_example_plateau_states() {
     // Step 0: fresh graph has exactly one plateau at depth 0.
     let mut g: GvGraph<u64, u64, 3> = GvGraph::new(worked_example_config());
     assert_eq!(g.plateaus().len(), 1);
-    assert_eq!(g.plateaus()[&BasisEdge(0u64)].depth, 0);
+    assert_eq!(g.plateaus()[&BasisEdge(torrust_mudlark::Endpoint::Value(0u64))].depth, 0);
 
     // Step 1: observe(3, 10) triggers bootstrap split.
     g.observe(3u64, 10u64);
@@ -161,7 +165,7 @@ fn worked_example_plateau_states() {
     assert_invariants(&g);
 
     // Tiling: domain origin must always have a plateau key.
-    assert!(g.plateaus().contains_key(&BasisEdge(0u64)));
+    assert!(g.plateaus().contains_key(&BasisEdge(torrust_mudlark::Endpoint::Value(0u64))));
 
     // Depths should be monotonically non-negative.
     for p in g.plateaus().values() {
@@ -180,7 +184,7 @@ fn cascade_plateau_tiling() {
 
     // P-I1: tiling must start at domain origin.
     assert!(
-        g.plateaus().contains_key(&BasisEdge(0u64)),
+        g.plateaus().contains_key(&BasisEdge(torrust_mudlark::Endpoint::Value(0u64))),
         "tiling must start at domain origin",
     );
 
@@ -331,15 +335,19 @@ fn assert_plateaus_tile_domain<const N: u32>(g: &GvGraph<u64, u64, N>, domain_si
     assert_eq!(entries.first().unwrap().start, 0, "first plateau must start at 0");
     assert_eq!(
         entries.last().unwrap().end,
-        domain_size,
+        torrust_mudlark::Endpoint::Value(domain_size),
         "last plateau must end at domain size"
     );
 
     for w in entries.windows(2) {
         assert_eq!(
-            w[0].end, w[1].start,
+            w[0].end,
+            torrust_mudlark::Endpoint::Value(w[1].start),
             "plateau gap/overlap between [{}, {}) and [{}, {})",
-            w[0].start, w[0].end, w[1].start, w[1].end,
+            w[0].start,
+            w[0].end,
+            torrust_mudlark::Endpoint::Value(w[1].start),
+            w[1].end,
         );
     }
 }
@@ -354,7 +362,12 @@ fn plateau_width_consistent() {
     let g = run_checked::<u64, u64, 4>(cascade_config(), &plan, 5);
 
     for p in g.plateaus().values() {
-        assert_eq!(p.width(), p.end - p.start, "width mismatch for plateau at {:?}", p.basis_edge);
+        assert_eq!(
+            p.width(),
+            torrust_mudlark::Extent::Value(p.end.value().unwrap() - p.start),
+            "width mismatch for plateau at {:?}",
+            p.basis_edge
+        );
     }
 }
 
@@ -374,7 +387,7 @@ fn plateau_to_span_round_trip() {
     }
 }
 
-/// Floor-key lookup: `range(..=BasisEdge(x)).next_back()` must
+/// Floor-key lookup: `range(..=BasisEdge(torrust_mudlark::Endpoint::Value(x))).next_back()` must
 /// return the plateau whose `[start, end)` contains `x`.
 #[test]
 fn floor_key_lookup() {
@@ -386,11 +399,11 @@ fn floor_key_lookup() {
     // Test every integer coordinate in the domain.
     for x in 0..16u64 {
         let (_edge, p) = plateaus
-            .range(..=BasisEdge(x))
+            .range(..=BasisEdge(torrust_mudlark::Endpoint::Value(x)))
             .next_back()
             .unwrap_or_else(|| panic!("no plateau found for coord {x}"));
         assert!(
-            p.start <= x && x < p.end,
+            p.end.contains_from(p.start, x),
             "floor-key lookup for {x}: plateau [{}, {}) does not contain it",
             p.start,
             p.end,
@@ -446,7 +459,11 @@ fn large_domain_n8_stress() {
     assert_invariants(&g);
     // Must still tile the domain.
     let plateaus = g.plateaus();
-    assert!(plateaus.contains_key(&BasisEdge(0u64)));
+    assert!(plateaus.contains_key(&BasisEdge(torrust_mudlark::Endpoint::Value(0u64))));
     let last = plateaus.values().last().unwrap();
-    assert_eq!(last.end, 256, "last plateau must end at 2^8");
+    assert_eq!(
+        last.end,
+        torrust_mudlark::Endpoint::Value(256),
+        "last plateau must end at 2^8"
+    );
 }

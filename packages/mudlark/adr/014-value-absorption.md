@@ -1,5 +1,10 @@
 # ADR-M-014: Value Absorption Semantics
 
+**2.0 qualification:** ADR-M-044 selects a G-ancestor refold after
+nonzero IEEE absorption and propagates the corresponding evidence and
+plateau reference shift. Exact-zero absorption retains the ghost fast
+path. Exact and Opaque values keep their existing scalar mutation path.
+
 **Status:** Decided  
 **Date:** 2026-02-25  
 **Updated:** 2026-03-03  
@@ -7,10 +12,7 @@
 (`check_evictions` — absorption on eviction)  
 **Surface:** 3 (Emulsion)
 
-**Spec references:** §IDEA M-12.4 (absorption semantics), §IDEA M-12.5
-(the eviction operation — Steps 1–10), §IDEA M-12.5.1 (Two-Path Coverage
-Lemma), §IDEA M-12.9.3(G) (ghost fast path — normative O(1) requirement),
-§IDEA M-8 (observation flow — energy conservation identity).
+**Spec references:** §IDEA M-12.4 (absorption semantics), §IDEA M-12.5 (the eviction operation — Steps 1–10), §IDEA M-12.5.1 (Two-Path Coverage Lemma), §IDEA M-12.9.3(G.1) (ghost numerical fast path — skip redundant zero updates), §IDEA M-8 (observation flow — energy conservation identity).
 
 **Related ADRs:**
 
@@ -74,7 +76,7 @@ state (§IDEA M-12.4):
 
 ### G-sum is invariant under terminal absorption
 
-**No G-sum propagation is needed after absorbing a terminal child.**
+For exact arithmetic, no G-sum propagation is needed after absorbing a terminal child.
 
 Proof (from §IDEA M-12.5 Design Note, Step 1 Invariant):
 
@@ -91,23 +93,30 @@ When `c` is the only child (no sibling), `sibling.sum = 0` and the
 identity holds trivially. When both children are evicted in the same
 pass, each absorption independently preserves `p.sum`.
 
-Because `sum` is a stored field (not recomputed on access), its
-stale value is already correct after the compensating mutations in
-Step 1. No explicit sum update or G-Tree propagation is needed —
-the G-side cost is O(1).
+For IEEE arithmetic, the algebraic identity does not imply equality of
+rounded stored values. The parent and its ancestors are refolded from
+their current own and child sums after nonzero absorption, carrying
+their error radii with the centers. The G-side cost then includes the
+ancestor walk; a stale scalar is not treated as fresh evidence.
 
-**Both trees conserve total intensity** (§IDEA M-12.4). The G-Tree root's
-sum is unchanged. The V-Tree's total intensity is also unchanged:
+**Both trees conserve represented energy algebraically** (§IDEA M-12.4).
+For exact values, the G-Tree root's sum is unchanged and the V-Tree's
+total intensity is also unchanged:
 the parent's entry gains `g.sum` while the evicted entry (also
 carrying `g.sum`, since `g` is terminal) is removed. The two trees'
 totals remain equal after eviction, preserving the accounting
-identity from §IDEA M-8.
+identity from §IDEA M-8. IEEE refolding can change stored totals by
+rounding; the paired radii and retained count assessment check their
+relation.
 
-**Implementation:** `debug_assert!` that `p.sum` is unchanged after
-absorption, then recompute from children for bit-level exactness.
-No call to `propagate_g_sums` or `recompute_g_sums`.
+**Implementation:** check the recomputed parent against its previous
+sum. For IEEE values, translate the previous radius by the child
+reference uncertainty and absorption rounding before comparing it
+with the fresh fold. The count certificate does not apply across
+this leaf-reference change. Nonzero IEEE absorption refolds the G
+ancestor path; exact policies retain their existing scalar work.
 
-### Ghost fast path (§IDEA M-12.5 Step 2, normative — §IDEA M-12.9.3(G))
+### Ghost fast path (§IDEA M-12.5 Step 2, normative — §IDEA M-12.9.3(G.1))
 
 When `c.sum = 0` (a ghost node), absorption adds zero to `p.own`.
 Steps 3–4 would propagate a zero delta and find no violations,
@@ -116,10 +125,7 @@ costing O(h_V) for no effect. The spec mandates skipping them
 exposure/evictable state genuinely changes, the V-entry must be
 removed, and the G-node deallocated.
 
-**Conforming implementations must implement this fast path** to
-achieve the O(|G|₀ · h_V) contraction work bound (§IDEA M-12.9.3(G)).
-Without it, ghost evictions inflate total contraction work from
-O(|G|₀ · h_V) to O(|G|₀ · h_V²).
+The selected fast path avoids redundant numerical work for a zero-identity absorption; it does not establish a total contraction-work bound. The estimates in §IDEA M-12.9.3 depend on open hypothesis (C), and §THEORY M-A.7 supplies no quadratic-height replacement when P4 fails. Topology changes still require complete coverage and other maintenance. The IEEE exact-zero eligibility condition is specified by ADR-M-044.
 
 ### V-entry intensity update (§IDEA M-12.5 Step 3)
 
@@ -241,8 +247,8 @@ gone), `terminal_count` is incremented by 1.
 
 ### A. Absorption into parent (chosen)
 
-Parent takes the child's energy. Simple, local, preserves `p.sum`
-exactly. O(1) on the G-side.
+Parent takes the child's energy. The algebraic total is preserved.
+Exact sums retain their value; IEEE sums are refolded with radii.
 
 ### B. Distribute to nearby entries
 
@@ -252,13 +258,13 @@ energies. Violates the clean-accounting property.
 
 ## Consequences
 
-- Eviction is O(1) on the G-Tree. V-Tree cost is O(h_V) for sum
-  propagation and violation walks.
+- Nonzero IEEE eviction refolds the G ancestor path and the affected V
+  path. Zero-identity absorption skips the redundant numerical update;
+  topology and candidate coverage work still applies.
 - The `propagate_g_sums` utility from [ADR-M-012](012-g-sum-recomputation.md)
   is retained but unused by absorption. ADR-M-012's Consequences
   section documents this relationship.
-- The ghost fast path (§IDEA M-12.9.3(G)) is normative: implementations
-  must skip Steps 3–4 when `g.sum = 0`.
+- The ghost numerical fast path (§IDEA M-12.9.3(G.1)) remains required for proven zero-identity absorption; IEEE eligibility follows ADR-M-044. Structural maintenance and complete candidate coverage remain required.
 - Semi-internal parents re-enter the observation routing topology
   for the vacated half ([ADR-M-027](027-observation-receiving-reframe.md)).
   Legacy promotion (§IDEA M-11.6) can regrow the contour without

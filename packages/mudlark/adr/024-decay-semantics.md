@@ -138,7 +138,7 @@ Use cases for subtree-targeted decay:
 - **Targeted cleanup.** A noise burst contaminated a specific region.
   Decay it aggressively without disturbing confirmed structure
   elsewhere.
-- **Cost.** Decaying a subtree of size $S$ costs $O(S)$, not $O(G)$.
+- **G traversal cost.** Scaling and refolding the targeted G subtree costs O(S), not O(G); ancestor maintenance, global V refold/scan, actual repair and plateau work remain additional costs of the complete operation.
 
 ### SNR evolution
 
@@ -246,15 +246,9 @@ Then in both cases:
 - Sync V-entry intensities from `g.own` for all entries in the
   subtree: $O(E_S)$.
 - Recompute V-structural intensities (global): $O(V)$.
-- Detect V-I3 violations + rebalance: $O(K \log K)$.
+- Detect violations with a complete applicable scan and charge actual drain work R; an initial violation count alone does not bound subsequent repairs. Exact and selected finite IEEE stopping/cost premises are §§THEORY M-A.8–M-A.8.6.
 
-**Why always rebalance.** Even at $q = 0$, integer truncation from
-`V::from_f64` introduces per-node rounding errors that accumulate
-across repeated decay calls. These can cause cumulative V-I3 drift.
-The implementation always runs `find_violated_nodes` + `rebalance`
-after decay — the scan is $O(V)$ and returns empty when no
-violations exist, so the overhead is negligible when invariants
-hold.
+**Why always rebalance.** Even uniform scaling can alter relative subtree weights through per-entry rounding or truncation. Both non-no-op decay paths run the complete scan and drain. The native scan costs O(V), including when it finds no violations; the selected finite IEEE branch instead pays the key-scan costs in ADR-M-044. An empty result permits an immediate drain return, not skipping the scan.
 
 ### Q3: Decay triggers eviction? (DC-024-3)
 
@@ -351,21 +345,13 @@ actually does.
   selectivity). No enum, no mode switch — a continuous
   parameterisation of the temporal filter.
 
-- Both $q = 0$ and $q > 0$ use the same two-pass structure:
-  DFS walk to scale `g.own`, then reverse-order (bottom-up)
-  recompute of `g.sum`. The uniform path applies a single factor;
-  the selective path indexes a precomputed per-depth table.
-  Cost: $O(S + V + K \log K)$ in both cases, where $K$ is the
-  number of V-I3 violations (typically zero for uniform decay
-  on float types, small for integer types under truncation drift).
+- Both uniform and selective decay scale and refold the targeted G subtree. Complete cost is $O(S+V+d_r)+C_{\text{scan}}+R+M$: S is target size, V global V size, d_r target depth, C_scan the applicable complete governance scan, R actual drain work and M plateau maintenance. Selective decay also constructs its depth-factor table. Initial violation count alone does not bound repair work, and uniform floating decay need not yield an empty queue.
 
 - Q is invariant under repeated application. $k$ decay steps of
   $(\text{att}, q)$ = one step of $(\text{att}^k, q)$. The
   selectivity is a structural property; only attenuation compounds.
 
-- Subtree targeting is native: `decay(some_node, att, q)` decays
-  only that spatial region at cost $O(S)$.
-  `decay(g_root(), att, q)` is the global case.
+- Subtree targeting restricts the O(S) G scaling/refold traversal to the selected region; it does not localize the global V scan or bound the subsequent repair and plateau work. `decay(g_root(), att, q)` is the full-tree case.
 
 - Eviction is not triggered by `decay()`. Users compose
   `decay()` → `extract()` → `check_evictions()` as needed.
@@ -400,7 +386,11 @@ actually does.
 
 ### Cost summary
 
+**Open specification inconsistency.** Both implemented decay paths and this record leave eviction to the caller. §IDEA M-14.4 instead shows a composite operation with depth-gate adjustment and `check_evictions()`. That older integration difference is not resolved by the common bulk refold/scan/drain protocol; no automatic eviction is claimed for the current API.
+
 | Q       | Steps                                                                                                                                                                                                         | Total cost            |
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
-| $q = 0$ | Scale `g.own` uniformly; recompute `g.sum` bottom-up; propagate to G-root; sync V-entries; recompute V-structural sums; detect + rebalance violations; plateau maintenance                                    | $O(S + V + K \log K)$ |
-| $q > 0$ | Precompute per-depth factor table; scale `g.own` per-depth; recompute `g.sum` bottom-up; propagate to G-root; sync V-entries; recompute V-structural sums; detect + rebalance violations; plateau maintenance | $O(S + V + K \log K)$ |
+| $q = 0$ | Scale `g.own` uniformly; recompute `g.sum` bottom-up; propagate to G-root; sync V-entries; recompute V-structural sums; detect + rebalance violations; plateau maintenance                                    | $O(S+V+d_r)+C_{\text{scan}}+R+M$ |
+| $q > 0$ | Precompute per-depth factor table; scale `g.own` per-depth; recompute `g.sum` bottom-up; propagate to G-root; sync V-entries; recompute V-structural sums; detect + rebalance violations; plateau maintenance | $O(S+V+d_r)+C_{\text{scan}}+R+M$ |
+
+Here C_scan is the complete applicable governance scan, R is actual repair work and M includes plateau maintenance; separately requested eviction has its own cost. No bound on R by the initial violation count is asserted; successful drains require the scoped theorem premises, and structural failure cannot certify completion.

@@ -15,6 +15,8 @@ use crate::gnode::GNode;
 use crate::graph::GvGraph;
 use crate::handle::{GSlotPointer, VSlotPointer};
 use crate::rebalance::{Nd, contract, push_promoted_violations, push_side_effect_violations};
+use crate::traits::consistency::policy_permit;
+use crate::traits::consistency::private::SealedPolicy;
 use crate::traits::{Accumulator, Coordinate, Inspectable};
 use crate::vnode::{DEPTH_STALE, PackedChildren, VKind, VNode};
 use crate::vtree::{propagate_evictable_flags, v_depth};
@@ -46,8 +48,7 @@ pub fn attempt_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     }
 
     // Guard: interval must be divisible.
-    let mid = C::midpoint(g.lo, g.hi);
-    if mid.partial_cmp(&g.lo) != Some(std::cmp::Ordering::Greater) {
+    if g.depth == N {
         return;
     }
 
@@ -60,16 +61,23 @@ pub fn attempt_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     let Some(entry_id) = g.entry else {
         return;
     };
+    let old_repair_candidates = crate::rebalance::snapshot_local_repair_candidates(&graph.vnodes, entry_id);
+    let governance_guard = <V::Consistency as SealedPolicy<V>>::begin_mutation(policy_permit(), &graph.consistency_evidence);
+    graph.prepare_governance();
 
     // Bootstrap case: entry is V-root with no parent.
     if graph.vnodes.get(entry_id.index()).parent.is_none() {
         bootstrap_split(graph, g_id);
+        queue_split_neighborhoods(graph, entry_id, old_repair_candidates.as_deref());
+        #[cfg(test)]
+        crate::rebalance::note_queue_event("bootstrap split");
+        graph.finish_governance(governance_guard);
         return;
     }
 
     // Preprocessing: if V-parent is 3-node, contract first.
     let p_id = graph.vnodes.get(entry_id.index()).parent.unwrap();
-    if let VKind::Structural { children, .. } = &graph.vnodes.get(p_id.index()).kind
+    let contracted = if let VKind::Structural { children, .. } = &graph.vnodes.get(p_id.index()).kind
         && children.len() == 3
     {
         let _span = tracing::debug_span!(
@@ -81,16 +89,42 @@ pub fn attempt_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
         push_side_effect_violations(&graph.vnodes, p_id, &mut graph.violations);
         push_side_effect_violations(&graph.vnodes, merged, &mut graph.violations);
         push_promoted_violations(&graph.vnodes, p_id, &mut graph.violations);
-    }
+        true
+    } else {
+        false
+    };
 
     // Depth gate (checked against post-contraction position).
     // Re-read entry_id — the G-node's entry link is unchanged by contraction.
     let entry_id = graph.gnodes.get(g_id.index()).entry.unwrap();
     if v_depth(&graph.vnodes, entry_id) > graph.live_depth_create {
+        if contracted {
+            queue_split_neighborhoods(graph, entry_id, old_repair_candidates.as_deref());
+        }
+        graph.finish_governance(governance_guard);
         return;
     }
 
     catalytic_split(graph, g_id);
+    queue_split_neighborhoods(graph, entry_id, old_repair_candidates.as_deref());
+    #[cfg(test)]
+    crate::rebalance::note_queue_event("catalytic split");
+    graph.finish_governance(governance_guard);
+}
+
+fn queue_split_neighborhoods<C: Coordinate, V: Accumulator, const N: u32>(
+    graph: &mut GvGraph<C, V, N>,
+    entry: VSlotPointer,
+    old: Option<&[VSlotPointer]>,
+) {
+    let Some(old) = old else { return };
+    let mut candidates = old.to_vec();
+    if let Some(new) = crate::rebalance::snapshot_local_repair_candidates(&graph.vnodes, entry) {
+        candidates.extend(new);
+    }
+    crate::rebalance::enqueue_local_repair_candidates(&graph.vnodes, &candidates, &mut graph.violations);
+    #[cfg(test)]
+    crate::rebalance::assert_producer_queue_coverage(&graph.vnodes, &graph.violations);
 }
 
 /// Bootstrap split: first split when V-root is a lone entry.
@@ -105,16 +139,16 @@ pub fn attempt_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
 ///
 /// See §IDEA M-10.3.
 fn bootstrap_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(graph: &mut GvGraph<C, V, N>, g_id: GSlotPointer) {
-    let (lo, hi, entry_id) = {
+    let (lo, depth, entry_id) = {
         let g = graph.gnodes.get(g_id.index());
-        (g.lo, g.hi, g.entry.expect("bootstrap_split: g must have an entry"))
+        (g.lo, g.depth, g.entry.expect("bootstrap_split: g must have an entry"))
     };
-    let mid = C::midpoint(lo, hi);
-    let _span = tracing::debug_span!("bootstrap_split", g_id = g_id.index(), ?lo, ?hi,).entered();
+    let mid = C::midpoint(lo, depth, N).expect("split cell is not final");
+    let _span = tracing::debug_span!("bootstrap_split", g_id = g_id.index(), ?lo, ?depth,).entered();
 
     // G-Tree: create children.
-    let left_id = alloc_g_child(&mut graph.gnodes, lo, mid, g_id);
-    let right_id = alloc_g_child(&mut graph.gnodes, mid, hi, g_id);
+    let left_id = alloc_g_child(&mut graph.gnodes, lo, depth + 1, g_id);
+    let right_id = alloc_g_child(&mut graph.gnodes, mid, depth + 1, g_id);
     graph.gnodes.get_mut(g_id.index()).left = Some(left_id);
     graph.gnodes.get_mut(g_id.index()).right = Some(right_id);
 
@@ -127,8 +161,9 @@ fn bootstrap_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(gr
 
     // V-Tree: root structural (2-node: old entry + child structural).
     let entry_int = graph.vnodes.get(entry_id.index()).intensity;
-    let root_structural = VNode {
+    let mut root_structural = VNode {
         intensity: entry_int,
+        intensity_radius: crate::traits::consistency::unavailable_radius::<V>(),
         parent: None,
         cached_depth: AtomicU32::new(0), // New V-root
         kind: VKind::Structural {
@@ -136,6 +171,7 @@ fn bootstrap_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(gr
             has_evictable: true,
         },
     };
+    crate::vtree::initialize_structural_radius(&graph.vnodes, &mut root_structural);
     let root_s_id = VSlotPointer::from_index(graph.vnodes.alloc(root_structural).0);
     graph.vnodes.get_mut(entry_id.index()).parent = Some(root_s_id);
     graph.vnodes.get_mut(cs_id.index()).parent = Some(root_s_id);
@@ -187,12 +223,12 @@ fn bootstrap_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(gr
 /// See §IDEA M-10.2.
 #[allow(clippy::too_many_lines)] // Plateau maintenance adds ~50 lines.
 fn catalytic_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(graph: &mut GvGraph<C, V, N>, g_id: GSlotPointer) {
-    let (lo, hi, entry_id) = {
+    let (lo, depth, entry_id) = {
         let g = graph.gnodes.get(g_id.index());
-        (g.lo, g.hi, g.entry.expect("catalytic_split: g must have an entry"))
+        (g.lo, g.depth, g.entry.expect("catalytic_split: g must have an entry"))
     };
-    let mid = C::midpoint(lo, hi);
-    let _span = tracing::debug_span!("catalytic_split", g_id = g_id.index(), ?lo, ?hi, ?mid,).entered();
+    let mid = C::midpoint(lo, depth, N).expect("split cell is not final");
+    let _span = tracing::debug_span!("catalytic_split", g_id = g_id.index(), ?lo, ?depth, ?mid,).entered();
     let p_id = graph
         .vnodes
         .get(entry_id.index())
@@ -200,8 +236,8 @@ fn catalytic_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(gr
         .expect("catalytic_split: entry must have a parent");
 
     // G-Tree: create children.
-    let left_id = alloc_g_child(&mut graph.gnodes, lo, mid, g_id);
-    let right_id = alloc_g_child(&mut graph.gnodes, mid, hi, g_id);
+    let left_id = alloc_g_child(&mut graph.gnodes, lo, depth + 1, g_id);
+    let right_id = alloc_g_child(&mut graph.gnodes, mid, depth + 1, g_id);
     graph.gnodes.get_mut(g_id.index()).left = Some(left_id);
     graph.gnodes.get_mut(g_id.index()).right = Some(right_id);
 
@@ -215,8 +251,9 @@ fn catalytic_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(gr
     let child_depth = if s_depth == DEPTH_STALE { DEPTH_STALE } else { s_depth + 1 };
 
     // V-Tree: structural wrapping the entries.
-    let s = VNode {
+    let mut s = VNode {
         intensity: V::zero(),
+        intensity_radius: crate::traits::consistency::leaf_radius(V::zero()),
         parent: Some(p_id),
         cached_depth: AtomicU32::new(s_depth),
         kind: VKind::Structural {
@@ -224,6 +261,7 @@ fn catalytic_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(gr
             has_evictable: true,
         },
     };
+    crate::vtree::initialize_structural_radius(&graph.vnodes, &mut s);
     let s_id = VSlotPointer::from_index(graph.vnodes.alloc(s).0);
     graph.vnodes.get_mut(le_id.index()).parent = Some(s_id);
     graph.vnodes.get_mut(re_id.index()).parent = Some(s_id);
@@ -240,10 +278,13 @@ fn catalytic_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(gr
         .store(child_depth, Ordering::Relaxed);
 
     // Add s as third child of p (2-node → 3-node).
+    let s_radius = graph.vnodes.get(s_id.index()).intensity_radius;
     let p = graph.vnodes.get_mut(p_id.index());
     if let VKind::Structural { children, .. } = &mut p.kind {
         children.add_child(s_id, V::zero());
+        children.radii[2] = s_radius;
     }
+    crate::vtree::refold_to_root(&mut graph.vnodes, p_id);
 
     // Flip entry's flags: now internal (both children present).
     if let VKind::Entry {
@@ -280,13 +321,14 @@ fn catalytic_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(gr
 fn alloc_g_child<C: Coordinate, V: Accumulator>(
     gnodes: &mut Arena<GNode<C, V>>,
     lo: C,
-    hi: C,
+    depth: u32,
     parent: GSlotPointer,
 ) -> GSlotPointer {
     let g = GNode {
         lo,
-        hi,
+        depth,
         sum: V::zero(),
+        sum_radius: crate::traits::consistency::leaf_radius(V::zero()),
         own: V::zero(),
         left: None,
         right: None,
@@ -304,6 +346,7 @@ fn alloc_v_entry<C: Coordinate, V: Accumulator>(
 ) -> VSlotPointer {
     let e = VNode {
         intensity: V::zero(),
+        intensity_radius: crate::traits::consistency::leaf_radius(V::zero()),
         parent: None,
         cached_depth: AtomicU32::new(DEPTH_STALE), // Caller sets depth
         kind: VKind::Entry {
@@ -321,8 +364,9 @@ fn alloc_v_entry<C: Coordinate, V: Accumulator>(
 fn alloc_v_structural_2<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, a: VSlotPointer, b: VSlotPointer) -> VSlotPointer {
     let a_int = vnodes.get(a.index()).intensity;
     let b_int = vnodes.get(b.index()).intensity;
-    let s = VNode {
+    let mut s = VNode {
         intensity: V::add(a_int, b_int),
+        intensity_radius: crate::traits::consistency::unavailable_radius::<V>(),
         parent: None,
         cached_depth: AtomicU32::new(DEPTH_STALE), // Caller sets depth
         kind: VKind::Structural {
@@ -330,6 +374,7 @@ fn alloc_v_structural_2<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, a: VSlotPo
             has_evictable: true, // new entries are always exposed (terminal → evictable)
         },
     };
+    crate::vtree::initialize_structural_radius(vnodes, &mut s);
     let s_id = VSlotPointer::from_index(vnodes.alloc(s).0);
     vnodes.get_mut(a.index()).parent = Some(s_id);
     vnodes.get_mut(b.index()).parent = Some(s_id);
