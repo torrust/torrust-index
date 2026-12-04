@@ -45,8 +45,9 @@ giving each public type exactly one canonical path.
 1. **Print → Film.** Film methods _return_ Prints. A Print never holds
    a `&mut` back into the Film.
 2. **Film → Emulsion.** Every Film method is a thin façade that
-   delegates to Emulsion functions. Public signatures mention only
-   Surface 1 and 2 types.
+   delegates to Emulsion functions. Public signatures may use Prints,
+   Film types, and the shared boundary and error types of §4.7;
+   Emulsion types stay private.
 3. **Emulsion → Print.** Emulsion code _constructs_ Prints internally
    via struct literals (`pub` fields). The `parent` field is read from
    the G-node's immutable parent pointer, set once at split time.
@@ -65,6 +66,12 @@ pub use handle::GNodeId;
 pub use pewei::{Layer, Pewei, Terminal, Transition};
 pub use plateau::{BasisEdge, Plateau};
 pub use view::{Cell, Node, Span};
+
+// Shared boundary and error types.
+pub use endpoint::Endpoint;
+pub use extent::Extent;
+pub use geometry_error::GeometryError;
+pub use pewei::ReconstructionError;
 
 // Surface 2 — Film (opaque operational types).
 pub use graph::{Config, GvGraph, StructuralMutationCounts};
@@ -86,7 +93,8 @@ pub use invariants::{ConsistencyFinding, ConsistencyOutcome, InvariantReport};
 Lightweight, read-only **view types** — stable, self-contained records
 detached from the negative. None borrow the graph. Most are `Copy`;
 `Pewei`, `Layer`, and `ContourRange` are `Clone`-only because they own
-`Vec`s. All carry `Debug`.
+`Vec`s. All carry `Debug`. The boundary and error types in §4.7 are
+shared support types, not Prints.
 
 ### 4.1 Spot readings
 
@@ -719,12 +727,61 @@ Neither is re-exported from the crate root.
 
 Every Print is `Debug` and carries no mutable reference into the
 graph. Most are `Copy`; `Pewei`, `Layer`, and `ContourRange` are
-`Clone`-only because they own `Vec`s. All Surface 1 types — including
-handles — carry
+`Clone`-only because they own `Vec`s. All Prints — including handles — carry
 `#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]`.
 Handles serialize their opaque arena index; a deserialized handle
 is only valid against the graph instance that produced it (see
-§4.5 resolution note).
+§4.5 resolution note). The shared `Endpoint` and `Extent` also have
+conditional serde derives; `GeometryError` and `ReconstructionError`
+do not.
+
+### 4.7 Tagged boundaries and reconstruction errors
+
+#### `Endpoint<C>`
+
+`Endpoint<C>` is an exclusive boundary: `Value(C)` stores a representable
+coordinate and `AboveMax` lies just beyond the largest unsigned coordinate.
+`value(self) -> Option<C>` returns `None` for `AboveMax`.
+`contains_from(self, start: C, x: C) -> bool` requires `C: Coordinate`
+and tests `start <= x < end`;
+an incomparable coordinate is outside the interval. `AboveMax` is not a
+valid float-domain end. `Endpoint<C>` is `Copy`, `Clone`, `Debug` and
+`PartialEq` when `C` supports the corresponding trait; it supports
+`Eq`, `Ord` and `Hash` when `C` supports the corresponding trait,
+`PartialOrd` when `C: PartialOrd`, and `Display`
+when `C: Display`. The `serde` feature enables serialization.
+
+#### `Extent<C>`
+
+`Extent<C>` is an exact width: `Value(C)` stores a representable width
+and `Full` denotes the entire unsigned coordinate domain.
+`value(self) -> Option<C>` returns `None` for `Full`.
+`to_f64(self) -> f64` projects the width and may round wide integers;
+it panics if `C::BITS` exceeds the exponent range of `i32`.
+`Extent<C>` is `Copy`, `Clone`, `Debug` and `PartialEq` when `C` supports
+each trait; it supports `Eq` and `Hash` when `C` does, and `Display` when `C: Display`.
+The `serde` feature enables serialization.
+
+#### `GeometryError`
+
+`GeometryError` is the opaque error from `Pewei::validate` and the
+payload of `ReconstructionError::InvalidGeometry`. It has no
+public constructor or fields. It implements `Debug`, `Clone`, `PartialEq`,
+`Eq`, `Display` and `std::error::Error`; its text is diagnostic, not a
+format to parse.
+
+#### `ReconstructionError`
+
+`ReconstructionError` is the non-exhaustive error from fallible
+reconstruction. `InvalidGeometry(GeometryError)` carries image validation
+failure or an internal reconstructed span depth that cannot fit `u32`;
+`UnrepresentableSubtraction` denotes a checked subtraction that
+cannot be represented; `NegativeExact`, `NegativeBeyondBound` and
+`NegativeWithoutEvidence` distinguish the three nonnegative-domain
+refusals; `InvalidEvidenceBinding` guards the private graph-backed image
+against a mismatched snapshot. Match with a wildcard arm for future
+variants. The enum implements `Debug`, `Clone`, `PartialEq`, `Eq`,
+`Display` and `std::error::Error`. Its text is diagnostic.
 
 ---
 

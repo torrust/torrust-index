@@ -121,6 +121,14 @@ use crate::{Endpoint, Extent, GeometryError};
 /// A detached image could not yield a valid span.
 ///
 /// More variants may be added as detached arithmetic gains supported forms.
+///
+/// # Examples
+///
+/// ```
+/// use torrust_mudlark::ReconstructionError;
+/// let error = ReconstructionError::NegativeWithoutEvidence;
+/// assert!(matches!(error, ReconstructionError::NegativeWithoutEvidence));
+/// ```
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReconstructionError {

@@ -77,8 +77,9 @@ crate root, giving each public type exactly one canonical path.
    a `&mut` back into the Film.
 
 2. **Film → Emulsion.** Every Film method is a thin façade that
-   delegates to Emulsion functions. The public signature mentions only
-   Print and Film types.
+   delegates to Emulsion functions. Public signatures may use Prints,
+   Film types, and shared boundary and error types; Emulsion types
+   stay private.
 
 3. **Emulsion → Print.** Emulsion code _constructs_ Prints internally
    via struct literals (e.g.

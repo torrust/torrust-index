@@ -178,6 +178,12 @@ mod _readme {}
 //   plateau:  BasisEdge, Plateau  (contour map)
 //   view:     Cell, Node, Span    (spot readings)
 //
+// Shared boundary and error types:
+//   endpoint: Endpoint      (tagged exclusive interval boundary)
+//   extent:   Extent        (tagged exact interval width)
+//   geometry_error: GeometryError (detached image validation error)
+//   pewei:    ReconstructionError (fallible reconstruction error)
+//
 // Surface 2 — Film (ADR-M-032 §S2, operational types):
 //   graph:    Config, GvGraph, StructuralMutationCounts
 //   traits:   Accumulator, Attenuatable, Coordinate, Inspectable,

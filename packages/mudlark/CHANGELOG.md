@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Built-in floats use per-derived-value error radii and companion count evidence; exact values use checked native equality. Checker reports retain indeterminate assessments beside established violations. Unknown history and signed cancellation do not become numerical successes.
+- Built-in floats use per-derived-value error radii and companion count evidence; exact values use checked native equality. Each externally invoked mutation counts in its own frame, including a mutation invoked by a callback on the same thread; budget eviction inside `observe` shares that observation's frame, while a public eviction call owns its batch frame. Checker reports retain indeterminate assessments beside established violations. Unknown history and signed cancellation do not become numerical successes.
 - Refuse negative or unordered prospective own values in nonnegative graphs before writes in every profile. Signed float wrappers admit negative values while retaining the existing signed governance limitations. Decay validates all prospective own values before committing them.
 - Preserve admitted infinite decay and report infinity-dependent consistency relations as indeterminate. Unknown observation work prevents plateau certification until a completed decay rebuild restores its history.
 - Add fallible scalar and graph-backed reconstruction. Nonnegative rounded spans clamp certified negative rounding noise silently and refuse larger or unsupported negatives; exact nonnegative values refuse negative spans, while signed residuals remain computed. A scalar image carries no certificate: a nonnegative float span that rounds negative now panics through `Pewei::reconstruct` even on an untouched in-memory extraction. Use `GvGraph::try_reconstruct` to retain the private bound, or handle refusal through `Pewei::try_reconstruct`; serde round trips likewise cannot recover evidence.
@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Release tracing reports plateau and rebalance findings without panicking; explicit invariant assertions still panic on established violations.
 - After a caught mutation panic, partial writes remain. On IEEE nonnegative graphs all reads, including reconstruction, are unspecified until a later mutation successfully revalidates the graph; reuse refolds derived values and withdraws count evidence whose pending stages were lost. Exact, opaque and signed graphs have no reuse validation, so partial writes persist.
 - Depth-limited fallible graph-backed reconstruction traverses and validates only the requested layers; malformed layers below the requested depth are outside that result.
+
+### Added
+
+- `Endpoint<C>` and `Extent<C>` now implement `Hash` when `C` does, so tagged integer boundaries and widths can be map or set keys without losing their variant.
+- `SignedF32` and `SignedF64` now implement `Display` by formatting their inner float, including in diagnostic plan runners.
 
 ### Geometry
 

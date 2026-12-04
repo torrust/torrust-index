@@ -36,7 +36,7 @@ Or add it manually to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-torrust-sentinel = "1.0"
+torrust-sentinel = "2"
 ```
 
 The base build has no default feature flags. The `serde` feature is opt-in and enables serialisation for configuration, SVD strategy, and report snapshot types:
