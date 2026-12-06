@@ -1,5 +1,13 @@
 # Mudlark — Public API Reference
 
+**Current surface and selected target.** The signatures and compiling examples below describe the current code. ADR-M-045 through ADR-M-050 select a further 2.0 migration that is not implemented yet: checked configuration and limits, an independently controlled creation depth, complete value-ordered budget maintenance, an owning ready/degraded mutation surface, a distinct contour overlap carrier, and a degraded-only archive. A target statement in those records is not a callable method in this reference until its implementation arrives.
+
+The target removes public `Config` struct literals and its `budget`, `depth_evict`, `alpha_relax` and `bounded_eviction` fields; removes `GvGraph::check_evictions`, `depth_evict` and `depth_buffer`; and replaces direct mutable `GvGraph` mutation and mutation-trait calls with an owning handle that reports ready, refused or degraded outcomes. `depth_create` becomes an independent validated creation-policy input. Checked `SplitThreshold<V>`, `NodeBudget` and `PolicyLimit` values, runtime hard/policy-limit setters, effective-ceiling/source accessors and a consuming `degrade` operation are selected targets. Explicit hard-limit construction reports the requested and effective values and whether addressability clamped the request before installation. Ready graph reads remain ready-only; degraded state has persistence but no graph inspection or restoration API in 2.0.
+
+For the selected plain-node-count policy, a target of $N$ nodes requires $H\geq2N+1$ to reserve room for structural creation and unrestricted restoration outside maintenance. A policy input $Q$ alone derives $H=2Q+1$ and $L=Q$; removing an explicit hard input retains that derived ceiling while $Q$ remains. The readout distinguishes explicit and derived sources even when their numeric ceilings are equal. Runtime hard-limit installation requires a policy input and checks the prospective pair before publication. A lower policy target completes maintenance before the new tuple is published. A refusal before the first write leaves ready ownership; an interruption after commit begins yields degraded ownership, including a reported failure distinct from an unwind. These are selected behavior, not current callable signatures.
+
+Named arithmetic properties refine existing operations without changing their base contracts. The sealed consistency policy controls numerical evidence; diagnostics report assessments without becoming arithmetic capabilities. Sampling depends on its weight capability separately. The selected integer reconstruction partition conserves representable mass by assigning an odd remainder to a fixed geometric side. The selected contour result embeds ledger energy into a sufficient overlap carrier before accumulating plateau energy or computing cross energy; current fields still use the ledger type.
+
 The definitive specification for the public surface of the `torrust-mudlark` crate.
 Everything listed here is intentionally public. Everything else is
 `pub(crate)` or private — implementation detail, subject to change
@@ -393,10 +401,7 @@ Methods (require `V: Proratable`):
 on refusal. A scalar image has no arithmetic certificate, so a negative
 nonnegative-domain rounded residual is refused. `GvGraph::try_reconstruct(max_layer)`
 builds an internal bound snapshot and applies the same layer truncation.
-It returns `GraphNeedsRevalidation` while an IEEE nonnegative graph is
-unestablished after an interrupted mutation; a later successful mutation
-revalidates the graph before this certifying read can succeed. Exact,
-opaque and signed graphs do not enter that reuse protocol.
+In the current API it returns `GraphNeedsRevalidation` while an IEEE nonnegative graph is unestablished after an interrupted mutation; a later mutation that actually revalidates the graph can make this read available again. Exact, opaque and signed graphs do not enter that legacy reuse protocol. The selected owning surface instead retains degraded state without a graph-backed reconstruction method or 2.0 restoration transition.
 It silently clamps a negative residual only within its certified bound
 and refuses one beyond that bound; exact nonnegative values are never
 clamped. Signed residuals remain computed, including negative values,
@@ -777,8 +782,7 @@ format to parse.
 #### `ReconstructionError`
 
 `ReconstructionError` is the non-exhaustive error from fallible
-reconstruction. `GraphNeedsRevalidation` refuses graph-backed reconstruction
-while an interrupted IEEE nonnegative graph awaits reuse validation.
+reconstruction. In the current API, `GraphNeedsRevalidation` refuses graph-backed reconstruction while an interrupted IEEE nonnegative graph awaits reuse validation; it does not authorize inspection of the selected degraded owner.
 `InvalidGeometry(GeometryError)` carries image validation
 failure or an internal reconstructed span depth that cannot fit `u32`;
 `UnrepresentableSubtraction` denotes a checked subtraction that
@@ -888,7 +892,7 @@ asymptotic cost at a glance.
 5. `#[doc(hidden)]` — available but not part of the stable surface.
 6. Requires `dynamic-contour-tracking` feature (enabled by default).
 7. **Bound abbreviations:** `Insp` = `Inspectable`, `Att` = `Attenuatable`, `Pror` = `Proratable`, `Weigh` = `Weighable`. All methods additionally require the struct-level `V: Accumulator` bound.
-8. $O(G_{\max})$ applies to `semi_internal_count` alone: it scans the G-node arena instead of reading a maintained counter, because the transitions that create and destroy a semi-internal node are spread across splitting, eviction and legacy promotion. The scan visits every slot the arena has allocated and filters on occupancy, and freed slots are kept on a free list for reuse rather than released, so $G_{\max}$ is the arena's slot length — the high-water mark of the live G-node count — and not the current population: a graph that has shrunk through eviction still pays for its peak. A configured `budget` is a ceiling on the live count at every step, so it bounds that peak too; without one neither is bounded. Every other accessor is a field or counter read in $O(1)$.
+8. $O(G_{\max})$ applies to `semi_internal_count` alone: it scans the G-node arena instead of reading a maintained counter, because the transitions that create and destroy a semi-internal node are spread across splitting, eviction and legacy promotion. The scan visits every slot the arena has allocated and filters on occupancy, and freed slots are kept on a free list for reuse rather than released, so $G_{\max}$ is the arena's slot length — the high-water mark of the live G-node count — and not the current population: a graph that has shrunk through eviction still pays for its peak. The current `budget` field alone does not establish an every-instant hard ceiling; the selected admission rule will bound the peak when an effective hard limit is present. Every other accessor is a field or counter read in $O(1)$.
 
 #### Construction
 
@@ -1361,7 +1365,7 @@ values, which start at their `Config` counterparts and may diverge
 after budget-driven depth-gate adjustment (§IDEA M-7.4).
 `depth_buffer` is invariant — fixed at construction.
 
-`semi_internal_count` returns the number of G-nodes carrying exactly one G-child. These are the half-subdivided cells of the observation-receiving contour: the half that was never subdivided still accumulates locally, so the node is a cell in its own right as well as an ancestor. It is the one accessor that scans rather than reads, because splitting, eviction and legacy promotion all move nodes into and out of that state and a counter threaded through every one of those sites would have to be correct at all of them to be trustworthy at any. The scan visits every slot the G-node arena has allocated and filters on occupancy, and freed slots are kept on a free list for reuse rather than released, so it is linear in the arena's slot length — the high-water mark of the live node count — and not in the current population: a graph that has shrunk through eviction still pays for its peak. A configured `budget` is a ceiling on the live count at every step, so it bounds that peak too; without one neither is bounded.
+`semi_internal_count` returns the number of G-nodes carrying exactly one G-child. These are the half-subdivided cells of the observation-receiving contour: the half that was never subdivided still accumulates locally, so the node is a cell in its own right as well as an ancestor. It is the one accessor that scans rather than reads, because splitting, eviction and legacy promotion all move nodes into and out of that state and a counter threaded through every one of those sites would have to be correct at all of them to be trustworthy at any. The scan visits every slot the G-node arena has allocated and filters on occupancy, and freed slots are kept on a free list for reuse rather than released, so it is linear in the arena's slot length — the high-water mark of the live node count — and not in the current population: a graph that has shrunk through eviction still pays for its peak. The selected effective hard limit bounds that peak by creation admission; the current `budget` field alone does not establish this every-instant bound.
 
 `structural_mutation_counts` returns the monotonic totals specified immediately below. A fresh graph starts at zero, so replacing a graph opens a new counter epoch — callers that report interval deltas snapshot the value right after construction or replacement, otherwise the replacement itself reads as a collapse to zero.
 
@@ -1492,15 +1496,7 @@ pub fn check_all_invariants<C: Coordinate, V: Accumulator + Inspectable, const N
 violations; it prints indeterminate assessments without treating them
 as failures. Count evidence assumes a completed graph mutation;
 same-thread callback mutations use separate count frames. After a caught
-mutation panic on an IEEE nonnegative graph,
-the count is withdrawn on reuse; assessments use the radii without
-intersecting the lost count. Partial writes are not rolled back. All
-infallible reads, including `extract`, `extract_to`, `layers` and `layers_to`,
-are unspecified until a later mutation successfully revalidates the graph;
-`GvGraph::try_reconstruct` instead returns `GraphNeedsRevalidation` while
-the graph is unestablished.
-Exact, opaque and signed graphs have no reuse validation, so partial
-writes persist.
+mutation panic on an IEEE nonnegative graph in the current API, the count is withdrawn on reuse; assessments use the radii without intersecting the lost count. Partial writes are not rolled back. Infallible reads, including `extract`, `extract_to`, `layers` and `layers_to`, are unspecified until a later mutation actually revalidates the graph; `GvGraph::try_reconstruct` instead returns `GraphNeedsRevalidation` while the graph is unestablished. Exact, opaque and signed graphs have no reuse validation, so partial writes persist. In the selected owning surface, every policy retains degraded ownership after a committed interruption, with no graph read, implicit reuse recovery or restoration operation in 2.0. Pre-write refusal leaves the ready owner usable; a returned post-write failure and an actual unwind both leave the retained owner degraded, though only the former returns a typed result.
 NaN own values and nonnegative-domain copy corruption are violations;
 matching NaN stored aggregates arising from admitted mixed-sign infinite
 arithmetic in a signed graph remain indeterminate. A NaN versus finite

@@ -701,7 +701,8 @@ impl<C: Coordinate, V: Accumulator + Proratable> Pewei<C, V> {
     /// `11.prorate(1, 2) = 5`. Each expanded two-child step with an
     /// odd background can lose one unit. Total loss grows with the
     /// number of those steps, rather than with depth alone
-    /// (ADR-M-023 §Integer rounding note).
+    /// (current behavior; ADR-M-023 DC-023-5 selects a conserving
+    /// partition for the later implementation).
     ///
     /// # Panics
     ///

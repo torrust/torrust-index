@@ -1,11 +1,13 @@
 # Mudlark
 
+> **Current code and selected 2.0 target.** The executable examples and API inventory below describe the current graph, including `Config` fields, `check_evictions()` and mutable `GvGraph` operations. The selected 2.0 contract replaces these with checked limit values, an effective ceiling and source, value-ordered maintenance, a persistent policy-limit setter, and an owning ready/degraded mutation surface. Explicit hard-limit construction visibly reports any addressability clamp; valid nonnegative integer reconstruction conserves represented mass through a complementary partition; contour plateau and cross energy use a distinct sufficient overlap carrier. Those target APIs and arithmetic changes are not implemented yet; use the current examples only with the current source. A ready graph has no direct continuation format, and the selected degraded archive is not available yet.
+
 > Named after the Magpie-lark — a small Australian bird whose mated pairs
 > like to duet together.
 
 An adaptive spatial index that reallocates resolution toward observed
 significance, backed by two interlocking trees — one spatial, one
-significance-ordered. Together they deliver near-entropy-optimal
+significance-ordered. In the exact nonnegative standard model they support near-entropy-optimal
 proportional sampling (within factor 1.44 of Shannon entropy), adaptive
 resolution, and temporal decay. Formally: a Dual-Tree Value-Stratified
 Index (φ-Bounded Geometric-Value Graph, or `GvGraph`).
@@ -376,10 +378,7 @@ not the graph's numerical evidence.
 
 ### Budget-constrained operation
 
-Setting a `budget` activates the hard node-count ceiling. The tree
-automatically evicts cold contour tips during `observe()`, and
-`check_evictions()` sweeps manually. Eviction absorbs — mass flows
-inward to parents, never disappears:
+In the current API, setting `budget` gives the depth-gated eviction path a derived soft limit. It does not by itself establish the selected every-instant admission ceiling. `observe()` can evict eligible terminal tips, and `check_evictions()` invokes the current manual sweep. Eviction absorbs represented mass into parents:
 
 ```rust
 use torrust_mudlark::{Config, GvGraph};
@@ -391,7 +390,7 @@ let config = Config {
 let mut g = GvGraph::<u64, u64, 3>::from_observations(config,
     [(3, 10u64), (3, 15), (6, 8), (5, 20), (1, 6)]);
 
-// Budget caps node count — eviction absorbed mass into parents
+// This example stays within its configured budget.
 assert!(g.node_count() <= 10);  // within budget; tips were evicted
 assert_eq!(g.total_sum(), 59);  // energy conserved — mass flows to parents, never lost
 
@@ -400,10 +399,9 @@ let evicted = g.check_evictions();
 assert_eq!(g.total_sum(), 59);  // still conserved
 ```
 
-The tree contracts from its finest tips inward (Shield 3 — structural
-immunity). The coarsest scales survive; fine-grained detail is
-sacrificed first. When pressure eases, the depth gates relax and the
-tree can re-expand where the V-Tree authorises it.
+The current sweep requires a terminal and a depth-eligible V-entry, so eligible fine-grained detail can be absorbed while structural ancestors remain. The selected maintenance contract instead ranks all current non-root terminals by V-depth and completes repair to its derived target.
+
+In that selected contract, an operating target of $N$ nodes requires an effective hard ceiling $H\geq2N+1$; the reserve admits transient creation and unrestricted restoration outside maintenance while the hard ceiling is checked at creation. A policy limit $Q$ without an explicit hard input derives $H=2Q+1$ and target $L=Q$. Removing an explicit input returns to that derived ceiling when a policy remains. These formulas describe the selected design, not the current `Config` fields or the behavior of this example.
 
 ## Common patterns
 

@@ -1,5 +1,7 @@
 # Mudlark — Performance Profile
 
+The selected value-ordered maintenance and owning mutation design is not measured by these historical results. Its candidate refresh, complete repair and explicit policy contraction have different work from the earlier depth-filtered sweep; no performance result here establishes their cost.
+
 Benchmark results and performance characterisation for
 `torrust-mudlark` 1.0.0.
 

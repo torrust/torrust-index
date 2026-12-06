@@ -10,6 +10,15 @@
 //! coordinate spaces (`C`), intensity types (`V`), and observation
 //! types are compatible with `GvGraph<C, V, N>`.
 //!
+//! The declarations below describe the current API. The selected 2.0
+//! contract adds named arithmetic properties as refinements of existing
+//! operations; declaring a property does not change an operation's base
+//! contract. Numerical consistency policy controls evidence and
+//! diagnostics, while sampling uses its own weight capability. The
+//! selected owning mutation surface moves write instruments to an owner
+//! of ready or degraded state. These target traits and owner methods are
+//! not yet implemented here.
+//!
 //! Blanket implementations cover all standard integer (`u8`–`u128`)
 //! and float (`f32`, `f64`) primitives — **most users never implement
 //! these traits**, they just pick a concrete type like `u64` and all

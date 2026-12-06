@@ -1,5 +1,7 @@
 # Testing
 
+**Current suite and selected target.** The test names and fixtures indexed below exercise the current API. The selected 2.0 budget and ownership contract requires migrated fixtures for checked limits, admission outcomes, complete maintenance, ready/degraded mutation results and degraded archives. Existing depth-gate, manual-sweep and reuse expectations are historical test subjects until replaced; their presence does not verify the selected target. A policy contraction workload must request a lower target explicitly, while automatic maintenance is checked at the current derived target.
+
 This document describes the scope, style, and conventions of the
 `torrust-mudlark` test suite, and provides an index of every test
 file and benchmark.
@@ -12,10 +14,7 @@ file and benchmark.
 
 The test suite validates:
 
-- **Structural invariants** — every invariant defined in idea.md is
-  checked as a post-condition after every mutation in every test
-  via `assert_invariants()` (or `check_all_invariants()` for
-  diagnostic tests that need the error list).
+- **Structural invariants** — focused tests invoke `assert_invariants()` or `check_all_invariants()` at chosen coherent boundaries and inspect the relevant findings. A degraded target outcome has no graph-read invariant check; its retention and archive are tested through their own APIs when implemented.
 
 - **Correctness of the public API** — all Surface 1 (Prints) and
   Surface 2 (Film) operations specified in

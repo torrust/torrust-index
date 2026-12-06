@@ -1,5 +1,11 @@
 # Mudlark — Implementation Architecture
 
+**Implementation status.** This module and field map describes the current code. The selected 2.0 structure in ADR-M-045 through ADR-M-050 changes configuration ownership, creation admission, eviction selection, mutation ownership and degraded persistence; its new types and paths are not present in the implementation yet. In that target, the budget owner holds checked effective limits, the existing graph and arena owners enumerate retained records for degraded persistence, and one maintenance owner selects current non-root terminals by V-depth with geometric ties. No second graph walker is implied.
+
+The selected plain-count relation needs $H\geq2N+1$ for an operating target $N$; admission checks the effective ceiling at creation, while maintenance restores the derived target before ready publication. A policy input alone derives $H=2Q+1$; an explicit input overrides its numeric ceiling but does not erase the policy. Limit publication records the source, binding status and current tuple separately from initial configuration. Inner bulk observations complete their own maintenance interval before the next observation; an outer owner publishes ready only after the whole operation succeeds. These are target responsibilities, not descriptions of the current gate fields below.
+
+Explicit hard-limit construction reports a visible addressability clamp before installation. The selected reconstruction path partitions nonnegative integer background into complementary halves to conserve represented mass, and contour plateau and cross energy use a sufficient overlap carrier distinct from the ledger. The code map below still shows the current arithmetic and result fields until those target paths are implemented.
+
 How the formal specification (`idea.md`) maps to Rust modules,
 types, and operations.
 
@@ -646,7 +652,7 @@ pub struct Config<V: Accumulator> {
     pub split_threshold: V,       // θ
     pub depth_create: u32,        // D_create
     pub depth_evict: u32,         // D_evict
-    pub budget: Option<usize>,    // hard node-count ceiling (§IDEA M-7.5)
+    pub budget: Option<usize>,    // current depth-gated budget input; selected ceiling uses checked admission
     pub alpha_relax: f64,         // relaxation threshold (ADR-M-017)
     pub bounded_eviction: bool,   // stop early once under budget (ADR-M-015)
 }

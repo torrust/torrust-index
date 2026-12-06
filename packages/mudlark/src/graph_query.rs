@@ -5,7 +5,7 @@
 //! range accumulation, and contour range decomposition.
 //!
 //! Extracted from `graph.rs` per ADR-M-030 Phase C.
-//! Contour range queries added per ADR-M-037 Phase 3.
+//! Contour range queries follow ADR-M-037's decomposition and result contracts.
 
 use crate::Endpoint;
 #[cfg(debug_assertions)]
@@ -465,7 +465,7 @@ impl<C: Coordinate, V: Accumulator + Proratable, const N: u32> GvGraph<C, V, N> 
     }
 }
 
-// ── Contour Range Query (Phase 3 — ADR-M-037, revised Phase 2) ────
+// ── Contour Range Query (ADR-M-037) ───────────────────────────────
 
 impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvGraph<C, V, N> {
     /// Full contour-range decomposition (§CR.2–§CR.6).
