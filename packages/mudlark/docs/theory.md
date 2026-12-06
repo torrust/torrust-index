@@ -132,7 +132,7 @@ The G-Tree is a finite rooted binary tree. **G-I1** says each G-node sum folds i
 
 The V-Tree contains at least one entry (**V-I0**). A structural node's intensity folds its children's intensities and each cached child intensity agrees with that child (**V-I1**). Structural nodes have two or three children (**V-I2**); entries are leaves and structural nodes are not entries (**V-I5**). **V-I3** requires a node with a grandparent not to exceed every uncle in importance, with the rounded replacement V-I3-K defined in §A.8.4. **V-I4** is the two-way entry/backing correspondence of G-I4. The entry's exposed flag agrees with whether its G-node has uncovered range (**V-I6**), its evictable flag with having no G-dependents (**V-I6b**), and a structural node's subtree flag with whether any descendant entry is evictable (**V-I7**).
 
-**D-I2** permits eviction only of a nonroot G-node with no dependents and with a V-entry eligible under the depth gate. At successful construction and mutation boundaries, published sums and caches are current and the structural and flag invariants hold. Intermediate mutation states may have stale aggregates; §A.18 states their status after interruption.
+**BM-I1** permits maintenance removal only of a nonroot terminal G-node; V-depth ranks candidates rather than excluding them. At successful construction and mutation boundaries, published sums and caches are current and the structural and flag invariants hold. Intermediate mutation states may have stale aggregates; §A.18 states their status after interruption.
 
 ---
 
@@ -252,7 +252,7 @@ No separate threshold, no explicit "regrowth" operation. Competition selects a r
 
 Repair uses four primitives. **Contraction** changes a three-child structural V-node into a two-child one by isolating a maximum child and grouping the other two. **Standard promotion** disperses a violated structural child into its parent. **Skip promotion** moves a violated child past its parent. **Legacy promotion** does the same while creating a $\nu$-importance heir for a semi-internal G-node, subject to creation admission (§A.11). A declined restoration uses skip promotion. Escalation after standard promotion checks the new parent’s heaviest child and that child’s direct children, contracts if needed, rechecks, and skips a still violated target to prevent a neutral cycle.
 
-Dispatch first contracts a three-child parent, rechecks the target, then chooses standard promotion for a structural target or legacy or skip promotion for an entry according to the semi-internal state and eviction depth. The target initially has a grandparent when it violates. The branch in which contraction would leave it without a grandparent is unreachable on a valid tree; if encountered, repair fails rather than declaring the queue drained. Value-only changes update stored parts and refold each affected ancestor from its current children, refreshing the parent's cached child value. Each regrouping similarly refreshes affected sums and caches before dependent comparisons.
+Dispatch first contracts a three-child parent, rechecks the target, then chooses standard promotion for a structural target or legacy or skip promotion for an entry according to the semi-internal state and whether maintenance suppresses restoration. The target initially has a grandparent when it violates. The branch in which contraction would leave it without a grandparent is unreachable on a valid tree; if encountered, repair fails rather than declaring the queue drained. Value-only changes update stored parts and refold each affected ancestor from its current children, refreshing the parent's cached child value. Each regrouping similarly refreshes affected sums and caches before dependent comparisons.
 
 ---
 
@@ -484,7 +484,7 @@ Under temporal attenuation ($\lambda < 1$), benchmarks soften — the code forgi
 
 ### 6.6 Convergence to Fixed Point
 
-Repeated unbounded eviction calls reach a fixed point under the full static-policy, nonnegative zero-identity, ghost-inertness and successful-drain premises of §A.7. The fixed point can retain protected or depth-ineligible entries; it need not be the root.
+Budget maintenance removes current eligible terminals until the target is met, with repair completed (§A.11). A different static eligibility policy has a finite-event argument under the additional premises of §A.7; it is not the supported maintenance operation.
 
 **Potential function.** $\Phi = |G| + S$ where $S$ is the semi-internal count.
 
@@ -593,12 +593,26 @@ The V-Tree's competitive ranking determines the layer ordering. The G-Tree's spa
 
 ### 8.3 Progressive Reconstruction
 
+#### RC-I1 — Integer reconstruction partition
+
+At each expanded reconstruction cell, inherited integer background `b` is divided into nonnegative integer values `l` and `r` satisfying
+
+$$
+l+r=b.
+$$
+
+For a valid nonnegative integer image with representable totals, successful reconstruction conserves represented mass through expansion and truncation.
+
+**Argument.** Both-visible expansion partitions the background and adds the children’s contributions. One-visible expansion uses the corresponding background part and the checked hidden-child remainder. Neither-visible expansion emits the accumulated background and stored total. Induction over the reconstruction tree gives conservation.
+
+**Falsifiers.** Duplicating `floor(b/2)` for odd `b`; using the wrong geometric half in a one-visible branch; unchecked overflow; or accepting inconsistent image totals as valid.
+
 The PEWEI supports truncation at any layer depth $k$. Reconstruction uses G-I1 ($g.\text{sum} = g.\text{own} + \sum_c c.\text{sum}$) to separate baselines from refinements:
 
 - **Expanded node** (children visible at truncation depth): the baseline persists as uniform background. Children add finer structure additively.
 - **Truncated node** (children not visible): the total $g.\text{sum}$ serves as a lump substitute. No spatial detail below this codeword.
 
-This additive reconstruction covers the domain while preserving ancestral baselines as background. Integer pro-rating truncates and IEEE subtraction, pro-rating and folding can round, so emitted scalar totals need not equal the represented root total. A nonnegative negative residual needs a graph-backed certificate for silent clamping, while a scalar image refuses it. Each additional layer refines the estimate by splitting coarse regions into sub-regions with confirmed structure.
+This additive reconstruction covers the domain while preserving ancestral baselines as background. Integer pro-rating truncates the first half, but RC-I1 assigns the exact complementary remainder to the other half, conserving represented nonnegative integer mass for valid images with representable totals. IEEE subtraction, pro-rating and folding can round, so emitted floating scalar totals need not equal the represented root center bit for bit. A nonnegative negative residual needs a graph-backed certificate for silent clamping, while a scalar image refuses it. Each additional layer refines the estimate by splitting coarse regions into sub-regions with confirmed structure.
 
 **Replacement is wrong.** Stamping a parent's total and then overwriting with children's values loses the parent's baseline — the pre-refinement energy that persists as background. The additive property is a consequence of the catalytic split: the parent was not consumed, so its energy persists.
 
@@ -858,7 +872,7 @@ The solution is approximate and dynamic:
 
 - The V-Tree governs which codewords earn precision (code lengthening) and which lose it (eviction), producing a locally optimal allocation at each step.
 - The Fibonacci bound guarantees the allocation is within $1.44\times$ of entropy-optimal for sampling.
-- Admission at each creation provides the hard ceiling (§A.11); dynamic depth control aims to keep the graph below its soft operating level.
+- Admission at each creation provides the hard ceiling (§A.11); successful maintenance restores the derived soft operating level.
 - Temporal modulation controls the time constant of the optimisation — how quickly the code forgets old evidence and adapts to new.
 
 ### 13.2 The Separation Principle
@@ -905,7 +919,7 @@ The Fibonacci recurrence $I_{k-2} \geq I_{k-1} + I_k$ is the tightest configurat
 | Point query                      | $O(\log P)$                                                   | Plateau lookup                  |
 | Range query                      | $O(N)$                                                        | Code-tree segment decomposition |
 | PEWEI extraction | $O(\lvert V\rvert)$ | Single breadth-first walk |
-| Repeated contraction | At most $N-1+(N-1)^2$ evictions under §A.7; charge actual drain work separately | Reach a static-policy fixed point |
+| Budget maintenance | At most the initial non-root population removed; charge actual selection and repair work separately (§A.11) | Reach the validated target on successful completion |
 
 ---
 
@@ -933,7 +947,7 @@ At any moment, the G-V Graph's state encodes:
 
 **The PEWEI** (V-Tree projection): a significance-ordered layer sequence. Each layer contains the next-most-significant codewords with their baselines, totals, and refinements. This is the code's learned ranking — which structures are most important and at what scale.
 
-**Proportional sampling** (V-Tree operation): an entropy-optimal random walk that reaches codeword $i$ with probability $w_i$ in expected cost $\leq 1.44H + 1$. This is the code's stochastic interface — attention allocation proportional to significance.
+**Proportional sampling** (V-Tree operation): under the exact nonnegative standard premises, a random walk that reaches codeword $i$ with probability $w_i$ in expected cost $\leq 1.44H + 1$. This is the code's stochastic interface — attention allocation proportional to significance; rounded probabilities need their own error account.
 
 Neither projection subsumes the others. The plateau map is spatial but not significance-ordered. The PEWEI is significance-ordered but not spatial. Sampling is probabilistic. Three views of the same code.
 
@@ -948,11 +962,11 @@ Therefore:
 - A single 1D code over Z-interleaved rank–co-rank ordinals is a joint interaction discoverer.
 - Multiple 1D codes composed through derived coordinates form a multi-view analyser.
 
-In every case, the code maintains Kraft equality, the tournament provides $1.44\times$-efficient ranking, repair stopping has the premises of §A.8, static-policy eviction convergence has the separate premises of §A.7, energy is conserved, and the PEWEI is extractable. The theorems don't change because the mathematics doesn't depend on coordinate semantics.
+In every case, the structural code maintains Kraft equality and the PEWEI is extractable. The $1.44\times$ ranking and represented-energy conservation statements hold under their exact nonnegative and conserving-partition premises; rounded IEEE results retain their numerical qualifications. Repair stopping has the premises of §A.8, and budget maintenance has the separate premises of §A.11. Changing coordinate semantics alone does not remove those premises.
 
 ### 14.4 The Fundamental Identity
 
-A binary partition over a dyadic domain is a prefix-free code. A dynamic binary partition governed by a competitive tournament is a dynamic code with near-optimal significance ordering. The Kraft equality is the structural invariant. The Fibonacci bound is the efficiency guarantee. The three shields are the mechanism that makes the dynamics stable. The PEWEI is the readout format. Self-composition is coordinate substitution.
+A binary partition over a dyadic domain is a prefix-free code. A dynamic binary partition governed by a competitive tournament is a dynamic code whose exact nonnegative standard instance has near-optimal significance ordering. Kraft equality is structural; the Fibonacci efficiency bound needs that instance's ordering premises. The three shields describe its stability mechanism. The PEWEI is the readout format. Self-composition is coordinate substitution.
 
 Every component of the architecture is a consequence of taking the Kraft identity seriously — not as a theorem about codes, but as the definition of what the data structure IS.
 
@@ -1022,11 +1036,13 @@ Normalise: $\alpha_j = I_{d-j}/I_d$, with $\alpha_0 = 1$, $\alpha_1 \geq 1$. Ind
 
 ---
 
-## A.7 Eviction Convergence
+## A.7 Alternative Static-Policy Eviction Convergence
+
+This section analyzes a different fixed-eligibility sweep, not the selected budget-maintenance operation. It supplies no maintenance stopping rule or public operation.
 
 Declining a restoration substitutes a skip promotion and cannot raise the event bounds below.
 
-**Theorem (static-policy eviction fixed point).** Start with a finite coherent G/V graph satisfying governance, with $N=|G|_0\geq1$ G-nodes. Permit no observations, splits, decay, gate changes or other external mutations; hold the eviction depth fixed. Values are nonnegative with zero identity, and zero removals leave the receiving entry and its ancestors' represented importance unchanged (ghost inertness). Every trailing drain completes successfully with governance restored and complete dependency coverage; each unbounded eviction sweep scans all eligible entries, re-verifies them and finishes its finite maintenance. Only eviction and the four repair primitives mutate the graph. Then repeated calls reach a fixed point with no eligible entries. Total legacy promotions are at most $(N-1)^2$, and total evictions are at most $N-1+(N-1)^2$ (hence also at most $N+(N-1)^2$). This theorem does not require hypothesis (C) and does not assert contraction to the root.
+**Theorem (alternative static-policy eviction fixed point).** Let a static candidate policy be a fixed predicate over non-root terminal G-nodes, independent of graph values and unchanged during the sequence; a hypothetical sweep discovers every node satisfying it and re-verifies terminality before removal. Start with a finite coherent G/V graph satisfying governance, with $N=|G|_0\geq1$ G-nodes. Permit no observations, splits, decay or other external mutations. Values are nonnegative with zero identity, and zero removals leave the receiving entry and its ancestors' represented importance unchanged (ghost inertness). Every trailing drain completes successfully with governance restored and complete dependency coverage; each hypothetical sweep finishes its finite repair. Only eviction and the four repair primitives mutate the graph. Then repeated calls reach a fixed point with no eligible entries. Total legacy promotions are at most $(N-1)^2$, and total evictions are at most $N-1+(N-1)^2$ (hence also at most $N+(N-1)^2$). This theorem describes an alternative operation, not budget maintenance. It does not require hypothesis (C) and does not assert contraction to the root.
 
 **Proof.** Write $S$ for the current semi-internal count and $\Phi=|G|+S$. An eviction changes $\Phi$ by zero (internal parent becomes semi-internal) or $-2$ (semi-internal parent becomes terminal); a legacy promotion changes it by zero. Other repair primitives leave G unchanged. Thus $\Phi\leq\Phi_0\leq2N-1$. Since $S\leq|G|-1$, $2S+1\leq\Phi$, giving $S\leq N-1$ at every boundary, including the start of each drain. By §A.12 that drain performs at most $N-1$ legacy promotions.
 
@@ -1036,7 +1052,7 @@ Each eviction removes one original node or one created heir, once only; the orig
 
 **Finite work, not a practical polynomial work bound.** There are finitely many batches, scans and eviction-maintenance operations. Under the respective exact or finite nonnegative rounded premises, charge each drain using §§A.8.3–A.8.6 and sum those finite costs, plus scanning and other maintenance. Finite event counts do not bound all resolver primitives by a height polynomial. A failed drain, a heuristic-ceiling exit or an incomplete candidate scan does not satisfy the theorem; zero identity alone does not establish ghost inertness for arbitrary arithmetic or value projections. The selected IEEE protocol must remain within its finite nonnegative regime throughout all batches.
 
-**Open height-form estimate (C).** This hypothesis posits $O(h_V)$ legacy promotions per positive-importance eviction. Neither a proof nor a refutation is established. The semi-internal quota above applies, but $S$ is not bounded by V height. A promoted entry moves upward, while later contractions and side-effect repairs can demote entries or revisit levels; the legacy branch also changes off-path uncle shields. Neither local upward movement nor finite repair stopping establishes (C). A proof needs an amortized charge for every legacy event across the entire eviction-induced cascade; a refutation needs a family of realizable G/V states and legal traces with an unbounded legacy-count-to-height ratio.
+**Open height-form estimate (C).** In a fixed-policy sequence without external observations or decay, this hypothesis bounds total legacy promotions by a constant times the V-height decrease charged to the removals. Neither a proof nor a refutation is established. The semi-internal quota above applies, but $S$ is not bounded by V height. A promoted entry moves upward, while later contractions and side-effect repairs can demote entries or revisit levels; the legacy branch also changes off-path uncle shields. Neither local upward movement nor finite repair stopping establishes (C). A proof needs an amortized charge for every legacy event across the entire eviction-induced cascade; a refutation needs a family of realizable G/V states and legal traces with an unbounded legacy-count-to-height ratio.
 
 With ghost inertness and (C), the height-form accounting estimates $O(|G|_0h_V)$ counted events and their listed local costs. It omits other resolver primitives and numerical/scheduling work, so even (C) alone would not prove the former total-work claim. Without the ghost-inertness premises neither this fixed-point theorem nor an $O(|G|_0h_V^2)$ replacement guarantee applies.
 
@@ -1166,7 +1182,7 @@ Current represented leaf weights are fixed throughout one drain, apart from lega
 
 **Theorem (IEEE repair stopping).** For a finite structurally valid V-tree satisfying §§A.8.4–A.8.5, with finite nonnegative represented entry leaves and the four primitives, dispatch and escalation of §3.6, a drain after finitely many external mutations terminates and establishes V-I3-K. The finite branch must not panic or break merely on the heuristic iteration ceiling, discard remaining candidates, or count resource failure as successful completion.
 
-**Proof.** Construct an exact shadow tree on the same entry identities and topology, defining every authoritative structural weight and child cache as K. It satisfies the exact theorem's initial coherence premise by definition even though actual floating caches are rounded. V-KO makes every violation, maximum, heaviest child, tie, escalation and recheck identical to an exact shadow decision; the structural inputs (semi-internal state, V depth and the eviction depth passed once per drain) are also the same in the shadow tree. Fresh scalar refolds cannot alter K. With fixed leaves after the last external mutation, legacy adds only finitely many zero heirs, and §§A.8.1–A.8.3 exclude infinite productive repair sequences by finite potential levels and the neutral-repair argument. Every valid violated call is productive: without a parent/grandparent it could not initially violate; any contraction-only return already performed a primitive, and the remaining dispatch promotes. A no-grandparent-after-contraction exit is unreachable on a valid tree because contraction leaves each surviving child attached. This is not a termination argument for corrupted topology; such a failure must poison certification and end the drain unsuccessfully under V-K4. V-K4 adds at most one residual-target candidate per normal return on a valid tree, while every primitive and every external mutation adds finitely many candidates; satisfied or stale pops add none. Hence finitely many productive calls imply finitely many total pops. V-K4 at exhaustion proves V-I3-K. No supposed step or empirical iteration bound is used. $\square$
+**Proof.** Construct an exact shadow tree on the same entry identities and topology, defining every authoritative structural weight and child cache as K. It satisfies the exact theorem's initial coherence premise by definition even though actual floating caches are rounded. V-KO makes every violation, maximum, heaviest child, tie, escalation and recheck identical to an exact shadow decision; the structural inputs (semi-internal state, V depth and the restoration-suppression choice during maintenance) are also the same in the shadow tree. Fresh scalar refolds cannot alter K. With fixed leaves after the last external mutation, legacy adds only finitely many zero heirs, and §§A.8.1–A.8.3 exclude infinite productive repair sequences by finite potential levels and the neutral-repair argument. Every valid violated call is productive: without a parent/grandparent it could not initially violate; any contraction-only return already performed a primitive, and the remaining dispatch promotes. A no-grandparent-after-contraction exit is unreachable on a valid tree because contraction leaves each surviving child attached. This is not a termination argument for corrupted topology; such a failure must poison certification and end the drain unsuccessfully under V-K4. V-K4 adds at most one residual-target candidate per normal return on a valid tree, while every primitive and every external mutation adds finitely many candidates; satisfied or stale pops add none. Hence finitely many productive calls imply finitely many total pops. V-K4 at exhaustion proves V-I3-K. No supposed step or empirical iteration bound is used. $\square$
 
 **Cost and boundary.** Use h for maximum V height during the operation, Q for initial candidates, k for primitives, n for the entry count at drain entry, S for the semi-internal count then (which bounds legacy heir creation), m=n+S for possible entries during the drain, D for the sum of entry depths plus m, and B for the key width in machine words. Exponent-offset limb accumulation costs O(L+B) word operations per fallback over L leaves; simple full-width addition gives the conservative O(LB) bound. Ordinary established-state observations with well-separated certificates add O(h_G+h_V) work, or O(h_G log P+h_V) with plateau tracking, excluding structural work. Near ties add the sum of fallback costs; Q=O(h) initial observation candidates can cost O(mh+hB), and k primitives add worst-case O(kh(m+B)). Establishment/bulk scans cost O(D+mB) by repeated streaming or O(mB) work and temporary storage by bottom-up keys. Diagnostic/debug audits add full key scans, even on ordinary observations, and are not included in the production-path bound. The exact theorem's finite combinatorial bound is not a practical latency guarantee. Key depth/entropy arguments do not become exact promises about rounded scalar sampling probabilities.
 
@@ -1190,51 +1206,205 @@ Current represented leaf weights are fixed throughout one drain, apart from lega
 
 ---
 
-## A.11 Budget Ceiling by Admission
+## A.11 Budget Ceiling, Maintenance and Moving Limits
 
-**Definitions.**
-- $H \geq 1$ is a value the structure can represent.
-- A *G-shape* is a finite rooted tree of fanout at most two, with two-way parent links and every node reachable from the root.
-- The *structural steps* (§3.6) are split, restoration, eviction, contraction, standard or skip promotion, accumulation, the value-update portion of a decay, and gate adjustment. Each maps G-shapes to G-shapes.
-- Construction produces a G-shape with one root node. A *structural instant* is a state between steps.
-- A budget measure $\mu$ is *admissible* when:
-  - (M1) $|G| \leq \mu$ on every G-shape, reachable or not;
-  - (M2) no step other than a split or a restoration raises $\mu$;
-  - (M3) $\mu \leq H$ at construction;
-  - (M4) $\mu$ after a creation is determined from the state at its boundary.
-- *D-I5*: at its boundary, a split or restoration is performed only if $\mu \leq H$ holds after it.
+**Definitions.** A G-shape is a finite rooted tree of fanout at most two, with two-way parent links and every node reachable from the root. Write $n=|G|$ for its node count and $S$ for its semi-internal count. A structural instant is a state between indivisible structural steps. Split and restoration create G-nodes; eviction removes one. Contraction, standard or skip promotion, accumulation and decay value updates do not create G-nodes. Publishing a new limit state is a noncreation step with the separate acceptance condition LM-I2 below.
 
-**Theorem A.11.1.** For an admissible $\mu$ under D-I5, $|G| \leq \mu \leq H$ at every structural instant (D-I6).
+A budget measure $\mu$ maps G-shapes to nonnegative integers. It is admissible when (M1) $n\leq\mu$ on every G-shape, reachable or not; (M2) noncreation steps do not raise it; (M3) construction places it at or below the initial effective hard limit $H$ when present; and (M4) its post-creation value is determined at the creation boundary. D-I5 admits a split or restoration only when its prospective measure fits the current committed $H$. D-I6 is $n\leq\mu\leq H$ at every structural instant with a present ceiling. With no effective ceiling, budget admission makes no comparison; arena addressability remains independent.
 
-*Proof.* Induction over steps, using (M1) to (M3) and D-I5. $\square$
+**Theorem A.11.1.** D-I5 for an admissible measure and LM-I2 for meaningful limit publication establish D-I6 under the sequential structural model. Construction gives M3. Noncreation steps do not raise the measure, and admitted creations satisfy the current ceiling. At publication, LM-I2 places the unchanged or already-contracted G-shape under the new ceiling. Pending requests never govern earlier instants. $\square$
 
-**Remark.** If (M1) were required only along reachable states, the constant $H$ would satisfy it exactly when the ceiling already held.
+**Remark.** Requiring M1 only on reachable states would admit the constant $H$ just when the ceiling had already been assumed. The terminal count is not admissible because it need not bound $n$. A measure that repair without creation can raise violates M2.
 
-**Proposition A.11.2.** $\Phi = |G| + S$ is admissible: the step table of §6.6 shows the creation and eviction changes. Since $S\geq0$, $|G|\leq\Phi$ on every G-shape (M1); at construction $\Phi=1\leq H$ (M3); a split adds exactly two (M4). Restoration leaves $\Phi$ unchanged, eviction leaves it unchanged or lowers it, and contraction, standard or skip promotion, accumulation, decay value updates and gate adjustments leave the G-shape unchanged (M2). An indivisible restoration is never declined. A restoration that passes through an attached-but-unlinked state reaches $\Phi + 1$, so it must be indivisible or admitted against that peak. $\square$
+**Proposition A.11.2.** $\Phi=n+S$ is admissible. A split raises it by two; an indivisible restoration adds a node and consumes one semi-internal status, leaving it unchanged; eviction leaves it unchanged or lowers it by two. Other steps do not change the G-shape. At construction $\Phi=1$, and $n\leq\Phi$ on every G-shape. An attached-but-unlinked intermediate restoration peak must be admitted against its peak or avoided by an indivisible primitive. This is a worked measure, not the selected one. $\square$
 
-The proxy $\mu_{\text{static}}=2|G|-1$ is also admissible under (M1)–(M4), but a restoration raises it by two and can therefore be declined when admission uses this proxy. This is a conservative choice compared with $\Phi$.
+The proxy $\mu_{\text{static}}=2n-1$ is also admissible under M1–M4 and dominates $\Phi$. A restoration raises the proxy by two while leaving $\Phi$ unchanged, so proxy admission may decline a restoration that $\Phi$ admission would permit.
 
-**Proposition A.11.3.** In a G-shape, $S = (|G| - T) - (T - 1)$, with both brackets nonnegative.
+**Proposition A.11.3.** In a G-shape with $T$ terminals, $S=(n-T)-(T-1)$, with both brackets nonnegative. Count nodes and edges. Consequently $n\leq\Phi\leq2n-1$. This shape inequality does not imply $\Phi\leq L$ at a plain-count boundary. $\square$
 
-*Proof.* Count nodes and edges. $\square$
+**Remark.** A declined restoration becomes skip promotion, which strictly lowers the exact repair potential $F$ of §A.8.1. Suppressing restoration during maintenance has the same local repair alternative, so the repair stopping argument is unchanged; neither form adds a G-node.
 
-**Corollary.** $P \leq |G| \leq H$ (§A.9).
+The selected realization uses plain count $\mu=n$ with unrestricted restoration outside maintenance. It needs no semi-internal admission counter. The alternate $\Phi$ propositions remain mathematical instances; they do not supply a plain-count soft bound or a restoration quota.
 
-**Remarks.**
-- A declined restoration is replaced by a skip promotion, which strictly lowers $F$ (§A.8.1), so §A.8 is unchanged.
-- Declining restorations does not raise the event bounds of §A.7.
+### LM-I1 — Current limit derivation
 
-**OPEN-BUDGET-LIVENESS.** A chain of semi-internal ancestors above an active tip cannot be evicted (D-I2, §2.4), and it can hold $\mu$ at $H$, so every split that would raise $\mu$ is declined. Whether refinement resumes is open. The theorem does not depend on it.
+An admission policy supplies an interval-growth allowance `τμ`, the relation
 
-Stated for the sequential execution model (§A.18).
+$$
+b_\mu(x)=x+\tau_\mu(x),
+$$
+
+and a function `fμ(h)` giving the largest soft limit permitted by that relation at ceiling `h`.
+
+The host-controlled inputs are:
+
+- `E`: an optional explicit hard-limit value;
+- `Q`: an optional policy limit.
+
+The **effective hard limit** is `H`. In the selected plain-count realization,
+
+$$
+H(E,Q)=
+\begin{cases}
+E,&E\text{ present},\cr
+2Q+1,&E\text{ absent and }Q\text{ present},\cr
+\text{absent},&E,Q\text{ absent}.
+\end{cases}
+$$
+
+Its source is respectively **Explicit**, **DerivedFromPolicy**, or **None**. The admission ceiling `A` is exactly `H`; it is not a different kind of ceiling in the derived mode.
+
+The soft limit is
+
+$$
+L(E,Q)=
+\begin{cases}
+\min(f_\mu(H),Q),&H,Q\text{ present},\cr
+f_\mu(H),&H\text{ present and }Q\text{ absent},\cr
+\text{absent},&H\text{ absent}.
+\end{cases}
+$$
+
+For plain node count with unrestricted restoration outside maintenance,
+
+$$
+\mu=n,\quad F_\mu=1,\quad
+\tau_\mu(L)=L+1,\quad
+b_\mu(Q)=2Q+1,\quad
+f_\mu(H)=\left\lfloor\frac{H-1}{2}\right\rfloor.
+$$
+
+Consequently, when `E` is absent and `Q` is present,
+
+$$
+H=2Q+1,\qquad f_\mu(H)=Q,\qquad L=Q.
+$$
+
+The same admission test, reserve relation, hard-limit movement rule and capacity requirements apply whether `H` is explicit or derived. A derived `2Q+1` must be representable and addressable. An invalid pair is refused; the derived ceiling is not silently narrowed.
+
+Whenever `L` is present, `Fμ≤L` and `bμ(L)≤H`.
+
+**Argument.** With an explicit hard limit, `L≤fμ(H)` gives the required reserve relation. In the derived mode, `fμ(2Q+1)=Q`, so the same relation holds at equality. With neither input, no budget-based ceiling or eviction is claimed; arena addressability checks remain independent requirements.
+
+The source is part of the current policy state. Changing `Q` recomputes a policy-derived `H`; it does not change an explicit `E`. This distinction is visible rather than hidden behind an admission-only value.
+
+**Falsifiers.** An independently configured soft limit; a derived ceiling omitted from the hard-limit readout; different admission behavior solely because the same ceiling is derived; overflow or silent narrowing of `2Q+1`; treating absent explicit input as absent effective ceiling; or reporting an inactive input as the binding limit.
+
+### LM-I2 — Safe limit publication
+
+The setting rules below start from a ready graph.
+
+A **meaningful change** changes the complete committed limit state, including the presence and source of a ceiling. Equality of numeric ceilings alone does not make an operation unchanged. This definition is independent of how the API reports a no-op.
+
+A meaningful explicit-hard-limit setting or removal is accepted only when a present policy limit constrains the soft limit both before and after the operation. The test uses the old and prospective **effective** hard limits:
+
+$$
+Q\le f_\mu(H_{\mathrm{old}}),
+\qquad
+Q\le f_\mu(H_{\mathrm{new}}).
+$$
+
+Equality counts as constraining.
+
+With no explicit hard limit and a present policy limit, an effective hard limit already exists: `H=2Q+1`. Installing an explicit hard limit is therefore a move from that ceiling, not an exemption from the moving rule.
+
+Removing an explicit hard limit changes its source to derived and sets the prospective effective ceiling to `2Q+1`. Removal is refused if the policy limit does not bind before removal or the resulting pair is invalid. With no policy limit, a meaningful hard-limit removal is refused.
+
+Consequently, an accepted hard-limit move or removal preserves
+
+$$
+L_{\mathrm{old}}=Q=L_{\mathrm{new}}.
+$$
+
+It requires no eviction.
+
+A policy-limit change is validated and staged. If no explicit hard limit is present, its prospective effective hard limit is derived from the prospective policy limit. If its prospective soft limit is lower, maintenance reaches that target while the old limits remain committed. The new state is published only after maintenance and required repair complete. If the prospective soft limit is higher or absent, the existing shape already satisfies any new bound.
+
+Publishing a new limit state is an indivisible noncreation step in the structural model. It must establish `μ≤Hnew` whenever the new effective hard limit is present. Pending requests are not active limits.
+
+An interruption transfers the stored state to degraded ownership. It does not publish an uncommitted target, restore the ready type, or authorize further limit setting.
+
+**Argument.** Before a hard-limit move, readiness gives `μ≤Lold`. Binding on both sides gives the same soft limit, and LM-I1 gives `Lnew≤Hnew`. Thus the unchanged graph fits the new ceiling. A policy-limit decrease cannot increase `μ` during maintenance and publishes only after reaching `Lnew≤Hnew`. A policy-limit increase either retains an explicit ceiling or raises the derived ceiling. Removing the final policy input when no explicit input remains withdraws a budget promise rather than violating an active one.
+
+Policy-limit setting is the operation that may change the operating target. Recomputing its derived ceiling is part of that same staged operation, not a separate hard-limit move requiring an unchanged `Q`.
+
+These are runtime setting rules. Initial construction may install an explicit hard limit without a policy limit: construction establishes the valid root-state boundary directly and is exempt from the runtime requirement that policy precede hard-limit installation.
+
+**Falsifiers.** Publishing a smaller effective ceiling before contraction; accepting a runtime hard-limit move while the hard-limit relation alone binds; installing an explicit hard limit at runtime without a policy limit; removing an explicit hard limit without applying the binding test; permitting creation during a pending policy-limit contraction; returning a ready graph after interrupted maintenance; or using a requested future ceiling to describe earlier instants.
+
+### BM-I1 — Maintenance discipline
+
+During budget maintenance:
+
+1. Candidates are precisely non-root terminal G-nodes.
+2. Removal selects a candidate of lowest current value-tree priority: greatest V-depth first, with a fixed tie rule.
+3. No G-node creation occurs, including restoration during associated or trailing repair.
+4. Discovery includes newly terminal parents.
+5. Successful completion finishes the required structural, aggregate, plateau and governance repair.
+
+**Argument.** Every nontrivial finite G-tree has a non-root terminal. Removing it preserves the geometric parent–child model and reduces the number of G-nodes. Suppressing restoration prevents maintenance from replacing removed nodes. Current ranking and rediscovery prevent a stale candidate snapshot from determining selection or completion.
+
+**Falsifiers.** A protected terminal; a restoration during trailing repair; an overlooked newly terminal parent; selection using stale ranks; or successful completion with unresolved repair.
+
+### BM-I2 — Successful maintenance bound
+
+Let `μ` be an admissible measure, `L` the maintenance target, and `Fμ` an upper bound on the measure of root-only states. Assume `Fμ ≤ L`.
+
+Maintenance continues while `μ > L`. Subject to completion of each required repair, it terminates with `μ ≤ L`, after at most the initial number of non-root G-nodes has been removed.
+
+Ordinary maintenance uses the current derived soft limit. Policy-limit setting may instead use a validated prospective soft limit, without publishing that limit until maintenance completes.
+
+**Argument.** BM-I1 supplies a candidate whenever more than one node remains and strictly reduces node count on each removal. Noncreation steps do not increase an admissible measure. At the root-only state the measure is at most `Fμ ≤ L`. Node count therefore supplies a decreasing termination measure even when an individual removal leaves `μ` unchanged.
+
+For plain node count, `μ=n` and `Fμ=1`. Each removal lowers the measure by one. Starting maintenance at `nentry`, the operation removes exactly `max(0,nentry−L)` nodes when it stops immediately upon satisfying its integer target.
+
+The termination of each repair is a separate premise. This argument supplies no constant-time bound.
+
+**Falsifiers.** Successful return above the target; stopping when an initial candidate vector is exhausted; accepting `Fμ > L`; or treating an unsuccessful repair as completion.
+
+### BM-I3 — Maintenance interval allowance
+
+Construction establishes `μ ≤ L` whenever an operating limit is present. Each uninterrupted maintenance interval contains at most one split attempt and obeys the realization’s restoration policy.
+
+If its maximum measure growth is `τμ(L)` and
+
+$$
+L+\tau_\mu(L)\le A,
+$$
+
+where `A` is the active admission ceiling, budget admission refuses no otherwise eligible creation during that interval. Here `A` is the current effective hard limit, whether explicit or derived.
+
+Every restoration-producing drain belongs to the interval. Bulk insertion completes maintenance after each observation. Completing an inner observation establishes the next interval’s size premise without clearing the outer interruption guard.
+
+A successful limit-setting operation also establishes the boundary for its newly committed limits. An interrupted operation establishes no new ordinary interval: its graph becomes degraded, with no restoration operation specified here.
+
+**Argument.** The interval starts at most at `L`; its growth allowance bounds every prospective creation by `A`. This establishes absence of **budget refusal**, not absence of threshold, finality, controller or churn-policy declines.
+
+For plain node count with unrestricted restoration outside maintenance, let `n0` and `S0` be the node and semi-internal counts at the interval’s start. Before maintenance, restoration consumes one semi-internal node and adds one terminal; the single possible split adds two terminals and does not increase the semi-internal population. Other repair primitives do not change the G-shape. Thus
+
+$$
+n_t-n_0\le S_0+2\le n_0+1\le L+1.
+$$
+
+Once maintenance starts, creation remains suppressed through trailing repair. Newly semi-internal parents produced by removals therefore do not replenish a restoration allowance within that interval. Since $n_t\leq2L+1\leq H$, admission does not refuse an otherwise eligible creation for budget reasons during the interval; controller and structural conditions remain independent.
+
+Limit setting contains no creation. Lowering its target uses BM-I2; raising the target preserves an already established smaller bound. Its maintenance and trailing repair likewise suppress restoration.
+
+**Falsifiers.** Two observations without intervening maintenance; a second split in one interval; restoration after maintenance begins; an uncounted G-creation path; using a requested but uncommitted limit; or resuming ordinary creation from degraded state.
+
+**OPEN-RETAINED-REFINEMENT.** A terminal at geometric depth $d$ has at least $d+1$ path nodes. At a successful plain-count boundary, $d\leq L-1$ whenever $L$ exists. This bounds retained depth but does not guarantee that a new split survives maintenance, a particular resolution is attained, or churn remains rare. A saturated chain can have both new children removed during the same observation. No constant-latency or accuracy bound follows from maintenance termination.
+
+The existing plateau bound $P\leq n$ gives $P\leq H$ while an effective ceiling is active. The stronger $\Phi\leq L$ boundary belongs only to a $\Phi$-limited alternative. The root-only measure is one, while a present plain-count hard limit must be at least three to derive a valid soft limit of at least one. At three, successful maintenance leaves only the root.
+
+Stated for the sequential execution model of §A.18. Interrupted ownership offers no certification transition in this model; the maintenance requirement after any future certification remains conditional.
 
 ## A.12 Semi-Internal Consumption Lemma
 
-A restoration declined by D-I5 does not consume a semi-internal node and does not increase this section's event bound.
+A restoration declined by D-I5 does not consume a semi-internal node. Maintenance suppresses restorations throughout its repair, so removal-created semi-internal parents cannot replenish the earlier interval’s allowance.
 
-**Lemma.** During any trailing rebalance, legacy promotions $L \leq S$ (semi-internal count at start).
+**Lemma.** Let $S_0$ be the semi-internal G-node count at the start of one uninterrupted pre-maintenance interval. Across every repair drain in that interval, legacy promotions total at most $S_0$.
 
-**Sketch.** Each LP consumes one semi-internal (converts it to internal by creating the missing child). No other rebalancing primitive (contraction, standard/skip promote) touches the G-Tree. No G-children are added or removed except by LP. The semi-internal pool can only shrink. Stock $S$, each draw costs 1, so $L \leq S$. $\square$
+**Proof.** Each legacy promotion creates one missing child and consumes one semi-internal parent. Split adds two children to a terminal and does not increase the semi-internal population. Contraction and standard or skip promotion change only the V-tree; no G-child removal occurs before maintenance. The stock can only shrink before maintenance starts, so all drains together consume at most $S_0$. During maintenance restoration is suppressed, including in trailing repair. $\square$
 
 ---
 
@@ -1360,7 +1530,7 @@ Everything is stated for the sequential execution model (§A.18). Liveness and c
 **Definitions.**
 - **Sequential model.** One mutation at a time; nothing observes its intermediate states.
 - **Mutation.** The outermost public operation. Its phases are aftermath, validation (which writes nothing), and commit (from the first write to successful completion).
-- **Guard.** The outermost mutation arms the guard at the start of its commit phase and disarms it on successful completion. Otherwise only a successful certification disarms it.
+- **Guard.** The outermost mutation arms the guard at the start of its commit phase and disarms it on successful completion. After interruption, disarming requires successful certification followed by required maintenance before ordinary reuse; a realisation may offer no such transition.
 - **Interruption.** The end of a commit phase before completion, with the graph still held.
 - **Status.** At a call boundary, a graph is interrupted if its guard is armed and usable otherwise. A mutation beginning on an interrupted graph treats it as interrupted through its aftermath phase.
 - **Copy.** An independent graph whose state, guard included, equals its source's at copying.
@@ -1374,18 +1544,20 @@ Everything is stated for the sequential execution model (§A.18). Liveness and c
   - **(U4) Governance, by policy.** V-I3 (§2.4) for the exact policy; V-I3-K (§A.8.4) in its place for finite nonnegative rounded values; the policy's own V-I3 comparison otherwise. Governance is established by a complete scan and a drain that completes. Completion is guaranteed only where §A.8 and §A.8.6 prove termination.
   - **(U5) Plateaus.** P-I1 to P-I5 (§9.4) hold for the current G-Tree.
   - **(U6) Queue.** The queue is empty, with no candidate in flight.
-- **Certification.** Either it establishes $U$ and disarms the guard, or it leaves the guard armed.
+- **Certification.** It either establishes $U$ or fails and leaves the guard armed. Success alone does not disarm the guard for ordinary reuse; required maintenance must also complete.
 - **M-I1.** A mutation proceeds on an interrupted graph only after a certification succeeds.
-- **M-O1.** Every refusal of the public mutation that validation can decide is made in validation. Creation admission is decided at the creation boundary.
-- **M-O2.** Only the outermost mutation arms and disarms the guard.
+- **M-O1.** A refusal that validation can decide for an observation precedes that observation's first commit write. In bulk insertion, refusal before any inner observation commits leaves ready ownership unchanged; a later inner refusal after an earlier observation commits interrupts the outer operation and leaves the graph degraded. The bulk operation need not validate all observations before its first commit. Creation admission is decided at the creation boundary.
+- **M-O2.** Only the outermost mutation arms and disarms the guard. After interruption, disarming requires successful certification followed by required maintenance before ordinary reuse; a realisation may offer no such transition.
+
+Ordinary usable state and degraded retained state are distinct. An interruption after commit begins removes ordinary mutation capability and gives no graph-read guarantee; a realisation may offer no reads. Deliberate degradation also withdraws ordinary mutation capability. Serialization of degraded records does not certify them. Successful completion of a mutation still in progress is not restoration after interruption.
 
 **Proposition A.18.1 (boundary).** Under M-O1 and M-O2:
-1. A validation refusal leaves the state and the guard unchanged.
+1. A validation refusal before the outer operation's first commit leaves the state and the guard unchanged; a later inner refusal leaves the outer operation interrupted and degraded.
 2. After an interruption, the guard is armed exactly when the interrupted call's commit phase had begun.
 3. No inner operation disarms the guard.
 4. A copy carries the guard as it was when copied.
 
-*Proof.* Validation writes nothing. The guard is armed only at the start of a commit phase, and disarmed only on successful completion or by a successful certification. $\square$
+*Proof.* Validation writes nothing, but an earlier inner observation can already have committed and armed the outer guard. The guard is disarmed only on successful completion or after successful certification and required maintenance. $\square$
 
 **Proposition A.18.2 (soundness under every provision).** Assume:
 - (i) construction yields $U$;
@@ -1398,7 +1570,7 @@ Then, under M-I1, every mutation that enters validation does so on a graph satis
 
 **Lemma A.18.3 (coherence is not completion).** Different histories can yield the same state satisfying $U$.
 
-*Proof.* An observation interrupted before its split becomes, once certified, the state of a completed observation whose split was declined. $\square$
+*Proof.* An observation interrupted before its split becomes, after certification and required maintenance, the state of a completed observation whose split was declined. $\square$
 
 **Lemma A.18.4 (prefix of indivisible blocks).** Suppose every mutation changes the G-shape and the stored own and importance values only in indivisible blocks, each mapping a G-shape to a G-shape. Then, after an interruption, those values equal the values after some prefix of the interrupted mutation's blocks. $\square$
 
