@@ -282,6 +282,8 @@ The following terms are used consistently throughout this specification:
 
 > _Note._ The standard and absolute configurations share the same value space and differ only in projection. Informally, when the distinction is unimportant, "standard modes" refers to both. Where precision matters, the specific configuration name is used.
 
+In the main body, `§PEWEI M-` names a section of the PEWEI part of this document, `§§PEWEI M-` names a range there, and `§CR` names a section of its contour-range part. Unqualified section references in the main body remain local to it. Within the PEWEI part, its own convention distinguishes local sections from the main body.
+
 ## Chapter 2. The Value Space
 
 The V-Tree requires its ranking values to inhabit an algebraic structure with specific properties. This chapter defines the structure (§2.1), its base axioms (§2.2), the optional properties that enable specific features (§2.3), the feature table those properties unlock (§2.4), the collapse theorem that simplifies the property landscape under ordinary addition (§2.5), the projection function that bridges ledger values to governance importance (§2.6), the recommended configurations for common use cases (§2.7), and the binding that connects the abstract framework to concrete G-node fields (§2.8).
@@ -449,7 +451,7 @@ The property hierarchy separates into structural and semantic groups:
 
 Features are unlockable, not tier-gated. An implementation can check which properties its value space satisfies and enable the corresponding fast paths. No runtime dispatch — the checks are resolvable at construction time (or compile time for monomorphic instantiations).
 
-> _Note (regrouping)._ Contraction (§11.3) takes a 3-node parent with children $\lbrace h, a, b\rbrace$ and produces a 2-node with children $\lbrace h, s\rbrace$ where $s.\text{int} = a \oplus b$. Exact P5 makes the parent's old and new aggregates equal. IEEE additions can change their rounded center under this regrouping, so changed enclosing V-nodes are refolded through the root before dependent comparisons. Finite NonNegative governance compares exact represented-leaf keys, using certified intervals or exact fallback as specified in §6.2.1 and §11.13. A native float center comparison or an iteration ceiling alone does not establish successful repair. Pseudocode comments in §§11.3–11.5 about propagation-free rearrangement describe the exact P5 case only.
+> _Note (regrouping)._ Contraction (§11.3) takes a 3-node parent with children $\lbrace h, a, b\rbrace$ and produces a 2-node with children $\lbrace h, s\rbrace$ where $s.\text{int} = a \oplus b$. Exact P5 makes the parent's old and new aggregates equal. IEEE additions can change their rounded center under this regrouping, so changed enclosing V-nodes are refolded through the root before dependent comparisons. Governance of finite nonnegative rounded values compares exact represented-leaf keys, using certified intervals or exact fallback as specified in §6.2.1 and §11.13. A native float center comparison or an iteration ceiling alone does not establish successful repair. Pseudocode comments in §§11.3–11.5 about propagation-free rearrangement describe the exact P5 case only.
 
 > _Note (ghost detection vs. ghost fast path)._ A **ghost** is an entry whose importance equals $\nu$. Under P2, $\nu$ is the minimum element of $I$, so a ghost has the lowest possible importance. Under P4, absorbing a ghost's value is a no-op ($\nu \oplus a = a$), enabling the fast eviction path. P2 provides a **semantic** signal: "importance equals $\nu$" means "at minimum, never observed." P4 provides the **computational** fast path. Under ordinary addition on $[0, \infty)$, P2 implies P4 (P2 forces $\nu = 0$ on this carrier, giving P4), so the distinction does not arise. On other carriers (e.g., $[1, \infty)$ with $\nu = 1$), P2 holds without P4 — ghosts are detectable but the fast path is unavailable. For general value spaces, P4 is the enabling property; P2 adds interpretive clarity but is neither necessary nor sufficient for the fast path.
 
@@ -761,7 +763,7 @@ These contracts are stated for the sequential execution model (§17.3). A concur
 A-I1 and its contracts do not apply to:
 - signed carriers;
 - carriers with rounded arithmetic, whose comparisons and certificates follow §6.2.1;
-- images built outside the structure (PEWEI §10.4), whose arithmetic reports unrepresentable results itself;
+- images built outside the structure (§PEWEI M-10.4), whose arithmetic reports unrepresentable results itself;
 - sampling weights.
 
 Nothing here states liveness or cost.
@@ -3691,7 +3693,7 @@ A deepest-first heuristic — resolving violations at greater V-depth before sha
 
 #### 11.1.3 Lifecycle Invariant
 
-**Q-I1 (Boundary Emptiness).** On a valid tree within the applicable stopping theorem’s scope, a public operation entered after successful initialization or a successful prior drain has an empty queue, and successful completion leaves the queue empty after all required drains. A failed drain, including structural failure under V-K4, does not establish this boundary invariant; recovery must validate/rebuild and establish governance before normal reuse.
+**Q-I1 (Boundary Emptiness).** On a valid tree within the applicable stopping theorem’s scope, a public operation entered after successful initialization or a successful prior drain has an empty queue, and successful completion leaves the queue empty after all required drains. A failed drain, including structural failure under V-K4, does not establish this boundary invariant. If the commit ends on that failure, the graph is interrupted and its guard remains armed; a later mutation proceeds only if certification of the usable-graph requirements succeeds, and otherwise refuses (M-I1, §17.4).
 
 Public operations are `observe()` (§8.2), `decay()` (§14.4), and standalone `check_evictions()` (§12.6). Q-I1 is maintained by the following protocol:
 
@@ -3699,7 +3701,7 @@ Public operations are `observe()` (§8.2), `decay()` (§14.4), and standalone `c
 - **Drainage.** The queue is drained by `rebalance()` (§11.8), which is called at every point where violations may have been pushed: Step 6 of `observe()`, Phase 3 of `check_evictions()`, and Phase 4 of `decay()`.
 - **Transient non-emptiness.** Between population and drainage within the interior of a public operation, the queue may be non-empty. No external operation (query, sample, or concurrent observation) may execute during this window under the sequential model (§17.3).
 
-Q-I1 follows on successful paths from complete scheduling and successful drains at each required boundary. The stopping guarantees are scoped by §11.13 and the exact theorem in §11.13 or the selected finite nonnegative rounded theorem in §11.13. Structural validity, the relevant arithmetic premises and complete coverage are required; a failure return with work left is not a successful boundary, and merely discarding work cannot establish Q-I1.
+Q-I1 follows on successful paths from complete scheduling and successful drains at each required boundary. The stopping guarantees have the exact or selected finite nonnegative rounded premises stated in §11.13. Structural validity, the relevant arithmetic premises and complete coverage are required; a failure return with work left is not a successful boundary, and merely discarding work cannot establish Q-I1.
 
 Within a single `observe()` call, two drain points exist: Step 6 drains violations from Steps 3 and 5; Phase 3 of `check_evictions()` (Step 7) drains violations from Phase 2 evictions. Immediately after a successful Step 6 the queue is empty; Steps 6b–7 Phase 2 may repopulate it before Phase 3 drains again. The same two-drain pattern appears in `decay()`: Phase 4 drains violations from Phase 3, and Phase 5's `check_evictions()` drains eviction-triggered violations. Q-I1 holds at the successful outer boundary in both cases under the stated premises.
 
@@ -4901,8 +4903,8 @@ function check_evictions():
 
     // Phase 3: Trailing rebalance — resolve all eviction-triggered violations.
     // Entry intensities are fixed during this drain except for zero heirs.
-    // Termination requires the full exact premises of §11.13 or
-    // the selected finite IEEE protocol of §6.2.1 and §11.13.
+    // Termination requires the exact or selected finite nonnegative
+    // rounded premises of §11.13.
     // The semi-internal quota bounds legacy creation, not all repairs.
     // Structural failure ends unsuccessfully; no queue guarantee follows.
 
@@ -6312,9 +6314,9 @@ the root has no geo-parent, the loop body never executes. Under subtree
 annihilation, all G-ancestors above the subtree root decrease by the
 subtree's pre-decay sum. Cost: $O(d_{\text{root}})$.
 
-_Phase 3_ recomputes all V structural folds and cache pairs bottom-up, then scans the whole V tree for the applicable governance predicate, including for subtree decay. This covers self and nephew violations without a separate affected-entry walk. Native fixed-width folds and the native scan cost $O(|V|)$. For the selected finite nonnegative rounded protocol, count maintenance precedes comparison and the full key scan costs $O(D+LB)$ by streaming or $O(LB)$ using temporary bottom-up keys, with the entry count $L$, depth sum $D$ and key width $B$ defined in §6.2.1; this is in addition to the linear paired refold. No preservation case bypasses the scan.
+_Phase 3_ recomputes all V structural folds and cache pairs bottom-up, then scans the whole V tree for the applicable governance predicate, including for subtree decay. This covers self and nephew violations without a separate affected-entry walk. Native fixed-width folds and the native scan cost $O(|V|)$. For the selected finite nonnegative rounded protocol, count maintenance precedes comparison and the full key scan costs $O(D+nB)$ by streaming or $O(nB)$ using temporary bottom-up keys, with the entry count $n$, depth sum $D$ and key width $B$ defined in §6.2.1; this is in addition to the linear paired refold. No preservation case bypasses the scan.
 
-_Phase 4_ drains the resulting queue, with represented leaf weights fixed except for zero legacy heirs. Termination requires the exact premises of §11.13 or the selected IEEE premises of §11.13. A scan finding no violations permits an immediate empty-queue return; annihilation and detail flush are not skip conditions. Repair cost depends on actual primitives and comparisons, as costed with those theorems; no universal $O(S h_V)$ work bound follows from the stopping proof. Structural failure ends the drain unsuccessfully and cannot publish restored governance.
+_Phase 4_ drains the resulting queue, with represented leaf weights fixed except for zero legacy heirs. Termination requires the exact or selected finite nonnegative rounded premises of §11.13. A scan finding no violations permits an immediate empty-queue return; annihilation and detail flush are not skip conditions. Repair cost depends on actual primitives and comparisons, as costed with those theorems; no universal $O(S h_V)$ work bound follows from the stopping proof. Structural failure ends the drain unsuccessfully and cannot publish restored governance.
 
 _Phase 5_ runs the eviction scan after a successful Phase 4, regardless of scaling direction. Attenuation or annihilation can expose low-importance entries; amplification can displace bystanders. Remove eligible unprotected contour cells, perform the required absorption/removal dependency maintenance and drain eviction-triggered violations. Zero absorption permits the ghost fast path for unchanged numerical values, but does not exempt structural candidates or bound the trailing repair work.
 
@@ -7623,7 +7625,7 @@ average since all entries have equal weight.
 
 An observation's write set includes its receiving G-node, affected G and V ancestors, nearby uncle neighborhoods, plateau bases that change, and any split or eviction it induces. The sequential model has one mutation at a time and no observer of intermediate states. Aggregates follow the actual stored values (A-O2); qualifying prospective totals and creation measures are checked before their guarded writes (A-O5, D-I5).
 
-**Shared aggregate paths.** Two observations may touch the same G or V ancestors. Exact addition is commutative, but a stored change still has to be derived from captured prior and new parts under Exact Difference; rounded refolds must use current children. A concurrent realisation makes each prospective check indivisible with its commit and publishes coherent aggregate and cache values. Atomic addition by itself does not establish those obligations.
+**Shared aggregate paths.** Two observations may touch the same G or V ancestors. Exact addition is commutative, but a stored change still has to be derived from captured prior and new parts under Exact Difference; rounded refolds must use current children. A concurrent realisation makes each prospective check indivisible with its commit and publishes a coherent snapshot for queries and sampling, including current aggregate and cache values. Atomic addition by itself does not establish those obligations.
 
 **Local structural paths.** Violation detection reads a node, its parent and grandparent, and the grandparent's children (§11.2). A primitive changes a bounded neighborhood around that relationship (§§11.3–11.6). Splits and evictions additionally touch the corresponding G-parent, V-parent, flags and plateau bases. Repairs of a violation at V-depth $d$ affect the levels $d$, $d-1$ and $d-2$ locally; a later side effect can schedule another repair elsewhere.
 
