@@ -178,9 +178,9 @@ When a child is evicted: the parent absorbs that child's accumulated value, part
 
 #### 1.5.2.3 Restoration (Legacy Promotion)
 
-When the parent earns legacy promotion: the parent's V-entry earned a competitive promotion by outgrowing every one of its uncles (a V-I3 violation). The promotion restores the missing child (§11.6), the parent goes back above the contour, and its entry freezes as a benchmark. The overlapping reinforcement dissolves — both halves are now self-defending.
+When the parent earns legacy promotion: its V-entry has outgrown every one of its uncles (a V-I3 violation), and admission permits restoration (§7.2). The missing child returns (§11.6), the parent goes back above the contour, and its entry freezes as a benchmark. If admission declines, skip promotion resolves the violation without creating a child.
 
-The V-Tree's competitive mechanism is the gate — no separate operation or threshold is needed. The contour grows through competition.
+Competition selects a restoration candidate; D-I5 admits its creation at the boundary. No separate regrowth operation or importance threshold is needed.
 
 ### 1.5.3 The Competitive Mechanism
 
@@ -194,7 +194,7 @@ Three siblings of comparable importance under a 3-node parent coexist without vi
 
 ## 1.6 Design Principles
 
-The following principles are individually named for cross-reference throughout the specification. Each captures a structural commitment that shapes the architecture.
+The following principles are individually named for cross-reference throughout this document. Each captures a structural commitment that shapes the architecture.
 
 ### 1.6.1 Catalytic Creation
 
@@ -210,7 +210,7 @@ The V-Tree is a bracket. G-node entries are competitors at the leaves. Structura
 
 ### 1.6.4 Single-Entry Accounting
 
-Each observation updates exactly one V-entry's importance — the receiving node's. The V-Tree's total importance is determined by the value space and projection; under the standard configuration it equals the G-Tree root's sum, under absolute projection the total absolute observation volume $\sum |\Delta_i|$. No double-counting, clean accounting.
+Each observation updates exactly one V-entry's importance — the receiving node's. The V-Tree's total importance is the fold of its stored entry importances. Under the standard exact configuration it agrees with the G-root sum; other projections can produce a different, derived total (§2.9.2). No entry is stored twice.
 
 ### 1.6.5 Max-Uncle Stability
 
@@ -218,19 +218,17 @@ The heaviest uncle acts as a shield. Three siblings of comparable importance coe
 
 ### 1.6.6 Contour as Interface
 
-The G-Tree's bottom contour is the observation-receiving surface — the tree's external interface. Refinement adds resolution to the contour. Eviction removes it. Nodes are the implementation; the contour is what the tree exposes. Stability guarantees are stated in terms of contour cells, not individual nodes.
+The G-Tree's bottom contour is the observation-receiving surface — the tree's external interface. Refinement adds resolution to the contour. Eviction removes it. Nodes realise the structure; the contour is what the tree exposes. Stability guarantees are stated in terms of contour cells, not individual nodes.
 
 ### 1.6.7 Legacy Promotion
 
-When a semi-internal entry earns competitive promotion, the promotion itself restores the missing child. The V-Tree's competitive mechanism is the gate — no separate operation or threshold is needed. The contour grows through competition.
+When a semi-internal entry earns competitive promotion, it restores the missing child only if D-I5 admits the creation; otherwise skip promotion resolves the violation. Competition selects a restoration candidate; D-I5 admits its creation at the boundary. No separate regrowth operation or importance threshold is needed.
 
 ### 1.6.8 Bottom-Up Contraction
 
 Eviction removes only unprotected contour cells — G-nodes with zero children. Parents absorb the evicted value and may themselves join the contour, eligible for eviction in the next round. The contour coarsens through gradual tip-smoothing, never catastrophic subtree removal.
 
 ---
-
-## 1.7 Separation of Concerns
 
 ### 1.6.9 Bounded Parts
 
@@ -245,6 +243,8 @@ G-nodes enter the tree only through creations that are admitted, at the moment t
 ### 1.6.11 Defined Aftermath
 
 A mutation interrupted after it began to write leaves a graph that no later mutation uses until a certification of that graph succeeds. If no certification is available, or it fails, the later mutation refuses. A refusal before the first write is not an interruption.
+
+## 1.7 Separation of Concerns
 
 ### 1.7.1 Mechanism vs. Policy
 
@@ -335,7 +335,7 @@ P0 is the floor. Nothing beyond P0 is assumed by the structural algorithms (reba
 
 ### 2.2.2 Closure and Well-Typing
 
-Closure ensures that aggregating two importance values produces a valid importance value. Without it, V-I1 (structural sum invariant) cannot be stated — the parent's aggregate might not inhabit the carrier.
+Closure ensures that aggregating two importance values produces a value in the mathematical carrier. A finite realisation can still find the result unrepresentable in its stored set (§2.9.1); its prospective total is checked before use (A-O5).
 
 Well-typing ensures that freshly created entries carry a valid importance. Without it, initialization and catalytic split (§10.2) would produce entries with values outside the carrier.
 
@@ -444,7 +444,8 @@ The property hierarchy separates into structural and semantic groups:
 | Violation-free structural nodes after split     | P3                | $\nu \oplus \nu = \nu$ so new structural node = ground                                          |
 | Sum-propagation early termination               | P4                | Adding $\nu$ is a no-op; propagation can stop                                                   |
 | Propagation-free structural rearrangement       | P5                | Contraction and promotion regroup children; associativity ensures the parent's sum is unchanged |
-| Correct multi-level structural aggregation      | P5                | Parenthesisation of sums irrelevant                                                             |
+| Correct multi-level structural aggregation      | P5                | Parenthesisation of exact sums irrelevant                                                       |
+| Representable designated folds (A-I1)           | Exact arithmetic, nonnegative initial segment, P2, P4, P5 | Every bounded fold is at most its represented carrier total (§2.9) |
 
 Features are unlockable, not tier-gated. An implementation can check which properties its value space satisfies and enable the corresponding fast paths. No runtime dispatch — the checks are resolvable at construction time (or compile time for monomorphic instantiations).
 
@@ -804,7 +805,7 @@ uncovered half is published with the child's geometric depth. A clipped
 range tile or plateau union is not itself a dyadic cell, so its backing
 depth does not assert alignment of the whole range.
 
-Coordinate entry points reject NaN before routing. Midpoint, end and width
+Coordinate admission rejects NaN before routing. Midpoint, end and width
 operations reject invalid depth, start, alignment and ordering in both build
 profiles. Projection to binary64 is an approximation used for
 pro-rating, never for cell identity or endpoint comparison.
@@ -995,7 +996,7 @@ A G-node exists in one of three states:
 
 The following predicates formalize the three states and the two
 orthogonal properties — exposure and dependents — that govern
-operations throughout the specification.
+operations throughout this document.
 
 ```
 has_dependents(g) → bool:
@@ -1273,6 +1274,8 @@ own. No inversion occurs. Leaves are where the two trees agree.
 
 ### 5.4 Invariants
 
+Under A-I1 (§2.9), a designated exact nonnegative fold is bounded by the represented total of its carrier; the certificate terms for rounded folds are defined in §6.2.1.
+
 $$\textbf{G-I1 (Summation):}\quad g.\text{sum} = g.\text{own} + \textstyle\sum_{c\thinspace\in\thinspace\text{children}(g)} c.\text{sum}$$
 
 For exact values this is checked native equality. For IEEE values the
@@ -1350,6 +1353,8 @@ function range_sum(g, a, b) → T:
     child_sum ← range_sum(g.left, a, b) + range_sum(g.right, a, b)
     overlap ← min(g.r, b) − max(g.l, a)
     own_share ← prorate(g.own, overlap, extent(g.l, g.r))
+    if the ledger meets A-I1 and lacks Bounded Share:
+        own_share ← min(own_share, g.own)
     return own_share + child_sum
 ```
 
@@ -1363,10 +1368,7 @@ Range pro-ration capability (§8.8). Without it, only **aligned** range
 queries are supported: queries where $[a, b)$ is a union of node
 boundaries, so every visited node is either fully contained or fully
 excluded. The core ledger type ($\text{zero}, +$) does not guarantee
-pro-ration. For integer $T$, the behaviour of integer division in the
-pro-ration (truncation direction, rounding) is implementation-defined;
-the sum of pro-rated shares across a full partition may not exactly
-equal $g.\text{own}$ under truncating division.
+pro-ration. Range pro-ration keeps its own contract for every ledger, including integer and signed ledgers. Integer rounding can make shares across a partition fail to sum exactly to $g.\text{own}$. On an exact nonnegative ledger meeting A-I1, a partial range sum uses each share according to A-O3 (§2.9.3), which keeps every designated partial fold bounded without changing the pro-ration operation.
 
 > _Design note (semi-internal pro-ration)._ For a semi-internal node,
 > $g.\text{own}$ conflates two populations with different spatial
@@ -1717,13 +1719,7 @@ position in the map. The mirror is always consistent with the tree.
 - **Length:** $O(1)$ — the plateau count as a structural heartbeat. Rising
   means the tree is learning new structure; falling means it is forgetting.
 
-Incremental maintenance: `observe` recomputes affected basis elements'
-contributions along the propagation path, $O(\text{depth})$ — specifically,
-Step 4's upward `g.sum` walk (§8.2) updates every basis element on the
-propagation path, so plateau `sum` fields, which are derived from those
-`g.sum` values, are implicitly maintained without a separate update step.
-`refine`
-and `evict` insert or remove $O(1)$ ordered map entries, $O(\log P)$ each.
+Incremental maintenance: `observe` refolds the affected G ancestors from current stored values (§8.2), then refreshes plateau bases on the changed path. Plateau sums are current at every publication boundary (A-O2). `refine` and `evict` insert or remove $O(1)$ ordered map entries, $O(\log P)$ each.
 Temporal scaling (`decay()`, §14) updates all $O(P)$ plateaus; dominated by the $O(|G|)$ scaling cost itself.
 
 **The contour governs.** The operations that mutate the G-Tree —
@@ -1838,7 +1834,7 @@ empty during operation.
 
 $$\textbf{V-I1 (Summation):}\quad v.\text{int} = \sum_{c\thinspace \in\thinspace v.\text{children}} c.\text{int} \qquad \text{for every structural V-node}$$
 
-V-I1 must hold whenever $v.\text{int}$ is read for sampling (§6.5),
+At every publication boundary V-I1 holds for every structural node. Within a mutation it must hold whenever $v.\text{int}$ is read for sampling (§6.5),
 violation detection (§11.2), or structural aggregation (§11.3). It is a
 correctness condition on the values that callers observe, not a constraint
 that must hold at every intermediate machine state. How and when
@@ -1851,7 +1847,7 @@ $$\textbf{V-I2 (Branching):}\quad |\thinspace v.\text{children}\thinspace| \in \
 
 $$\textbf{V-I3 (Max-Uncle):}\quad c.\text{int}\ \leq\ \max\negthinspace\bigl\lbrace u.\text{int} : u \in \text{siblings}(p,\thinspace g)\bigr\rbrace \qquad \text{for every V-node } c \text{ with parent } p \text{ and grandparent } g$$
 
-The finite NonNegative IEEE specialization is V-I3-K in §6.2.1. Replace each structural `int` in the governance relation by K, the exact sum of authoritative represented V-entry intensities below that node. C02 requires each standard entry intensity to equal its backing G own; caches are not reference leaves. Certified current intervals decide strict order, valid zero-radius singleton centers also decide equality, and unresolved comparisons use exact leaf sums with leftmost ties. Refold/cache refresh precedes every dependent comparison. Public invariant checks and debug audits use K as well; rounded center order is not this invariant. V-K1/V-KO in §6.2.1 specify comparison obligations, V-K2–V-K4 in §11.1.6 specify state/producer/queue obligations, and §11.13 proves stopping when those obligations hold. Signed/nonfinite and Exact/Opaque retain their declared regimes.
+The finite nonnegative rounded specialization is V-I3-K in §6.2.1. Replace each structural `int` in the governance relation by K, the exact sum of authoritative represented V-entry intensities below that node. The copy-coherence clause of §2.9.2 requires each standard entry intensity to equal its backing G own; caches are not reference leaves. Certified current intervals decide strict order, valid zero-radius singleton centers also decide equality, and unresolved comparisons use exact leaf sums with leftmost ties. Refold/cache refresh precedes every dependent comparison. Public invariant checks and debug audits use K as well; rounded center order is not this invariant. V-K1/V-KO in §6.2.1 specify comparison obligations, V-K2–V-K4 in §11.1.6 specify state/producer/queue obligations, and §11.13 proves stopping when those obligations hold. Signed/nonfinite and exact and opaque retain their declared regimes.
 
 A node is in violation only when it is strictly heavier than **every**
 uncle. In a 2-node grandparent (one uncle), the node must beat that single
@@ -2396,7 +2392,7 @@ This instance illustrates the definition. Other measures satisfy (M1) to (M4), a
 #### 7.5.1 The Semi-Internal Consumption Lemma
 
 > **Lemma.** During any trailing rebalance (Phase 3 of `check_evictions`
-> or Step 6 of `observe`), the number of legacy promotions $L$ satisfies
+> or the rebalance portion of `observe`), the number of legacy promotions $L$ satisfies
 > $L \leq S$, where $S$ is the semi-internal G-node count at the start of
 > that rebalance.
 >
@@ -2443,7 +2439,7 @@ If tracking $S$ is undesirable, a static bound suffices.
 > (§12.10): $|G| - 1$ semi-internal nodes each with one child, ending at
 > a single terminal. $\square$
 
-The static proxy $2|G|-1$ bounds $\Phi$ from above because $S\leq|G|-1$. Admitting a creation against that proxy is conservative: it can decline a restoration that would leave $\Phi$ unchanged, but it still gives $|G|\leq\mu\leq H$ when the proxy is chosen as the admissible measure.
+The static proxy $2|G|-1$ bounds $\Phi$ from above because $S\leq|G|-1$. It is not itself an admissible measure: restoration raises it. Checking the proxy after every creation is a conservative sufficient test for $\Phi\leq H$; it may decline a restoration that would leave $\Phi$ unchanged. Admission against the worked measure remains the exact test.
 
 #### 7.5.6 Eviction Pass Accounting
 
@@ -2490,57 +2486,32 @@ throughout.
   precondition eliminates ambiguity about whether a zero-delta
   observation constitutes a meaningful event.
 
+A-O5 requires any qualifying prospective ledger and importance totals to be representable before the first write. This refusal is decided during validation (M-O1); split admission is decided later at each creation boundary (D-I5).
+
 ---
 
 ### 8.2 The Algorithm
 
 ```
 function observe(x, Δ):
-
-    // Step 1: Validate and route to the receiving node
-    reject if x is NaN                          // §8.1
-    x ← clamp(x, 0, 2^N)                       // §8.1
-    assert Δ ≠ 0                                // §8.1
-    receiver ← route_to_receiver(G_root, x)     // §5.2
-
-    // Step 2: Accumulate in the ledger
-    receiver.own ← receiver.own + Δ             // §8.3.2
-
-    // Step 3: Update importance, propagate V-sums, detect violations
-    assert receiver.entry ≠ null                // §8.3.3
-    receiver.importance ← π(receiver.importance, Δ)   // §2.6; configurations §8.6
-    propagate_v_sums(receiver.entry)            // §8.9
-    check_id ← receiver.entry
-    while check_id ≠ null:
-        if is_violated(check_id): push check_id // §11.11.2
-        check_id ← check_id.val_parent
-
-    // Step 4: Propagate G-Tree sums upward
-    g ← receiver
-    while g ≠ null:
-        g.sum ← g.sum + Δ                      // §8.3.4
-        g ← g.geo_parent
-    // Note: plateau sums (§5.6.7) are derived views of basis elements'
-    // g.sum fields; the upward walk above implicitly maintains them.
-
-    // Step 5: Attempt contour refinement
-    attempt_refine(receiver)                    // §10.1
-
-    // Step 6: Restore V-I3
-    rebalance()                                 // §11.8
-
-    // Step 6b: Adjust depth gates if budget pressure exists
-    adjust_depth_gates()                        // §7.4
-
-    // Step 7: Evict unprotected contour cells past depth threshold
-    check_evictions()                           // §12.6
+    validate x and Δ; route to receiver
+    compute qualifying prospective totals; refuse if unrepresentable
+    prior_own ← receiver.own
+    prior_importance ← receiver.importance
+    // The commit phase begins with the next write.
+    receiver.own ← accumulate_T(prior_own, Δ)
+    receiver.importance ← π(prior_importance, Δ)
+    refold V ancestors from current children; refresh child caches
+    enumerate changed-key and uncle candidates
+    refold G ancestors from current own values and children
+    refresh affected plateau sums
+    attempt_refine(receiver) subject to D-I5 at creation
+    rebalance the complete queue
+    adjust_depth_gates()
+    check_evictions()
 ```
 
-The pseudocode uses `+` between a $T$-valued accumulator and $\Delta$.
-When the observation type equals the ledger type ($O = T$), this is
-ordinary addition. When $O \neq T$, each `+` should be read as the
-observation type's mapping function $\text{accumulate}_T: (T, O) \to T$.
-The distinction is developed in §8.5; the common case is $O = T$.
+Each carrier follows the value it actually stored. Under Exact Difference a captured prior aggregate may instead receive the stored change from the captured prior part to the new part (A-O2). The requested observation amount is not itself a change to an aggregate when a mapping rounds or saturates. Before publication, all stored folds and caches are current.
 
 ---
 
@@ -2567,75 +2538,15 @@ Cost: $O(d_{\text{geo}})$, at most $O(N)$.
 
 #### 8.3.2 Step 2: Ledger Accumulation
 
-Only the receiver's `own` field is updated. All other G-nodes are
-updated through sum propagation in Step 4. The receiver is the unique
-contour cell for coordinate $x$ — one mutation site, no ambiguity.
-
-When $O \neq T$, the bare `+` should be read as
-$\text{accumulate}_T(\text{receiver.own}, \Delta)$ (§8.5).
+Validation has already checked qualifying prospective totals and captured the receiver's prior own value. The commit phase starts when the receiver stores $\text{accumulate}_T(\text{prior own},\Delta)$ (§8.5). No other G-node receives the observation directly. Aggregates later follow this stored value, including any rounding or saturation; they are not updated by an assumed $\Delta$.
 
 #### 8.3.3 Step 3: Importance Update and Violation Detection
 
-Step 3 performs three logically distinct operations in sequence.
-
-**(a) Importance accumulation.** The receiver's importance is updated
-through the user-supplied `accumulate_importance` function, defined
-via the projection $\pi$ (§2.6; concrete configurations in §8.6).
-The V-entry references `receiver.importance` (G-I4), so it sees the
-new value immediately.
-
-**(b) V-sum propagation.** `propagate_v_sums(receiver.entry)` (§8.9)
-walks structural ancestors, recomputing aggregates via the
-`Importance` interface's `Add` method. This restores V-I1 at every
-structural node on the root-ward path.
-
-**(c) Ancestor violation walk.** The importance increase may cause
-the entry itself or any structural ancestor to exceed its uncle.
-The walk checks `is_violated` (§11.2) at every node from the entry
-to the V-root, pushing violators to the rebalance queue:
-
-```
-    check_id ← receiver.entry
-    while check_id ≠ null:
-        if is_violated(check_id): push check_id
-        check_id ← check_id.val_parent
-```
-
-This catches both direct violations (the entry outgrew its uncle)
-and indirect violations (a structural ancestor's aggregate grew past
-_its_ uncle). The walk costs $O(h_V)$, matching `propagate_v_sums`
-— the two can share the same ancestor traversal in implementation.
-
-**Why the assertion holds.** The assertion `receiver.entry ≠ null`
-documents an invariant, not a conditional. Every live G-node has an
-entry: initialization creates the root with an entry (§15), splits
-create children with entries (§10.2, §10.3), legacy promotion creates
-new nodes with entries (§11.6), and eviction destroys the entry and
-G-node simultaneously (§12.5). A destroyed G-node cannot be a
-receiver (it has been deallocated and is not reachable by routing).
+The receiver's importance is updated from its captured prior value through the projection $\pi$. Its V-entry refers to that value (G-I4), or a copy is refreshed to agree with it. Structural V intensities and child caches are refolded upward from current children. The changed entry and affected ancestors, including weakened uncle neighborhoods on a decrease, are examined and candidates queued under V-K3 where that regime applies. This walk costs $O(h_V)$ before any exact-key fallback or structural repair.
 
 #### 8.3.4 Step 4: G-Tree Sum Propagation
 
-The walk from receiver to G-root adds $\Delta$ to every ancestor's
-`sum`, restoring G-I1:
-
-```
-    g ← receiver
-    while g ≠ null:
-        g.sum ← g.sum + Δ
-        g ← g.geo_parent
-```
-
-Cost: $O(d_{\text{geo}})$, at most $O(N)$. This touches only the
-G-Tree — no V-Tree fields are read or written. When $O \neq T$,
-each `+` is the observation mapping (§8.5).
-
-**Independence from Step 3.** Steps 3 and 4 modify different trees'
-aggregates. `propagate_v_sums` reads V-entries' importance (updated
-in Step 3a) and writes V-structural aggregates. G-sum propagation
-reads and writes G-nodes' sums. The two are independent and could
-execute in either order. The current ordering (V before G) is a
-convention, not a correctness requirement.
+Recompute each G sum from the stored own value and current child sums, beginning at the receiver and walking to the root (G-I1). Refresh affected plateau sums from their current bases. Under Exact Difference, applying the captured stored change to an identified prior aggregate is also valid (A-O2). Every fold reads current operands, so A-I1 applies when its carrier premises hold. The path cost is $O(d_{\text{geo}})$ apart from plateau maintenance.
 
 #### 8.3.5 Step 5: Contour Refinement
 
@@ -2660,7 +2571,7 @@ pushed in Step 3 and all sets must be in the queue before
 
 #### 8.3.6 Step 6: Rebalancing
 
-`rebalance()` (§11.8) drains the violation queue populated by Steps 3 and 5, using the four primitives and their side-effect candidates. Termination has the exact premises of §11.13 or the selected finite NonNegative IEEE premises of §6.2.1 and §11.13, as summarized in §11.13; neither P2 alone nor bounded entry creation proves it. After a successful complete drain on a valid tree with complete scheduling, the applicable governance invariant holds everywhere. Structural failure does not certify completion.
+`rebalance()` (§11.8) drains the violation queue populated by Steps 3 and 5, using the four primitives and their side-effect candidates. Termination has the exact premises of §11.13 or the selected finite nonnegative rounded premises of §6.2.1 and §11.13, as summarized in §11.13; neither P2 alone nor bounded entry creation proves it. After a successful complete drain on a valid tree with complete scheduling, the applicable governance invariant holds everywhere. Structural failure does not certify completion.
 
 #### 8.3.6b Step 6b: Dynamic Depth Adjustment
 
@@ -2719,38 +2630,7 @@ no explicit flag or lock is involved.
 
 #### 8.4.3 Transient Invariant Windows
 
-Between steps, the two trees pass through states where specific
-invariants are temporarily violated. Under the sequential model
-(§17.3), no external operation (query, sample, or concurrent
-observation) occurs during these windows.
-
-| After step | G-I1 (Sum)                               | V-I1 (V-Sum)                       | V-I3 (Uncle)                                            |
-| ---------- | ---------------------------------------- | ---------------------------------- | ------------------------------------------------------- |
-| Step 2     | **Violated** at receiver and ancestors   | Holds                              | Holds (V-Tree untouched)                                |
-| Step 3     | **Violated** (G-sums not yet propagated) | **Restored** by `propagate_v_sums` | Violations detected and queued                          |
-| Step 4     | **Restored** by sum propagation          | Holds                              | Violations still queued                                 |
-| Step 5     | Holds                                    | Holds (new entries at $\nu$)       | Additional violations may be queued                     |
-| Step 6     | Holds                                    | Holds                              | **Restored** by `rebalance()`                           |
-| Step 6b    | Holds                                    | Holds                              | Holds (depth gates adjusted; no structural changes)     |
-| Step 7     | Holds                                    | Holds                              | Holds (trailing rebalance resolves eviction violations) |
-
-**Notable windows:**
-
-- **Steps 2–4.** G-I1 is violated: the receiver's `own` has increased
-  but `sum` fields along the ancestor path have not. No G-Tree query
-  should execute during this window.
-
-- **Steps 3–6.** V-I3 violations exist in the queue but are not yet
-  resolved. The V-Tree's shape is valid (V-I1, V-I2, V-I5 all hold)
-  but the competitive ranking does not reflect the new importance.
-  Sampling during this window would use stale structural positions.
-
-- **Steps 3–4 (cross-tree).** After Step 3, the V-Tree total reflects
-  the new observation (importance updated and propagated), but the
-  G-Tree root sum does not (sum propagation hasn't run). The two
-  trees' totals disagree. This is cosmetic under the sequential
-  model — no operation reads both totals — but concurrent
-  implementations must ensure consistent snapshots (§17.3).
+After the commit phase begins, G, V and plateau aggregates may be stale until their affected paths have been refolded. A fold in this window reads only current values or identified prior-state values as A-O2 permits; no part is held at both ends of a transfer when a designated fold runs (A-O1). Governance candidates may remain queued until the complete drain. Under the sequential model (§17.3), no query or sampling draw observes these intermediate states. If the mutation ends during this window, §17.4 governs the interrupted graph; partial writes are not published as a usable state.
 
 ---
 
@@ -2773,7 +2653,7 @@ deterministic mapping, not a monoid:
   produce the same output).
 - $\text{accumulate}_T(\text{zero}_T, \delta)$ must produce a
   well-defined $T$ — this serves as the $O \to T$ conversion path.
-  If it produces garbage, any auxiliary sum maintenance drifts.
+  An unrepresentable result is refused before writing where A-O5 applies. Aggregates follow the actual stored result under A-O2, so the mapping cannot silently leave them on a requested rather than stored change.
 
 #### 8.5.2 When $O = T$
 
@@ -2984,10 +2864,7 @@ importance. The operation is universal across all configurations.
 
 #### 8.7.1 Universal Absorption Rule
 
-When entry $g$ is evicted with parent $p$:
-
-1. **Ledger absorption:** $p.\text{own} \leftarrow p.\text{own} + g.\text{sum}$ (§12.5 Step 1)
-2. **Importance absorption:** $p.\text{importance} \leftarrow p.\text{importance} \oplus g.\text{importance}$
+When entry $g$ is evicted with parent $p$, first capture the child's G sum and importance and the parent's prior own and importance. Withdraw the child's own and entry contributions before depositing their captured values in the parent. The parent then receives the child's G sum in its ledger own value and the child's importance in its importance value; affected aggregates are refolded from the resulting stored parts. This order prevents a designated fold from counting the moved value twice (A-O1).
 
 Step 2 uses the value space's aggregation operation $\oplus$, the same
 operation used for structural sums (V-I1). This is correct for all value
@@ -3003,9 +2880,7 @@ spaces because:
 
 #### 8.7.2 Aliasing Optimisation (Identity Projection)
 
-When the projection is identity ($\pi(i, \delta) = i + \delta$) and
-$\oplus = +$, the importance field is numerically equal to the own field at
-all times for terminal nodes. Step 1 implicitly performs Step 2.
+When the projection is identity ($\pi(i, \delta) = i + \delta$) and $\oplus = +$, the importance field is numerically equal to the own field at all times for terminal nodes. Capturing the one stored value before withdrawal and depositing the new value once updates both carriers.
 Implementations may use a single storage field for both and omit Step 2 as
 a no-op.
 
@@ -3101,7 +2976,7 @@ The five operation capabilities are independent leaves, and properties refine th
 
 Standard integer and floating types support all five operation capabilities.
 
-### 8.8.4 Properties
+#### 8.8.4 Properties
 
 A **property** is a further assertion a type may make about an operation it already provides, or about one of its carriers. It adds a guarantee. It does not replace the operation, and it does not become a precondition of anything the operation already promises.
 
@@ -3128,7 +3003,7 @@ recomputing aggregates.
 #### 8.9.1 `propagate_v_sums`
 
 Recomputes importance aggregates from the entry's parent to the
-V-root. The entry's own importance is assumed to be already current.
+V-root. The entry's own importance is current, and each ancestor is recomputed from its current children.
 
 ```
 function propagate_v_sums(v):
@@ -3432,6 +3307,7 @@ function attempt_refine(g):
 
     // Bootstrap case: entry is V-root with no parent
     if g.entry.val_parent = null:
+        if μ(after bootstrap split) > H: return
         bootstrap_split(g)
 
         // Post-split violation check (§10.4). Under the standard
@@ -3462,6 +3338,7 @@ function attempt_refine(g):
     // Depth gate (checked against post-contraction position)
     if depth_V(g.entry) > D_create: return
 
+    if μ(after catalytic split) > H: return
     catalytic_split(g)
 
     // Post-split violation check. Under the standard configuration
@@ -3519,7 +3396,7 @@ legacy promotion in §11.6.
 
 ### 10.2 Catalytic Split
 
-**Precondition.** $g$ is a fully exposed G-node (zero children).
+**Precondition.** D-I5 admits the creation at its boundary. $g$ is a fully exposed G-node (zero children).
 $g.\text{entry.val\char95 parent}$ is a 2-node.
 $\text{depth}_V(g.\text{entry}) \leq D_{\text{create}}$.
 
@@ -3612,8 +3489,7 @@ returns.
 
 ### 10.3 Bootstrap Split
 
-When the V-Tree contains a single entry (the G-root at initialization), the
-first split is handled specially.
+When the V-Tree contains a single entry (the G-root at initialization), the first split is handled specially, and D-I5 is checked before either child is created. A declined split leaves the terminal accumulating.
 
 ```
 function bootstrap_split(g):
@@ -3802,7 +3678,7 @@ Public operations are `observe()` (§8.2), `decay()` (§14.4), and standalone `c
 - **Drainage.** The queue is drained by `rebalance()` (§11.8), which is called at every point where violations may have been pushed: Step 6 of `observe()`, Phase 3 of `check_evictions()`, and Phase 4 of `decay()`.
 - **Transient non-emptiness.** Between population and drainage within the interior of a public operation, the queue may be non-empty. No external operation (query, sample, or concurrent observation) may execute during this window under the sequential model (§17.3).
 
-Q-I1 follows on successful paths from complete scheduling and successful drains at each required boundary. The stopping guarantees are scoped by §11.13 and the exact theorem in §11.13 or the selected finite NonNegative IEEE theorem in §11.13. Structural validity, the relevant arithmetic premises and complete coverage are required; a failure return with work left is not a successful boundary, and merely discarding work cannot establish Q-I1.
+Q-I1 follows on successful paths from complete scheduling and successful drains at each required boundary. The stopping guarantees are scoped by §11.13 and the exact theorem in §11.13 or the selected finite nonnegative rounded theorem in §11.13. Structural validity, the relevant arithmetic premises and complete coverage are required; a failure return with work left is not a successful boundary, and merely discarding work cannot establish Q-I1.
 
 Within a single `observe()` call, two drain points exist: Step 6 drains violations from Steps 3 and 5; Phase 3 of `check_evictions()` (Step 7) drains violations from Phase 2 evictions. Immediately after a successful Step 6 the queue is empty; Steps 6b–7 Phase 2 may repopulate it before Phase 3 drains again. The same two-drain pattern appears in `decay()`: Phase 4 drains violations from Phase 3, and Phase 5's `check_evictions()` drains eviction-triggered violations. Q-I1 holds at the successful outer boundary in both cases under the stated premises.
 
@@ -3831,7 +3707,7 @@ Outside the selected IEEE specialization below, the queue is populated by two me
 | `push_remaining_sibling_violations` (§11.11.3) | 3→2 transition after removal  | Remaining siblings' children                  |
 | `push_cousin_violations` (§11.11.3)            | 2-node collapse after removal | Cousins' children at grandparent level        |
 
-For the finite NonNegative IEEE branch, establishment/bulk scans, covered mutation producers and the residual popped-candidate return guard also populate the queue as required by §11.1.6. Outside that specialization, no other code path may push to the queue. The population discipline ensures that every violation that can exist after a structural change or importance update is discovered and enqueued before the next `rebalance()` call.
+For the finite nonnegative rounded branch, establishment/bulk scans, covered mutation producers and the residual popped-candidate return guard also populate the queue as required by §11.1.6. Outside that specialization, no other code path may push to the queue. The population discipline ensures that every violation that can exist after a structural change or importance update is discovered and enqueued before the next `rebalance()` call.
 
 #### 11.1.5 Notation Convention
 
@@ -3849,7 +3725,7 @@ Throughout this specification, bare `push c` in pseudocode is shorthand for `vio
 
 ### 11.2 Violation Detection
 
-For finite NonNegative IEEE values, the pseudocode below uses K(c) and K(u) in place of `c.int` and `u.int` for ordering, through the certified/exact comparator of §6.2.1; scalar folds and sampling still use stored centers. This substitution applies to every heaviest-child, maximum-uncle, escalation and recheck comparison in this chapter. A conservative producer filter may enqueue an uncertain candidate without summing keys; it may discard only certified satisfaction. Refresh the authoritative pairs and grandparent packed caches before using those certificates.
+For finite nonnegative rounded values, the pseudocode below uses K(c) and K(u) in place of `c.int` and `u.int` for ordering, through the certified/exact comparator of §6.2.1; scalar folds and sampling still use stored centers. This substitution applies to every heaviest-child, maximum-uncle, escalation and recheck comparison in this chapter. A conservative producer filter may enqueue an uncertain candidate without summing keys; it may discard only certified satisfaction. Refresh the authoritative pairs and grandparent packed caches before using those certificates.
 
 ```
 function is_violated(c) → bool:
@@ -3958,7 +3834,7 @@ function standard_promote(c):
 
 **Why this helps.** $c$ was heavy. After explosion, $c_1$ and $c_2$ are individually lighter. The heavy mass is dispersed across the parent's children.
 
-**V-I1 preservation.** The parent's stored aggregate was $(c_1 \oplus c_2) \oplus s$. After promotion, the children are $\lbrace c_1, c_2, s\rbrace$ and the recomputed aggregate is $c_1 \oplus c_2 \oplus s$ under the implementation's fixed parenthesisation. Under P5, these are equal and V-I1 holds without propagation. Without P5, the stored aggregate is stale and `propagate_v_sums_from(p)` must be called, at $O(h_V)$ cost.
+**V-I1 preservation.** The parent's stored aggregate was $(c_1 \oplus c_2) \oplus s$. After promotion, the children are $\lbrace c_1, c_2, s\rbrace$ and the recomputed aggregate is $c_1 \oplus c_2 \oplus s$ under the realisation's fixed parenthesisation. Under P5, these are equal and V-I1 holds without propagation. Without P5, the stored aggregate is stale and `propagate_v_sums_from(p)` must be called, at $O(h_V)$ cost.
 
 **Side effects.** Children of $s$ previously had uncle $c$ with $c.\text{int} = c_1.\text{int} + c_2.\text{int}$. After promotion, their max uncle is $\max(c_1.\text{int}, c_2.\text{int}) \leq c.\text{int}$ (under non-negative importance). The shield weakened. When P1 fails (signed configuration), the shield may weaken or strengthen depending on the sign of the dispersed values. Caught by §11.11.
 
@@ -4005,6 +3881,8 @@ function skip_promote(c):
 ---
 
 ### 11.6 Legacy Promote (Elevate and Bequeath)
+
+Admission at the restoration boundary is required: if the admissible measure would exceed $H$, use skip promotion instead.
 
 Legacy promotion is a normal uncle-constraint violation resolved by a different mechanism. A semi-internal G-node sits on the contour, receiving observations in its uncovered half. Its V-entry grows, eventually outweighing all its uncles. When `resolve()` (§11.9) reaches the skip-promote branch, it checks `is_semi_internal(c.gnode)` and `depth_V(c) ≤ D_evict`. If both hold, it dispatches to `legacy_promote`; otherwise it uses `skip_promote`. The depth check is an implementation optimisation: an heir created past $D_{\text{evict}}$ would be immediately eviction-eligible, triggering a futile allocate–evict round-trip. The V-Tree's rebalancing machinery is entirely generic; the semi-internal and depth checks are a late-bound dispatch.
 
@@ -4096,6 +3974,7 @@ Under the standard configuration where $\nu = 0$, $p.\text{int} = E$ and the dia
 | $c$ is structural with 2 children                                                     | Standard Promote | Disperses heavy aggregate; $p$ → 3-node             |
 | $c$ is entry, backing semi-internal G-node, $\text{depth}_V(c) \leq D_{\text{evict}}$ | Legacy Promote   | Bequeaths seat to new child; $p$ survives as 2-node |
 | $c$ is entry, backing semi-internal G-node, $\text{depth}_V(c) > D_{\text{evict}}$    | Skip Promote     | Heir would be immediately evictable; defer creation |
+| Restoration would exceed $H$ under $\mu$ | Skip Promote | D-I5 declines creation at its boundary |
 | $c$ is entry, backing terminal or internal G-node                                     | Skip Promote     | Cannot bequeath (nothing to create); rises bodily   |
 | $c$ is structural with 3 children                                                     | Skip Promote     | Exploding would give $p$ four children; indivisible |
 
@@ -4105,7 +3984,7 @@ Under the standard configuration where $\nu = 0$, $p.\text{int} = E$ and the dia
 
 ### 11.8 The Rebalance Loop
 
-For finite NonNegative IEEE graphs, before the first mutation write transition Established to TrackedPending with an unwind guard; a caught panic poisons certification as Unestablished. Coverage assertions apply at coherent mutation boundaries; intermediate guarded writes cannot be observed as certified state. Require coherent validation/rebuild and an establishment scan before reuse. Maintain the nonfinite-entry count incrementally, scan only on establishment/eligibility transitions or bulk decay, and preserve complete producer candidates between calls. Arm an ownership unwind guard before popping, including for comparison failures before any primitive. At coherent mutation boundaries while a popped candidate is in flight, it is the one permitted queue exception; every normal `resolve` return on a valid tree must leave it dead, satisfied or requeued. The no-grandparent-after-contraction incomplete exit is a structural failure: poison certification and end the drain unsuccessfully, without ordinary requeue/retry; validation or reconstruction and a fresh establishment scan are required before reuse. The caller must enforce this even when the resolver only logs a residual. Queue exhaustion certifies governance only with no in-flight candidate or active mutation. Leaves are fixed throughout each drain (one `rebalance` call), apart from legacy zero heirs, but covered batched evictions may change them between drains. After finitely many external mutations, the float stopping theorem (§11.13) applies to the final drain; the heuristic ceiling must not truncate it.
+A mutation that begins to write arms the guard of §17.4. Any interruption leaves later mutations subject to M-I1: a certification of the full usable-graph requirements must succeed before they proceed, or they refuse. No particular certification provision is selected. In finite nonnegative rounded governance, V-K2 to V-K4 also require a complete candidate queue, coherent caches and exact-key comparisons; a failed drain cannot publish governance. A popped live violated candidate is either satisfied or requeued before its in-flight ownership ends. A structural failure leaves certification unavailable until the graph meets §17.4 again. A heuristic iteration ceiling proves neither completion nor queue coverage.
 
 The `rebalance()` function drains the violation work queue (§11.1), resolving every V-I3 violation that has been detected and enqueued.
 
@@ -4116,10 +3995,10 @@ function rebalance():
         if not slot_occupied(c): continue   // destroyed by prior resolution
         if not is_violated(c): continue     // stale or already resolved
         result ← resolve(c)
-        if finite_NonNegative_IEEE and result is structural_failure:
+        if finite_nonnegative_rounded and result is structural_failure:
             poison_certification()
             return failure                 // no successful drain or retry
-        if finite_NonNegative_IEEE and slot_occupied(c) and is_violated(c):
+        if finite_nonnegative_rounded and slot_occupied(c) and is_violated(c):
             push c                         // required on every normal valid-tree return
 ```
 
@@ -4165,7 +4044,8 @@ function resolve(c):
             if not is_violated(c): return           // contraction resolved it
 
         if c is entry and is_semi_internal(c.gnode) and depth_V(c) ≤ D_evict:
-            legacy_promote(c)                       // §11.6
+            if μ(after restoration) ≤ H: legacy_promote(c) // §11.6
+            else: skip_promote(c)                    // D-I5
         else:
             skip_promote(c)                         // §11.5
 
@@ -4452,9 +4332,9 @@ receiver at that position. Distinct plateaus have disjoint contour cells
 count. (This result also appears in §5.6.6 via the contour-cell argument;
 the proof here is restated for self-containment.) $\square$
 
-The hard budget $G_{\max}$ from §7.5 gives an immediate corollary:
+The admitted ceiling D-I6 gives an immediate corollary:
 
-$$P \leq |G| \leq G_{\max}$$
+$$P \leq |G| \leq \mu \leq H$$
 
 No minimum-plateau-width dependence. No loose ratio. The bound is tight
 in the degenerate case where every G-node is a terminal at a different
@@ -4653,7 +4533,7 @@ entry's represented contribution under the operation in §8.7.
 
 > _Note on the plateau ordered map._ The plateau projection (§5.6.7)
 > reports structural energy, which double-counts thatched regions by
-> design (§5.6.3); its total generally exceeds the G-root sum. The
+> design (§5.6.3); its total may exceed the G-root sum and is a derived quantity under A-O4 (§2.9.3). The
 > conservation claim above applies to the G-Tree and V-Tree ground-truth
 > totals, not the plateau projection.
 
@@ -4676,14 +4556,18 @@ function evict(v):
     if g = G_root: return   // root is permanently exempt
     p ← g.geo_parent        // non-null: root exemption guarantees g has a parent
 
-    // Step 1: Parent absorbs value; detach g
-    p.own ← p.own + g.sum
+    // Step 1: Capture, withdraw, detach, then deposit the ledger value.
+    removed_sum ← g.sum
+    removed_importance ← g.importance
+    prior_parent_own ← p.own
+    prior_parent_importance ← p.importance
+    g.own ← zero_T
+    v.int ← ν                         // withdraw the entry before any fold
+    propagate_v_sums(v)
     if p.left = g: p.left ← null
     if p.right = g: p.right ← null
-
-    // p.sum is algebraically unchanged: g.sum moved from child
-    // contribution to p.own. For IEEE, refold the parent and ancestors
-    // after nonzero absorption to refresh rounded centers and radii.
+    p.own ← prior_parent_own + removed_sum
+    refold G ancestors and affected plateau sums from current parts
 
     // Step 2: Ghost fast path (normative).
     // When P4 holds (identity element): a ghost has importance ν, and
@@ -4702,7 +4586,7 @@ function evict(v):
     //   Neither P2 nor P4: g.importance may not be the minimum at all — not safe.
     // Under ordinary addition on [0,∞) (where P2 forces ν = 0, hence
     // P4 holds), the P2-without-P4 case does not arise.
-    if P4 holds and g.importance = ν:
+    if P4 holds and removed_importance = ν:
         goto Step 5
 
     // Step 3: Update parent's importance
@@ -4717,15 +4601,8 @@ function evict(v):
     //   p.importance ← p.importance ⊕ g.importance
     // See §8.7.2 for the aliasing optimisation under identity
     // projection (where p.importance = p.own after ledger absorption).
-    // Withdraw the child's represented value from its V-entry and
-    // propagate that decrease before raising the parent's entry.
-    // The child's zeroed V-entry remains live until Step 7. This
-    // transfer avoids an unrepresentable intermediate V-sum.
-    v.int ← ν
-    propagate_v_sums(v)
-    // G-I4 is maintained (the V-entry references p.importance, which
-    // is now correct).
-    p.importance ← p.importance ⊕ g.importance    // maintain G-I4 (§8.7)
+    // The child was withdrawn in Step 1; deposit its captured value.
+    p.importance ← prior_parent_importance ⊕ removed_importance
     propagate_v_sums(p.entry)
 
     // Step 4: Ancestor-walk violation check (sources 1–2 of §11.12,
@@ -4844,7 +4721,7 @@ function evict(v):
 > Therefore `sole.int ≤ max{new uncles}`, and sole cannot be violated at its
 > new position. No explicit check is required. $\square$
 
-> **Design Note (Step 1 Invariant).** After absorption and detachment,
+> **Design Note (Step 1 Invariant).** After withdrawal, detachment and deposit,
 > $p.\text{sum}$ is algebraically unchanged:
 >
 > $$p.\text{sum}_{\text{before}} = p.\text{own} + g.\text{sum} + (\text{other\char95 child.sum or } 0)$$
@@ -4852,11 +4729,7 @@ function evict(v):
 >
 > The $g.\text{sum}$ term moves from the child contribution to
 > $p.\text{own}$; the detachment removes it from the child
-> contribution. The cancellation is exact regardless of whether $p$
-> has a surviving child. Because `sum` is a stored field (not
-> recomputed on access), its stale value is already correct after the
-> compensating mutations in Step 1. No explicit sum update or G-Tree
-> propagation is needed.
+> contribution. Under exact associative arithmetic, the end-state total is unchanged regardless of whether $p$ has a surviving child. A rounded carrier refolds the parent and ancestors from the stored parts; its scalar bits need not be conserved by rearrangement.
 >
 > Under the sequential model (§8), the transient state between
 > absorption and detachment is not observable. Under concurrent
@@ -4884,7 +4757,7 @@ paths:
   importances increased by Step 3's `propagate_v_sums`. Step 4 walks
   this path, catching self-violations (source (a)).
 - **Path 2** ($v$'s former V-parent $\to$ V-root): the ancestor chain
-  whose importances decreased by Step 3's withdrawal and Step 7's
+  whose importances decreased by Step 1's withdrawal and Step 7's
   `vtree_remove_leaf`. Step 8's
   `push_leaf_removal_violations` walks this path; its companion
   functions (`push_collapse_violations`, `push_remaining_sibling_violations`,
@@ -4920,9 +4793,7 @@ between Steps 3 and 7, so transient intermediate states are not
 observable. The net effect at completion is what matters for violation
 detection.)_
 
-No off-path node escapes detection. The child withdrawal precedes the
-parent increase, so the transfer never temporarily counts the child's
-value twice. Step 4 checks the increase path after the transfer;
+No off-path node escapes detection when both paths and their changed uncle neighborhoods are checked. The child withdrawal precedes the parent increase, so a designated fold never sees the child at both locations. Monotonicity of the raise path does not discharge the removal path's coverage obligations. Step 4 checks the increase path after the transfer;
 Step 8 checks weakened uncle shields along the decrease path and
 after structural removal. Rebalancing re-checks queued candidates.
 
@@ -5038,8 +4909,8 @@ function check_evictions():
     // adjustment) have their own S₀ at entry. The net node change from
     // the eviction pass is Δ|G| = −E + L₂, bounded above by S₀ − L₁ ≤ S₀.
     // When S₀ = 0, L₂ ≤ E and the eviction pass is non-positive. The
-    // §7.5.3 budget invariant |G| + S + 2 ≤ G_max absorbs this bound.
-    // The budget invariant is frame-invariant: it holds at every call
+    // D-I6 ceiling under the admissible measure absorbs this bound.
+    // D-I6 holds at every structural instant, including every call
     // boundary regardless of whether the caller is observe() or an
     // external maintenance trigger (§12.7).
     if any evictions occurred:
@@ -5174,7 +5045,7 @@ correctness benefit.
 > $L_2 \leq S_{\text{post-evict}}$ by the Semi-Internal Consumption
 > Lemma (§7.5.1): each consumes one semi-internal G-node, and no
 > rebalancing primitive creates new semi-internals during the
-> rebalance. The §7.5 budget invariant $|G| + S + 2 \leq G_{\max}$
+> rebalance. The D-I6 budget ceiling
 > absorbs the maximum net node change from both the split (Step 5 of
 > `observe()`) and all legacy promotions across both trailing rebalances.
 
@@ -5572,7 +5443,7 @@ $$\text{PIE} \leq |G|_0 - 1$$
 
 When P4 fails ($\nu \oplus a \neq a$ in general): ghost importance $\nu$ may not act as an identity. Eviction absorption may change the parent's importance, and ghost removal may reduce a node's max-uncle value if the ghost served as the heaviest uncle. Ghost evictions are **not** inert in this configuration — they may trigger violations and legacy promotions. The ghost fast path (§12.5 Step 2) is unavailable. No finite height-based contraction cost follows in this regime from the exact zero-heir stopping theorem.
 
-**(C) Open linear-cascade hypothesis.** A bound of $O(h_V)$ legacy promotions per positive-importance eviction would imply the estimates below, but advancing a promoted node one level does not prove that bound: later contractions can demote entries and side-effect repairs can revisit levels. The exact and selected IEEE stopping theorems prove finite drains under their premises, not this linear cascade estimate. No proof or refutation of (C) is established; §12.9.2 gives the source quota, the missing amortized argument and the requirements for a refuting family.
+**(C) Open linear-cascade hypothesis.** A bound of $O(h_V)$ legacy promotions per positive-importance eviction would imply the estimates below, but advancing a promoted node one level does not prove that bound: later contractions can demote entries and side-effect repairs can revisit levels. The exact and selected IEEE stopping theorems prove finite drains under their premises, not this linear cascade estimate. No proof or refutation of (C) is established; §12.9.2 gives the semi-internal quota, the missing amortized argument and the requirements for a refuting family.
 
 **(D) Ghost budget.** Each newly created ghost is produced by one LP and evicted at most once, so new-ghost evictions are at most LP. Initially present zero nodes contribute at most $N-1$ additional evictions shared with the original positive-node budget. Total evictions satisfy $\mathrm{E}\leq N-1+\mathrm{LP}$; GE $\leq$ LP alone requires no initial ghosts.
 
@@ -5654,7 +5525,7 @@ structural cost is $k$ nodes. But each of those nodes forces the G-Tree to
 maintain a branch of depth $k$ for a single active tip, preventing the tree
 from contracting that branch.
 
-**Dynamic $D_{\text{evict}}$ (§7.4) can expose tips.** Removing the sole child makes its parent terminal, but eligibility next tide additionally requires V-depth past the live threshold and exclusion of the G-root. Tightening stops at the configured floor; it does not guarantee eventual eligibility. Benchmark compounding (§13.5) can make re-extension more expensive.
+**Dynamic $D_{\text{evict}}$ (§7.4) can expose tips.** Removing the sole child makes its parent terminal, but eligibility next tide additionally requires V-depth past the live threshold and exclusion of the G-root. Tightening stops at the configured floor; it does not guarantee eventual eligibility, as OPEN-BUDGET-LIVENESS (§7.5) records. Benchmark compounding (§13.5) can make re-extension more expensive.
 
 **Chain erosion time.** Full erosion requires each successive tip to become eligible and remain eligible when re-verified. Neither sustained pressure nor attenuation alone ensures this; the following cases separate that premise from possible competitive movement.
 
@@ -5797,7 +5668,7 @@ The dashed exit arrow represents eviction: a terminal node past $D_{\text{evict}
 
 **When both children are evicted (§12.8):** the parent absorbs both values, fully re-joins the contour, and has no dependents. It can refine again — or be evicted itself if it sits past $D_{\text{evict}}$.
 
-The key arrow: a partially exposed node can create its missing child **through promotion alone** — no separate operation, no separate threshold. The V-Tree's competitive mechanism is the sole gate. The contour grows through competition.
+The key arrow: a partially exposed node can create its missing child **through promotion alone** — no separate operation, no separate threshold. Competition selects the candidate, and D-I5 admits its creation at the boundary. The contour grows only when both conditions hold.
 
 ---
 
@@ -5962,7 +5833,7 @@ for the built-in decay; other filters must follow an equivalent sequence.
 
 ### 14.2 Uniform Exponential Decay
 
-**IEEE bulk protocol.** The selected finite NonNegative IEEE protocol in §6.2.1 and §11.13 is implemented by this chapter’s Phase 3 scan and Phase 4 drain: after every non-no-op bulk decay, refresh all V pairs, update/recount eligibility, perform the key scan and drain. Uniformity, annihilation or an empty native queue never bypasses that protocol. The following exact-arithmetic preservation arguments do not remove this IEEE obligation.
+**IEEE bulk protocol.** The selected finite nonnegative rounded protocol in §6.2.1 and §11.13 is implemented by this chapter’s Phase 3 scan and Phase 4 drain: after every non-no-op bulk decay, refresh all V pairs, update/recount eligibility, perform the key scan and drain. Uniformity, annihilation or an empty native queue never bypasses that protocol. The following exact-arithmetic preservation arguments do not remove this IEEE obligation.
 
 The simplest temporal filter multiplies all accumulators by a constant
 factor $\lambda \geq 0$:
@@ -6005,7 +5876,7 @@ scaling produces the correct result for both types ($0 = 0$), but
 **bottom-up recomputation is always correct and is the normative
 approach.**
 
-**V-I3-K under uniform IEEE decay.** Exact common scaling preserves key order, but separately rounded represented leaves need not have exact common scale. Finite NonNegative IEEE decay therefore stages and validates prospective own/entry values, updates the nonfinite count, refolds all V pairs, scans with the key predicate and drains (§6.2.1 and §11.13). This applies to uniform and selective/subtree decay; identity is a no-op. Built-in zero attenuation returns zero before multiplication even for infinite own, permitting re-entry into finite governance. An actual NaN prospective own is rejected before the staged commit, not treated as an admitted nonfinite leaf.
+**V-I3-K under uniform IEEE decay.** Exact common scaling preserves key order, but separately rounded represented leaves need not have exact common scale. Finite nonnegative rounded decay therefore stages and validates prospective own/entry values, updates the nonfinite count, refolds all V pairs, scans with the key predicate and drains (§6.2.1 and §11.13). This applies to uniform and selective/subtree decay; identity is a no-op. Built-in zero attenuation returns zero before multiplication even for infinite own, permitting re-entry into finite governance. An actual NaN prospective own is rejected before the staged commit, not treated as an admitted nonfinite leaf.
 
 **V-I3 under uniform scaling (integer types).** Per-entry scaling preserves
 ordering: $a \geq b \implies \lfloor a \cdot \lambda \rfloor \geq
@@ -6056,9 +5927,7 @@ the annihilated region re-accumulates.
 **Representability.** Under amplification ($\lambda > 1$), repeated
 application causes geometric growth. For integer types, values eventually
 overflow. For floating-point types, values eventually reach infinity. The
-architecture does not guard against overflow from amplification — the user
-is responsible for keeping importance values within the representable range
-of the concrete type. This is symmetric with the non-guard on underflow
+structure checks prospective totals before writing on exact nonnegative carriers that meet A-I1, refusing an unrepresentable result (A-O5). Rounded carriers may reach an admitted infinity. This is symmetric with the non-guard on underflow
 from attenuation (floating-point values approaching zero but never reaching
 it; integer values truncating to zero, which is well-defined). Annihilation
 ($\lambda = 0$) produces no representability concerns — zero is always
@@ -6422,7 +6291,7 @@ the root has no geo-parent, the loop body never executes. Under subtree
 annihilation, all G-ancestors above the subtree root decrease by the
 subtree's pre-decay sum. Cost: $O(d_{\text{root}})$.
 
-_Phase 3_ recomputes all V structural folds and cache pairs bottom-up, then scans the whole V tree for the applicable governance predicate, including for subtree decay. This covers self and nephew violations without a separate affected-entry walk. Native fixed-width folds and the native scan cost $O(|V|)$. For the selected finite NonNegative IEEE protocol, count maintenance precedes comparison and the full key scan costs $O(D+NB)$ by streaming or $O(NB)$ using temporary bottom-up keys, with N, D and B defined in §11.13; this is in addition to the linear paired refold. No preservation case bypasses the scan.
+_Phase 3_ recomputes all V structural folds and cache pairs bottom-up, then scans the whole V tree for the applicable governance predicate, including for subtree decay. This covers self and nephew violations without a separate affected-entry walk. Native fixed-width folds and the native scan cost $O(|V|)$. For the selected finite nonnegative rounded protocol, count maintenance precedes comparison and the full key scan costs $O(D+NB)$ by streaming or $O(NB)$ using temporary bottom-up keys, with N, D and B defined in §11.13; this is in addition to the linear paired refold. No preservation case bypasses the scan.
 
 _Phase 4_ drains the resulting queue, with represented leaf weights fixed except for zero legacy heirs. Termination requires the exact premises of §11.13 or the selected IEEE premises of §11.13. A scan finding no violations permits an immediate empty-queue return; annihilation and detail flush are not skip conditions. Repair cost depends on actual primitives and comparisons, as costed with those theorems; no universal $O(S h_V)$ work bound follows from the stopping proof. Structural failure ends the drain unsuccessfully and cannot publish restored governance.
 
@@ -6447,20 +6316,20 @@ The G scaling traversal is $O(S)$, but total decay also includes the global V re
 
 Full-tree annihilation with all entries actually zero yields no violations after the full scan, but the scan and drain still run. Full-tree detail flush preserves an entry whose V uncles may be zeroed, so it can require repair. Zero-leaf removal can also change uncle identities; the ghost fast path does not eliminate dependency coverage or prove an $O(h_V)$ trailing drain. Charge actual eviction and repair work instead of inferring an empty queue from zero values.
 
-> _Implementation note (bulk V restoration)._ Phase 3 uses a single bottom-up V fold and complete applicable scan, matching both source decay paths. There is no per-entry propagation pass to deduplicate. A future affected-path optimization would need to preserve cache coherence and complete bulk coverage; it is not part of this protocol.
+> _Implementation note (bulk V restoration)._ Phase 3 uses a single bottom-up V fold and complete applicable scan, matching uniform and selective decay. There is no per-entry propagation pass to deduplicate. A future affected-path optimization would need to preserve cache coherence and complete bulk coverage; it is not part of this protocol.
 
 > _Budget invariant note._ Phase 4's rebalancing may trigger legacy
 > promotions (§11.6), temporarily increasing $|G|$. Each legacy promotion
 > creates one G-node ($+1$ to $|G|$) and consumes one semi-internal
 > ($-1$ to $S$). The quantity $|G| + S$ is therefore invariant under
-> legacy promotion. The budget invariant $|G| + S + 2 \leq G_{\max}$ (§7.5.3)
+> legacy promotion. D-I6 (§7.5.3)
 > holds throughout Phase 4 because the invariant held at entry to
 > `decay()` and legacy promotions do not change $|G| + S$. Phase 5's
 > evictions decrease $|G|$ while increasing $S$ by at most the same
 > amount (each eviction: $-1$ to $|G|$, at most $+1$ to $S$), so
-> $|G| + S$ is non-increasing. The budget invariant is maintained
+> $|G| + S$ is non-increasing. D-I6 is maintained
 > throughout the decay operation. Under annihilation followed by heavy
-> eviction, $|G|$ decreases rapidly — the budget invariant becomes
+> eviction, $|G|$ decreases rapidly — the D-I6 ceiling becomes
 > increasingly easy to satisfy.
 
 **Transient invariant windows.** Under the sequential model (§17.3), no
@@ -6596,7 +6465,7 @@ scale equally), but:
 - Importance values grow without bound under repeated amplification.
   The budget mechanism (§7.4) prevents unbounded node growth (tightening
   $D_{\text{evict}}$ under memory pressure), but importance _values_ are
-  unconstrained — overflow is the user's responsibility (§14.2).
+  unconstrained — overflow is the realisation's prospective-total check (§14.2).
 
 Under depth-selective amplification ($q > 0$), fine-scale entries grow
 faster than coarse, progressively sharpening the importance landscape.
@@ -6619,7 +6488,7 @@ variant ($\text{att} = 0$, $q = 1$) preserves the subtree root's coarse
 measurement while zeroing confirmed sub-scale structure, forcing the tree
 to re-earn its spatial resolution from scratch.
 
-> _Design note (the breathing cycle)._ Changing relative traffic and attenuation can demote cooled entries past $D_{\text{evict}}$, where terminal nodes become eviction candidates. Absorption can expose a parent, but that parent also needs sufficient V-depth before it is eligible. Frozen benchmarks can soften under attenuation or strengthen under amplification. Annihilation clears targeted values without forcing maximum depth, single-pass removal or root convergence: an all-zero tree has no violations, and outside competitors only make demotion possible. Split, decay and eviction can produce expansion and contraction according to relative importance and live depth gates; `decay()` itself does not invoke eviction in the implementation (§14.4, open integration inconsistency).
+> _Design note (the breathing cycle)._ Changing relative traffic and attenuation can demote cooled entries past $D_{\text{evict}}$, where terminal nodes become eviction candidates. Absorption can expose a parent, but that parent also needs sufficient V-depth before it is eligible. Frozen benchmarks can soften under attenuation or strengthen under amplification. Annihilation clears targeted values without forcing maximum depth, single-pass removal or root convergence: an all-zero tree has no violations, and outside competitors only make demotion possible. Split, decay and eviction can produce expansion and contraction according to relative importance and live depth gates; whether decay itself performs eviction is OPEN-DECAY-COMPOSITION (§14.4).
 
 ---
 
@@ -6649,7 +6518,7 @@ rejected immediately.
 | $\text{buffer}$         | $\text{buffer} \geq 1$                                 | §7.1       |
 | $D_{\text{evict}}$      | $D_{\text{evict}} = D_{\text{create}} + \text{buffer}$ | §7.2, D-I3 |
 | $\text{budget}$         | $\text{budget} > 0$                                    | §7.4       |
-| $G_{\max}$              | $G_{\max} \geq 5$ and $G_{\max} > \text{budget}$       | §7.5.3     |
+| $H$                     | $H \geq 1$, representable, and $\mu(\text{initial}) \leq H$ | §7.2, M3 |
 | $\alpha_{\text{relax}}$ | $\in (0, 1)$                                           | §7.4       |
 
 > _Note ($\theta$ constraint)._ The constraint $\theta > \nu$ is
@@ -6672,8 +6541,8 @@ rejected immediately.
 > the normative requirement regardless of which parameters are user-facing.
 
 ```
-function validate_parameters(N, C, θ, D_create, D_evict, buffer, budget, G_max, α_relax):
-    assert N ≥ 1                                // §2: minimum domain size
+function validate_parameters(N, C, θ, D_create, D_evict, buffer, budget, H, α_relax):
+    assert N ≥ 0                                // §3.2: one-point domains are admitted
     assert N ≤ bit_width(C)                     // §2: coordinate representability
     assert θ > ν                            // §7.1, D-I4
     assert D_create ≥ 0                         // §7.1, D-I4
@@ -6681,8 +6550,8 @@ function validate_parameters(N, C, θ, D_create, D_evict, buffer, budget, G_max,
     assert buffer ≥ 1                           // §7.1
     assert D_evict = D_create + buffer          // §7.2, D-I3
     assert budget > 0                           // §7.4
-    assert G_max ≥ 5                            // §7.5.3: minimum for bootstrap split
-    assert G_max > budget                       // §7.5: headroom above soft target
+    assert H ≥ 1 and H is representable          // §7.2, M3
+    assert μ(initial state) ≤ H                  // §7.2, M3
     assert 0 < α_relax < 1                     // §7.4: hysteresis fraction
 ```
 
@@ -6695,8 +6564,8 @@ construction rather than at graph initialization.
 ### 15.2 The Algorithm
 
 ```
-function initialize(N, C, θ, D_create, D_evict, buffer, budget, G_max, α_relax):
-    validate_parameters(N, C, θ, D_create, D_evict, buffer, budget, G_max, α_relax)
+function initialize(N, C, θ, D_create, D_evict, buffer, budget, H, α_relax):
+    validate_parameters(N, C, θ, D_create, D_evict, buffer, budget, H, α_relax)
 
     // ── G-Tree: single root covering the full domain ──
     root ← new G-Node(
@@ -6736,7 +6605,7 @@ function initialize(N, C, θ, D_create, D_evict, buffer, budget, G_max, α_relax
     S ← 0                                 // zero semi-internal G-nodes
 
     // Store configuration parameters as graph fields
-    store θ, D_create, D_evict, buffer, budget, G_max, α_relax
+    store θ, D_create, D_evict, buffer, budget, H, α_relax
 
     // ── Plateau map (§5.6.7) ──
     //
@@ -6748,7 +6617,7 @@ function initialize(N, C, θ, D_create, D_evict, buffer, budget, G_max, α_relax
     // set, and total energy (sum).
     plateaus ← new OrderedMap()
     plateaus.insert(
-        the basis edge at finite endpoint $0$,
+        basis_edge(0),
         Plateau(depth = 0, basis = {root}, sum = root.sum, run = [0, 2^N))
     )
 
@@ -6795,7 +6664,7 @@ function initialize(N, C, θ, D_create, D_evict, buffer, budget, G_max, α_relax
 
 ### 15.3 Invariant Verification
 
-After initialization, every invariant defined in the specification holds.
+After initialization, every invariant defined in this document holds.
 
 **G-Tree invariants:**
 
@@ -6859,24 +6728,16 @@ After initialization, every invariant defined in the specification holds.
   $D_{\text{create}} \geq 0$ — enforced by parameter validation.
   $\checkmark$
 
-**Budget invariant (§7.5.3):**
+**Budget ceiling (§7.5.3).** At construction $|G|=1$ and the admissible measure satisfies (M3): $1\leq\mu\leq H$. D-I5 maintains this through every creation. A ceiling below the measure after the first split admits no split; it does not make the initial graph invalid. The soft target and its depth gates are separate from this ceiling. $\checkmark$
 
-$$|G| + S + 2 = 1 + 0 + 2 = 3 \leq G_{\max}$$
-
-Holds because $G_{\max} \geq 5$ (§15.1). The minimum $G_{\max} \geq 5$ also
-guarantees survival of the first bootstrap split, which creates 2 new
-G-nodes (pushing $|G|$ to 3) with $S = 0$ (terminal → internal skips
-semi-internal). After the bootstrap: $|G| + S + 2 = 3 + 0 + 2 = 5 \leq G_{\max}$.
-$\checkmark$
-
-> _Note (what $G_{\max}$ bounds)._ The hard ceiling $G_{\max}$ bounds the G-node count
+> _Note (what $H$ bounds)._ The hard ceiling $H$ bounds the G-node count
 > $|G|$, not the total node count across both trees. V-structural nodes
-> are not counted against $G_{\max}$; they are bounded implicitly by $O(|G|)$
+> are not counted against $H$; they are bounded implicitly by $O(|G|)$
 > through V-I2 (each structural node has 2 or 3 children, so the number
 > of structural nodes is at most $|G| - 1$ when every V-leaf is an
 > entry). The bootstrap split creates two V-structural nodes
 > (`child_s` and `root_s` in §10.3) in addition to the two G-nodes —
-> these do not affect the budget invariant.
+> these do not affect D-I6.
 
 **Plateau invariants (§5.6.4):**
 
@@ -6958,7 +6819,7 @@ $v.\text{gnode} = G_{\text{root}}$, and `evict()` (§12.5) returns
 immediately if $g = G_{\text{root}}$. No eviction can occur until the
 tree has grown past the root.
 
-**Plateau query.** `plateaus.range(..=the basis edge at finite endpoint $x$).next_back()` returns
+**Plateau query.** `plateaus.range(..=basis edge at finite endpoint $x$).next_back()` returns
 the sole plateau for any coordinate $x \in [0, 2^N)$. The plateau
 reports depth 0, sum 0, and run $[0, 2^N)$.
 
@@ -7692,8 +7553,7 @@ unexercised:
   guarantees that Steps 4 and 8 together detect every genuine violation.
 
 A non-ghost eviction — where the evicted entry has accumulated positive
-importance — would demonstrate the full absorption flow, the transient V-I1
-inflation between Steps 3 and 7, and the interaction between
+importance — would demonstrate the full absorption flow, the withdrawal-before-deposit transfer and the interaction between
 importance-increase violations (Step 4) and structural-removal violations
 (Step 8). This would occur naturally if several observations were directed
 at one of the terminal cells before the eviction pass, pushing its
@@ -7705,18 +7565,18 @@ importance above zero while it remains past $D_{\text{evict}}$.
 
 ### 17.1 Invariant Preservation Summary
 
-| Operation                       | V-I3 (Uncle)                                                                                                                                                                                                                                                             | V-I5 (Entry-Leaf) | V-I6/7 (`is_exposed`/`has_evictable`) | G-I1 (Sums)  | G-I4 (Consistency) |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------- | ------------------------------------- | ------------ | ------------------ |
-| Observation (importance update) | May violate entry AND structural ancestors (§11.11.2)                                                                                                                                                                                                                    | $\checkmark$      | $\checkmark$                          | $\checkmark$ | $\checkmark$       |
-| V-Tree insertion                | Preserved                                                                                                                                                                                                                                                                | $\checkmark$      | $\checkmark$                          | —            | $\checkmark$       |
-| V-Tree leaf removal             | Importance decrease propagates to all ancestors, weakening uncle coverage at every level. Ancestor walk checks siblings' children (§11.11.3, source 6). Collapse and 3→2 transitions require additional checks (sources 7–9, §11.11.3).                                  | $\checkmark$      | $\checkmark$                          | —            | $\checkmark$       |
-| Bootstrap split                 | Preserved                                                                                                                                                                                                                                                                | $\checkmark$      | $\checkmark$                          | $\checkmark$ | $\checkmark$       |
-| Catalytic split                 | **Preserved** (P2 + P3); side-effects queued by §10.1 otherwise                                                                                                                                                                                                          | $\checkmark$      | $\checkmark$                          | $\checkmark$ | $\checkmark$       |
-| Standard promote                | May create side-effects at grandchildren (§11.11.1) and children (§11.11.1); may require escalation (§11.10)                                                                                                                                                             | $\checkmark$      | $\checkmark$                          | —            | —                  |
-| Skip promote                    | Resolves trigger; may create side-effects at grandchildren (§11.11.1) and children (§11.11.1)                                                                                                                                                                            | $\checkmark$      | $\checkmark$                          | —            | —                  |
-| Legacy promote                  | Side-effects at $u$'s children (§11.11.1). Same class as skip promote.                                                                                                                                                                                                   | $\checkmark$      | $\checkmark$                          | $\checkmark$ | $\checkmark$       |
-| Contraction                     | May create violations at merged-node grandchildren (§11.11.1), children (§11.11.1), and siblings of target (§11.11.1)                                                                                                                                                    | $\checkmark$      | $\checkmark$                          | —            | —                  |
-| Eviction                        | Importance update may violate ancestors (source 1–2); leaf removal weakens uncle coverage at all ancestor levels (source 6, §11.11.3); collapse changes uncle context (sources 7, 9, §11.11.3); 3→2 reduces uncle set (source 8, §11.11.3). Trailing rebalance required. | $\checkmark$      | $\checkmark$                          | $\checkmark$ | $\checkmark$       |
+| Operation                       | V-I3 (Uncle)                                                                                                                                                                                                                                                             | V-I5 (Entry-Leaf) | V-I6/7 (`is_exposed`/`has_evictable`) | G-I1 (Sums)  | G-I4 (Consistency) | A-I1 (bounded parts) | D-I6 (ceiling) |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------- | ------------------------------------- | ------------ | ------------------ | --- | --- |
+| Observation (importance update) | May violate entry AND structural ancestors (§11.11.2)                                                                                                                                                                                                                    | $\checkmark$      | $\checkmark$                          | $\checkmark$ | $\checkmark$       | Under premises | Preserved |
+| V-Tree insertion                | Preserved                                                                                                                                                                                                                                                                | $\checkmark$      | $\checkmark$                          | —            | $\checkmark$       | Under premises | Preserved |
+| V-Tree leaf removal             | Importance decrease propagates to all ancestors, weakening uncle coverage at every level. Ancestor walk checks siblings' children (§11.11.3, source 6). Collapse and 3→2 transitions require additional checks (sources 7–9, §11.11.3).                                  | $\checkmark$      | $\checkmark$                          | —            | $\checkmark$       | Under premises | Preserved |
+| Bootstrap split                 | Preserved                                                                                                                                                                                                                                                                | $\checkmark$      | $\checkmark$                          | $\checkmark$ | $\checkmark$       | Under premises | Admit creation |
+| Catalytic split                 | **Preserved** (P2 + P3); side-effects queued by §10.1 otherwise                                                                                                                                                                                                          | $\checkmark$      | $\checkmark$                          | $\checkmark$ | $\checkmark$       | Under premises | Admit creation |
+| Standard promote                | May create side-effects at grandchildren (§11.11.1) and children (§11.11.1); may require escalation (§11.10)                                                                                                                                                             | $\checkmark$      | $\checkmark$                          | —            | —                  | Under premises | Preserved |
+| Skip promote                    | Resolves trigger; may create side-effects at grandchildren (§11.11.1) and children (§11.11.1)                                                                                                                                                                            | $\checkmark$      | $\checkmark$                          | —            | —                  | Under premises | Preserved |
+| Legacy promote                  | Side-effects at $u$'s children (§11.11.1). Same class as skip promote.                                                                                                                                                                                                   | $\checkmark$      | $\checkmark$                          | $\checkmark$ | $\checkmark$       | Under premises | Admit creation |
+| Contraction                     | May create violations at merged-node grandchildren (§11.11.1), children (§11.11.1), and siblings of target (§11.11.1)                                                                                                                                                    | $\checkmark$      | $\checkmark$                          | —            | —                  | Under premises | Preserved |
+| Eviction                        | Importance update may violate ancestors (source 1–2); leaf removal weakens uncle coverage at all ancestor levels (source 6, §11.11.3); collapse changes uncle context (sources 7, 9, §11.11.3); 3→2 reduces uncle set (source 8, §11.11.3). Trailing rebalance required. | $\checkmark$      | $\checkmark$                          | $\checkmark$ | $\checkmark$       | Under premises | Preserved |
 
 > _Note._ G-I4 is a structural reference: the V-entry's importance is the
 > G-node's importance accumulator, accessed through the opaque `Importance`
@@ -7725,9 +7585,7 @@ importance above zero while it remains past $D_{\text{evict}}$.
 > `accumulate_eviction` during eviction absorption). See §8.6, §8.7.
 
 **Catalytic splits are violation-free** under the max-uncle constraint.
-Observations are the root cause of all violations — both directly (entry
-exceeds uncle) and indirectly (structural ancestors exceed their uncles
-via propagated importance increases).
+Observations can create violations directly when an entry exceeds its uncles and indirectly when an ancestor's refolded importance does. Eviction and repair can also change the uncle relation; the table identifies their coverage obligations.
 
 ### 17.2 V-Tree Height
 
@@ -7742,48 +7600,9 @@ average since all entries have equal weight.
 
 ### 17.3 Write-Set Locality
 
-Every observation's write set decomposes into two parts:
+The structural write set of a local observation includes its receiving G-node, affected G and V ancestors, nearby uncle neighborhoods, plateau bases that change, and any split or eviction it induces. The sequential model has one mutation at a time and no observer of intermediate states. Aggregates follow the actual stored values (A-O2), and qualifying prospective totals and creation measures are checked before their guarded writes (A-O5, D-I5).
 
-**Commutative writes.** G-Tree sum propagation (Step 4 of §8) and V-Tree
-sum propagation (Step 3 of §8) perform addition along root-ward paths. Addition
-is commutative and associative. Two observations incrementing a shared
-ancestor node produce the correct result regardless of ordering, requiring
-only atomic addition at each shared node.
-
-**Local structural writes.** Violation detection (§11.2) reads a
-constant-size neighborhood: the node, its parent, grandparent, and the
-grandparent's children. Rebalancing (§11.3–11.6) writes to the same
-bounded region — at most a grandparent and its descendants, roughly 10
-nodes. A split (§10.2) writes to the splitting node's V-parent and creates
-a constant number of new nodes. An eviction (§12.6) writes to the evicted
-node's V-parent and G-parent.
-
-**Consequence.** Two observations hitting different G-Tree leaves whose
-V-entries do not share a grandparent have completely non-overlapping
-structural write sets. Their violation checks and rebalancing operations
-modify disjoint node sets and can proceed without coordination.
-
-The rebalance loop (§11.8) is correct under any pop order — `is_violated` is re-checked before acting, filtering stale entries. A deepest-first heuristic can prevent higher-level restructurings from disturbing lower-level corrections, but is not required. Non-conflicting violations — those whose resolution neighbourhoods are disjoint — may be resolved simultaneously, analogous to concurrent B-tree splits that lock only the affected neighbourhood.
-
-The uncle constraint's locality is the enabling property. A violation at
-V-depth $d$ is resolved by touching nodes at depths $d$, $d{-}1$, and
-$d{-}2$. The root is never involved. Subtrees on the opposite side of the
-V-Tree are never disturbed. Compare to globally-balanced structures where
-rotations may propagate to the root, serializing all concurrent
-modifications.
-
-**Contention points under concurrent operation:**
-
-| Source                                    | Region                                | Mechanism                                |
-| ----------------------------------------- | ------------------------------------- | ---------------------------------------- |
-| Sum propagation at shared G-ancestors     | One node per shared ancestor          | Atomic addition                          |
-| Sum propagation at shared V-ancestors     | One node per shared ancestor          | Atomic addition                          |
-| Nearby V-Structural modifications         | Grandparent + descendants (~10 nodes) | Fine-grained locking or optimistic retry |
-| Split/eviction overlapping with rebalance | One V-neighborhood                    | Fine-grained locking                     |
-
-Expected contention under random observation patterns scales inversely with
-tree size: in a V-Tree with $L$ entries, the probability that two random
-observations trigger rebalancing in overlapping neighborhoods is $O(1/L)$.
+A concurrent realisation makes each prospective check indivisible with its commit, and each creation admission indivisible with the creation. It must also publish a coherent snapshot for queries and sampling and keep the mutation guard's status meaningful across concurrent calls (§17.4). Commutativity of mathematical addition alone does not make rounded refolds, storage transfer or budget admission atomic. Disjoint local structural neighborhoods may permit concurrency only after these shared-path and publication obligations are met.
 
 ---
 
@@ -7844,7 +7663,7 @@ These properties assume that construction yields $U$, and that every successfull
 4. Checking the guard and attempting certification read the graph; M-I1 governs proceeding, not reading.
 5. Every mutation that enters validation does so on a graph satisfying $U$.
 6. Certification establishes usability, not completion. Take an observation interrupted after storing its own value but before its split. Once certified, its state is that of a completed observation whose split the creation gate declined.
-7. Queries on an interrupted graph carry none of this specification's guarantees until a certification succeeds, and a realisation may refuse them. An image extracted earlier is a separate value.
+7. Queries on an interrupted graph carry none of this document's guarantees until a certification succeeds, and a realisation may refuse them. An image extracted earlier is a separate value.
 
 These statements hold for the sequential execution model (§17.3).
 
@@ -8144,7 +7963,7 @@ with user-applied attenuation rate $\lambda \in (0, 1)$:
 
 $$L_{\text{steady}} = \frac{R \cdot \Delta}{(1 - \lambda) \cdot \theta}$$
 
-Independent of domain size, spray duration, and attack strategy. This formula assumes attenuation ($\lambda < 1$) as the contraction mechanism. Under annihilation ($\text{att} = 0$, §14.3), targeted values can become zero, but eviction still depends on protection and depth; no next-tide removal guarantee follows. Under amplification ($\text{att} > 1$), the formula does not apply; the dynamic $D_{\text{evict}}$ mechanism (§7.4) provides the hard ceiling.
+Independent of domain size, spray duration, and attack strategy. This formula assumes attenuation ($\lambda < 1$) as the contraction mechanism. Under annihilation ($\text{att} = 0$, §14.3), targeted values can become zero, but eviction still depends on protection and depth; no next-tide removal guarantee follows. Under amplification ($\text{att} > 1$), the formula does not apply; the dynamic $D_{\text{evict}}$ mechanism (§7.4) aims at the soft operating level.
 
 **Recovery.** Attenuation can weaken entries and enable later eviction, but no unconditional return-to-pre-spray-size theorem is supplied here. Full-tree annihilation sets represented values to zero, then the bulk scan may find no governance violations, leaving depths unchanged. A separately requested `check_evictions()` removes only eligible entries past the current depth gate; zeroed entries at shallower depths or protected entries can remain. Thus neither immediate recovery nor near-initialization size in one call is guaranteed. This does not change the separate hard node-budget contract.
 
@@ -8156,14 +7975,7 @@ Independent of domain size, spray duration, and attack strategy. This formula as
 | Exponential attenuation (user) or annihilation | Intensity accumulates monotonically. Every entry eventually qualifies for splitting. (Amplification alone is not a defense — it worsens the problem.) |
 | Eviction                                       | Cold entries persist after spray ends. Memory is never reclaimed.                                                                                     |
 
-**Hard ceiling via dynamic $D_{\text{evict}}$ (§7.4).** The formula above
-assumes user-applied attenuation as the sole contraction mechanism. Dynamic
-$D_{\text{evict}}$ provides a strictly harder guarantee: when total node
-count exceeds a budget, the system tightens $D_{\text{evict}}$ and evicts
-unprotected contour tips immediately — independent of decay rate, spray
-intensity, or attack strategy. The budget is a hard ceiling; the formula
-above becomes a bound on steady-state node count _within_ that ceiling.
-Annihilation ($\text{att} = 0$) provides an intermediate option between gradual attenuation and hard budget enforcement: the user can surgically zero a targeted region while leaving the rest of the tree intact, without adjusting $D_{\text{evict}}$ globally.
+**Hard ceiling by admission (§7.5).** Dynamic depth control adjusts the soft operating level and may expose cold tips for eviction. It does not itself guarantee that the node count falls under every workload. D-I5 checks each node creation against an admissible measure, and D-I6 bounds every structural instant by $H$. Annihilation can zero a targeted region without changing the global depth gates; it does not replace creation admission.
 
 ---
 
@@ -8190,9 +8002,9 @@ Annihilation ($\text{att} = 0$) provides an intermediate option between gradual 
    │  The bottom contour is the observation-receiving surface.│
    │  Fully exposed cells (no dependents) can be refined.     │
    │  Partially exposed cells (one dependent) can be restored │
-   │  through competitive promotion — no separate gate needed.│
+   │  through promotion, when creation is admitted.         │
    │  Refinement adds resolution. Eviction removes it.        │
-   │  Restoration regrows it — earned through competition.    │
+   │  Admitted restoration regrows it after competition.     │
    │  Only unprotected nodes (0 children) can be evicted.     │
    │                                                          │
    │  G-nodes serve as V-entries at multiple levels:          │
@@ -8221,7 +8033,7 @@ Annihilation ($\text{att} = 0$) provides an intermediate option between gradual 
    │  Legacy promotion: semi-internal entries that earn       │
    │  promotion create their missing child as a side-effect.  │
    │  No geometry — purely competitive ranking.               │
-   │  Total V-intensity = G-root sum. No double-counting.     │
+   │  Exact standard totals agree; derived totals may differ.│
    │  Every entry is guaranteed live. No ghost checks needed. │
    └──────────────────────────────────────────────────────────┘
 ```
@@ -8684,11 +8496,11 @@ Membership in $\mathcal{E}$ is testable in $O(\log P)$ via the plateau ordered m
 
 ### §CR.10.4 Cross-Plateau Energy
 
-The difference between the contour range's energy and the sum of its constituent plateaus' individual energies:
+The plateau energy of a contour range is the sum of its constituent plateaus' individual energies. Where a type names an overlap carrier (§CR.10.5), cross-plateau energy is the contour-range energy less that plateau energy:
 
 $$E_{\times}(\mathcal{R}) = E(\mathcal{R}) - \sum_{j=s}^{e} E(P_j)$$
 
-$E_\times$ aggregates the net of consolidation gains and resolved thatching across all interior plateau boundaries within $\mathcal{R}$. Its sign is **indeterminate** under non-negative $g.\text{own}$:
+$E_\times$ aggregates the net of consolidation gains and resolved thatching across all interior plateau boundaries within $\mathcal{R}$. For a real-additive ledger its sign can vary even under nonnegative $g.\text{own}$; its magnitude and range obey §CR.10.5:
 
 - $E_\times > 0$ when ancestor `.own` energy gained by consolidation exceeds resolved thatching.
 - $E_\times < 0$ when resolved thatching exceeds gained ancestor energy.
@@ -8732,6 +8544,8 @@ A rounded carrier computes the quantities with rounding, as its property states,
 | **Basis set**           | G-nodes returned by segment-tree decomposition with semi-internal early selection — same algorithm framework as single-plateau basis                            |
 | **Coverage**            | Per-element portion of the span: full interval (fully contained), range intersection (early-selected semi-internal), or uncovered half (boundary semi-internal) |
 | **Energy**              | $\sum_{\text{basis}} R.\mathop{\mathrm{sum}}$ — same formula as single-plateau energy                                                                              |
+| **Plateau energy**      | $\sum_{j=s}^{e}E(P_j)$, available only with a named exact or rounded overlap carrier (§CR.10.5) |
+| **Cross-plateau energy** | $E(\mathcal{R})-\sum_jE(P_j)$, formed in that same carrier; an undefined rounded result has no numeric value |
 | **Start thatching**     | Boundary or early-selected semi-internal at $a_s$ whose territory extends before the range                                                                      |
 | **End thatching**       | Boundary or early-selected semi-internal at $a_{e+1}$ whose territory extends past the range                                                                    |
 | **Interior thatching**  | Resolved by fully-contained selection and early selection — does not appear in the contour range                                                                |
@@ -8885,6 +8699,8 @@ These components have no reason to be spatially uniform within $[R.l, R.r)$. The
 The contour range energy (§CR.6) avoids this assumption entirely by never pro-rating. It uses whole `.sum` values from basis elements, accepting thatching rather than estimating sub-cell distributions.
 
 ### §CR.13.6 Relationship to Contour Range Energy
+
+When computed, the difference between exact and contour-range energy is a derived quantity under A-O4 (§2.9.3). Its overlap arithmetic uses the named carrier of §CR.10.5; where no such carrier is named, the relation remains mathematical and is not reported as a stored value.
 
 Contour range energy and exact energy are **not generally ordered.** They differ by two independent effects:
 
@@ -9545,7 +9361,7 @@ $$\sum_{\text{cells}} 2^{-d_i} = 1$$
 
 This base-2 Kraft equality holds unconditionally — a structural consequence of the contour being a complete partition. Every contour mutation (refinement, restoration, eviction) preserves it. The G-Tree is a valid, complete prefix code over the domain at all times.
 
-**The allocation is rate-distortion, not source coding.** Source coding assigns short codewords to frequent symbols — compression. The G-Tree does the inverse: high-intensity regions receive deep cells (long codes, fine spatial resolution), while low-intensity regions receive shallow cells (short codes, coarse resolution). Precision is allocated _toward_ distributional mass, not away from it. The G-Tree is a description code — it represents a distribution, not compresses a message. This framing is conceptual; the specification does not formalise a rate-distortion objective or prove optimality in that sense.
+**The allocation is rate-distortion, not source coding.** Source coding assigns short codewords to frequent symbols — compression. The G-Tree does the inverse: high-intensity regions receive deep cells (long codes, fine spatial resolution), while low-intensity regions receive shallow cells (short codes, coarse resolution). Precision is allocated _toward_ distributional mass, not away from it. The G-Tree is a description code — it represents a distribution, not compresses a message. This framing is conceptual; this document does not formalise a rate-distortion objective or prove optimality in that sense.
 
 **The V-Tree is the significance ordering.** It ranks the G-Tree's decomposition coefficients by competitive importance. The uncle constraint forces a minimum information gain of $\log_2\varphi \approx 0.694$ bits per sampling step, guaranteeing that each step of the V-Tree walk contributes meaningfully to identifying the target entry. The expected cost to reach an entry with weight fraction $w_i$ is at most $\log_\varphi(1/w_i) + O(1)$ steps; the expected sampling cost across the distribution is at most $1.44\thinspace H + O(1)$.
 
@@ -9749,6 +9565,8 @@ Cost: $O(V + K)$ where $V$ is the number of visible PEWEI nodes (those at layers
 
 ### 10.4 Validity Conditions
 
+A caller-built image lies outside A-I1: it has no stored-part history that proves bounded folds. Its own geometry and arithmetic must report unrepresentable results. Partition halving is likewise outside A-I1.
+
 **When is reconstruction valid?** Image validation checks the complete image geometry, including layers beyond the requested truncation, before descent. The root entry supplies the represented total when visible. Detached subtraction, pro-rating and folding can change the emitted scalar sum: integer pro-rating truncates, and IEEE arithmetic rounds. A scalar image contains no numerical history certificate, so a negative residual in a nonnegative rounded domain is refused by reconstruction of a detached image. Reconstruction from a live graph carries a private bound snapshot and silently clamps only certified rounding noise; it refuses a residual beyond its bound. Signed domains retain the computed residual, including a negative one. Geometry validation alone never supplies a rounding certificate.
 
 | Condition                                                                       | Consequence                                                                                                           |
@@ -9819,6 +9637,8 @@ The key structural advantage: the baselines are spatially and scale-adaptive wit
 
 ### 12.1 Total Energy Conservation
 
+This conservation statement concerns the represented leaves and exact arithmetic. Integer pro-ration and rounded reconstruction may change the emitted scalar total; a detached image has no history certificate merely by satisfying geometry validation.
+
 At every valid truncation depth (§10.4 — the G-root's entry is visible), reconstruction covers the domain. Integer pro-rating truncates, and IEEE subtraction, pro-rating and refolding round; emitted scalar totals need not equal the represented root total. A certified nonnegative clamp can increase the represented sum by the magnitude clamped; ordinary pro-rating and summation roundoff are separate. Coarsening loses distributional detail.
 
 The algorithm's distinction between baselines and totals prevents
@@ -9864,7 +9684,7 @@ All five components are read from existing fields. The extraction cost is one tr
 
 **Entropic.** Under the exact Standard premises, competitive ordering
 satisfies the $\varphi$-bounded depth inequality. V-Tree depth is the
-cost of probabilistic routing in that model. Finite NonNegative IEEE
+cost of probabilistic routing in that model. Finite nonnegative rounded
 governance orders represented-leaf keys exactly, but rounded scalar
 sampling probabilities do not inherit an exact depth guarantee.
 
