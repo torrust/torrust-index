@@ -7,8 +7,13 @@ exclusive boundary above `MAX`. ADR-M-043 adds required accumulator
 policy, checked addition and sign-domain declarations.
 
 **Status:** Decided  
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+
 **Date:** 2026-02-24  
-**Updated:** 2026-03-04  
+**Prior update:** 2026-03-04
+
+**Updated:** 2026-12-06
+
 **Relates to:** [ADR-M-009](009-trait-decomposition.md) (trait
 decomposition, accumulator sub-traits),
 [ADR-M-010](010-observation-generics.md) (Observation generics),
@@ -534,8 +539,8 @@ pub struct Config<V: Accumulator> {
 `alpha_relax` and `bounded_eviction` were introduced by
 [ADR-M-017](017-dynamic-depth-control.md) (dynamic depth control) and
 [ADR-M-018](018-hard-budget-guarantee.md) /
-[ADR-M-015](015-eviction-scan-design.md) (hard budget / early-stop
-eviction) respectively. See [§API M-5.1](../docs/api.md#51-configv)
+[ADR-M-015](015-eviction-scan-design.md) (the earlier bounded scan,
+superseded by required maintenance) respectively. See [§API M-5.1](../docs/api.md#51-configv)
 for validation rules.
 
 ## Examples
@@ -604,3 +609,7 @@ tree.decay(tree.g_root(), 0.9, 0.0);  // uniform decay at 0.9×
 - **Observation is a mapping, not an algebra:** `O: Observation<V>`
   has no formal axioms. Users who need different narrowing policies
   implement the trait on newtype wrappers (see ADR-M-011).
+
+## Selected 2.0 amendment
+
+Configuration construction checks the hard-limit kind and policy values before graph allocation. Runtime policy and explicit-hard inputs yield an effective ceiling, its source and a derived operating target. The target API removes `depth_evict`, `alpha_relax` and `bounded_eviction`, replaces unchecked `budget: Option<usize>` and struct literals, and provides checked setters and effective-source readout. Domain validation remains.

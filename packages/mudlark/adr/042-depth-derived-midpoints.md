@@ -1,7 +1,11 @@
 # ADR-M-042: Depth-Derived Midpoints
 
 **Status:** Decided
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+
 **Date:** 2026-11-27
+**Updated:** 2026-12-06
+
 **Relates to:** [Generic parameters](006-generic-parameters.md), [Span type](008-span-type.md), [Trait decomposition](009-trait-decomposition.md), [Point query and plateau semantics](026-point-query-and-plateau-semantics.md), [PEWEI reconstruction](023-pewei-reconstruction.md), [Depth-limited extraction](041-depth-limited-pewei-extraction.md)
 **Spec:** [Domain, geometric tree, contour and extraction](../docs/idea.md), [Binary partition as a code](../docs/theory.md)
 **API:** [Public API](../docs/api.md)
@@ -214,3 +218,7 @@ If the atomic switch proves too large, first introduce an internal compatibility
 ## Consequences
 
 Full-width unsigned graphs become exact dyadic partitions including their top point. Consumers can use start/depth identity without seam corrections. Endpoints and widths become explicit sum types, and third-party trait implementations and serialized containers must migrate. Float support becomes a provable exact-boundary contract with a real depth ceiling. The design removes stored-end dependence from geometry while preserving half-open range semantics and the independent value tournament.
+
+## Selected 2.0 amendment
+
+Depth-derived geometry and detached PEWEI validation remain. Configuration and operation/property distinctions migrate with the owning API. “No exact-image API” remains true for ready continuation: the degraded-only archive is retained state, not a ready graph or restoration format.

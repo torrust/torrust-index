@@ -1,7 +1,11 @@
 # ADR-M-041: Depth-Limited PEWEI Extraction
 
 **Status:** Decided — implemented  
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+
 **Date:** 2026-04-07  
+**Updated:** 2026-12-06
+
 **Phase:** 4 (Output)  
 **Relates to:** [ADR-M-021](021-pewei-output-representation.md) (PEWEI output),
 [ADR-M-023](023-pewei-reconstruction.md) (reconstruction),
@@ -338,3 +342,7 @@ never worse than the full BFS.
 - **Metadata enables progressive protocols.** A consumer receiving a
   serialised `Pewei` with `v_depth_limit: Some(3)` knows deeper
   layers exist and can request them.
+
+## Selected 2.0 amendment
+
+Geometry and full/truncated extraction equivalence remain. Both reconstruction paths use the conserving integer partition, and extraction requiring graph access is ready-owner only.

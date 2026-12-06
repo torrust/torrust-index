@@ -7,9 +7,14 @@ identity checks: sealed policies compare native exact values or assess
 IEEE evidence. `Inspectable` remains for diagnostics and value synthesis.
 
 **Status:** Decided (trait surface revised — see Addendum 2;
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+
 accumulator sub-traits added — see Addendum 3)  
 **Date:** 2026-02-24  
-**Updated:** 2026-03-04  
+**Prior update:** 2026-03-04
+
+**Updated:** 2026-12-06
+
 **Relates to:** [ADR-M-010](010-observation-generics.md) (observation
 generics), [ADR-M-019](019-sampling-semantics.md) (sampling semantics),
 [ADR-M-025](025-public-api-surface.md) (public API surface),
@@ -526,3 +531,7 @@ computation is structural. This remains a required method on
 - **Compile-time capability gating.** If `V` doesn't impl
   `Attenuatable`, calling `decay()` is a compile error — not a
   runtime surprise.
+
+## Selected 2.0 amendment
+
+Named arithmetic properties refine existing operations. Merely declaring a property does not change an existing operation contract; consumers request and rely on the property explicitly.

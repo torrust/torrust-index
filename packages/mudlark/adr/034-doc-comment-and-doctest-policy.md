@@ -1,7 +1,11 @@
 # ADR-M-034: Doc-Comment and Doc-Test Policy
 
 **Status:** Decided  
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+
 **Date:** 2026-03-04  
+**Updated:** 2026-12-06
+
 **Relates to:** [ADR-M-025](025-public-api-surface.md) (public API
 surface), [ADR-M-032](032-three-surface-model.md) (three-surface
 model), [ADR-M-033](033-v-generic-importance-properties.md) (V generic bounds)  
@@ -398,3 +402,7 @@ implementation backlog.
   transition is a single reviewable PR (or a batch per module). No
   design decisions remain — this is mechanical work guided by the
   style rules above.
+
+## Selected 2.0 amendment
+
+The public reference migrates examples to checked configuration, owning mutation calls and explicit degraded outcomes while retaining the documentation policy for each exposed item.

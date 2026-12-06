@@ -1,7 +1,11 @@
 # ADR-M-040: GNodeId — Generational Public Handle
 
 **Status:** Accepted  
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+
 **Date:** 2026-03-27  
+**Updated:** 2026-12-06
+
 **Relates to:** [ADR-M-001](001-node-storage.md) (arena storage with
 free-list reuse), [ADR-M-032](032-three-surface-model.md) (three-surface
 model, handle test), [ADR-M-036](036-sentinel-integration-api.md)
@@ -293,3 +297,7 @@ eliminates ABA but wastes memory proportionally to the total number
 of nodes ever created, which for long-running processes with
 aggressive eviction can be unbounded. The free-list design exists
 specifically to bound memory usage. Rejected.
+
+## Selected 2.0 amendment
+
+The selected ready-owner surface checks public handle addressability, including generation wrap behavior. Handle fields encoded in a degraded archive are inert identity data, never validated capabilities. The shipped handle path has not yet adopted the selected owner-level check.

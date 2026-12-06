@@ -1,7 +1,11 @@
 # ADR-M-035: Benchmarking Framework
 
 **Status:** Decided  
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+
 **Date:** 2026-03-04  
+**Updated:** 2026-12-06
+
 **Relates to:** [ADR-M-018](018-hard-budget-guarantee.md) (hard budget
 guarantee), [ADR-M-019](019-sampling-semantics.md) (sampling semantics),
 [ADR-M-032](032-three-surface-model.md) (three-surface model),
@@ -495,3 +499,7 @@ RNG stubs are available. No special CI configuration is needed.
   immediate visual feedback without external tooling.
 - Theoretical cost claims in api.md are now empirically verifiable
   and regression-protected.
+
+## Selected 2.0 amendment
+
+Budgeted workloads size an operating target of `N` nodes with a hard limit of at least `2N+1` and distinguish automatic maintenance from an explicit policy contraction. Presets no longer depend on a minimum gate gap or a relaxation factor; runners handle owning outcomes.

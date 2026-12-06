@@ -1,18 +1,28 @@
 # ADR-M-037: Contour Range Queries (Revised)
 
-**Status:** Implemented  
-**Date:** 2026-03-12  
-**Supersedes:** ADR-M-037 (2026-03-11, implemented)  
-**Phase:** 4 (Output)  
+**Status:** Implemented
+
+**Date:** 2026-03-12
+**Updated:** 2026-12-06
+
+**Spec divergence:** The existing contour API implements the decomposition decisions of DC-037-1 through DC-037-6. The distinct overlap carrier in DC-037-7 is selected but not yet available. The retained type and algorithm listings predate tagged endpoints; the current public `end` field is `Endpoint<C>`. Their ledger-versus-overlap discussion describes the current scalar result, not a ready implementation of DC-037-7.
+
+**Supersedes:** ADR-M-037 (2026-03-11, implemented)
+
+**Phase:** 4 (Output)
+
 **Relates to:** [ADR-M-020](020-range-query-design.md) (range query design),
 [ADR-M-026](026-point-query-and-plateau-semantics.md) (plateau semantics),
 [ADR-M-032](032-three-surface-model.md) (three-surface model),
-[ADR-M-036](036-sentinel-integration-api.md) (sentinel integration API)  
+[ADR-M-036](036-sentinel-integration-api.md) (sentinel integration API)
+
 **Spec:** §CR.1–§CR.14 (Contour Ranges extension in idea.md),
-§IDEA M-5.5 (queries), §IDEA M-5.6 (plateaus)  
+§IDEA M-5.5 (queries), §IDEA M-5.6 (plateaus)
+
 **API:** [§API M-5.2, range sum](../docs/api.md#range-sum),
 [§API M-5.2, contour range](../docs/api.md#contour-range-decomposition),
-[§API M-5.2, plateau selection](../docs/api.md#plateau-selection)  
+[§API M-5.2, plateau selection](../docs/api.md#plateau-selection)
+
 **Surface:** 1 + 2 (Prints + Film)
 
 ---
@@ -378,6 +388,14 @@ issue; returning `None` lets callers retry after re-reading the
 plateau map.
 
 ---
+
+### DC-037-7 — Distinct overlap carrier
+
+`energy` and `exact_energy` retain their ledger meanings and eligibility; the latter requires pro-ration. `plateau_energy` and `cross_plateau_energy` use a distinct carrier. Embed ledger values before summation: $\text{cross}=\iota(\text{energy})-\sum_j\iota(E(P_j))$. The overlapping sum is never formed in the ledger before widening. The base and full result forms both carry the distinction, including energy-only queries.
+
+For an unsigned width $w$, a sufficient signed carrier width is $w+\lceil\log_2(N+1)\rceil+1$. Signed ledgers need an absolute-mass bound. `i128` is a candidate through `u64` at admitted depths; `u128` requires a sufficient user carrier. The overlap-carrier provider is user-owned and keyed to the value type, so users of built-in wide integers can supply their own carrier without implementing a foreign trait on a primitive. Built-in conveniences do not own that choice.
+
+An undefined rounded result is NaN or unavailable, not invalid stored state. C11/C12 and diagnostics must adopt the result forms together; exact overlap arithmetic must not silently saturate. This clause does not alter the already implemented ledger fields until the carrier migration is complete.
 
 ## Types
 

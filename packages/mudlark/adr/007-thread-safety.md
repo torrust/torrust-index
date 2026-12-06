@@ -1,11 +1,15 @@
 # ADR-M-007: Thread Safety
 
 **Status:** Decided  
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+
 **Date:** 2026-02-24  
+**Updated:** 2026-12-06
+
 **Relates to:** [ADR-M-001](001-node-storage.md) (arena storage),
 [ADR-M-006](006-generic-parameters.md) (generic parameters — trait bounds),
 [ADR-M-029](029-opportunistic-depth-caching.md) (introduces `AtomicU32`
-in `VNode` — the sole interior-mutable field),
+in `VNode` for read-path depth caching),
 [ADR-M-032](032-three-surface-model.md) (three-surface model)  
 **Spec:** §IDEA M-17.3 (Write-Set Locality)  
 **API:** [§API M-7.2](../docs/api.md#72-thread-safety) (thread safety)  
@@ -37,18 +41,11 @@ these bounds. User-defined newtypes (e.g., `Saturating<u64>`) must
 also be `Send + Sync` — which any `#[repr(transparent)]` wrapper
 over a primitive already is.
 
-### 2. Interior mutability limited to `AtomicU32`
+### 2. Interior mutability is atomically owned
 
-The only interior-mutable field in the entire struct graph is
-`VNode::cached_depth: AtomicU32`, introduced by
-[ADR-M-029](029-opportunistic-depth-caching.md) for opportunistic
-V-Tree depth caching. `AtomicU32` is unconditionally `Send + Sync`
-(it is designed for exactly this use case). All other fields are
-plain data — no `Rc`, `Cell`, `RefCell`, raw pointers, or
-user-facing `UnsafeCell`.
+`VNode::cached_depth: AtomicU32` supports opportunistic V-Tree depth caching ([ADR-M-029](029-opportunistic-depth-caching.md)). IEEE consistency state also holds an `Arc<AtomicU8>` for its governance mark. Both are atomically synchronized and remain `Send + Sync`; their existence does not make graph mutation concurrent. Other graph fields are plain data without a user-facing `UnsafeCell`.
 
-Because every field is either a plain-data type or `AtomicU32`,
-Rust auto-derives `Send + Sync` for the entire struct.
+Because fields satisfy their component `Send + Sync` bounds, Rust derives those auto traits for the graph. The selected owner still requires exclusive mutation and independent ready clones.
 
 **Top-level fields:**
 
@@ -148,9 +145,7 @@ through.
 - `Send + Sync` is a hard requirement for async runtimes (tokio,
   async-std) and thread pools (rayon). Without it the type is
   unusable in most real-world Rust applications.
-- The design achieves `Send + Sync` without any `unsafe` code.
-  The sole interior-mutable field (`AtomicU32` in `VNode`, ADR-M-029)
-  uses a safe atomic — no raw `UnsafeCell` or `unsafe` blocks.
+- The design achieves `Send + Sync` without any `unsafe` code. Depth caching and IEEE governance marks use safe atomics; no raw user-facing `UnsafeCell` or `unsafe` block is needed.
 - Internal locking would add overhead to single-threaded use and
   complicate the API. External `RwLock` is strictly more flexible.
 
@@ -166,3 +161,7 @@ through.
   The `Clone` types (`Pewei`, `Layer`) own `Vec`s of `Send + Sync`
   elements.
 - Compile-time assertions catch regressions immediately.
+
+## Selected 2.0 amendment
+
+The current graph has more than one interior-mutable bookkeeping field; no claim that a single field accounts for all mutation is retained. The target removes coupled gates, uses sequential mutation through an exclusive ready owner, and keeps independent ready clones with no shared mutable arena.

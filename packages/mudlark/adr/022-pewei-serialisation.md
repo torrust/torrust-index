@@ -2,6 +2,10 @@
 
 **Status:** Decided  
 **Date:** 2026-02-26  
+**Updated:** 2026-12-06
+
+**Spec divergence:** Degraded persistence is a selected target; current Serde support covers detached snapshots only.
+
 **Phase:** 4 (Output)  
 **Relates to:** [ADR-M-008](008-span-type.md) (view types),
 [ADR-M-021](021-pewei-output-representation.md) (output representation),
@@ -80,15 +84,9 @@ Specifically:
 | `plateau`       | `BasisEdge<C>`, `Plateau<C, V>`                                     |
 | `contour_range` | `BasisElement<C, V>`, `ContourRange<C, V>`, `ContourRangeEnergy<V>` |
 
-**Excluded:** `GSlotPointer` and `VSlotPointer` are opaque arena handles —
-meaningless outside the originating `GvGraph` instance. Serialising
-them would encourage invalid cross-graph handle use. They are
-Surface 1 types by classification (ADR-M-032 §Handles) but not
-serialisation candidates.
+**Handles:** Later public `GNodeId` identity data can be serialized in a snapshot, but decoding its bytes does not make it a usable capability against a graph. Internal `GSlotPointer` and `VSlotPointer` remain outside the public snapshot contract. A handle field in a degraded archive is likewise inert retained data.
 
-**Excluded:** `GvGraph` itself is **not** serialisable — it contains
-arenas, handles, and internal state. Only extracted snapshots
-(`Pewei`) and view types are serialisation candidates.
+**Excluded:** A ready `GvGraph` has no direct serialization or exact-continuation format. Its extracted `Pewei` remains a detached reading. A degraded object has a separate, explicitly degraded persistence format under ADR-M-050. That format preserves retained records without providing graph access or restoration. Existing Serde derives do not establish the no-panic degraded-persistence contract.
 
 Follows the standard Rust pattern (`chrono`, `uuid`, `url`). The
 crate stays dependency-light when the feature is disabled. `serde`

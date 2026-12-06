@@ -1,6 +1,10 @@
 # ADR-M-042 Amendment Plan: Validation and Migration Corrections
 
 **Status:** Proposed
+
+**Updated:** 2026-12-06
+
+**2.0 target qualification:** Geometry validation and detached PEWEI witnesses remain independent of the selected configuration and owner migrations. Checked configuration and operation-refining properties are specified separately. A degraded-only archive preserves retained records but is neither an exact image of a ready graph nor a continuation or restoration API; snapshot Serde does not supply that archive. The geometry corrections below describe their own scope and do not imply those later APIs are implemented.
 **Relates to:** [Depth-derived midpoints](042-depth-derived-midpoints.md)
 **Spec:** [Domain, geometric tree, contour and extraction](../docs/idea.md), [Binary partition as a code](../docs/theory.md)
 **API:** [Public API](../docs/api.md)

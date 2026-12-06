@@ -1,5 +1,7 @@
 # ADR-M-043: Consistency Site Inventory
 
+**Updated:** 2026-12-06
+
 This inventory accompanies [Value consistency without diagnostic projection](043-value-consistency.md). Paths below are relative to `packages/mudlark`; line anchors describe the tree at `988df7635164bff83505b4a877b860e92e9a8537`. Observed predicates are distinguished from proposed replacements. A site is a logical predicate, not a count of conversion calls, loop iterations or callers. `P(v)` means `Inspectable::to_f64_approx(v)`; it is not an exact embedding contract.
 
 ## Generic value predicates
@@ -16,7 +18,7 @@ This inventory accompanies [Value consistency without diagnostic projection](043
 | C06 | `src/invariants.rs`, `check_plateau_sum_consistency`, 975–978 | Basis G-sums versus plateau sum | Floating sum of P(basis), `R(1e-9)` | Release callable with plateau feature; silently filters unoccupied basis IDs, then appends sum error | Check occupancy and report every absent basis node, then use native checked sum relation |
 | C07 | `src/evict.rs`, `evict_tip`, 90–99 | Recompute `own_new + (left_sum + right_sum)` in V and compare with old parent sum | P on native totals, strict `abs(a-b) < 1e-9`, no equality short circuit | Predicate is debug assertion; panic in debug. Recompute and assignment execute in release too | Native checked conservation or a priori sum enclosures with before/after counts |
 | C08 | `src/graph_plateau.rs`, `normalize_plateaus`, 954–959 | Per-key collected element sum versus sweep plateau sum | Floating sum of P(elements), `A(1e-9)` | Debug only and plateau feature; debug assertion panics | Native per-key sum relation |
-| C09 | `src/graph_plateau.rs`, `normalize_plateaus`, 835–838 and 984–989 | Total freshly built plateau energy before and after normalization | Floating sum of P(plateaus) on both sides, `A(1e-9)` | Debug only and plateau feature; debug assertion panics | Native conservation with both histories |
+| C09 (retired) | No active site | Both operands rebuild unchanged G values; no consistency comparison remains. | None | Retired without renumbering. |
 | C10 | `src/graph_plateau.rs`, `debug_check_plateau_sums`, 1064–1070 | Tracked plateau sum versus sum of basis G-sums | Floating sum of P(basis), `A(1e-9)` | Ordinary assertion; debug or release DEBUG tracing with plateau feature. `observe` calls it at 170; normalization's calls are debug-gated | Finding-producing native/a priori sum check, profile-specific wrapper |
 | C11 | `src/contour_range.rs`, `debug_assert_contour_range_invariants`, 402–406 | Native V fold of basis sums versus stored contour energy | P on native totals, `A(1e-10)` | Entire function debug-gated; debug assertion panics; called from `graph_query::contour_range` | Native deterministic replay with invalid-value check; no independent conservation claim |
 | C12 | Same file/function, 418–425 | Cross-plateau energy versus contour energy minus plateau energy | P first, subtraction in f64, `A(1e-10)`; skips NaN expected difference | Debug only; debug assertion panics unless skipped | Native checked subtraction replay; indeterminate for IEEE undefined subtraction involving admitted infinity |

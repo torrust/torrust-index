@@ -1,7 +1,11 @@
 # ADR-M-003: Violation Tracking Strategy
 
 **Status:** Decided (revised 2026-03-07)  
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+
 **Date:** 2026-02-24  
+**Updated:** 2026-12-06
+
 **Relates to:** [ADR-M-002](002-vtree-node-enum.md) (V-Tree node
 representation — `VNode<V>`, `PackedChildren<V>`)  
 **Spec:** §IDEA M-11 (V-Tree Rebalancing), §IDEA M-11.8 (rebalance loop),
@@ -359,3 +363,7 @@ pub struct ViolationSources {
   observation (sources 1–2), rebalancing (sources 3–5, 10),
   and leaf removal (sources 6–9). Source 5b (post-split under
   non-standard configurations) is a special sub-case of source 5.
+
+## Selected 2.0 amendment
+
+Required budget maintenance retains removal, collapse, reparenting, changed-uncle and receiving-path candidates until each affected repair completes. A mutation interrupted after commit begins transfers ownership to degraded state; an in-flight candidate is never a ready-state omission.

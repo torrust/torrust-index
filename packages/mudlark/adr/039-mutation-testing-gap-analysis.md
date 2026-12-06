@@ -1,7 +1,11 @@
 # ADR-M-039: Mutation Testing Gap Analysis
 
 **Status:** Decided  
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+
 **Date:** 2026-03-20  
+**Updated:** 2026-12-06
+
 **Relates to:** [ADR-M-032](032-three-surface-model.md) (three-surface model),
 [ADR-M-035](035-benchmarking-framework.md) (benchmarking framework),
 [ADR-M-037](037-contour-range-queries.md) (contour range queries),
@@ -233,3 +237,7 @@ The recommended implementation order, by risk and effort:
   algorithm's numerical behaviour changes intentionally.
 - **Neutral.** Classes 2 and 3 (~125 mutants) remain structurally
   unkillable. This is acceptable and expected.
+
+## Selected 2.0 amendment
+
+Configuration-boundary tests migrate to checked limits, typed interruption outcomes and degraded persistence witnesses. Historical test results remain historical rather than evidence for the selected target.

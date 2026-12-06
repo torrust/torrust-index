@@ -1,8 +1,13 @@
 # ADR-M-033: V Generic Bounds and the Importance Property Hierarchy
 
 **Status:** Decided  
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+
 **Date:** 2026-03-04  
-**Updated:** 2026-03-06  
+**Prior update:** 2026-03-06
+
+**Updated:** 2026-12-06
+
 **Relates to:** [ADR-M-006](006-generic-parameters.md) (generic
 parameters), [ADR-M-009](009-trait-decomposition.md) (trait
 decomposition, accumulator sub-traits),
@@ -238,3 +243,7 @@ based on which capabilities they need.
   different projections). No adversarial signed-importance or
   elevated-ground scenarios.
 - **Future expansion.** If Signed or Elevated configuration support is ever needed (e.g. for signed financial P&L or biased initial importance), it would require either: (a) property-conditional code paths — the spec already specifies fallback behaviour for each missing property (§IDEA M-10.4: violation push on P2/P3 failure; §IDEA M-12.9.3: loss of zero-identity fast paths on P4 failure, without a proved replacement contraction bound; §§IDEA M-11.3–11.5: explicit sum-propagation on P5 failure), or (b) a separate trait hierarchy or distinct type. The property-based decomposition in the spec (§IDEA M-2.3) provides the architectural roadmap; the current implementation optimises for the common case by requiring the full Standard profile.
+
+## Selected 2.0 amendment
+
+An arithmetic property is an explicit refinement of an operation and is distinct from the sealed numerical consistency policy. Every policy transfers to degraded ownership when a committed mutation is interrupted.

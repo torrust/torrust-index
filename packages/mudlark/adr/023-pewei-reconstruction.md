@@ -1,16 +1,24 @@
 # ADR-M-023: PEWEI Reconstruction
 
-**Status:** Decided  
-**Date:** 2026-02-26  
-**Phase:** 4 (Output)  
+**Status:** Decided
+
+**Date:** 2026-02-26
+**Updated:** 2026-12-06
+
+**Spec divergence:** The shipped integer reconstruction still duplicates a rounded half in some branches. The conserving partition below is selected for both reconstruction paths, and checked image-total arithmetic remains a target. The original algorithm listing predates tagged endpoints and describes reconstruction steps, not the current public field types.
+
+**Phase:** 4 (Output)
+
 **Relates to:** [ADR-M-008](008-span-type.md) (Span type),
 [ADR-M-012](012-g-sum-recomputation.md) (G-sum recomputation),
 [ADR-M-021](021-pewei-output-representation.md) (output representation),
-[ADR-M-022](022-pewei-serialisation.md) (serialisation)  
+[ADR-M-022](022-pewei-serialisation.md) (serialisation)
+
 **API:** [§API M-4.2](../docs/api.md#42-contact-print)
 (`Pewei::reconstruct`),
 [§API M-5.3](../docs/api.md#accumulator)
-(`Accumulator::sub`)  
+(`Accumulator::sub`)
+
 **Surface:** 1 + 3 (Prints + Emulsion)
 
 ## Context
@@ -201,7 +209,8 @@ fn descend<C: Coordinate, V: Accumulator>(
 
             let mid = C::midpoint(start, end);
             let total_bg = V::add(accumulated, baseline);
-            let half_bg = total_bg.prorate(1, 2);
+            let left_bg = total_bg.prorate(1, 2);
+            let right_bg = V::sub(total_bg, left_bg);
             let child_depth = g_depth + 1;
 
             let left_ref  = lookup.get(start, child_depth);
@@ -210,13 +219,13 @@ fn descend<C: Coordinate, V: Accumulator>(
             match (left_ref, right_ref) {
                 (Some(_), Some(_)) => {
                     descend(lookup, layers, start, mid, child_depth,
-                            half_bg, output);
+                            left_bg, output);
                     descend(lookup, layers, mid, end, child_depth,
-                            half_bg, output);
+                            right_bg, output);
                 }
                 (Some(left_nr), None) => {
                     descend(lookup, layers, start, mid, child_depth,
-                            half_bg, output);
+                            left_bg, output);
                     let left_total = node_total(layers, left_nr);
                     let remainder = V::sub(
                         V::sub(total, baseline),
@@ -225,7 +234,7 @@ fn descend<C: Coordinate, V: Accumulator>(
                     output.push(Span {
                         start: mid,
                         end,
-                        intensity: V::add(half_bg, remainder),
+                        intensity: V::add(right_bg, remainder),
                         depth,
                     });
                 }
@@ -238,11 +247,11 @@ fn descend<C: Coordinate, V: Accumulator>(
                     output.push(Span {
                         start,
                         end: mid,
-                        intensity: V::add(half_bg, remainder),
+                        intensity: V::add(left_bg, remainder),
                         depth,
                     });
                     descend(lookup, layers, mid, end, child_depth,
-                            half_bg, output);
+                            right_bg, output);
                 }
                 (None, None) => {
                     // Fully truncated — emit total
@@ -262,11 +271,11 @@ fn descend<C: Coordinate, V: Accumulator>(
 **Energy conservation proof:** At every transition:
 
 - **Both visible:** background `total_bg` is split into
-  `half_bg + half_bg`. Children's recursive totals add up to
+  `left_bg + right_bg`. Children's recursive totals add up to
   `refinement = total − baseline` (by G-I1). Grand total for
   region = `total_bg + refinement = accumulated + total`. ✓
-- **One visible, one not:** visible child recurses with `half_bg`.
-  Invisible sibling gets `half_bg + remainder` where
+- **One visible, one not:** the visible child recurses with its geometric share.
+  The invisible sibling gets its corresponding share plus `remainder`, where
   `remainder = refinement − visible_child.total`. By G-I1,
   `visible.total + remainder = refinement`. Grand total =
   `total_bg + refinement = accumulated + total`. ✓
@@ -356,24 +365,13 @@ without needing the original `GvGraph` or its `N` const generic.
 
 ### Integer rounding note
 
-For integer `Accumulator` types, `prorate(1, 2)` performs
-truncating division: `11.prorate(1, 2) = 5`. Both halves
-receive 5, losing 1 unit of background at that expanded two-child
-step. Several cells can expand at the same depth, so total loss is
-bounded by the number of such odd-background expansions, not by
-depth alone.
+For integer `Accumulator` types, `prorate(1, 2)` performs truncating division: `11.prorate(1, 2) = 5`. The other half receives the exact remainder, 6. The odd unit always goes to the geometric right half, in both full and limited paths; this introduces fixed spatial asymmetry but loses no represented integer mass. Float types retain rounded pro-ration and evidence-aware residual handling.
 
-This is acceptable:
+### DC-023-5 — Conserving integer partition
 
-- Reconstruction from a truncated PEWEI is already an
-  approximation (detail below the truncation point is lost).
-  Integer rounding adds further loss whose size depends on the
-  expanded cells.
-- Float types (`f32`, `f64`) do not truncate — they round to
-  nearest, which is self-cancelling in expectation.
+RC-I1 requires each expanded inherited nonnegative integer background $b$ to be divided into $l$ and $r$ with $l+r=b$. Use $l=\lfloor b/2\rfloor$ and $r=b-l$. A one-visible branch uses the part corresponding to its visible geometric half and a checked hidden-child remainder; a both-visible branch passes each part to its own child. An invisible half receives its corresponding part, never an independently rounded duplicate. Conservation holds for valid images with representable totals, including truncation; no unbiasedness is claimed.
 
-Document the per-expansion loss in a doc-comment on `reconstruct()`.
-No mitigation is implemented.
+The fallible reconstruction and image-total paths use checked arithmetic for derived differences and refuse unrepresentable operations. The scalar image layout and private evidence companion remain unchanged. Exact Difference is not required of rounded reconstruction. These checked image-total operations are selected targets where the current code still uses plain addition.
 
 ## Consequences
 
@@ -386,8 +384,7 @@ No mitigation is implemented.
   case and future delta/differencing operations.
 - `Pewei` gains `domain_start`/`domain_end` — self-contained
   snapshot, no dependency on `GvGraph` or `N` for reconstruction.
-- Integer rounding from `prorate(1, 2)` can lose one unit at each
-  odd-background two-child expansion and is documented.
+- The selected integer partition conserves each inherited background; an odd unit goes to the geometric right half.
 - The implementation uses a depth-bucketed `RegionLookup` keyed
   by `(g_depth, start)` with a Structure-of-Arrays layout, built
   once per `reconstruct()` call. Cost: $O(n \log n)$ build

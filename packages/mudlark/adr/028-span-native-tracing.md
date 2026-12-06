@@ -1,7 +1,11 @@
 # ADR-M-028: Span-Native Tracing for Recursive Tree Operations
 
 **Status:** Decided (Implemented)  
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+
 **Date:** 2026-03-02 (updated 2026-03-07)  
+**Updated:** 2026-12-06
+
 **Phase:** 6 (Hardening)  
 **Spec:** §IDEA M-8 (observation flow), §IDEA M-10 (contour refinement),
 §IDEA M-11 (rebalancing), §IDEA M-12 (contour simplification),
@@ -505,3 +509,7 @@ functions (`consolidate_basis_up`), thin wrappers
 - §IDEA M-11 — rebalance algorithm
 - §IDEA M-12 — contour simplification (eviction pipeline)
 - §IDEA M-14 — temporal semantics (decay)
+
+## Selected 2.0 amendment
+
+Budget tracing reports committed inputs, effective limits and source, current node count, maintenance target and outcome. Degraded persistence invokes no graph callbacks or governance checks.

@@ -1,7 +1,11 @@
 # ADR-M-024: Decay Semantics
 
 **Status:** Decided  
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+
 **Date:** 2026-02-26  
+**Updated:** 2026-12-06
+
 **Phase:** 4 (Output)  
 **Relates to:** [ADR-M-010](010-observation-generics.md) (Observation
 generics), [ADR-M-012](012-g-sum-recomputation.md) (G-sum recomputation),
@@ -394,3 +398,7 @@ actually does.
 | $q > 0$ | Precompute per-depth factor table; scale `g.own` per-depth; recompute `g.sum` bottom-up; propagate to G-root; sync V-entries; recompute V-structural sums; detect + rebalance violations; plateau maintenance | $O(S+V+d_r)+C_{\text{scan}}+R+M$ |
 
 Here C_scan is the complete applicable governance scan, R is actual repair work and M includes plateau maintenance; separately requested eviction has its own cost. No bound on R by the initial violation count is asserted; successful drains require the scoped theorem premises, and structural failure cannot certify completion.
+
+## Selected 2.0 amendment
+
+Decay stages prospective totals before commit, completes affected refolds and required maintenance before ready publication, and reports an owning failure surface after interruption. Scaling alone preserves topology; associated repair or maintenance may change it. “No eviction” therefore describes the scaling primitive, not every complete decay mutation.
