@@ -6,7 +6,7 @@
 
 **Spec:** §IDEA M-2.9, §IDEA M-8.8.4, §THEORY M-5.4, §THEORY M-A.17
 
-**Spec divergence:** Yes — property traits and publication paths are targets until implemented together with their immediate consumers.
+**Spec divergence:** Yes — bounded unsigned scaling and the existing partial-range cap are implemented. Property traits and the remaining arithmetic and publication paths are selected targets.
 
 **API:** §API M-2 and affected observation, decay, query and reconstruction contracts
 

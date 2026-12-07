@@ -29,6 +29,10 @@ use super::Accumulator;
 /// impl decomposes a nonamplifying ratio before multiplication so a
 /// representable result does not require a wider intermediate. Float
 /// impls use native arithmetic.
+/// Unsigned [`scale_by`](Self::scale_by) results are capped at the
+/// input when the ratio is between zero and one, inclusive. The cap
+/// prevents float conversion from amplifying a nonamplifying share;
+/// it does not make the share exact.
 ///
 /// # Implementations
 ///
@@ -124,7 +128,12 @@ macro_rules! impl_proratable_uint {
             #[inline]
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_lossless, clippy::cast_precision_loss)]
             fn scale_by(self, ratio: f64) -> Self {
-                (self as f64 * ratio) as Self
+                let scaled = (self as f64 * ratio) as Self;
+                if (0.0..=1.0).contains(&ratio) {
+                    scaled.min(self)
+                } else {
+                    scaled
+                }
             }
         }
     )+};

@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Remove the redundant normalization-total consistency check C09; retain per-key normalization and independent plateau consistency checks.
+- Bound unsigned scaling by the input for ratios in `[0,1]`, including values near the integer limit.
 - Eviction withdraws a terminal child's V-entry before raising its parent's entry, so transferring a representable maximum value no longer overflows a transient V-tree sum.
 - Partial range sums cap a rounded nonnegative cell contribution at that cell's stored own value, avoiding overflow when an overlap ratio rounds upward near an integer limit.
 - Nonamplifying `u128::prorate` uses quotient and remainder so a representable result no longer overflows its intermediate product; narrower integer implementations retain their arithmetic path.
