@@ -655,6 +655,8 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
     ///
     /// Panics if `domain` is zero, including when `n` is zero.
     /// Coordinate parity is formed in wide arithmetic before reduction.
+    /// The index fits `u128` on supported targets; doubling it fits, and
+    /// reduction by a positive `u64` domain yields a `u64` coordinate.
     #[must_use]
     pub fn checkerboard(mut self, domain: u64, delta_even: V, delta_odd: V, n: usize) -> Self {
         assert!(domain > 0, "checkerboard domain must be positive");
@@ -776,6 +778,9 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
     /// Panics if `domain` is zero or `center` is outside it, including
     /// when `rounds` or `obs_per_round` is zero. Upper endpoints and
     /// inclusive widths are formed in wide arithmetic before clipping.
+    /// Loop indices fit `u128` on supported targets. Clipped endpoints
+    /// lie in the `u64` domain, and the reduced offset stays within the
+    /// positive inclusive width, so the checked conversions succeed.
     #[must_use]
     pub fn pulse_decay(mut self, center: u64, domain: u64, base: V, rounds: usize, obs_per_round: usize) -> Self {
         assert!(domain > 0, "pulse domain must be positive");

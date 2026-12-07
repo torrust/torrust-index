@@ -29,6 +29,7 @@ use super::Accumulator;
 /// impl decomposes a nonamplifying ratio before multiplication so a
 /// representable result does not require a wider intermediate. Float
 /// impls use native arithmetic.
+///
 /// Unsigned [`scale_by`](Self::scale_by) results are capped at the
 /// input when the ratio is between zero and one, inclusive. The cap
 /// prevents float conversion from amplifying a nonamplifying share;

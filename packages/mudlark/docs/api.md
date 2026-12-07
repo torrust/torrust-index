@@ -842,6 +842,7 @@ construction-time values.
 
 No `Default` impl. Validated at construction:
 
+- `split_threshold` compares strictly above neutral importance.
 - `depth_create < depth_evict` (D-I3).
 - `depth_create >= 1`.
 - `alpha_relax ∈ (0.0, 1.0)`.

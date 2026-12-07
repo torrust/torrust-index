@@ -141,6 +141,7 @@ pub struct StructuralMutationCounts {
 ///
 /// Validated at construction time ([`GvGraph::new`]) — panics on
 /// violation:
+/// - `split_threshold` compares strictly above neutral importance.
 /// - `depth_create < depth_evict` (the buffer zone must be ≥ 1).
 /// - `depth_create >= 1` (the root must be able to subdivide).
 /// - `alpha_relax ∈ (0.0, 1.0)`.
@@ -208,6 +209,7 @@ pub struct Config<V: Accumulator> {
     ///
     /// Lower values produce finer spatial resolution at the cost of
     /// more nodes; higher values keep the tree coarser.
+    ///
     /// The value must compare strictly above neutral importance. Zero,
     /// negative and unordered thresholds are rejected at construction.
     /// Positive infinity is accepted and never crossed by the threshold

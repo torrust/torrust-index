@@ -11,7 +11,7 @@ use super::{Accumulator, Proratable};
 /// Asserts a nonnegative mathematical domain with a compatible total order.
 ///
 /// The mathematical domain has a total order compatible with addition and
-/// satisfies P0, P2, P4 and P5 of §IDEA M-8.8.4: addition is closed and
+/// satisfies P0, P2, P4 and P5 of §§IDEA M-2.2–2.3: addition is closed and
 /// commutative, zero is least and is an identity, and addition is associative.
 /// Every admitted represented value is nonnegative, and realised comparison
 /// agrees with the mathematical order on represented values. The represented
@@ -19,6 +19,8 @@ use super::{Accumulator, Proratable};
 ///
 /// This is an assertion by the implementing type, independent of its
 /// numerical consistency policy.
+///
+/// # Examples
 ///
 /// ```
 /// use torrust_mudlark::NonnegativeOrder;
@@ -34,6 +36,8 @@ pub trait NonnegativeOrder: Accumulator {}
 /// `None`. The premise is exact realised addition on represented values.
 /// This assertion adds no subtraction method and does not change
 /// [`Accumulator::checked_sub`].
+///
+/// # Examples
 ///
 /// ```
 /// use torrust_mudlark::{Accumulator, ExactDifference};
@@ -51,6 +55,8 @@ pub trait ExactDifference: Accumulator {}
 /// with `t > 0` yield a realised `x.prorate(p, t)` between zero and `x`.
 /// The same bound holds for `x.scale_by(r)` when `r` is in `[0, 1]`.
 /// This assertion adds no operation and leaves [`Proratable`] unchanged.
+///
+/// # Examples
 ///
 /// ```
 /// use torrust_mudlark::{BoundedShare, Proratable};
