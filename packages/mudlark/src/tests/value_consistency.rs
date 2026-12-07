@@ -158,6 +158,7 @@ fn diagnostic_folds_do_not_advance_mutation_count() {
 
 // Preserve the exact graph storage fields for the footprint assertion.
 struct ExactGraphStorage<C: crate::Coordinate, V: Accumulator, E> {
+    _commit_state: crate::graph::CommitState,
     _consistency_evidence: E,
     _gnodes: crate::arena::Arena<crate::gnode::GNode<C, V>>,
     _vnodes: crate::arena::Arena<crate::vnode::VNode<V>>,

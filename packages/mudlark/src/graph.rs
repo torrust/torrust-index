@@ -445,6 +445,8 @@ pub fn uniform_contour_depth_of<C: Coordinate, V: Accumulator>(gnodes: &Arena<GN
 /// it is diagnostic, unstable, and not a format to parse.
 #[derive(Debug, Clone)]
 pub struct GvGraph<C: Coordinate, V: Accumulator, const N: u32> {
+    /// Common interruption state, independent of numerical policy evidence.
+    pub(crate) commit_state: CommitState,
     /// Policy evidence belongs to the graph, leaving exact node layouts unchanged.
     pub(crate) consistency_evidence: <<V as Accumulator>::Consistency as SealedPolicy<V>>::Evidence,
     /// G-node arena (spatial nodes).
@@ -526,6 +528,75 @@ pub struct GvGraph<C: Coordinate, V: Accumulator, const N: u32> {
     /// then cleared before proceeding.
     #[cfg(feature = "dynamic-contour-tracking")]
     pub(crate) plateaus_dirty: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CommitState {
+    Ready,
+    Interrupted,
+}
+
+pub(crate) struct MutationScope<'a, C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u32> {
+    pub(crate) graph: &'a mut GvGraph<C, V, N>,
+    armed: bool,
+    completed: bool,
+    governance_guard: Option<crate::traits::consistency::GovernanceGuard>,
+}
+
+impl<'a, C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u32> MutationScope<'a, C, V, N> {
+    pub(crate) fn new(graph: &'a mut GvGraph<C, V, N>) -> Self {
+        assert_eq!(
+            graph.commit_state,
+            CommitState::Ready,
+            "graph mutation refused: interrupted commit"
+        );
+        Self {
+            graph,
+            armed: false,
+            completed: false,
+            governance_guard: None,
+        }
+    }
+
+    pub(crate) fn arm(&mut self) {
+        if self.armed {
+            return;
+        }
+        self.graph.commit_state = CommitState::Interrupted;
+        self.armed = true;
+        self.governance_guard =
+            <V::Consistency as SealedPolicy<V>>::begin_mutation(policy_permit(), &self.graph.consistency_evidence);
+    }
+
+    pub(crate) fn complete(mut self) {
+        if let Some(guard) = self.governance_guard.take() {
+            self.graph.finish_governance(Some(guard));
+        }
+        self.graph.commit_state = CommitState::Ready;
+        self.completed = true;
+    }
+}
+
+impl<C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u32> std::ops::Deref for MutationScope<'_, C, V, N> {
+    type Target = GvGraph<C, V, N>;
+
+    fn deref(&self) -> &Self::Target {
+        self.graph
+    }
+}
+
+impl<C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u32> std::ops::DerefMut for MutationScope<'_, C, V, N> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.graph
+    }
+}
+
+impl<C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u32> Drop for MutationScope<'_, C, V, N> {
+    fn drop(&mut self) {
+        if self.armed && !self.completed {
+            self.graph.commit_state = CommitState::Interrupted;
+        }
+    }
 }
 
 impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
@@ -695,6 +766,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
         <V::Consistency as SealedPolicy<V>>::initialize_governance(policy_permit(), &mut consistency_evidence);
 
         Self {
+            commit_state: CommitState::Ready,
             consistency_evidence,
             gnodes,
             vnodes,

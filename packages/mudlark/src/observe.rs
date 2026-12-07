@@ -7,7 +7,7 @@
 //! Implements §IDEA M-8 (observation flow). This is the primary
 //! public mutation entry-point for the `GvGraph`.
 
-use crate::graph::GvGraph;
+use crate::graph::{GvGraph, MutationScope};
 use crate::handle::{GSlotPointer, VSlotPointer};
 use crate::traits::consistency::policy_permit;
 use crate::traits::consistency::private::SealedPolicy;
@@ -80,8 +80,75 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// assert_eq!(g.total_sum(), 15);
     /// ```
     pub fn observe<O: Observation<V>>(&mut self, coord: C, delta: O) {
+        let mut scope = MutationScope::new(self);
+        scope.observe_inner(coord, delta);
+        scope.complete();
+    }
+
+    fn prepare_observation<O: Observation<V>>(&self, receiver: GSlotPointer, delta: O) -> PreparedObservation<V> {
+        let old_own = self.gnodes.get(receiver.index()).own;
+        let prospective_own = crate::rounding_count::observation(O::ROUNDING_STAGES, || O::accumulate(old_own, delta));
+        crate::graph::validate_prospective_own(prospective_own);
+        let value_v = crate::rounding_count::observation(O::ROUNDING_STAGES, || O::accumulate(V::zero(), delta));
+        let old_repair_candidates = self
+            .gnodes
+            .get(receiver.index())
+            .entry
+            .and_then(|entry| rebalance::snapshot_local_repair_candidates(&self.vnodes, entry));
+        PreparedObservation {
+            receiver,
+            old_own,
+            prospective_own,
+            value_v,
+            old_repair_candidates,
+        }
+    }
+
+    fn evict_over_soft_limit(&mut self) {
+        if let Some(soft_limit) = self.soft_limit
+            && self.node_count as usize > soft_limit
+        {
+            #[cfg(test)]
+            PENDING_BEFORE_BUDGET_EVICTION.with(|pending| {
+                let count = match crate::rounding_count::pending() {
+                    crate::rounding_count::PendingCount::Count(count) => Some(count),
+                    _ => None,
+                };
+                pending.set(count);
+            });
+            let stop_at = self.config.bounded_eviction.then_some(self.node_count as usize - soft_limit);
+            self.check_evictions_within_observe(stop_at);
+        }
+    }
+
+    fn audit_after_observe(&self) {
+        // The O(n) audit runs in debug builds and when DEBUG tracing is active.
+        if cfg!(debug_assertions) || tracing::enabled!(tracing::Level::DEBUG) {
+            let remaining = crate::diagnostic::audit_violations(&self.vnodes, &self.violations, "POST-OBSERVE");
+            debug_assert!(remaining.is_empty(), "POST-OBSERVE: residual violations: {remaining:?}");
+        }
+
+        #[cfg(feature = "dynamic-contour-tracking")]
+        if cfg!(debug_assertions) || tracing::enabled!(tracing::Level::DEBUG) {
+            self.debug_assert_plateau_mirror_consistency("POST-OBSERVE");
+        }
+    }
+
+    fn audit_after_split(&self) {
+        if tracing::enabled!(tracing::Level::DEBUG) {
+            crate::diagnostic::audit_violations(&self.vnodes, &self.violations, "POST-SPLIT");
+        }
+
+        #[cfg(feature = "dynamic-contour-tracking")]
+        if cfg!(debug_assertions) || tracing::enabled!(tracing::Level::DEBUG) {
+            self.debug_assert_plateau_mirror_consistency("POST-SPLIT");
+        }
+    }
+}
+
+impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_, C, V, N> {
+    fn observe_inner<O: Observation<V>>(&mut self, coord: C, delta: O) {
         assert!(!coord.is_nan(), "observe(): coordinate is NaN");
-        let governance_guard = <V::Consistency as SealedPolicy<V>>::begin_mutation(policy_permit(), &self.consistency_evidence);
         self.prepare_governance();
 
         // 1. Route to receiver.
@@ -97,6 +164,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         } = self.prepare_observation(g_id, delta);
 
         // 2a. Commit the prepared G-node own value.
+        self.arm();
         self.gnodes.get_mut(g_id.index()).own = prospective_own;
         <V::Consistency as SealedPolicy<V>>::own(policy_permit(), &mut self.consistency_evidence, prospective_own);
         <V::Consistency as SealedPolicy<V>>::observation(
@@ -217,67 +285,6 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
 
         self.audit_after_observe();
         <V::Consistency as SealedPolicy<V>>::record(policy_permit(), &mut self.consistency_evidence, count_scope.finish());
-        self.finish_governance(governance_guard);
-    }
-
-    fn prepare_observation<O: Observation<V>>(&self, receiver: GSlotPointer, delta: O) -> PreparedObservation<V> {
-        let old_own = self.gnodes.get(receiver.index()).own;
-        let prospective_own = crate::rounding_count::observation(O::ROUNDING_STAGES, || O::accumulate(old_own, delta));
-        crate::graph::validate_prospective_own(prospective_own);
-        let value_v = crate::rounding_count::observation(O::ROUNDING_STAGES, || O::accumulate(V::zero(), delta));
-        let old_repair_candidates = self
-            .gnodes
-            .get(receiver.index())
-            .entry
-            .and_then(|entry| rebalance::snapshot_local_repair_candidates(&self.vnodes, entry));
-        PreparedObservation {
-            receiver,
-            old_own,
-            prospective_own,
-            value_v,
-            old_repair_candidates,
-        }
-    }
-
-    fn evict_over_soft_limit(&mut self) {
-        if let Some(soft_limit) = self.soft_limit
-            && self.node_count as usize > soft_limit
-        {
-            #[cfg(test)]
-            PENDING_BEFORE_BUDGET_EVICTION.with(|pending| {
-                let count = match crate::rounding_count::pending() {
-                    crate::rounding_count::PendingCount::Count(count) => Some(count),
-                    _ => None,
-                };
-                pending.set(count);
-            });
-            let stop_at = self.config.bounded_eviction.then_some(self.node_count as usize - soft_limit);
-            self.check_evictions_within_observe(stop_at);
-        }
-    }
-
-    fn audit_after_observe(&self) {
-        // The O(n) audit runs in debug builds and when DEBUG tracing is active.
-        if cfg!(debug_assertions) || tracing::enabled!(tracing::Level::DEBUG) {
-            let remaining = crate::diagnostic::audit_violations(&self.vnodes, &self.violations, "POST-OBSERVE");
-            debug_assert!(remaining.is_empty(), "POST-OBSERVE: residual violations: {remaining:?}");
-        }
-
-        #[cfg(feature = "dynamic-contour-tracking")]
-        if cfg!(debug_assertions) || tracing::enabled!(tracing::Level::DEBUG) {
-            self.debug_assert_plateau_mirror_consistency("POST-OBSERVE");
-        }
-    }
-
-    fn audit_after_split(&self) {
-        if tracing::enabled!(tracing::Level::DEBUG) {
-            crate::diagnostic::audit_violations(&self.vnodes, &self.violations, "POST-SPLIT");
-        }
-
-        #[cfg(feature = "dynamic-contour-tracking")]
-        if cfg!(debug_assertions) || tracing::enabled!(tracing::Level::DEBUG) {
-            self.debug_assert_plateau_mirror_consistency("POST-SPLIT");
-        }
     }
 }
 
