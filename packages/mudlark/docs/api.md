@@ -1754,7 +1754,7 @@ plain `for` loop with no deferred or batched structural work. Each
 observation runs the full `observe()` pipeline (accumulate →
 propagate → split → rebalance → evict → plateau normalise), so the
 graph's invariants hold after every element, not just at the end.
-The current loop has a separate mutation boundary for each element. A single outer failure boundary for bulk insertion remains selected, not implemented.
+The current loop has one outer interruption boundary: the first inner commit arms it, and each inner observation finishes its repair and evidence work before the iterator supplies another item. A later refusal, iterator failure or iterator destructor panic leaves the graph interrupted after any committed prefix. A failure before the first inner commit leaves it usable. The iterator is destroyed before readiness is published.
 
 No batch optimisation is feasible here: every `observe()` may trigger
 splits that change routing boundaries, rebalances that reshape the

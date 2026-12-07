@@ -11,6 +11,20 @@ use crate::handle::VSlotPointer;
 use crate::traits::consistency::Tracked;
 use crate::traits::{Accumulator, Coordinate, Inspectable, Proratable};
 
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BulkItemSnapshot {
+    pub state: crate::graph::CommitState,
+    pub folds_coherent: bool,
+    pub queue_empty: bool,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub static CAPTURE_BULK_ITEM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static BULK_ITEM_SNAPSHOT: std::cell::Cell<Option<BulkItemSnapshot>> = const { std::cell::Cell::new(None) };
+}
+
 impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N> {
     // ── PEWEI Extraction (Phase 4, Step 3 — ADR-M-021) ───────────
 
@@ -375,9 +389,10 @@ fn transition_from_node<C: Coordinate, V: Accumulator, const N: u32, const WITH_
 /// Each `(coordinate, observation)` pair is fed to
 /// [`GvGraph::observe`] in order.  This is the idiomatic way to
 /// populate a graph from a collection or stream of data.
-/// Each call currently has its own commit boundary. A committed interruption
-/// refuses subsequent observations; a single boundary for the whole bulk
-/// operation remains a target.
+/// The first inner write arms one boundary for the whole call. A later
+/// refused observation, iterator failure, or iterator destructor panic after
+/// an earlier commit leaves the graph interrupted. Before any inner commit,
+/// a refusal leaves the graph usable.
 ///
 /// # Examples
 ///
@@ -401,9 +416,26 @@ where
     O: crate::traits::Observation<V>,
 {
     fn extend<I: IntoIterator<Item = (C, O)>>(&mut self, iter: I) {
-        for (coord, delta) in iter {
-            self.observe(coord, delta);
+        let mut scope = crate::graph::MutationScope::new(self);
+        {
+            let iterator = iter.into_iter();
+            for (coord, delta) in iterator {
+                scope.observe_inner(coord, delta);
+                #[cfg(test)]
+                if CAPTURE_BULK_ITEM.with(std::cell::Cell::get) {
+                    let g_total = scope.gnodes.get(scope.g_root.index()).sum;
+                    let snapshot = BulkItemSnapshot {
+                        state: scope.commit_state,
+                        folds_coherent: scope
+                            .v_root
+                            .is_some_and(|root| g_total == scope.vnodes.get(root.index()).intensity),
+                        queue_empty: scope.violations.is_empty(),
+                    };
+                    BULK_ITEM_SNAPSHOT.with(|capture| capture.set(Some(snapshot)));
+                }
+            }
         }
+        scope.complete();
     }
 }
 

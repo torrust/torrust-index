@@ -408,9 +408,14 @@ fn from_observations_cross_type() {
     let _t = init_tracing();
     // f64 deltas into a u64 accumulator via `from_observations`.
     let pairs: Vec<(u64, f64)> = vec![(10, 5.9), (20, 3.1), (30, 7.7)];
-    let g = GvGraph::<u64, u64, 8>::from_observations(default_config(), pairs);
+    let g = GvGraph::<u64, u64, 8>::from_observations(default_config(), pairs.clone());
+    let mut sequential = GvGraph::<u64, u64, 8>::new(default_config());
+    for (coord, delta) in pairs {
+        sequential.observe(coord, delta);
+    }
     // 5.9→5, 3.1→3, 7.7→7 = 15.
     assert_eq!(g.total_sum(), 15);
+    assert_eq!(g.extract(), sequential.extract());
     assert_invariants(&g);
 }
 
@@ -422,9 +427,14 @@ fn extend_cross_type() {
     g.observe(0u64, 10u64);
     // Cross-type extend.
     let pairs: Vec<(u64, f64)> = vec![(50, 4.8), (100, 6.2)];
+    let mut sequential = g.clone();
+    for &(coord, delta) in &pairs {
+        sequential.observe(coord, delta);
+    }
     g.extend(pairs);
     // 10 + 4 + 6 = 20.
     assert_eq!(g.total_sum(), 20);
+    assert_eq!(g.extract(), sequential.extract());
     assert_invariants(&g);
 }
 

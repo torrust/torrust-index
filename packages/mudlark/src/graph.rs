@@ -568,6 +568,9 @@ impl<'a, C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u3
     }
 
     pub(crate) fn complete(&mut self) {
+        if !self.armed {
+            return;
+        }
         if let Some(guard) = self.governance_guard.take() {
             self.graph.finish_governance(Some(guard));
         }

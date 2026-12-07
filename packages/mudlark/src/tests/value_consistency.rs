@@ -44,6 +44,10 @@
 //! | [`interrupted_mutation_retains_degraded_owner`] | Exact, IEEE, signed and opaque graphs refuse reuse after a commit interruption |
 //! | [`nested_split_keeps_outer_interruption`] | A completed split cannot publish readiness before its enclosing observation, including with an ineligible IEEE numerical guard |
 //! | [`abandoned_scope_and_earlier_clone_are_independent`] | Forgotten and unfinished scopes refuse reuse while an earlier clone remains ready |
+//! | [`bulk_prewrite_refusal_preserves_ready_owner`] | First-item validation and user arithmetic failures leave bulk ownership ready |
+//! | [`bulk_later_refusal_retains_interruption`] | A committed prefix leaves bulk ownership interrupted after later refusal |
+//! | [`bulk_iterator_failures_follow_commit_boundary`] | Iterator and destructor panics depend on whether an inner item committed |
+//! | [`bulk_inner_work_finishes_before_next_item`] | The next iterator request sees completed inner folds and a non-ready outer boundary |
 
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -629,6 +633,143 @@ fn abandoned_scope_and_earlier_clone_are_independent() {
     let mut unarmed: GvGraph<u64, u64, 8> = GvGraph::new(crate::testing::default_config());
     unarmed.with_test_mutation(|_| {});
     unarmed.observe(42, 1);
+}
+
+#[test]
+fn bulk_prewrite_refusal_preserves_ready_owner() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    let before_count = graph.consistency_evidence.count;
+    let before_queue = graph.violations.clone();
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.extend([(42, -1.0)])));
+    let payload = refused.expect_err("first item must refuse negative own");
+    assert_eq!(panic_text(&*payload), "stored own value is outside the declared domain: -1.0");
+    let arithmetic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.extend([(42, PanickingObservation)])));
+    let payload = arithmetic.expect_err("first item preparation must interrupt");
+    assert_eq!(panic_text(&*payload), "preparation arithmetic interrupted");
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
+    assert_eq!(graph.total_sum(), 0.0);
+    assert_eq!(graph.consistency_evidence.count, before_count);
+    assert_eq!(graph.violations, before_queue);
+    graph.extend(std::iter::empty::<(u64, f64)>());
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
+    graph.observe(42, 1.0);
+}
+
+#[test]
+fn bulk_later_refusal_retains_interruption() {
+    struct ConversionPanic;
+    impl IntoIterator for ConversionPanic {
+        type Item = (u64, f64);
+        type IntoIter = std::iter::Empty<Self::Item>;
+        fn into_iter(self) -> Self::IntoIter {
+            panic!("iterator conversion reached")
+        }
+    }
+
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    // Both items reach the unsplit root; the second would leave own at -1.
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.extend([(42, 1.0), (200, -2.0)])));
+    let payload = refused.expect_err("second item must refuse negative own");
+    assert_eq!(panic_text(&*payload), "stored own value is outside the declared domain: -1.0");
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
+    assert_commit_refusal(|| graph.observe(42, 1.0));
+    assert_commit_refusal(|| graph.extend(std::iter::empty::<(u64, f64)>()));
+    assert_commit_refusal(|| graph.extend(ConversionPanic));
+}
+
+#[test]
+fn bulk_iterator_failures_follow_commit_boundary() {
+    struct DropPanicIter {
+        item: Option<(u64, f64)>,
+    }
+    impl Iterator for DropPanicIter {
+        type Item = (u64, f64);
+        fn next(&mut self) -> Option<Self::Item> {
+            self.item.take()
+        }
+    }
+    impl Drop for DropPanicIter {
+        fn drop(&mut self) {
+            panic!("bulk iterator drop interrupted")
+        }
+    }
+
+    for (panic_after, interrupted) in [(0, false), (1, true)] {
+        let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+        let mut requested = 0;
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            graph.extend(std::iter::from_fn(|| {
+                assert!(requested != panic_after, "bulk iterator next interrupted");
+                requested += 1;
+                Some((42, 1.0))
+            }));
+        }));
+        let payload = outcome.expect_err("iterator must interrupt");
+        assert_eq!(panic_text(&*payload), "bulk iterator next interrupted");
+        if interrupted {
+            assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
+            assert_commit_refusal(|| graph.observe(42, 1.0));
+        } else {
+            assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
+            graph.observe(42, 1.0);
+        }
+    }
+
+    for (item, interrupted) in [(None, false), (Some((42, 1.0)), true)] {
+        let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.extend(DropPanicIter { item })));
+        let payload = outcome.expect_err("iterator destructor must interrupt");
+        assert_eq!(panic_text(&*payload), "bulk iterator drop interrupted");
+        if interrupted {
+            assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
+            assert_commit_refusal(|| graph.observe(42, 1.0));
+        } else {
+            assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
+            graph.observe(42, 1.0);
+        }
+    }
+}
+
+#[test]
+fn bulk_inner_work_finishes_before_next_item() {
+    struct Probe {
+        requested: u8,
+        saw_completion: std::rc::Rc<Cell<bool>>,
+    }
+    impl Iterator for Probe {
+        type Item = (u64, u64);
+        fn next(&mut self) -> Option<Self::Item> {
+            match self.requested {
+                0 => {
+                    self.requested = 1;
+                    Some((42, 1))
+                }
+                1 => {
+                    let snapshot = crate::graph_extract::BULK_ITEM_SNAPSHOT
+                        .with(|capture| capture.take().expect("first item completion snapshot"));
+                    assert_eq!(snapshot.state, crate::graph::CommitState::Interrupted);
+                    assert!(snapshot.folds_coherent, "G and V totals are folded before the next request");
+                    assert!(snapshot.queue_empty, "the inner queue is drained before the next request");
+                    self.saw_completion.set(true);
+                    self.requested = 2;
+                    Some((200, 1))
+                }
+                _ => None,
+            }
+        }
+    }
+    let mut graph: GvGraph<u64, u64, 8> = GvGraph::new(crate::testing::default_config());
+    let saw_completion = std::rc::Rc::new(Cell::new(false));
+    crate::graph_extract::BULK_ITEM_SNAPSHOT.with(|capture| capture.set(None));
+    crate::graph_extract::CAPTURE_BULK_ITEM.with(|capture| capture.set(true));
+    graph.extend(Probe {
+        requested: 0,
+        saw_completion: saw_completion.clone(),
+    });
+    crate::graph_extract::CAPTURE_BULK_ITEM.with(|capture| capture.set(false));
+    assert!(saw_completion.get());
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
+    assert_eq!(graph.total_sum(), 2);
 }
 
 #[test]
@@ -1931,8 +2072,14 @@ fn decay_validates_whole_buffer_once() {
         graph.observe(42, Metered(2));
         graph.observe(200, Metered(3));
         let before_own: Vec<_> = graph.gnodes.iter_occupied().map(|(index, node)| (index, node.own)).collect();
-        let valid = before_own.iter().position(|(_, own)| *own == Metered(2)).expect("changed node");
-        let refusing = before_own.iter().position(|(_, own)| *own == Metered(3)).expect("refusing node");
+        let valid = before_own
+            .iter()
+            .position(|(_, own)| *own == Metered(2))
+            .expect("changed node");
+        let refusing = before_own
+            .iter()
+            .position(|(_, own)| *own == Metered(3))
+            .expect("refusing node");
         assert!(valid < refusing, "a changed node precedes the refusing node");
         let before_v: Vec<_> = graph
             .vnodes

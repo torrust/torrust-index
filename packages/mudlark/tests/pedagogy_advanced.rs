@@ -329,8 +329,8 @@ fn step_0_from_observations(canonical: &GvGraph<u64, u64, 3>) {
 ///
 /// A successful `Extend` has the same numerical and structural result as
 /// calling `observe()` for each pair in iterator order — currently a plain
-/// `for` loop with no deferred work (§API M-5.5). Each element has its own
-/// commit boundary; an outer bulk boundary remains a target. The graph's
+/// `for` loop with no deferred work (§API M-5.5). The first committed element
+/// arms one outer boundary; later refusal interrupts that owner. The graph's
 /// invariants hold after every completed element,
 /// not just at the end.  No batch optimisation is feasible because
 /// each observation may trigger splits that change routing boundaries.

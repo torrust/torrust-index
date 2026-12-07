@@ -2,7 +2,7 @@
 
 **Implementation status.** This module and field map describes the current code, including the plain common commit state that refuses reuse after interruption under every value policy. The selected 2.0 structure in ADR-M-045 through ADR-M-050 further changes configuration ownership, creation admission, eviction selection, public mutation ownership and degraded persistence; those public types and paths are not present yet. In that target, the budget owner holds checked effective limits, the existing graph and arena owners enumerate retained records for degraded persistence, and one maintenance owner selects current non-root terminals by V-depth with geometric ties. No second graph walker is implied.
 
-The selected plain-count relation needs $H\geq2N+1$ for an operating target $N$; admission checks the effective ceiling at creation, while maintenance restores the derived target before ready publication. A policy input alone derives $H=2Q+1$; an explicit input overrides its numeric ceiling but does not erase the policy. Limit publication records the source, binding status and current tuple separately from initial configuration. Inner bulk observations complete their own maintenance interval before the next observation; an outer owner publishes ready only after the whole operation succeeds. These are target responsibilities, not descriptions of the current gate fields below.
+The selected plain-count relation needs $H\geq2N+1$ for an operating target $N$; admission checks the effective ceiling at creation, while maintenance restores the derived target before ready publication. A policy input alone derives $H=2Q+1$; an explicit input overrides its numeric ceiling but does not erase the policy. Limit publication records the source, binding status and current tuple separately from initial configuration. These budget and maintenance responsibilities are targets, not descriptions of the current gate fields below. The current bulk insertion path completes each inner observation's existing work before requesting the next item and publishes common readiness only after the whole iterator succeeds.
 
 Explicit hard-limit construction reports a visible addressability clamp before installation. The selected reconstruction path partitions nonnegative integer background into complementary halves to conserve represented mass, and contour plateau and cross energy use a sufficient overlap carrier distinct from the ledger. The code map below still shows the current arithmetic and result fields until those target paths are implemented.
 
@@ -582,7 +582,9 @@ layout.
 
 `graph_extract.rs` also provides `GvGraph::from_observations()` —
 a convenience constructor that builds a graph from an iterator of
-`(coord, delta)` pairs, applying each as an observation.
+`(coord, delta)` pairs, applying each as an observation. It uses the
+same outer interruption boundary as `Extend`, while each successful
+inner observation retains its existing numerical and structural work.
 
 ---
 

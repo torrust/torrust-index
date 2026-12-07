@@ -152,7 +152,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
     }
 
     /// Commit staged observation values and finish all trailing work under one authority.
-    fn observe_inner<O: Observation<V>>(&mut self, coord: C, delta: O) {
+    pub fn observe_inner<O: Observation<V>>(&mut self, coord: C, delta: O) {
         assert!(!coord.is_nan(), "observe(): coordinate is NaN");
         // 1. Route to receiver.
         let g_id = gtree::route_to_receiver(&self.gnodes, self.g_root, coord, N);
