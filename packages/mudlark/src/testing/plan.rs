@@ -98,8 +98,13 @@ impl<C: Copy + Debug + Default, V: Copy + Debug> Default for Plan<C, V> {
 impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
     /// Uniform spread: `n` observations cycling through coordinates
     /// `0, 1, 2, …` (mod `domain`), all with the same `delta`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `domain` is zero, including when `n` is zero.
     #[must_use]
     pub fn spread(mut self, domain: u64, delta: V, n: usize) -> Self {
+        assert!(domain > 0, "spread domain must be positive");
         for i in 0..n {
             let coord = C::from_u64(i as u64 % domain);
             self.observations.push((coord, delta));
@@ -109,8 +114,13 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
 
     /// Monotone sweep: coordinates `0, 1, 2, …` (mod `domain`), with
     /// varying intensity `(i % 7) + 1`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `domain` is zero, including when `n` is zero.
     #[must_use]
     pub fn sweep(mut self, domain: u64, n: usize) -> Self {
+        assert!(domain > 0, "sweep domain must be positive");
         for i in 0..n {
             let coord = C::from_u64(i as u64 % domain);
             #[allow(clippy::cast_precision_loss)]
@@ -152,8 +162,13 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
     /// Power-law skew: lower coordinates get disproportionate
     /// intensity.  `coord = i % domain`, `delta = if coord < domain/4
     /// { 10 + i%7 } else { 1 + i%3 }`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `domain` is zero, including when `n` is zero.
     #[must_use]
     pub fn skewed(mut self, domain: u64, n: usize) -> Self {
+        assert!(domain > 0, "skewed domain must be positive");
         let quarter = domain / 4;
         for i in 0..n {
             let raw = i as u64 % domain;
@@ -173,14 +188,15 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
     /// Burst: `n_spread` uniform observations across `domain`,
     /// followed by `n_hot` concentrated observations at `hotspot`.
     /// Exercises growth → pressure → eviction → relaxation.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `domain` is zero, even when `n_spread` is zero,
+    /// because the spread phase validates its structural parameter.
     #[must_use]
-    pub fn burst(mut self, domain: u64, spread_delta: V, n_spread: usize, hotspot: C, hot_delta: V, n_hot: usize) -> Self {
-        for i in 0..n_spread {
-            let coord = C::from_u64(i as u64 % domain);
-            self.observations.push((coord, spread_delta));
-        }
-        self.observations.extend(std::iter::repeat_n((hotspot, hot_delta), n_hot));
-        self
+    pub fn burst(self, domain: u64, spread_delta: V, n_spread: usize, hotspot: C, hot_delta: V, n_hot: usize) -> Self {
+        self.spread(domain, spread_delta, n_spread)
+            .observe_n(hotspot, hot_delta, n_hot)
     }
 
     /// Uniform random spray: `n` observations at pseudo-random
@@ -188,8 +204,13 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
     ///
     /// Deterministic: same `seed` → identical plan.
     /// Uses an inline LCG (no external RNG dependency).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `domain` is zero, including when `n` is zero.
     #[must_use]
     pub fn random_spray(mut self, seed: u64, domain: u64, delta: V, n: usize) -> Self {
+        assert!(domain > 0, "random spray domain must be positive");
         let mut state = seed;
         for _ in 0..n {
             state = state
@@ -229,8 +250,13 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
     /// far-apart points), this targets `count` spatially close points
     /// whose V-Tree subtrees share ancestors, creating overlapping
     /// violation neighborhoods.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `count` is zero, including when `cycles` is zero.
     #[must_use]
     pub fn interleaved_hotspots(mut self, start: u64, count: u64, spacing: u64, delta: V, burst: usize, cycles: usize) -> Self {
+        assert!(count > 0, "hotspot count must be positive");
         for cycle in 0..cycles {
             let coord = C::from_u64(start + (cycle as u64 % count) * spacing);
             self.observations.extend(std::iter::repeat_n((coord, delta), burst));
@@ -246,8 +272,13 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
     /// right children of an internal node), creating concurrent
     /// violations in adjacent subtrees — the precondition for source
     /// 10.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `width` is zero, including when `n` is zero.
     #[must_use]
     pub fn cousin_rivalry(mut self, a_start: u64, b_start: u64, width: u64, base: V, step: V, n: usize) -> Self {
+        assert!(width > 0, "cousin width must be positive");
         for i in 0..n {
             let offset = i as u64 % width;
             #[allow(clippy::cast_precision_loss)]
@@ -360,8 +391,13 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
     ///
     /// Builds a balanced V-Tree top-down, creating splits at every
     /// level.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `depth` exceeds 63, before generating any level.
     #[must_use]
     pub fn fractal_spray(mut self, domain: u64, delta: V, depth: u32) -> Self {
+        assert!(depth <= 63, "fractal depth must not exceed 63");
         for d in 0..depth {
             let denom = 1u64 << (d + 1);
             let count = 1u64 << d;
@@ -382,8 +418,13 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
     /// [`fractal_spray`](Self::fractal_spray), but each point gets
     /// `burst_per_level` repeated observations, creating sustained
     /// violations at every V-Tree depth simultaneously.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `levels` exceeds 63, before generating any level.
     #[must_use]
     pub fn nested_bursts(mut self, domain: u64, delta: V, levels: u32, burst_per_level: usize) -> Self {
+        assert!(levels <= 63, "nested burst levels must not exceed 63");
         for level in 0..levels {
             let denom = 1u64 << (level + 1);
             let count = 1u64 << level;
@@ -404,8 +445,13 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
     /// Each successive observation shares a progressively deeper
     /// ancestor with coordinate 0, walking down the V-Tree spine.
     /// Repeated `reps` times to build intensity at every depth.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `bits` exceeds 64, including when `reps` is zero.
     #[must_use]
     pub fn depth_ladder(mut self, bits: u32, delta: V, reps: usize) -> Self {
+        assert!(bits <= 64, "ladder bits must not exceed 64");
         for _ in 0..reps {
             self.observations.push((C::from_u64(0), delta));
             for b in (0..bits).rev() {
@@ -470,8 +516,13 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
     ///
     /// Exercises tree restructuring in both contraction and expansion
     /// directions.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `domain` is below two, including when `n` is zero.
     #[must_use]
     pub fn diamond(mut self, domain: u64, delta: V, n: usize) -> Self {
+        assert!(domain >= 2, "diamond domain must contain two coordinates");
         let half = n / 2;
         // Converge: outside → center
         for i in 0..half {
@@ -503,8 +554,13 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
     /// one bit, meaning each step crosses exactly one sibling boundary
     /// in the V-Tree.  Systematically exercises every ancestor
     /// relationship.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `domain` is zero, including when `n` is zero.
     #[must_use]
     pub fn bit_flip_walk(mut self, domain: u64, delta: V, n: usize) -> Self {
+        assert!(domain > 0, "bit-flip domain must be positive");
         for i in 0..n {
             let raw = i as u64 % domain;
             // Gray code: G(n) = n ^ (n >> 1)
@@ -520,8 +576,13 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
     /// The halves share the root as their common ancestor.  The
     /// abrupt shift forces massive restructuring at the shallowest
     /// tree level.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `domain` is below two, including when `n_per_half` is zero.
     #[must_use]
     pub fn sibling_flood(mut self, domain: u64, delta_first: V, delta_second: V, n_per_half: usize) -> Self {
+        assert!(domain >= 2, "sibling domain must contain two coordinates");
         let half = domain / 2;
         // Flood lower half
         for i in 0..n_per_half {
@@ -539,8 +600,13 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
     ///
     /// Forces balanced growth in both halves of the V-Tree, creating
     /// symmetric violation patterns.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `domain` is below two, including when `n` is zero.
     #[must_use]
     pub fn mirrored_growth(mut self, domain: u64, delta: V, n: usize) -> Self {
+        assert!(domain >= 2, "mirrored domain must contain two coordinates");
         for i in 0..n {
             let x = i as u64 % (domain / 2);
             self.observations.push((C::from_u64(x), delta));
@@ -555,8 +621,13 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
     /// Phase 1 creates violations at even-child boundaries; phase 2
     /// injects adjacent violations that share parents with phase 1
     /// nodes, potentially triggering source 10 topology.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `domain` is zero, including when `n` is zero.
     #[must_use]
     pub fn checkerboard(mut self, domain: u64, delta_even: V, delta_odd: V, n: usize) -> Self {
+        assert!(domain > 0, "checkerboard domain must be positive");
         let half = n / 2;
         // Even coords
         for i in 0..half {
@@ -657,8 +728,15 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
     ///
     /// Round k: intensity = `base / (k + 1)`, coordinates cycle
     /// through `[center − k, center + k] ∩ [0, domain)`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `domain` is zero or `center` is outside it, including
+    /// when `rounds` or `obs_per_round` is zero.
     #[must_use]
     pub fn pulse_decay(mut self, center: u64, domain: u64, base: V, rounds: usize, obs_per_round: usize) -> Self {
+        assert!(domain > 0, "pulse domain must be positive");
+        assert!(center < domain, "pulse center must lie in the domain");
         for k in 0..rounds {
             #[allow(clippy::cast_precision_loss)]
             let delta = V::from_f64(base.to_f64_approx() / (k as f64 + 1.0));
@@ -679,8 +757,13 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
     /// Uses the golden ratio to generate a low-discrepancy sequence
     /// — each new observation lands as far as possible from all
     /// previous ones.  Deterministic.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `domain` is zero, including when `n` is zero.
     #[must_use]
     pub fn golden_spiral(mut self, domain: u64, delta: V, n: usize) -> Self {
+        assert!(domain > 0, "spiral domain must be positive");
         // Golden-ratio fractional step: floor(domain × (√5 − 1) / 2)
         #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation, clippy::cast_precision_loss)]
         let step = ((domain as f64) * 0.618_033_988_749_895).ceil() as u64;

@@ -38,6 +38,10 @@ macro_rules! delegate {
         fn $method:ident ( $($param:ident : $ty:ty),* $(,)? )
     ) => {
         $(#[$meta])*
+        #[doc = concat!("See [`Plan::", stringify!($method), "`] for validated inputs and panic conditions.")]
+        #[doc = ""]
+        #[doc = "# Panics"]
+        #[doc = "Propagates any invalid-input panic from the delegated `Plan` builder."]
         #[must_use]
         pub fn $method(mut self, $($param: $ty),*) -> Self {
             self.plan = self.plan.$method($($param),*);
