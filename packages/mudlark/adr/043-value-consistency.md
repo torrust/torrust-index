@@ -11,7 +11,7 @@
 
 ## Selected maintenance and ownership amendments
 
-**Spec divergence:** The shipped graph retains the existing numerical-policy checks and reuse guard. The owner-level degraded aftermath, value-ordered maintenance and distinct overlap carrier are selected targets. Their API and mutation changes are not current behavior.
+**Spec divergence:** C09 is removed; the independent numerical-policy checks and existing reuse guard remain. The selected actual-stored-change plateau maintenance, prospective whole-total publication, owner-level degraded aftermath, value-ordered maintenance and distinct overlap-carrier migration remain targets.
 
 C09 is retired without renumbering: both operands rebuild unchanged G values. C08, C10 and C13–C15 remain. C11/C12 move with the distinct overlap-carrier and result forms in ADR-M-037. Exact cross-type observations maintain plateaus from actual stored own changes and recomputation, rather than reporting an admitted stored change as an unrepairable bridge mismatch. Prospective own and whole-total arithmetic are validated before the outer commit boundary, including the qualifying nonnegative total; a detectable refusal before arming leaves the ready graph unchanged.
 

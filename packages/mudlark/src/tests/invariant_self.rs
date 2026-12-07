@@ -51,7 +51,6 @@
 //! | [`catches_unoccupied_plateau_basis`] | Plateau basis liveness precedes summation |
 //! | [`catches_evict_conservation`] | C07 detects corrupted prior parent sum |
 //! | [`catches_normalization_key_sum`] | C08 detects corrupted sweep sum |
-//! | [`catches_normalization_total`] | C09 detects total energy mutation |
 //! | [`catches_plateau_scan`] | C10 detects a tracked plateau sum mismatch |
 //! | [`catches_contour_energy_replay`] | C11 detects a mutated contour energy |
 //! | [`catches_contour_cross_replay`] | C12 detects mutated cross energy |
@@ -414,18 +413,6 @@ fn catches_normalization_key_sum() {
     g.normalize_plateaus();
     g.plateaus_dirty = true;
     crate::graph_plateau::inject_consistency_fault(8);
-    g.normalize_plateaus();
-}
-
-#[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
-#[test]
-#[should_panic(expected = "C09")]
-fn catches_normalization_total() {
-    let mut g = split_graph();
-    g.plateaus_dirty = true;
-    g.normalize_plateaus();
-    g.plateaus_dirty = true;
-    crate::graph_plateau::inject_consistency_fault(9);
     g.normalize_plateaus();
 }
 

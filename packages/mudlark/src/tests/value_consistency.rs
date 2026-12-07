@@ -1302,18 +1302,6 @@ fn float_c08_detects_one_corrupted_normalization_key_sum() {
 
 #[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
 #[test]
-#[should_panic(expected = "C09")]
-fn float_c09_detects_one_corrupted_normalization_total() {
-    let mut graph = float_consumer_graph();
-    graph.plateaus_dirty = true;
-    graph.normalize_plateaus();
-    graph.plateaus_dirty = true;
-    crate::graph_plateau::inject_consistency_fault(9);
-    graph.normalize_plateaus();
-}
-
-#[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
-#[test]
 #[should_panic(expected = "C10")]
 fn float_c10_detects_one_corrupted_plateau_scan() {
     let mut graph = float_consumer_graph();

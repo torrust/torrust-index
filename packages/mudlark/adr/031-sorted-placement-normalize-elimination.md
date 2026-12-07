@@ -1,7 +1,7 @@
 # ADR-M-031: Sorted Placement Order — `normalize_plateaus` Elimination
 
 **Status:** Implemented  
-**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+**Spec divergence:** The C09 retirement in the 2.0 amendment is implemented. Normalization, consolidation and the remaining independent checks are retained. Earlier sections preserve implementation and decision context.
 
 **Date:** 2026-03-03  
 **Updated:** 2026-12-06

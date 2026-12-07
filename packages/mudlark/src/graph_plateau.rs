@@ -948,54 +948,6 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         report
     }
 
-    /// Assess the total energies before and after normalization.
-    #[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
-    pub(crate) fn normalization_total_report(
-        &self,
-        old: Result<(V, u64), String>,
-        new: Result<(V, u64), String>,
-    ) -> crate::invariants::InvariantReport {
-        let mut report = crate::invariants::InvariantReport::default();
-        match (old, new) {
-            (Ok((old, old_stages)), Ok((new, new_stages))) => {
-                if let Some(stages) = old_stages.checked_add(new_stages) {
-                    let root = self.gnodes.get(self.g_root.index());
-                    let radius_for = |value| {
-                        if value == root.sum {
-                            root.sum_radius
-                        } else {
-                            crate::traits::consistency::unavailable_radius::<V>()
-                        }
-                    };
-                    crate::invariants::assess_tracked(
-                        "C09",
-                        crate::traits::consistency::Tracked::stored(old, radius_for(old)),
-                        crate::traits::consistency::Tracked::stored(new, radius_for(new)),
-                        &self.consistency_evidence,
-                        stages,
-                        crate::traits::consistency::RelationKind::Plateau,
-                        &mut report,
-                    );
-                } else {
-                    report.assessments.push(crate::ConsistencyFinding {
-                        site: "C09",
-                        context: format!("old={old:?}, new={new:?}"),
-                        outcome: crate::ConsistencyOutcome::Indeterminate("checker stage count overflow".to_string()),
-                    });
-                }
-            }
-            (Err(left), Err(right)) => report.assessments.push(crate::ConsistencyFinding {
-                site: "C09",
-                context: "plateau normalization conservation".to_string(),
-                outcome: crate::ConsistencyOutcome::Indeterminate(format!("old fold: {left}; new fold: {right}")),
-            }),
-            (left, right) => report
-                .violations
-                .push(format!("C09: unrepresentable total: {left:?}, {right:?}")),
-        }
-        report
-    }
-
     /// Rebuild `self.plateaus` and `self.plateau_basis` key assignments
     /// from the existing basis elements, merging adjacent equal-depth runs.
     /// The dirty flag makes a clean call O(1) (ADR-M-031).
@@ -1012,21 +964,6 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         self.plateaus_dirty = false;
 
         let _span = tracing::debug_span!("normalize_plateaus").entered();
-
-        // ── Step 0: capture old total for conservation check ────
-        #[cfg(debug_assertions)]
-        let old_total = {
-            let pause = crate::rounding_count::Pause::new();
-            let built = self.build_plateaus();
-            let result = crate::traits::consistency::checked_fold(built.values().map(|p| p.sum));
-            result.and_then(|(sum, stages)| {
-                pause
-                    .stages()
-                    .and_then(|detached| stages.checked_add(detached))
-                    .map(|total_stages| (sum, total_stages))
-                    .ok_or_else(|| "detached count overflow".to_string())
-            })
-        };
 
         // ── Step 1: DFS collection ──────────────────────────────
         //    Internal nodes with non-uniform contour depth are
@@ -1191,31 +1128,6 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         // ── Step 4 assert: sums still consistent after merges ───
         #[cfg(debug_assertions)]
         self.debug_check_plateau_sums("normalize step 4 (post-consolidate)");
-
-        // ── Conservation: total plateau energy unchanged ─────────
-        #[cfg(debug_assertions)]
-        {
-            let new_total = {
-                let pause = crate::rounding_count::Pause::new();
-                let built = self.build_plateaus();
-                let result = crate::traits::consistency::checked_fold(built.values().map(|p| p.sum));
-                result.and_then(|(sum, stages)| {
-                    pause
-                        .stages()
-                        .and_then(|detached| stages.checked_add(detached))
-                        .map(|total_stages| (sum, total_stages))
-                        .ok_or_else(|| "detached count overflow".to_string())
-                })
-            };
-            #[cfg(test)]
-            let new_total = if take_consistency_fault(9) {
-                new_total.map(|(_, stages)| (V::zero(), stages))
-            } else {
-                new_total
-            };
-            let report = self.normalization_total_report(old_total, new_total);
-            crate::invariants::emit_mutation_report(&report, "normalize conservation");
-        }
     }
 
     /// No-op stub when plateau tracking is compiled out.
