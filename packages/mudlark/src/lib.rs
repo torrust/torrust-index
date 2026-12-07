@@ -40,17 +40,15 @@
 //! would lose proportional sampling, and a type whose "empty" value
 //! isn't zero would need extra work after every split.
 //!
-//! This crate implements only the **Standard configuration** (§IDEA M-2.6.6):
-//! all properties hold, giving every [`GvGraph`] the full
-//! feature set — violation-free splits, a fast path for evicting
-//! empty nodes, well-defined sampling weights, and a logarithmic
-//! depth guarantee — with no branching or fallback code
-//! paths. All built-in numeric types (`u8`–`u128`, `f32`, `f64`)
-//! satisfy this automatically; custom types need only uphold the
-//! same contract. Signed integer types (`i8`–`i128`) are not
-//! provided because their zero is not the smallest value —
-//! they cannot satisfy the Standard configuration without
-//! fallback paths for every feature they break.
+//! Built-in unsigned integers and floats provide the operation capabilities
+//! used by [`GvGraph`]. Optional [`NonnegativeOrder`],
+//! [`ExactDifference`] and [`BoundedShare`] refine those operations with
+//! additional laws; unsigned built-ins implement them, while floats and
+//! signed wrappers do not. These properties are independent of numerical
+//! consistency policy and sampling capability. Exact nonnegative arithmetic
+//! supports the Standard configuration's ordering and depth arguments;
+//! IEEE rounding does not establish exact associativity. Signed integer
+//! primitives (`i8`–`i128`) have no built-in `Accumulator` implementation.
 //!
 //! The **P**rogressive **E**ntropic-**W**avelet **E**xposure **I**mage
 //! ([`Pewei`]) is the extracted significance-ordered snapshot of the
@@ -186,7 +184,8 @@ mod _readme {}
 //
 // Surface 2 — Film (ADR-M-032 §S2, operational types):
 //   graph:    Config, GvGraph, StructuralMutationCounts
-//   traits:   Accumulator, Attenuatable, Coordinate, Inspectable,
+//   traits:   Accumulator, Attenuatable, BoundedShare, Coordinate,
+//             ExactDifference, Inspectable, NonnegativeOrder,
 //             Observation, Proratable, Rng, SpatialRead,
 //             SpatialWrite, TemporalDecay, Weighable,
 //             WeightedSampler
@@ -202,8 +201,8 @@ pub use handle::GNodeId;
 pub use pewei::{Layer, Pewei, ReconstructionError, Terminal, Transition};
 pub use plateau::{BasisEdge, Plateau};
 pub use traits::{
-    Accumulator, Attenuatable, ConsistencyPolicy, Coordinate, Exact, IeeeF32, IeeeF64, Inspectable, Observation, Opaque,
-    Proratable, Rng, ScalableObservation, SignedF32, SignedF64, SpatialRead, SpatialWrite, TemporalDecay, ValueDomain, Weighable,
-    WeightedSampler,
+    Accumulator, Attenuatable, BoundedShare, ConsistencyPolicy, Coordinate, Exact, ExactDifference, IeeeF32, IeeeF64,
+    Inspectable, NonnegativeOrder, Observation, Opaque, Proratable, Rng, ScalableObservation, SignedF32, SignedF64, SpatialRead,
+    SpatialWrite, TemporalDecay, ValueDomain, Weighable, WeightedSampler,
 };
 pub use view::{Cell, Node, Span};

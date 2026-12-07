@@ -58,6 +58,7 @@
 //! | [`checked_sub_reports_integer_underflow_and_float_nan`] | checked subtraction matches each type's arithmetic |
 //! | [`u64_sub_underflow_panics`] | underflow panics in debug builds |
 //! | [`u64_add_overflow_panics`] | overflow panics in debug builds |
+//! | [`unsigned_arithmetic_properties`] | optional property bounds and checked difference on unsigned types |
 //!
 //! ## Inspectable
 //!
@@ -116,9 +117,24 @@
 use crate::testing::{FixedRng, Plan, SeqRng, TestLcgRng, run_budget_checked};
 use crate::traits::Coordinate;
 use crate::{
-    Accumulator, Attenuatable, Config, Endpoint, Extent, Inspectable, Observation, Proratable, Rng, ScalableObservation,
-    SignedF32, SignedF64, Weighable,
+    Accumulator, Attenuatable, BoundedShare, Config, Endpoint, ExactDifference, Extent, Inspectable, NonnegativeOrder,
+    Observation, Proratable, Rng, ScalableObservation, SignedF32, SignedF64, Weighable,
 };
+
+#[test]
+fn unsigned_arithmetic_properties() {
+    fn check<T: NonnegativeOrder + ExactDifference + BoundedShare>(zero: T, low: T, high: T, difference: T) {
+        assert_eq!(<T as Accumulator>::checked_sub(high, low), Some(difference));
+        assert_eq!(<T as Accumulator>::checked_sub(low, low), Some(zero));
+        assert_eq!(<T as Accumulator>::checked_sub(low, high), None);
+    }
+
+    check(0u8, 2, 5, 3);
+    check(0u16, 2, 5, 3);
+    check(0u32, 2, 5, 3);
+    check(0u64, 2, 5, 3);
+    check(0u128, 2, 5, 3);
+}
 
 // ── Coordinate tests ────────────────────────────────────────
 

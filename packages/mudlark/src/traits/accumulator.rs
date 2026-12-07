@@ -24,8 +24,13 @@ use super::{ConsistencyPolicy, Exact, IeeeF32, IeeeF64, ValueDomain};
 /// | [`Proratable`](super::Proratable) | `range_sum()` — fractional range queries |
 /// | [`Inspectable`](super::Inspectable) | `observe()`, `extract()`, `layers()` — core ops + diagnostics |
 ///
-/// All built-in types (`u8`–`u128`, `f32`, `f64`) implement every
-/// sub-trait.  Custom accumulators implement only what they need.
+/// Built-in unsigned integers and floats implement these operation
+/// capabilities. Optional [`NonnegativeOrder`](super::NonnegativeOrder),
+/// [`ExactDifference`](super::ExactDifference) and
+/// [`BoundedShare`](super::BoundedShare) are separate semantic assertions:
+/// unsigned built-ins implement them, while floats and signed wrappers do not.
+/// Custom accumulators implement only the capabilities and properties they
+/// can support.
 ///
 /// # Analogy
 ///

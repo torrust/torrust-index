@@ -10,19 +10,19 @@
 //! coordinate spaces (`C`), intensity types (`V`), and observation
 //! types are compatible with `GvGraph<C, V, N>`.
 //!
-//! The declarations below describe the current API. The selected 2.0
-//! contract adds named arithmetic properties as refinements of existing
-//! operations; declaring a property does not change an operation's base
-//! contract. Numerical consistency policy controls evidence and
-//! diagnostics, while sampling uses its own weight capability. The
-//! selected owning mutation surface moves write instruments to an owner
-//! of ready or degraded state. These target traits and owner methods are
-//! not yet implemented here.
+//! The declarations below describe the current API. [`NonnegativeOrder`],
+//! [`ExactDifference`] and [`BoundedShare`] are available as optional
+//! refinements of existing operations; declaring a property does not change
+//! an operation's base contract. Numerical consistency policy controls
+//! evidence and diagnostics, while sampling uses its own weight capability.
+//! The overlap-provider traits and owning mutation surface remain selected
+//! targets and are not implemented here.
 //!
-//! Blanket implementations cover all standard integer (`u8`–`u128`)
-//! and float (`f32`, `f64`) primitives — **most users never implement
-//! these traits**, they just pick a concrete type like `u64` and all
-//! capabilities are available immediately.
+//! Built-in unsigned integers and floats implement the operation capabilities
+//! listed here. Optional arithmetic properties are separate assertions with
+//! per-type implementations. Unsigned built-ins assert [`NonnegativeOrder`],
+//! [`ExactDifference`] and [`BoundedShare`]; this does not imply that floats
+//! or signed wrappers assert them.
 //!
 //! # Analogy
 //!
@@ -53,6 +53,9 @@
 //! | [`Attenuatable`] | Thermal sensitivity | How a crystal's latent image responds to scaling — regression, intensification, or annihilation |
 //! | [`Weighable`] | Developability measure | Scalar weight projection (`f64`) for proportional sampling |
 //! | [`Proratable`] | Partial-grain densitometry | Fractional subdivision for range-query overlap |
+//! | [`NonnegativeOrder`] | Ordered nonnegative chemistry | Mathematical order and realised comparison laws |
+//! | [`ExactDifference`] | Exact material difference | Represented subtraction under exact addition |
+//! | [`BoundedShare`] | Bounded portion | Nonamplifying pro-ration and scaling |
 //! | [`Inspectable`] | Lab densitometer calibration | Diagnostic `f64` projection for logging and synthesis |
 //! | [`Observation`] | Photon characteristics (wavelength, energy) | How a single event affects the accumulator |
 //! | [`ScalableObservation`] | Photon attenuation characteristics | How an observation can scale (multiply) the accumulator — cross-type only |
@@ -96,10 +99,10 @@
 //!
 //! # Which traits do I need?
 //!
-//! All built-in types (`u8`–`u128`, `f32`, `f64`) implement every
-//! sub-trait, so if you use one of those you get all operations for
-//! free.  For **custom accumulator types**, implement only what you
-//! need:
+//! Built-in unsigned integers and floats implement the operation sub-traits,
+//! so they provide the listed operations. The optional arithmetic properties
+//! are separate assertions; unsigned built-ins implement all three. For
+//! **custom accumulator types**, implement only what you need:
 //!
 //! | I want to…                                       | Required bounds on `V`                    |
 //! |--------------------------------------------------|-------------------------------------------|
@@ -109,7 +112,9 @@
 //! | …plus `range_sum()` / `reconstruct()`            | + [`Proratable`]                          |
 //! | All operations                                   | All four (any built-in type satisfies all) |
 //!
-//! Only [`Rng`] and [`Observation`] are designed for user extension.
+//! [`Rng`], [`Observation`] and the optional arithmetic-property traits
+//! support user extensions. A property implementation asserts its documented
+//! laws and premises; it does not change the underlying operation contract.
 //!
 //! # Examples
 //!
@@ -195,6 +200,9 @@ pub use weighable::Weighable;
 
 mod proratable;
 pub use proratable::Proratable;
+
+mod properties;
+pub use properties::{BoundedShare, ExactDifference, NonnegativeOrder};
 
 mod inspectable;
 pub use inspectable::Inspectable;

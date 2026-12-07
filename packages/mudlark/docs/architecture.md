@@ -73,6 +73,7 @@ src/
 │   ├── inspectable.rs  # Inspectable sub-trait (diagnostic f64 projection)
 │   ├── observation.rs  # Observation trait (photon → accumulator delta)
 │   ├── proratable.rs   # Proratable sub-trait (fractional range queries)
+│   ├── properties.rs   # Optional arithmetic-property assertions
 │   ├── rng.rs          # Rng trait + optional rand_core blanket impl
 │   ├── spatial_read.rs # SpatialRead instrument trait
 │   ├── spatial_write.rs# SpatialWrite instrument trait
@@ -637,6 +638,8 @@ All seven built-in numeric types (`u8`–`u128`, `f32`, `f64`)
 implement `Accumulator` and all four sub-traits. A user-defined
 type needs only `Accumulator`; sub-traits are opt-in per
 capability needed.
+
+`NonnegativeOrder`, `ExactDifference` and `BoundedShare` are optional semantic properties declared in `properties.rs`. Unsigned built-ins implement them; existing graph operations require none of them. They refine the contracts of existing arithmetic without replacing operations or following from a consistency policy.
 
 `Inspectable` is required by `SpatialRead`, `SpatialWrite`,
 `TemporalDecay`, and `WeightedSampler` trait impls on `GvGraph`

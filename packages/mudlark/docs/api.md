@@ -6,7 +6,7 @@ The target removes public `Config` struct literals and its `budget`, `depth_evic
 
 For the selected plain-node-count policy, a target of $N$ nodes requires $H\geq2N+1$ to reserve room for structural creation and unrestricted restoration outside maintenance. A policy input $Q$ alone derives $H=2Q+1$ and $L=Q$; removing an explicit hard input retains that derived ceiling while $Q$ remains. The readout distinguishes explicit and derived sources even when their numeric ceilings are equal. Runtime hard-limit installation requires a policy input and checks the prospective pair before publication. A lower policy target completes maintenance before the new tuple is published. A refusal before the first write leaves ready ownership; an interruption after commit begins yields degraded ownership, including a reported failure distinct from an unwind. These are selected behavior, not current callable signatures.
 
-Named arithmetic properties refine existing operations without changing their base contracts. The sealed consistency policy controls numerical evidence; diagnostics report assessments without becoming arithmetic capabilities. Sampling depends on its weight capability separately. The selected integer reconstruction partition conserves representable mass by assigning an odd remainder to a fixed geometric side. The selected contour result embeds ledger energy into a sufficient overlap carrier before accumulating plateau energy or computing cross energy; current fields still use the ledger type.
+`NonnegativeOrder`, `ExactDifference` and `BoundedShare` are available optional properties refining existing operations without changing their base contracts. Unsigned built-ins implement them; existing graph operations do not require them. The sealed consistency policy controls numerical evidence, and sampling depends on its weight capability separately. The overlap-provider traits and contour-carrier migration remain selected targets. The selected integer reconstruction partition conserves representable mass by assigning an odd remainder to a fixed geometric side. The selected contour result embeds ledger energy into a sufficient overlap carrier before accumulating plateau energy or computing cross energy; current fields still use the ledger type.
 
 The definitive specification for the public surface of the `torrust-mudlark` crate.
 Everything listed here is intentionally public. Everything else is
@@ -83,7 +83,7 @@ pub use pewei::ReconstructionError;
 
 // Surface 2 — Film (opaque operational types).
 pub use graph::{Config, GvGraph, StructuralMutationCounts};
-pub use traits::{Accumulator, Attenuatable, Coordinate, Inspectable,
+pub use traits::{Accumulator, Attenuatable, BoundedShare, Coordinate, ExactDifference, Inspectable, NonnegativeOrder,
                  ConsistencyPolicy, Exact, IeeeF32, IeeeF64, Opaque,
                  SignedF32, SignedF64, ValueDomain, Observation, Proratable, Rng, ScalableObservation,
                  SpatialRead, SpatialWrite, TemporalDecay, Weighable,
@@ -1517,9 +1517,8 @@ evidence storage are internal capabilities: no public bound reader,
 constructor or image extension exposes them. `Debug` and finding text
 may show evidence for diagnosis but are unstable and must not be parsed.
 
-Additional capabilities are gated behind independent sub-traits
-(ADR-M-009 Addendum 3, ADR-M-033). All built-in types implement all
-four sub-traits.
+Additional operation capabilities are gated behind independent sub-traits
+(ADR-M-009 Addendum 3, ADR-M-033). Built-in unsigned integers and floats implement all four operation sub-traits. Optional arithmetic properties are separate assertions with per-type implementations.
 
 #### `Attenuatable`
 
@@ -1570,6 +1569,30 @@ pub trait Inspectable: Accumulator {
     fn to_f64_approx(self) -> f64;
     fn from_f64(v: f64) -> Self;
 }
+```
+
+#### `NonnegativeOrder`
+
+An optional assertion that the mathematical domain has a total, addition-compatible order satisfying P0, P2, P4 and P5, every admitted represented value is nonnegative, and realised comparison agrees with that order. The represented set need not be closed under addition. Unsigned built-ins implement it; numerical consistency policy alone does not establish it.
+
+```rust
+pub trait NonnegativeOrder: Accumulator {}
+```
+
+#### `ExactDifference`
+
+Under exact realised addition, `b.checked_sub(a)` returns the unique represented `d` satisfying `a + d = b`, or `None` when no represented solution exists. This property does not add a method or change the `Accumulator` operation.
+
+```rust
+pub trait ExactDifference: Accumulator {}
+```
+
+#### `BoundedShare`
+
+For finite nonnegative `x`, `0 <= portion <= total` and `total > 0`, `x.prorate(portion, total)` stays between zero and `x`; so does `x.scale_by(ratio)` for a ratio in `[0, 1]`. This property assumes `NonnegativeOrder` and does not change `Proratable`.
+
+```rust
+pub trait BoundedShare: Proratable + NonnegativeOrder {}
 ```
 
 #### `Observation<V>`

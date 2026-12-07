@@ -1,12 +1,12 @@
 # ADR-M-046: Realised Arithmetic Properties and Publication
 
-**Status:** Selected target for 2.0
+**Status:** Partially implemented for 2.0; remaining mechanisms are selected targets
 
 **Date:** 2026-12-06
 
 **Spec:** §IDEA M-2.9, §IDEA M-8.8.4, §THEORY M-5.4, §THEORY M-A.17
 
-**Spec divergence:** Yes — bounded unsigned scaling and the existing partial-range cap are implemented. Property traits and the remaining arithmetic and publication paths are selected targets.
+**Spec divergence:** Yes — `NonnegativeOrder`, `ExactDifference` and `BoundedShare`, with explicit unsigned implementations, are available. Unsigned sharing satisfies the declared bounded-share contract, and partial range queries retain the general cap. Graph algorithms do not yet dispatch on the marker traits. Property-qualified updates, the remaining general arithmetic and prospective-publication changes, and both overlap-provider traits with their consumers remain targets.
 
 **API:** §API M-2 and affected observation, decay, query and reconstruction contracts
 
