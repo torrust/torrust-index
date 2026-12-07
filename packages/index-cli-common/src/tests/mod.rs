@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT-0
+// SPDX-FileCopyrightText: 2026 Torrust project contributors
+
 //! # CLI-common tests
 //!
 //! | Test                                  | What it covers                                   |

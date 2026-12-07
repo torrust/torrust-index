@@ -280,13 +280,15 @@ __How can you contribute?__
 
 **Copyright (c) 2023 The Torrust Developers.**
 
-This program is free software: you can redistribute it and/or modify it under the terms of the [GNU Affero General Public License][AGPL_3_0] as published by the [Free Software Foundation][FSF], version 3.
+Except where stated below, this program is free software: you can redistribute it and/or modify it under the terms of the [GNU Affero General Public License][AGPL_3_0] as published by the [Free Software Foundation][FSF], version 3.
 
 This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the [GNU Affero General Public License][AGPL_3_0] for more details.
 
 You should have received a copy of the *GNU Affero General Public License* along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 Some files include explicit copyright notices and/or license notices.
+
+The `torrust-index-cli-common` crate (`packages/index-cli-common`) is licensed under [MIT-0][MIT_0], as its manifest and source headers state. This is separate from the Legacy Exception below, which grants MIT-0 to whole versions of Torrust Index once they are five years old.
 
 ### Legacy Exception
 
@@ -299,7 +301,7 @@ The copyright of the Torrust Index is retained by the respective authors.
 **Contributors agree that:**
 
 - All their contributions be granted a license(s) __compatible__ with the [Torrust Index License](#license).
-- All contributors signal __clearly__ and __explicitly__ any other compatible licenses if they are not: __[AGPL-3.0-only with the legacy MIT-0 exception](#license)__.
+- All contributors signal __clearly__ and __explicitly__ any other compatible licenses if they are not: __[AGPL-3.0-only with the legacy MIT-0 exception](#license)__, or __[MIT-0][MIT_0]__ for contributions to `packages/index-cli-common`.
 
 **The Torrust Index project has no copyright assignment agreement.**
 
