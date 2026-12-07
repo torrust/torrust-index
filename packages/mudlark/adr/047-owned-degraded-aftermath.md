@@ -6,7 +6,7 @@
 
 **Spec:** §IDEA M-17.4, §THEORY M-A.18
 
-**Spec divergence:** Yes — typed degraded ownership, public mutation handoff and removal of recovery require implementation.
+**Spec divergence:** Yes — the common first-commit boundary and removal of implicit recovery are implemented. Legacy public graph methods remain; distinct public ready/degraded ownership, typed mutation handoff, the outer bulk boundary and deliberate degradation require implementation.
 
 **API:** Every public graph mutation, deliberate degradation, and degraded ownership
 

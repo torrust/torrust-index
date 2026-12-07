@@ -1,6 +1,6 @@
 # Testing
 
-**Current suite and selected target.** The test names and fixtures indexed below exercise the current API. The selected 2.0 budget and ownership contract requires migrated fixtures for checked limits, admission outcomes, complete maintenance, ready/degraded mutation results and degraded archives. Existing depth-gate, manual-sweep and reuse expectations are historical test subjects until replaced; their presence does not verify the selected target. A policy contraction workload must request a lower target explicitly, while automatic maintenance is checked at the current derived target.
+**Current suite and selected target.** The test names and fixtures indexed below exercise the current API. Common first-commit guarding now covers all value policies: pre-commit refusal preserves usability, while an interrupted commit refuses later legacy mutations and graph-backed reconstruction. The selected public budget and ownership contract still requires migrated fixtures for checked limits, admission outcomes, complete maintenance, ready/degraded mutation results and degraded archives. Existing depth-gate and manual-sweep expectations are historical test subjects until replaced; their presence does not verify the selected target. A policy contraction workload must request a lower target explicitly, while automatic maintenance is checked at the current derived target.
 
 This document describes the scope, style, and conventions of the
 `torrust-mudlark` test suite, and provides an index of every test
@@ -284,6 +284,7 @@ Governed by [ADR-M-034](../adr/034-doc-comment-and-doctest-policy.md):
 | `view.rs`                  | Cell, Span, Node view-type accessors                 |
 | `vnode.rs`                 | V-node kind, entry/structural fields                 |
 | `vtree.rs`                 | V-tree traversal, layer iteration                    |
+| `value_consistency.rs`     | Numerical certificates and common interruption refusal across policies |
 | `worked_example.rs`        | End-to-end worked example from idea.md               |
 
 ### 5.2 Integration tests — `tests/`

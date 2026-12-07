@@ -1,7 +1,7 @@
 # ADR-M-025: Public API Surface
 
 **Status:** Decided (Implemented)  
-**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+**Spec divergence:** Earlier sections preserve implementation and decision context. Legacy graph mutations now refuse reuse after an interrupted commit under every policy; public owning mutation and checked configuration remain targets.
 
 **Date:** 2026-02-26  
 **Updated:** 2026-12-06

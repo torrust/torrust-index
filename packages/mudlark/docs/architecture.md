@@ -1,6 +1,6 @@
 # Mudlark — Implementation Architecture
 
-**Implementation status.** This module and field map describes the current code. The selected 2.0 structure in ADR-M-045 through ADR-M-050 changes configuration ownership, creation admission, eviction selection, mutation ownership and degraded persistence; its new types and paths are not present in the implementation yet. In that target, the budget owner holds checked effective limits, the existing graph and arena owners enumerate retained records for degraded persistence, and one maintenance owner selects current non-root terminals by V-depth with geometric ties. No second graph walker is implied.
+**Implementation status.** This module and field map describes the current code, including the plain common commit state that refuses reuse after interruption under every value policy. The selected 2.0 structure in ADR-M-045 through ADR-M-050 further changes configuration ownership, creation admission, eviction selection, public mutation ownership and degraded persistence; those public types and paths are not present yet. In that target, the budget owner holds checked effective limits, the existing graph and arena owners enumerate retained records for degraded persistence, and one maintenance owner selects current non-root terminals by V-depth with geometric ties. No second graph walker is implied.
 
 The selected plain-count relation needs $H\geq2N+1$ for an operating target $N$; admission checks the effective ceiling at creation, while maintenance restores the derived target before ready publication. A policy input alone derives $H=2Q+1$; an explicit input overrides its numeric ceiling but does not erase the policy. Limit publication records the source, binding status and current tuple separately from initial configuration. Inner bulk observations complete their own maintenance interval before the next observation; an outer owner publishes ready only after the whole operation succeeds. These are target responsibilities, not descriptions of the current gate fields below.
 
@@ -255,6 +255,8 @@ intensities in one scan, then follows a single child ID.
 
 ```rust
 pub struct GvGraph<C: Coordinate, V: Accumulator, const N: u32> {
+    commit_state: CommitState,          // plain, exclusively mutated common readiness
+    consistency_evidence: V::Consistency::Evidence, // policy-specific numerical evidence
     gnodes: Arena<GNode<C, V>>,
     vnodes: Arena<VNode<V>>,
     g_root: GSlotPointer,          // pub(crate); public API returns GNodeId via g_root()
@@ -399,8 +401,10 @@ repair):
 
 ```text
 observe(coord, delta):
-  1.  Route to receiver              — gtree::route_to_receiver
-  2a. Accumulate g.own += Δ          — GNode direct mutation
+  1.  Validate and route             — non-writing preparation
+      Stage and validate prospective own and value copy; capture repair dependencies
+      Arm common interruption state  — immediately before the first graph write
+  2a. Commit prepared g.own          — GNode direct mutation
   2b. Update V-entry intensity       — VNode + vtree::propagate_v_sums
       Violation check                — ancestor walk, push queue
   3.  Recompute G-sums upward        — gtree::recompute_g_sums (ADR-M-012)
@@ -410,9 +414,11 @@ observe(coord, delta):
   6.  Drain violation queue          — rebalance::rebalance
       Handle legacy promotes         — handle_legacy_promotes + repair_p_i4
   7.  Dynamic depth control          — adjust_depth_gates (ADR-M-017)
-  8.  Budget-guarded eviction        — check_evictions[_bounded] (ADR-M-015, ADR-M-018)
+  8.  Budget-guarded eviction        — shared batch in the observation scope (ADR-M-015, ADR-M-018)
   9.  Normalize plateau map          — normalize_plateaus (dirty-gated, ADR-M-031)
  10.  P-I4 thatch-hop repair         — repair_p_i4
+      Record count evidence and finish numerical governance
+      Publish common readiness       — after all trailing work and tracing cleanup
 ```
 
 Steps 2b and 3 are independent. Step 6 guarantees V-I3 on return.
@@ -521,6 +527,7 @@ exist on the struct. All maintenance hooks compile to no-ops.
 - **Wiring:** `observe()` triggers eviction automatically when
   `node_count > soft_limit` (ADR-M-018). Orchestration lives in
   `graph_budget.rs`.
+  The triggered batch shares the observation's commit scope and count frame; standalone `check_evictions()` owns both. Candidate scanning and depth revalidation are read-only, and the standalone path arms before a tip removal or its empty-batch evidence record.
 
 ---
 
@@ -597,6 +604,7 @@ Both paths: scale `g.own` → recompute `g.sum` bottom-up via
 `gtree::recompute_g_sums_subtree` → fix ancestor sums → sync
 V-entry intensities → `vtree::recompute_all_v_intensities` →
 detect and repair V-I3 violations through rebalance.
+Both paths prepare and validate the full staged own-value set before the common scope arms and commits it. A no-op factor returns before arming on a ready graph, while the entry check refuses an already interrupted graph first. Numerical evidence, plateau repair and tracing cleanup finish before readiness is published.
 
 Integer truncation means `floor(sum × λ) ≠ floor(own × λ) +
 floor(child.sum × λ)`, so `g.sum` is never scaled directly —
@@ -667,9 +675,7 @@ must exceed `max(3^(buffer+1), 2*(D_create−1))` (ADR-M-018).
 
 ### 13.3 Thread safety (ADR-M-007)
 
-`GvGraph` is `Send + Sync` by construction — no interior mutability
-(beyond `AtomicU32` for depth caching, which is `Send + Sync`),
-no `unsafe`. Traits require `Send + Sync` as supertraits.
+`GvGraph` is `Send + Sync` by construction. The common commit state is a plain field accessed under exclusive mutation; existing atomic depth caching and IEEE numerical-governance evidence remain separate interior bookkeeping. The implementation uses no `unsafe`, and traits require `Send + Sync` as supertraits.
 
 ---
 

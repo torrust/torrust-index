@@ -6,7 +6,7 @@
 
 **Spec:** §§IDEA M-7.2–7.5, §IDEA M-12, §THEORY M-A.11
 
-**Spec divergence:** Yes — implementation requires current candidate selection, every maintenance boundary, and suppression through trailing repair.
+**Spec divergence:** Yes — internal split and eviction work participates in its enclosing mutation's completion boundary. Current candidate selection, every maintenance boundary and suppression through trailing repair remain targets.
 
 **API:** Observation, bulk insertion, decay and policy-limit setting
 

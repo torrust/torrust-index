@@ -11,7 +11,7 @@
 
 #[cfg(feature = "dynamic-contour-tracking")]
 use crate::gnode::GState;
-use crate::graph::GvGraph;
+use crate::graph::{GvGraph, MutationScope};
 use crate::handle::VSlotPointer;
 use crate::traits::consistency::policy_permit;
 use crate::traits::consistency::private::SealedPolicy;
@@ -37,7 +37,10 @@ use crate::{rebalance, vtree};
 /// - If the V-entry is not backed by a terminal G-node.
 /// - If the G-node has no parent (G-root eviction is forbidden).
 #[allow(clippy::too_many_lines)] // Plateau maintenance adds ~40 lines.
-pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(graph: &mut GvGraph<C, V, N>, v_id: VSlotPointer) {
+pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
+    scope: &mut MutationScope<'_, C, V, N>,
+    v_id: VSlotPointer,
+) {
     let span = tracing::debug_span!(
         "evict_tip",
         v_id = v_id.index(),
@@ -45,6 +48,7 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(grap
         parent = tracing::field::Empty,
     )
     .entered();
+    let graph = &**scope;
 
     // Read the backing G-node from the V-entry.
     let gnode_id = match &graph.vnodes.get(v_id.index()).kind {
@@ -77,12 +81,17 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(grap
     // A terminal zero is a represented leaf identity. Keep unchanged
     // parent values, including their IEEE zero sign.
     let zero_child = child.is_terminal() && child.own == V::zero() && child_sum == V::zero();
-    let governance_guard = <V::Consistency as SealedPolicy<V>>::begin_mutation(policy_permit(), &graph.consistency_evidence);
-    graph.prepare_governance();
+    let new_parent_own = if zero_child {
+        None
+    } else {
+        let value = V::add(old_parent_own, child_sum);
+        crate::graph::validate_prospective_own(value);
+        Some(value)
+    };
+    scope.arm();
+    let graph = &mut **scope;
 
-    if !zero_child {
-        let new_parent_own = V::add(graph.gnodes.get(parent_id.index()).own, child_sum);
-        crate::graph::validate_prospective_own(new_parent_own);
+    if let Some(new_parent_own) = new_parent_own {
         graph.gnodes.get_mut(parent_id.index()).own = new_parent_own;
         <V::Consistency as SealedPolicy<V>>::own(policy_permit(), &mut graph.consistency_evidence, new_parent_own);
     }
@@ -412,7 +421,6 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(grap
             "two-child collapse"
         });
     }
-    graph.finish_governance(governance_guard);
 }
 
 /// Plateau maintenance after evicting a terminal G-node.

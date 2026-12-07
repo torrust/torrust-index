@@ -163,7 +163,9 @@ impl Clone for FloatEvidence {
     }
 }
 
-/// A dropped mutation cannot leave a graph with a certified queue.
+/// Invalidates nonnegative IEEE numerical certification on unfinished mutation.
+/// This guard grants no graph ownership or recovery authority; common readiness
+/// is tracked separately by the graph's exclusive mutation scope.
 pub struct GovernanceGuard {
     governance: Option<std::sync::Arc<std::sync::atomic::AtomicU8>>,
 }

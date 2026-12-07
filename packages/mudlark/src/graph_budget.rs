@@ -8,19 +8,19 @@
 //! See ADR-M-015 (eviction scan), ADR-M-017 (dynamic depth control),
 //! ADR-M-018 (hard budget guarantee).
 
-use crate::graph::GvGraph;
+use crate::graph::{GvGraph, MutationScope};
 use crate::handle::GSlotPointer;
 use crate::traits::consistency::policy_permit;
 use crate::traits::consistency::private::SealedPolicy;
 use crate::traits::{Accumulator, Coordinate, Inspectable};
-use crate::{evict, gtree, rebalance, required_headroom, vtree};
+use crate::{evict, rebalance, required_headroom, vtree};
 
 #[cfg(test)]
 thread_local! {
-    pub(crate) static GOVERNANCE_ESTABLISHMENT_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    pub(crate) static GOVERNANCE_REVALIDATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static PANIC_BEFORE_REBALANCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(crate) static PANIC_BEFORE_V_PROPAGATION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static PANIC_AFTER_EVICTION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static PANIC_DURING_EVICTION_COMPLETION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
@@ -32,71 +32,6 @@ pub fn panic_before_v_propagation() {
 }
 
 impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N> {
-    /// An interrupted mutation has no certified queue. Revalidate the graph,
-    /// restore the entry count, and seed the queue from exact key predicates
-    /// before a later mutation can use incremental coverage again.
-    pub(crate) fn prepare_governance(&mut self) {
-        if !<V::Consistency as SealedPolicy<V>>::needs_establishment(policy_permit(), &self.consistency_evidence) {
-            return;
-        }
-        // A caught mutation can commit arithmetic while losing its pending
-        // stage count. Subsequent assessments use radii without that count.
-        <V::Consistency as SealedPolicy<V>>::withdraw_count(policy_permit(), &mut self.consistency_evidence);
-        #[cfg(test)]
-        GOVERNANCE_REVALIDATIONS.with(|count| count.set(count.get() + 1));
-        let (_, structural) = crate::invariants::check_coherence_parts(self);
-        assert!(
-            structural.is_empty(),
-            "unestablished graph failed structure or copy validation: {structural:?}"
-        );
-        self.refold_for_governance();
-        let (report, structural) = crate::invariants::check_coherence_parts(self);
-        assert!(
-            structural.is_empty() && report.violations.is_empty(),
-            "unestablished graph failed coherence validation: {structural:?}, {:?}",
-            report.violations
-        );
-        let nonfinite = self.vnodes.iter_occupied().try_fold(0u64, |count, (_, node)| {
-            if matches!(node.kind, crate::vnode::VKind::Entry { .. })
-                && !<V::Consistency as SealedPolicy<V>>::finite_entry(policy_permit(), node.intensity)
-            {
-                count.checked_add(1)
-            } else {
-                Some(count)
-            }
-        });
-        <V::Consistency as SealedPolicy<V>>::recount_entries(policy_permit(), &mut self.consistency_evidence, nonfinite);
-        if nonfinite == Some(0) {
-            let candidates = rebalance::find_violated_nodes(&self.vnodes);
-            self.violations.extend(candidates);
-            #[cfg(test)]
-            GOVERNANCE_ESTABLISHMENT_SCANS.with(|count| count.set(count.get() + 1));
-        }
-        <V::Consistency as SealedPolicy<V>>::mark_governance_pending(policy_permit(), &self.consistency_evidence);
-    }
-
-    fn refold_for_governance(&mut self) {
-        let mut order = Vec::new();
-        let mut stack = vec![self.g_root];
-        while let Some(id) = stack.pop() {
-            order.push(id);
-            let node = self.gnodes.get(id.index());
-            stack.extend([node.left, node.right].into_iter().flatten());
-        }
-        gtree::recompute_g_sums_subtree(&mut self.gnodes, &order);
-        if let Some(root) = self.v_root {
-            vtree::recompute_all_v_intensities(&mut self.vnodes, root);
-        }
-        self.plateau_recompute_sums("governance reuse");
-        #[cfg(feature = "dynamic-contour-tracking")]
-        {
-            self.plateaus_dirty = true;
-        }
-        self.normalize_plateaus();
-        // Normalization can re-key a basis element and expose a thatch hop.
-        self.repair_p_i4();
-    }
-
     /// Handle new G-nodes created by `legacy_promote` during rebalance.
     ///
     /// For each new G-node:
@@ -208,6 +143,13 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// Eligible candidates are V-Tree entries whose depth exceeds
     /// the live `D_evict` gate.  In a fresh or lightly-populated
     /// graph no entries qualify, so the return value is 0.
+    /// This standalone call owns a commit scope and count frame even when no
+    /// tip is removed; an empty batch records evidence before completion.
+    ///
+    /// # Panics
+    ///
+    /// An interrupted graph refuses this call before candidate scanning.
+    /// Arithmetic or structural failures during a committed batch can also panic.
     ///
     /// # Examples
     ///
@@ -232,8 +174,13 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// assert_eq!(evicted, 0);
     /// ```
     pub fn check_evictions(&mut self) -> u32 {
-        let _span = tracing::debug_span!("check_evictions", d_evict = self.live_depth_evict).entered();
-        self.evict_candidates(None, true)
+        let mut scope = MutationScope::new(self);
+        let evicted = {
+            let _span = tracing::debug_span!("check_evictions", d_evict = scope.live_depth_evict).entered();
+            scope.evict_candidates(None, true)
+        };
+        scope.complete();
+        evicted
     }
 
     /// Evict candidates up to a budget-derived limit (bounded mode).
@@ -241,9 +188,14 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// Like `check_evictions()` but stops after `stop_at` evictions.
     #[cfg(test)]
     pub(crate) fn check_evictions_bounded(&mut self, stop_at: usize) -> u32 {
-        self.evict_candidates(Some(stop_at), true)
+        let mut scope = MutationScope::new(self);
+        let evicted = scope.evict_candidates(Some(stop_at), true);
+        scope.complete();
+        evicted
     }
+}
 
+impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_, C, V, N> {
     /// Run budget eviction inside the caller's mutation count frame.
     pub(crate) fn check_evictions_within_observe(&mut self, stop_at: Option<usize>) -> u32 {
         let _span = stop_at
@@ -262,8 +214,6 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// 3. Trailing `rebalance()` if any evictions occurred.
     #[allow(clippy::too_many_lines)]
     fn evict_candidates(&mut self, stop_at: Option<usize>, own_count: bool) -> u32 {
-        let governance_guard = <V::Consistency as SealedPolicy<V>>::begin_mutation(policy_permit(), &self.consistency_evidence);
-        self.prepare_governance();
         let count_scope = own_count.then(crate::rounding_count::Scope::begin);
         let candidates = evict::scan_for_candidates(self);
         let _span = tracing::debug_span!("evict_batch", candidate_count = candidates.len(),).entered();
@@ -282,25 +232,29 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
             if !self.vnodes.is_occupied(v_id.index()) {
                 continue;
             }
-            match &self.vnodes.get(v_id.index()).kind {
-                crate::vnode::VKind::Entry { gnode, is_evictable, .. } => {
-                    if !is_evictable {
-                        continue;
-                    }
-                    if *gnode == self.g_root {
-                        continue;
-                    }
-                    // Depth may have changed due to V-tree mutations.
-                    let depth = vtree::v_depth(&self.vnodes, v_id);
-                    if depth <= self.live_depth_evict {
-                        continue;
-                    }
-                }
-                crate::vnode::VKind::Structural { .. } => continue,
+            let eligible_entry = matches!(
+                &self.vnodes.get(v_id.index()).kind,
+                crate::vnode::VKind::Entry { gnode, is_evictable: true, .. } if *gnode != self.g_root
+            );
+            if !eligible_entry {
+                continue;
+            }
+            // Depth may have changed due to V-tree mutations. Keep
+            // revalidation read-only until this candidate commits.
+            let depth = vtree::v_depth_uncached(&self.vnodes, v_id);
+            if depth <= self.live_depth_evict {
+                continue;
             }
 
+            self.arm();
             evict::evict_tip(self, v_id);
             evicted += 1;
+
+            #[cfg(test)]
+            assert!(
+                !PANIC_AFTER_EVICTION.with(|flag| flag.replace(false)),
+                "interrupted after eviction"
+            );
 
             // Post-eviction audit: find violations not in the queue.
             if tracing::enabled!(tracing::Level::DEBUG) {
@@ -317,14 +271,16 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
             }
         }
 
-        // A reuse scan can seed the queue even when no tip is eligible.
+        // A pending queue can require a drain even when no tip is eligible.
         if evicted > 0 || !self.violations.is_empty() {
+            self.arm();
             let all_entries_finite = self.entries_finite();
+            let graph = &mut *self.graph;
             let new_gnodes = rebalance::rebalance_with_entry_state(
-                &mut self.vnodes,
-                &mut self.gnodes,
-                &mut self.violations,
-                self.live_depth_evict,
+                &mut graph.vnodes,
+                &mut graph.gnodes,
+                &mut graph.violations,
+                graph.live_depth_evict,
                 N,
                 all_entries_finite,
             );
@@ -354,9 +310,14 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         }
 
         if let Some(scope) = count_scope {
+            self.arm();
             <V::Consistency as SealedPolicy<V>>::record(policy_permit(), &mut self.consistency_evidence, scope.finish());
         }
-        self.finish_governance(governance_guard);
+        #[cfg(test)]
+        assert!(
+            !PANIC_DURING_EVICTION_COMPLETION.with(|flag| flag.replace(false)),
+            "interrupted during eviction completion"
+        );
         evicted
     }
 }

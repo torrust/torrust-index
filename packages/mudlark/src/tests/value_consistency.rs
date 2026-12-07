@@ -11,10 +11,13 @@
 //! | [`float_bound_and_exhaustion`] | Finite bound and binary32 exhaustion |
 //! | [`entry_radius_copy_is_checked_independently`] | G-entry radius copy |
 //! | [`cached_radius_copy_is_checked_independently`] | V-cache radius copy |
-//! | [`copy_failures_block_governance_reuse`] | Entry and cache copies remain fatal after interruption |
-//! | [`interrupted_mutation_withdraws_count_on_reuse`] | Lost pending stages cannot certify later checks |
-//! | [`interrupted_mutation_refolds_before_reuse`] | Cached G, V and plateau sums recover before key establishment |
-//! | [`eviction_drains_recovered_queue_without_eligible_tip`] | Reuse can repair keys with no eviction |
+//! | [`copy_failures_remain_visible_after_interruption`] | Entry and cache findings survive the common refusal |
+//! | [`caught_graph_mutation_refuses_later_observation`] | A committed interruption refuses later observation |
+//! | [`interrupted_mutation_retains_count_without_certification`] | Retained count is unavailable to checker snapshots |
+//! | [`interrupted_mutation_refuses_reuse_without_refolding`] | Interrupted folds cannot authorize reuse |
+//! | [`eviction_refuses_interrupted_graph_without_eligible_tip`] | Eviction refuses even without an eligible tip |
+//! | [`ineligible_graph_mutations_complete_without_numerical_governance`] | Signed and nonfinite mutations complete under common readiness |
+//! | [`coherence_partition_separates_numerical_findings_from_storage_failures`] | Numerical findings do not erase storage checks |
 //! | [`queue_oracle_covers_observation_raise_and_lower`] | Candidate coverage across local entry changes |
 //! | [`queue_oracle_covers_absorption_and_removal`] | Candidate coverage across entry replacement and removal |
 //! | [`queue_oracle_covers_repair_regrouping`] | Candidate coverage across repair topology changes |
@@ -37,6 +40,10 @@
 //! | [`nested_count_scope_restores_after_unwind`] | Unwinding restores an enclosing frame |
 //! | [`nested_count_scope_restores_after_completion`] | Completed inner work stays in its own frame |
 //! | [`eviction_rebuilds_every_affected_plateau_reference`] | Distinct path keys enclose represented leaves after eviction |
+//! | [`prewrite_refusal_preserves_ready_owner`] | Validation and user arithmetic can fail before the first graph write |
+//! | [`interrupted_mutation_retains_degraded_owner`] | Exact, IEEE, signed and opaque graphs refuse reuse after a commit interruption |
+//! | [`nested_split_keeps_outer_interruption`] | A completed split cannot publish readiness before its enclosing observation, including with an ineligible IEEE numerical guard |
+//! | [`abandoned_scope_and_earlier_clone_are_independent`] | Forgotten and unfinished scopes refuse reuse while an earlier clone remains ready |
 
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -49,13 +56,27 @@ use crate::traits::consistency::{FloatEvidence, RelationKind, checked_fold, poli
 use crate::traits::{Accumulator, Attenuatable, Exact, Inspectable, Observation, Opaque, SignedF64, ValueDomain};
 use crate::{Config, GvGraph};
 
+fn panic_text(payload: &(dyn std::any::Any + Send)) -> &str {
+    payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied())
+        .expect("panic has a string payload")
+}
+
+fn assert_commit_refusal(f: impl FnOnce()) {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    let payload = result.expect_err("interrupted graph must refuse mutation");
+    assert_eq!(panic_text(&*payload), "graph mutation refused: interrupted commit");
+}
+
 fn counted_evict_tip<V: Accumulator + Inspectable, const N: u32>(
-    graph: &mut GvGraph<u64, V, N>,
+    scope: &mut crate::graph::MutationScope<'_, u64, V, N>,
     entry: crate::handle::VSlotPointer,
 ) {
-    let scope = crate::rounding_count::Scope::begin();
-    crate::evict::evict_tip(graph, entry);
-    <V::Consistency as SealedPolicy<V>>::record(policy_permit(), &mut graph.consistency_evidence, scope.finish());
+    let count_scope = crate::rounding_count::Scope::begin();
+    crate::evict::evict_tip(scope, entry);
+    <V::Consistency as SealedPolicy<V>>::record(policy_permit(), &mut scope.consistency_evidence, count_scope.finish());
 }
 
 thread_local! {
@@ -66,6 +87,17 @@ thread_local! {
 
 #[derive(Clone, Copy, Debug)]
 struct NestedObservation;
+
+#[derive(Clone, Copy, Debug)]
+struct PanickingObservation;
+
+impl Observation<f64> for PanickingObservation {
+    const ROUNDING_STAGES: Option<u32> = Some(1);
+
+    fn accumulate(_: f64, _: Self) -> f64 {
+        panic!("preparation arithmetic interrupted")
+    }
+}
 
 impl Observation<f64> for NestedObservation {
     const ROUNDING_STAGES: Option<u32> = Some(1);
@@ -459,40 +491,172 @@ fn queue_oracle_covers_observation_raise_and_lower() {
 }
 
 #[test]
-fn caught_graph_mutation_reestablishes_from_full_key_scan() {
+fn prewrite_refusal_preserves_ready_owner() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    let root = graph.g_root.index();
+    let entry = graph.gnodes.get(root).entry.expect("root entry");
+    let before_own = graph.gnodes.get(root).own;
+    let before_entry = graph.vnodes.get(entry.index()).intensity;
+    let before_count = graph.consistency_evidence.count;
+    let before_queue = graph.violations.clone();
+    let before_cache = graph.vnodes.get(entry.index()).cached_depth.load(Ordering::Relaxed);
+
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(42, -1.0)));
+    let payload = refused.expect_err("negative own value must be refused");
+    assert_eq!(panic_text(&*payload), "stored own value is outside the declared domain: -1.0");
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(42, PanickingObservation)));
+    let payload = interrupted.expect_err("custom arithmetic must interrupt preparation");
+    assert_eq!(panic_text(&*payload), "preparation arithmetic interrupted");
+
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
+    assert_eq!(graph.gnodes.get(root).own, before_own);
+    assert_eq!(graph.vnodes.get(entry.index()).intensity, before_entry);
+    assert_eq!(graph.consistency_evidence.count, before_count);
+    assert_eq!(graph.violations, before_queue);
+    assert_eq!(
+        graph.vnodes.get(entry.index()).cached_depth.load(Ordering::Relaxed),
+        before_cache
+    );
+    graph.observe(42, 1.0);
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
+}
+
+#[test]
+fn interrupted_mutation_retains_degraded_owner() {
+    fn exercise<V: Accumulator + Inspectable>(threshold: V, value: V) {
+        let config = Config {
+            split_threshold: threshold,
+            depth_create: 3,
+            depth_evict: 6,
+            budget: None,
+            alpha_relax: 0.75,
+            bounded_eviction: true,
+        };
+        let mut graph: GvGraph<u64, V, 8> = GvGraph::new(config);
+        crate::graph_budget::PANIC_BEFORE_V_PROPAGATION.with(|flag| flag.set(true));
+        let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(42, value)));
+        let payload = interrupted.expect_err("injected interruption");
+        assert_eq!(panic_text(&*payload), "interrupted before V propagation");
+        assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
+        assert_commit_refusal(|| graph.observe(200, value));
+        assert_commit_refusal(|| {
+            graph.check_evictions();
+        });
+    }
+
+    exercise(5u64, 10u64);
+    exercise(5.0f64, 10.0f64);
+    exercise(SignedF64(5.0), SignedF64(10.0));
+    exercise(Approx(5), Approx(10));
+
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(42, 10.0)));
+    let payload = interrupted.expect_err("injected interruption");
+    assert_eq!(panic_text(&*payload), "interrupted before rebalance");
+    let root = graph.g_root();
+    assert_commit_refusal(|| graph.decay(root, 1.0, 0.0));
+}
+
+#[test]
+fn nested_split_keeps_outer_interruption() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    let baseline = graph.structural_mutation_counts().splits;
+    crate::observe::SPLIT_HOOK_CAPTURE.with(|capture| capture.set(None));
+    crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(42, 10.0)));
+    let payload = interrupted.expect_err("injected interruption");
+    assert_eq!(panic_text(&*payload), "interrupted before rebalance");
+    let (state, completed_splits) = crate::observe::SPLIT_HOOK_CAPTURE.with(|capture| capture.take().expect("hook capture"));
+    assert_eq!(state, crate::graph::CommitState::Interrupted);
+    assert!(completed_splits > baseline);
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
+    assert_commit_refusal(|| graph.observe(200, 1.0));
+
+    let mut ineligible: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    ineligible.observe(0, f64::INFINITY);
+    let baseline = ineligible.structural_mutation_counts().splits;
+    crate::observe::SPLIT_HOOK_CAPTURE.with(|capture| capture.set(None));
+    crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ineligible.observe(200, 10.0)));
+    let payload = interrupted.expect_err("injected interruption with nonfinite entry");
+    assert_eq!(panic_text(&*payload), "interrupted before rebalance");
+    let (state, completed_splits) = crate::observe::SPLIT_HOOK_CAPTURE.with(|capture| capture.take().expect("hook capture"));
+    assert_eq!(state, crate::graph::CommitState::Interrupted);
+    assert!(completed_splits > baseline);
+    assert_commit_refusal(|| ineligible.observe(100, 1.0));
+}
+
+#[test]
+fn abandoned_scope_and_earlier_clone_are_independent() {
+    let mut graph: GvGraph<u64, u64, 8> = GvGraph::new(crate::testing::default_config());
+    graph.observe(42, 10);
+    let mut earlier = graph.clone();
+    let image = graph.extract();
+    let detached_before = image.reconstruct(8);
+    crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(42, 1)));
+    let payload = interrupted.expect_err("injected interruption");
+    assert_eq!(panic_text(&*payload), "interrupted before rebalance");
+    earlier.observe(200, 1);
+    assert_eq!(earlier.commit_state, crate::graph::CommitState::Ready);
+    assert_eq!(image.reconstruct(8), detached_before);
+    assert_commit_refusal(|| graph.observe(200, 1));
+
+    let mut abandoned: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    let mut scope = crate::graph::MutationScope::new(&mut abandoned);
+    scope.arm();
+    assert_eq!(scope.consistency_snapshot().count, None);
+    std::mem::forget(scope);
+    assert_eq!(abandoned.consistency_snapshot().count, None);
+    assert_commit_refusal(|| abandoned.observe(42, 1.0));
+
+    let mut unfinished: GvGraph<u64, u64, 8> = GvGraph::new(crate::testing::default_config());
+    unfinished.with_test_mutation(|scope| {
+        scope.arm();
+        assert_eq!(scope.commit_state, crate::graph::CommitState::Interrupted);
+    });
+    assert_commit_refusal(|| unfinished.observe(42, 1));
+    let mut unarmed: GvGraph<u64, u64, 8> = GvGraph::new(crate::testing::default_config());
+    unarmed.with_test_mutation(|_| {});
+    unarmed.observe(42, 1);
+}
+
+#[test]
+fn caught_graph_mutation_refuses_later_observation() {
     let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
     for coordinate in [20, 70, 140, 220] {
         graph.observe(coordinate, 10.0);
     }
     graph.config.split_threshold = f64::MAX;
-    let scans_before = crate::graph_budget::GOVERNANCE_ESTABLISHMENT_SCANS.with(std::cell::Cell::get);
     crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
     let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(20, 100.0)));
-    assert!(interrupted.is_err());
+    let payload = interrupted.expect_err("injected interruption");
+    assert_eq!(panic_text(&*payload), "interrupted before rebalance");
     assert_ne!(crate::rebalance::find_violated_nodes(&graph.vnodes), []);
-    graph.violations.clear();
-    graph.observe(220, 0.0);
-    let scans_after = crate::graph_budget::GOVERNANCE_ESTABLISHMENT_SCANS.with(std::cell::Cell::get);
-    assert_eq!(scans_after, scans_before + 1);
-    assert_eq!(crate::rebalance::find_violated_nodes(&graph.vnodes), []);
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
+    assert_commit_refusal(|| graph.observe(220, 0.0));
 }
 
 #[test]
-fn interrupted_mutation_withdraws_count_on_reuse() {
+fn interrupted_mutation_retains_count_without_certification() {
     let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
     for coordinate in [20, 70, 140, 220] {
         graph.observe(coordinate, 10.0);
     }
     graph.config.split_threshold = f64::MAX;
+    let retained = graph.consistency_evidence.count;
     crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
     let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(20, 100.0)));
-    assert!(interrupted.is_err());
-    graph.observe(220, 0.0);
-    assert_eq!(graph.consistency_evidence.count, None);
+    let payload = interrupted.expect_err("injected interruption");
+    assert_eq!(panic_text(&*payload), "interrupted before rebalance");
+    assert_eq!(graph.consistency_evidence.count, retained);
+    assert_eq!(graph.consistency_snapshot().count, None);
+    assert_commit_refusal(|| graph.observe(220, 0.0));
 }
 
 #[test]
-fn interrupted_mutation_refolds_before_reuse() {
+fn interrupted_mutation_refuses_reuse_without_refolding() {
     let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
     for coordinate in [20, 70, 140, 220] {
         graph.observe(coordinate, 10.0);
@@ -500,21 +664,14 @@ fn interrupted_mutation_refolds_before_reuse() {
     graph.config.split_threshold = f64::MAX;
     crate::graph_budget::PANIC_BEFORE_V_PROPAGATION.with(|flag| flag.set(true));
     let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(20, 100.0)));
-    assert!(interrupted.is_err());
-    graph.observe(220, 0.0);
-    let report = crate::invariants::check_all_invariants(&graph);
-    assert!(
-        report
-            .violations
-            .iter()
-            .all(|message| !message.starts_with("C01:") && !message.starts_with("C04:") && !message.starts_with("C15:")),
-        "fold violations after reuse: {:?}",
-        report.violations
-    );
+    let payload = interrupted.expect_err("injected interruption");
+    assert_eq!(panic_text(&*payload), "interrupted before V propagation");
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
+    assert_commit_refusal(|| graph.observe(220, 0.0));
 }
 
 #[test]
-fn eviction_drains_recovered_queue_without_eligible_tip() {
+fn eviction_refuses_interrupted_graph_without_eligible_tip() {
     let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
     for coordinate in [20, 70, 140, 220] {
         graph.observe(coordinate, 10.0);
@@ -522,16 +679,16 @@ fn eviction_drains_recovered_queue_without_eligible_tip() {
     graph.config.split_threshold = f64::MAX;
     crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
     let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(20, 100.0)));
-    assert!(interrupted.is_err());
-    graph.violations.clear();
+    let payload = interrupted.expect_err("injected interruption");
+    assert_eq!(panic_text(&*payload), "interrupted before rebalance");
     assert_eq!(graph.config.budget, None);
-    assert_eq!(graph.check_evictions(), 0);
-    assert_eq!(graph.violations, Vec::new());
-    assert_eq!(crate::rebalance::find_violated_nodes(&graph.vnodes), Vec::new());
+    assert_commit_refusal(|| {
+        graph.check_evictions();
+    });
 }
 
 #[test]
-fn ineligible_graph_mutations_do_not_revalidate_whole_graph() {
+fn ineligible_graph_mutations_complete_without_numerical_governance() {
     let signed_config = Config {
         split_threshold: SignedF64(5.0),
         depth_create: 3,
@@ -541,31 +698,23 @@ fn ineligible_graph_mutations_do_not_revalidate_whole_graph() {
         bounded_eviction: true,
     };
     let mut signed: GvGraph<u64, SignedF64, 8> = GvGraph::new(signed_config);
-    let before = crate::graph_budget::GOVERNANCE_REVALIDATIONS.with(std::cell::Cell::get);
     signed.observe(42, SignedF64(10.0));
     signed.observe(200, SignedF64(1.0));
     signed.decay(signed.g_root(), 0.9, 0.0);
-    assert_eq!(
-        crate::graph_budget::GOVERNANCE_REVALIDATIONS.with(std::cell::Cell::get),
-        before
-    );
+    assert_eq!(signed.commit_state, crate::graph::CommitState::Ready);
 
     let mut config = crate::testing::f64_default_config();
     config.split_threshold = f64::MAX;
     let mut infinite: GvGraph<u64, f64, 8> = GvGraph::new(config);
     infinite.observe(42, f64::INFINITY);
-    let before = crate::graph_budget::GOVERNANCE_REVALIDATIONS.with(std::cell::Cell::get);
     infinite.observe(200, 1.0);
     infinite.observe(220, 1.0);
     infinite.decay(infinite.g_root(), 0.9, 0.0);
-    assert_eq!(
-        crate::graph_budget::GOVERNANCE_REVALIDATIONS.with(std::cell::Cell::get),
-        before
-    );
+    assert_eq!(infinite.commit_state, crate::graph::CommitState::Ready);
 }
 
 #[test]
-fn coherence_reuse_separates_numerical_findings_from_storage_failures() {
+fn coherence_partition_separates_numerical_findings_from_storage_failures() {
     let mut graph = float_consumer_graph();
     graph.gnodes.get_mut(graph.g_root.index()).sum += 1e-14;
     let (report, structural) = crate::invariants::check_coherence_parts(&graph);
@@ -574,7 +723,7 @@ fn coherence_reuse_separates_numerical_findings_from_storage_failures() {
 }
 
 #[test]
-fn copy_failures_block_governance_reuse() {
+fn copy_failures_remain_visible_after_interruption() {
     let nonzero_radius = crate::traits::consistency::Tracked::leaf(1.0)
         .add(crate::traits::consistency::Tracked::leaf(1.0))
         .parts()
@@ -625,12 +774,12 @@ fn copy_failures_block_governance_reuse() {
     let mut interrupted = float_consumer_graph();
     crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
     let first = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| interrupted.observe(42, 100.0)));
-    assert!(first.is_err());
+    let payload = first.expect_err("injected interruption");
+    assert_eq!(panic_text(&*payload), "interrupted before rebalance");
     let entry = interrupted.gnodes.get(interrupted.g_root.index()).entry.expect("root entry");
     interrupted.vnodes.get_mut(entry.index()).intensity_radius = nonzero_radius;
     assert_copy_failure(&interrupted, "C02:");
-    let reused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| interrupted.observe(220, 0.0)));
-    assert!(reused.is_err());
+    assert_commit_refusal(|| interrupted.observe(220, 0.0));
 }
 
 #[test]
@@ -639,11 +788,15 @@ fn queue_oracle_covers_clone() {
     for coordinate in [20, 70, 140, 220] {
         graph.observe(coordinate, 10.0);
     }
-    graph.config.split_threshold = f64::MAX;
-    crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
-    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(20, 100.0)));
-    assert!(interrupted.is_err());
-    assert_ne!(crate::rebalance::find_violated_nodes(&graph.vnodes), []);
+    let receiver = crate::gtree::route_to_receiver(&graph.gnodes, graph.g_root, 20, 8);
+    let entry = graph.gnodes.get(receiver.index()).entry.expect("receiver entry");
+    let raised = graph.gnodes.get(receiver.index()).own + 100.0;
+    graph.gnodes.get_mut(receiver.index()).own = raised;
+    graph.vnodes.get_mut(entry.index()).intensity = raised;
+    crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, entry, raised);
+    crate::vtree::propagate_v_sums(&mut graph.vnodes, entry);
+    crate::gtree::recompute_g_sums(&mut graph.gnodes, receiver);
+    graph.violations = crate::rebalance::find_violated_nodes(&graph.vnodes);
     assert_ne!(graph.violations, []);
     let mut copy = graph.clone();
     assert!(!std::sync::Arc::ptr_eq(
@@ -651,15 +804,18 @@ fn queue_oracle_covers_clone() {
         &copy.consistency_evidence.governance
     ));
     assert_eq!(graph.violations, copy.violations);
-    copy.prepare_governance();
     crate::rebalance::with_queue_oracle(|| {
-        crate::rebalance::rebalance(
-            &mut copy.vnodes,
-            &mut copy.gnodes,
-            &mut copy.violations,
-            copy.live_depth_evict,
-            8,
-        );
+        copy.with_test_mutation(|scope| {
+            scope.arm();
+            let graph = &mut *scope.graph;
+            crate::rebalance::rebalance(
+                &mut graph.vnodes,
+                &mut graph.gnodes,
+                &mut graph.violations,
+                graph.live_depth_evict,
+                8,
+            );
+        });
     });
     assert!(crate::rebalance::queue_oracle_saw_violations());
     assert_eq!(crate::rebalance::find_violated_nodes(&copy.vnodes), Vec::new());
@@ -671,42 +827,46 @@ fn queue_oracle_covers_absorption_and_removal() {
         let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
         graph.observe(42, 10.0);
         graph.observe(42, 1.0);
-        let root = graph.gnodes.get(graph.g_root.index());
-        let child = [root.left, root.right]
-            .into_iter()
-            .flatten()
-            .find(|id| graph.gnodes.get(id.index()).sum > 0.0)
-            .expect("nonzero terminal child");
-        let entry = graph.gnodes.get(child.index()).entry.expect("child entry");
-        counted_evict_tip(&mut graph, entry);
-        crate::rebalance::rebalance(
-            &mut graph.vnodes,
-            &mut graph.gnodes,
-            &mut graph.violations,
-            graph.live_depth_evict,
-            8,
-        );
+        graph.with_test_mutation(|scope| {
+            let root = scope.gnodes.get(scope.g_root.index());
+            let child = [root.left, root.right]
+                .into_iter()
+                .flatten()
+                .find(|id| scope.gnodes.get(id.index()).sum > 0.0)
+                .expect("nonzero terminal child");
+            let entry = scope.gnodes.get(child.index()).entry.expect("child entry");
+            counted_evict_tip(scope, entry);
+            let graph = &mut *scope.graph;
+            crate::rebalance::rebalance(
+                &mut graph.vnodes,
+                &mut graph.gnodes,
+                &mut graph.violations,
+                graph.live_depth_evict,
+                8,
+            );
 
-        let root = graph.gnodes.get(graph.g_root.index());
-        let remaining = [root.left, root.right]
-            .into_iter()
-            .flatten()
-            .next()
-            .expect("remaining terminal child");
-        let entry = graph.gnodes.get(remaining.index()).entry.expect("remaining child entry");
-        let parent = graph.vnodes.get(entry.index()).parent.expect("V parent");
-        let crate::vnode::VKind::Structural { children, .. } = &graph.vnodes.get(parent.index()).kind else {
-            panic!("V parent must be structural");
-        };
-        assert_eq!(children.len(), 2, "second removal should collapse a two-child V parent");
-        counted_evict_tip(&mut graph, entry);
-        crate::rebalance::rebalance(
-            &mut graph.vnodes,
-            &mut graph.gnodes,
-            &mut graph.violations,
-            graph.live_depth_evict,
-            8,
-        );
+            let root = scope.gnodes.get(scope.g_root.index());
+            let remaining = [root.left, root.right]
+                .into_iter()
+                .flatten()
+                .next()
+                .expect("remaining terminal child");
+            let entry = scope.gnodes.get(remaining.index()).entry.expect("remaining child entry");
+            let parent = scope.vnodes.get(entry.index()).parent.expect("V parent");
+            let crate::vnode::VKind::Structural { children, .. } = &scope.vnodes.get(parent.index()).kind else {
+                panic!("V parent must be structural");
+            };
+            assert_eq!(children.len(), 2, "second removal should collapse a two-child V parent");
+            counted_evict_tip(scope, entry);
+            let graph = &mut *scope.graph;
+            crate::rebalance::rebalance(
+                &mut graph.vnodes,
+                &mut graph.gnodes,
+                &mut graph.violations,
+                graph.live_depth_evict,
+                8,
+            );
+        });
     });
     let events = crate::rebalance::queue_oracle_events();
     for event in ["nonzero absorption", "two-child collapse"] {
@@ -722,7 +882,12 @@ fn queue_oracle_covers_three_to_two_removal() {
     graph.observe(42, 10.0);
     graph.config.split_threshold = 5.0;
     let left = graph.gnodes.get(graph.g_root.index()).left.expect("bootstrap left child");
-    crate::rebalance::with_queue_oracle(|| crate::split::attempt_split(&mut graph, left));
+    crate::rebalance::with_queue_oracle(|| {
+        graph.with_test_mutation(|scope| {
+            crate::split::attempt_split(scope, left);
+            scope.complete();
+        });
+    });
     let entry = graph
         .gnodes
         .iter_occupied()
@@ -739,7 +904,7 @@ fn queue_oracle_covers_three_to_two_removal() {
         })
         .expect("terminal entry under a three-child V parent");
     crate::rebalance::with_queue_oracle(|| {
-        counted_evict_tip(&mut graph, entry);
+        graph.with_test_mutation(|scope| counted_evict_tip(scope, entry));
         crate::rebalance::rebalance(
             &mut graph.vnodes,
             &mut graph.gnodes,
@@ -809,7 +974,10 @@ fn queue_oracle_covers_parent_contraction() {
     let root = graph.g_root;
     let left = graph.gnodes.get(root.index()).left.expect("bootstrap left child");
     let right = graph.gnodes.get(root.index()).right.expect("bootstrap right child");
-    crate::split::attempt_split(&mut graph, left);
+    graph.with_test_mutation(|scope| {
+        crate::split::attempt_split(scope, left);
+        scope.complete();
+    });
     let entry = graph.gnodes.get(right.index()).entry.expect("right entry");
     let parent = graph.vnodes.get(entry.index()).parent.expect("V parent");
     let crate::vnode::VKind::Structural { children, .. } = &graph.vnodes.get(parent.index()).kind else {
@@ -850,7 +1018,10 @@ fn queue_oracle_covers_grandparent_contraction() {
     graph.observe(42, 10.0);
     graph.config.split_threshold = 5.0;
     let left = graph.gnodes.get(graph.g_root.index()).left.expect("bootstrap left child");
-    crate::split::attempt_split(&mut graph, left);
+    graph.with_test_mutation(|scope| {
+        crate::split::attempt_split(scope, left);
+        scope.complete();
+    });
     let grandchild = graph.gnodes.get(left.index()).left.expect("catalytic left child");
     let entry = graph.gnodes.get(grandchild.index()).entry.expect("grandchild entry");
     let parent = graph.vnodes.get(entry.index()).parent.expect("V parent");
@@ -911,7 +1082,7 @@ fn queue_oracle_covers_zero_absorption() {
         let child = root.left.expect("bootstrap left child");
         assert_eq!(graph.gnodes.get(child.index()).own, 0.0);
         let entry = graph.gnodes.get(child.index()).entry.expect("zero child entry");
-        counted_evict_tip(&mut graph, entry);
+        graph.with_test_mutation(|scope| counted_evict_tip(scope, entry));
         crate::rebalance::rebalance(
             &mut graph.vnodes,
             &mut graph.gnodes,
@@ -1025,11 +1196,14 @@ fn queue_oracle_covers_legacy_promotion() {
     graph.vnodes.get_mut(parent_entry.index()).intensity_radius = crate::traits::consistency::leaf_radius(10.0);
     crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, parent_entry, 10.0);
     crate::vtree::propagate_v_sums(&mut graph.vnodes, parent_entry);
-    crate::split::attempt_split(&mut graph, parent);
+    graph.with_test_mutation(|scope| {
+        crate::split::attempt_split(scope, parent);
+        scope.complete();
+    });
 
     let child = graph.gnodes.get(parent.index()).left.expect("nested child");
     let child_entry = graph.gnodes.get(child.index()).entry.expect("child entry");
-    counted_evict_tip(&mut graph, child_entry);
+    graph.with_test_mutation(|scope| counted_evict_tip(scope, child_entry));
     graph.gnodes.get_mut(parent.index()).own = 1000.0;
     crate::gtree::recompute_g_sums(&mut graph.gnodes, parent);
     graph.vnodes.get_mut(parent_entry.index()).intensity = 1000.0;
@@ -1145,26 +1319,28 @@ fn eviction_rebuilds_every_affected_plateau_reference() {
         .map(|(index, _)| index)
         .map(crate::handle::GSlotPointer::from_index)
         .expect("nonroot terminal");
-    for _ in 0..128 {
-        if find_candidate(&graph).is_some() {
-            break;
+    graph.with_test_mutation(|scope| {
+        for _ in 0..128 {
+            if find_candidate(scope).is_some() {
+                break;
+            }
+            let disposable = scope
+                .gnodes
+                .iter_occupied()
+                .filter(|(index, node)| *index != child.index() && node.is_terminal() && node.parent.is_some() && node.sum > 0.0)
+                .max_by_key(|(_, node)| node.depth)
+                .map(|(_, node)| node.entry.expect("terminal entry"));
+            let Some(disposable) = disposable else {
+                break;
+            };
+            counted_evict_tip(scope, disposable);
+            check_plateaus(scope);
         }
-        let disposable = graph
-            .gnodes
-            .iter_occupied()
-            .filter(|(index, node)| *index != child.index() && node.is_terminal() && node.parent.is_some() && node.sum > 0.0)
-            .max_by_key(|(_, node)| node.depth)
-            .map(|(_, node)| node.entry.expect("terminal entry"));
-        let Some(disposable) = disposable else {
-            break;
-        };
-        counted_evict_tip(&mut graph, disposable);
-        check_plateaus(&graph);
-    }
-    let child = find_candidate(&graph).expect("eviction below distinct plateau keys");
-    let entry = graph.gnodes.get(child.index()).entry.expect("terminal entry");
-    counted_evict_tip(&mut graph, entry);
-    check_plateaus(&graph);
+        let child = find_candidate(scope).expect("eviction below distinct plateau keys");
+        let entry = scope.gnodes.get(child.index()).entry.expect("terminal entry");
+        counted_evict_tip(scope, entry);
+        check_plateaus(scope);
+    });
 }
 
 fn float_consumer_graph() -> GvGraph<u64, f64, 8> {
@@ -1285,7 +1461,7 @@ fn float_c07_detects_one_corrupted_pre_eviction_sum() {
         .expect("nonzero terminal child");
     let entry = graph.gnodes.get(child.index()).entry.expect("child entry");
     graph.gnodes.get_mut(root.index()).sum += 1e-14;
-    counted_evict_tip(&mut graph, entry);
+    graph.with_test_mutation(|scope| counted_evict_tip(scope, entry));
 }
 
 #[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
@@ -1780,6 +1956,8 @@ fn decay_validates_whole_buffer_once() {
         );
         #[cfg(feature = "dynamic-contour-tracking")]
         assert_eq!(graph.plateaus, before_plateaus);
+        graph.observe(42, Metered(1));
+        assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
     }
 }
 

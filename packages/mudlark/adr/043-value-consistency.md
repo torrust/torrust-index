@@ -11,7 +11,7 @@
 
 ## Selected maintenance and ownership amendments
 
-**Spec divergence:** C09 is removed; the independent numerical-policy checks and existing reuse guard remain. The selected actual-stored-change plateau maintenance, prospective whole-total publication, owner-level degraded aftermath, value-ordered maintenance and distinct overlap-carrier migration remain targets.
+**Spec divergence:** C09 retirement and common commit guarding without automatic reuse recovery are implemented. Actual-stored-change plateau maintenance, prospective whole-total publication, public typed ownership, value-ordered maintenance and distinct overlap carriers remain targets.
 
 C09 is retired without renumbering: both operands rebuild unchanged G values. C08, C10 and C13–C15 remain. C11/C12 move with the distinct overlap-carrier and result forms in ADR-M-037. Exact cross-type observations maintain plateaus from actual stored own changes and recomputation, rather than reporting an admitted stored change as an unrepairable bridge mismatch. Prospective own and whole-total arithmetic are validated before the outer commit boundary, including the qualifying nonnegative total; a detectable refusal before arming leaves the ready graph unchanged.
 
@@ -170,6 +170,7 @@ These are initial witnesses, not a new battery. Existing numeric tests continue 
 | One finite float history at a magnitude where the old absolute tolerance matters | The operation-count bound accepts its known regrouping error, rejects a discrepancy outside its certified enclosure and identifies exhausted/signed/unsupported evidence distinctly. Cover binary32 precision in the bound implementation without assuming binary64 epsilon. |
 | One negative witness per changed C01–C15 predicate | Corrupt a separate own, sum, cache, entry, plateau or result as appropriate, including overflowing unsigned recomputation and an unoccupied basis element. For C11/C12 mutate `ContourRange` in a crate-internal test before calling the checker; for C15 mutate after assignment. This prevents a different checker or a producer replay from masking the intended failure. |
 | One negative-residual reconstruction and release-tracing witness | Exercise the selected product behavior using supplied evidence, and show that the optional plateau and rebalance scans report in release while explicit debug/test assertions retain their role. |
+| Common interruption refusal across value policies | Pre-commit refusal preserves usability; an armed interruption leaves the common state non-ready and refuses later mutation and graph-backed reconstruction. Nonnegative IEEE numerical invalidation remains separate, and a non-ready checker snapshot cannot use retained count evidence. |
 
 ### Implementation packages
 

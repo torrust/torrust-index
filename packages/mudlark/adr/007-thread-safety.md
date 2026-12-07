@@ -1,7 +1,7 @@
 # ADR-M-007: Thread Safety
 
 **Status:** Decided  
-**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+**Spec divergence:** The common interruption field is plain graph-owned state under exclusive mutation; public ready/degraded ownership and the depth controller remain targets. Earlier sections preserve implementation and decision context.
 
 **Date:** 2026-02-24  
 **Updated:** 2026-12-06
@@ -43,7 +43,7 @@ over a primitive already is.
 
 ### 2. Interior mutability is atomically owned
 
-`VNode::cached_depth: AtomicU32` supports opportunistic V-Tree depth caching ([ADR-M-029](029-opportunistic-depth-caching.md)). IEEE consistency state also holds an `Arc<AtomicU8>` for its governance mark. Both are atomically synchronized and remain `Send + Sync`; their existence does not make graph mutation concurrent. Other graph fields are plain data without a user-facing `UnsafeCell`.
+`VNode::cached_depth: AtomicU32` supports opportunistic V-Tree depth caching ([ADR-M-029](029-opportunistic-depth-caching.md)). IEEE consistency state also holds an `Arc<AtomicU8>` for its governance mark. Both are atomically synchronized and remain `Send + Sync`; their existence does not make graph mutation concurrent. The common interruption state is a plain field changed only through exclusive graph mutation. Other graph fields are plain data without a user-facing `UnsafeCell`.
 
 Because fields satisfy their component `Send + Sync` bounds, Rust derives those auto traits for the graph. The selected owner still requires exclusive mutation and independent ready clones.
 

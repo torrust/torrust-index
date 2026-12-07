@@ -8,8 +8,7 @@
 
 use crate::graph::{Config, GvGraph};
 use crate::handle::VSlotPointer;
-use crate::traits::consistency::private::SealedPolicy;
-use crate::traits::consistency::{Tracked, policy_permit};
+use crate::traits::consistency::Tracked;
 use crate::traits::{Accumulator, Coordinate, Inspectable, Proratable};
 
 impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N> {
@@ -227,13 +226,12 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     ///
     /// Returns a reconstruction error if detached geometry or arithmetic is
     /// invalid, evidence is mismatched, a nonnegative residual cannot be
-    /// certified as rounding noise, or an interrupted IEEE nonnegative
-    /// mutation has not yet been revalidated.
+    /// certified as rounding noise, or the graph has an interrupted commit.
     pub fn try_reconstruct(&self, max_layer: usize) -> Result<Vec<crate::view::Span<C, V>>, crate::pewei::ReconstructionError>
     where
         V: Proratable,
     {
-        if <V::Consistency as SealedPolicy<V>>::needs_establishment(policy_permit(), &self.consistency_evidence) {
+        if self.commit_state != crate::graph::CommitState::Ready {
             return Err(crate::pewei::ReconstructionError::GraphNeedsRevalidation);
         }
         let depth_limit = u32::try_from(max_layer).unwrap_or(u32::MAX);
@@ -377,6 +375,9 @@ fn transition_from_node<C: Coordinate, V: Accumulator, const N: u32, const WITH_
 /// Each `(coordinate, observation)` pair is fed to
 /// [`GvGraph::observe`] in order.  This is the idiomatic way to
 /// populate a graph from a collection or stream of data.
+/// Each call currently has its own commit boundary. A committed interruption
+/// refuses subsequent observations; a single boundary for the whole bulk
+/// operation remains a target.
 ///
 /// # Examples
 ///

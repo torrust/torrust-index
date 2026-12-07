@@ -132,8 +132,8 @@ use crate::{Endpoint, Extent, GeometryError};
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReconstructionError {
-    /// The graph's last mutation was interrupted and its coherence has not
-    /// been revalidated by a later successful mutation.
+    /// The graph's last mutation was interrupted. The name is retained for
+    /// compatibility; no reuse revalidation operation is available.
     GraphNeedsRevalidation,
     /// The scalar image has invalid geometry or an invalid subtraction path.
     InvalidGeometry(GeometryError),
@@ -155,7 +155,7 @@ pub enum ReconstructionError {
 impl std::fmt::Display for ReconstructionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::GraphNeedsRevalidation => f.write_str("graph needs revalidation after an interrupted mutation"),
+            Self::GraphNeedsRevalidation => f.write_str("graph is interrupted; reconstruction is unavailable"),
             Self::InvalidGeometry(error) => write!(f, "invalid PEWEI geometry: {error}"),
             Self::UnrepresentableSubtraction => f.write_str("unrepresentable detached subtraction"),
             Self::NegativeExact => f.write_str("negative exact intensity in a nonnegative domain"),

@@ -18,7 +18,7 @@
 //!
 //! $$\ln\lambda(d) = \ln(\text{att}) \cdot (1 + q \cdot (2d_\text{local}/D - 1))$$
 
-use crate::graph::GvGraph;
+use crate::graph::{GvGraph, MutationScope};
 use crate::handle::{GNodeId, GSlotPointer};
 use crate::traits::consistency::policy_permit;
 use crate::traits::consistency::private::SealedPolicy;
@@ -52,9 +52,10 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
     /// - `root` is not live (freed arena slot).
     /// - `attenuation < 0.0` or `attenuation.is_nan()`.
     /// - `q < 0.0`, `q > 1.0`, or `q.is_nan()`.
-    /// - Reusing an IEEE nonnegative graph after an interrupted mutation
-    ///   finds invalid stored structure or copies. Signed IEEE graphs carry
-    ///   no governance guard and use native comparison. A finite represented-leaf
+    /// - An interrupted commit permanently refuses later mutation under every
+    ///   value policy, including a factor-one call. Invalid parameters or
+    ///   staged own values refuse before the first graph write. Signed IEEE
+    ///   graphs carry no numerical governance guard. A finite represented-leaf
     ///   comparison cannot inspect its tree or allocate scratch storage,
     ///   or a finite repair is incomplete. Numerical diagnostic findings panic in debug builds
     ///   and are logged in release builds.
@@ -94,91 +95,15 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
     /// assert!(g.total_sum() < before);
     /// ```
     pub fn decay(&mut self, root: GNodeId, attenuation: f64, q: f64) {
-        let _span = tracing::debug_span!(
-            "decay",
-            root_index = root.index(),
-            root_generation = root.generation(),
-            attenuation,
-            q,
-        )
-        .entered();
-
-        let root: GSlotPointer = self.resolve_gnode_id(root, "decay").unwrap_or_else(|| {
-            panic!(
-                "decay: root handle (index {}, generation {}) does not refer to a live G-node",
-                root.index(),
-                root.generation()
-            )
-        });
-
-        // ── Validation ──────────────────────────────────────────
-        assert!(
-            attenuation >= 0.0 && !attenuation.is_nan(),
-            "decay: attenuation must be >= 0 and not NaN, got {attenuation}"
-        );
-        assert!(
-            (0.0..=1.0).contains(&q) && !q.is_nan(),
-            "decay: q must be in [0.0, 1.0] and not NaN, got {q}"
-        );
-
-        // No-op: factor of exactly 1.0 changes nothing.
-        #[allow(clippy::float_cmp)] // Intentional exact comparison for the no-op case.
-        if attenuation == 1.0 {
-            return;
-        }
-
-        let governance_guard = <V::Consistency as SealedPolicy<V>>::begin_mutation(policy_permit(), &self.consistency_evidence);
-        self.prepare_governance();
-        let count_scope = crate::rounding_count::Scope::begin();
-
-        let is_global = root == self.g_root;
-
-        let _span = tracing::debug_span!("decay", root = root.index(), attenuation, q,).entered();
-
-        if q == 0.0 {
-            self.decay_uniform(root, attenuation, is_global);
-        } else {
-            self.decay_selective(root, attenuation, q, is_global);
-        }
-        <V::Consistency as SealedPolicy<V>>::record(policy_permit(), &mut self.consistency_evidence, count_scope.finish());
-        if !<V::Consistency as SealedPolicy<V>>::needs_restoration_scan(policy_permit()) {
-            self.finish_governance(governance_guard);
-            return;
-        }
-        let own_ok = self
-            .gnodes
-            .iter_occupied()
-            .all(|(_, node)| node.own.to_f64_approx().is_finite() && node.own >= V::zero());
-        let g_ok = self
-            .gnodes
-            .iter_occupied()
-            .all(|(_, node)| node.sum.to_f64_approx().is_finite());
-        let v_ok = self
-            .vnodes
-            .iter_occupied()
-            .all(|(_, node)| node.intensity.to_f64_approx().is_finite());
-        #[cfg(feature = "dynamic-contour-tracking")]
-        let plateau_ok = self.plateaus.values().all(|plateau| plateau.sum.to_f64_approx().is_finite());
-        #[cfg(not(feature = "dynamic-contour-tracking"))]
-        let plateau_ok = true;
-        <V::Consistency as SealedPolicy<V>>::restore_plateau(
-            policy_permit(),
-            &mut self.consistency_evidence,
-            own_ok && g_ok && v_ok && plateau_ok,
-        );
-        self.finish_governance(governance_guard);
+        let mut scope = MutationScope::new(self);
+        scope.decay_inner(root, attenuation, q);
+        scope.complete();
     }
 
     // ── Uniform path (q = 0) ────────────────────────────────────
 
     /// Single-pass scale: λ(a + b) = λa + λb, so scaling both `own`
     /// and `sum` by the same factor preserves G-I1 within the subtree.
-    fn decay_uniform(&mut self, root: GSlotPointer, att: f64, is_global: bool) {
-        let _span = tracing::debug_span!("decay_uniform", root = root.index(), att, is_global,).entered();
-        let prepared = self.prepare_decay_uniform(root, att);
-        self.commit_decay_uniform(root, is_global, prepared);
-    }
-
     fn prepare_decay_uniform(&self, root: GSlotPointer, att: f64) -> PreparedDecay<V> {
         // 1. DFS walk: collect affected nodes in pre-order.
         //    Do NOT scale g.sum directly — integer truncation means
@@ -292,13 +217,6 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
     /// The depth range for the factor table is derived from the
     /// *actual* maximum G-tree depth within the subtree. Geometric
     /// depth is bounded by N for integer and float coordinates.
-    #[allow(clippy::too_many_lines)]
-    fn decay_selective(&mut self, root: GSlotPointer, att: f64, q: f64, is_global: bool) {
-        let _span = tracing::debug_span!("decay_selective", root = root.index(), att, q, is_global,).entered();
-        let prepared = self.prepare_decay_selective(root, att, q);
-        self.commit_decay_selective(root, is_global, prepared);
-    }
-
     fn prepare_decay_selective(&self, root: GSlotPointer, att: f64, q: f64) -> PreparedDecay<V> {
         let d_root = self.gnode_depth(root);
 
@@ -472,6 +390,86 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
         if cfg!(debug_assertions) || tracing::enabled!(tracing::Level::DEBUG) {
             self.debug_assert_plateau_mirror_consistency("POST-DECAY-SELECTIVE");
         }
+    }
+}
+
+impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> MutationScope<'_, C, V, N> {
+    fn decay_inner(&mut self, root: GNodeId, attenuation: f64, q: f64) {
+        let _span = tracing::debug_span!(
+            "decay",
+            root_index = root.index(),
+            root_generation = root.generation(),
+            attenuation,
+            q,
+        )
+        .entered();
+
+        let root: GSlotPointer = self.resolve_gnode_id(root, "decay").unwrap_or_else(|| {
+            panic!(
+                "decay: root handle (index {}, generation {}) does not refer to a live G-node",
+                root.index(),
+                root.generation()
+            )
+        });
+
+        // ── Validation ──────────────────────────────────────────
+        assert!(
+            attenuation >= 0.0 && !attenuation.is_nan(),
+            "decay: attenuation must be >= 0 and not NaN, got {attenuation}"
+        );
+        assert!(
+            (0.0..=1.0).contains(&q) && !q.is_nan(),
+            "decay: q must be in [0.0, 1.0] and not NaN, got {q}"
+        );
+
+        // No-op: factor of exactly 1.0 changes nothing.
+        #[allow(clippy::float_cmp)] // Intentional exact comparison for the no-op case.
+        if attenuation == 1.0 {
+            return;
+        }
+
+        let count_scope = crate::rounding_count::Scope::begin();
+
+        let is_global = root == self.g_root;
+
+        let _span = tracing::debug_span!("decay", root = root.index(), attenuation, q,).entered();
+
+        if q == 0.0 {
+            let _span = tracing::debug_span!("decay_uniform", root = root.index(), att = attenuation, is_global).entered();
+            let prepared = self.prepare_decay_uniform(root, attenuation);
+            self.arm();
+            self.commit_decay_uniform(root, is_global, prepared);
+        } else {
+            let _span = tracing::debug_span!("decay_selective", root = root.index(), att = attenuation, q, is_global).entered();
+            let prepared = self.prepare_decay_selective(root, attenuation, q);
+            self.arm();
+            self.commit_decay_selective(root, is_global, prepared);
+        }
+        <V::Consistency as SealedPolicy<V>>::record(policy_permit(), &mut self.consistency_evidence, count_scope.finish());
+        if !<V::Consistency as SealedPolicy<V>>::needs_restoration_scan(policy_permit()) {
+            return;
+        }
+        let own_ok = self
+            .gnodes
+            .iter_occupied()
+            .all(|(_, node)| node.own.to_f64_approx().is_finite() && node.own >= V::zero());
+        let g_ok = self
+            .gnodes
+            .iter_occupied()
+            .all(|(_, node)| node.sum.to_f64_approx().is_finite());
+        let v_ok = self
+            .vnodes
+            .iter_occupied()
+            .all(|(_, node)| node.intensity.to_f64_approx().is_finite());
+        #[cfg(feature = "dynamic-contour-tracking")]
+        let plateau_ok = self.plateaus.values().all(|plateau| plateau.sum.to_f64_approx().is_finite());
+        #[cfg(not(feature = "dynamic-contour-tracking"))]
+        let plateau_ok = true;
+        <V::Consistency as SealedPolicy<V>>::restore_plateau(
+            policy_permit(),
+            &mut self.consistency_evidence,
+            own_ok && g_ok && v_ok && plateau_ok,
+        );
     }
 }
 

@@ -483,7 +483,8 @@ pub fn check_all_invariants<C: Coordinate, V: Accumulator + Inspectable, const N
     report
 }
 
-/// Keep structural and copy failures distinct from numerical findings during reuse.
+/// Partition structural and copy failures from numerical findings in tests.
+#[cfg(test)]
 pub(crate) fn check_coherence_parts<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     graph: &GvGraph<C, V, N>,
 ) -> (InvariantReport, Vec<String>) {

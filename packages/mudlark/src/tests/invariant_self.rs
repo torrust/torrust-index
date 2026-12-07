@@ -401,7 +401,7 @@ fn catches_evict_conservation() {
         .expect("split root has a nonzero child");
     let entry = g.gnodes.get(child.index()).entry.expect("child has entry");
     g.gnodes.get_mut(root).sum += 1;
-    crate::evict::evict_tip(&mut g, entry);
+    g.with_test_mutation(|scope| crate::evict::evict_tip(scope, entry));
 }
 
 #[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]

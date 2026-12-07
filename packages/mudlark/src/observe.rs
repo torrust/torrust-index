@@ -17,6 +17,7 @@ use crate::{gtree, rebalance, split, vtree};
 #[cfg(test)]
 thread_local! {
     pub(crate) static PENDING_BEFORE_BUDGET_EVICTION: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    pub(crate) static SPLIT_HOOK_CAPTURE: std::cell::Cell<Option<(crate::graph::CommitState, u64)>> = const { std::cell::Cell::new(None) };
 }
 
 struct PreparedObservation<V> {
@@ -52,9 +53,10 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// Ordered infinity is admitted. Signed graphs admit negative own
     /// values, but nonnegative sampling and governance guarantees do not
     /// apply to them. See ADR-M-033 for the governance limits.
-    /// Reusing an IEEE nonnegative graph after an interrupted mutation
-    /// panics if stored structure or copies fail validation. Signed IEEE
-    /// graphs carry no governance guard and use native comparison.
+    /// An interrupted commit permanently refuses later mutation under every
+    /// value policy. Validation or arithmetic failure before the first graph
+    /// write leaves the graph usable. Signed IEEE graphs carry no numerical
+    /// governance guard and use native comparison.
     /// A finite represented-leaf comparison can panic if its tree is
     /// incoherent or scratch allocation fails; an incomplete finite repair
     /// also panics. Numerical diagnostic
@@ -104,23 +106,6 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         }
     }
 
-    fn evict_over_soft_limit(&mut self) {
-        if let Some(soft_limit) = self.soft_limit
-            && self.node_count as usize > soft_limit
-        {
-            #[cfg(test)]
-            PENDING_BEFORE_BUDGET_EVICTION.with(|pending| {
-                let count = match crate::rounding_count::pending() {
-                    crate::rounding_count::PendingCount::Count(count) => Some(count),
-                    _ => None,
-                };
-                pending.set(count);
-            });
-            let stop_at = self.config.bounded_eviction.then_some(self.node_count as usize - soft_limit);
-            self.check_evictions_within_observe(stop_at);
-        }
-    }
-
     fn audit_after_observe(&self) {
         // The O(n) audit runs in debug builds and when DEBUG tracing is active.
         if cfg!(debug_assertions) || tracing::enabled!(tracing::Level::DEBUG) {
@@ -147,10 +132,25 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
 }
 
 impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_, C, V, N> {
+    fn evict_over_soft_limit(&mut self) {
+        if let Some(soft_limit) = self.soft_limit
+            && self.node_count as usize > soft_limit
+        {
+            #[cfg(test)]
+            PENDING_BEFORE_BUDGET_EVICTION.with(|pending| {
+                let count = match crate::rounding_count::pending() {
+                    crate::rounding_count::PendingCount::Count(count) => Some(count),
+                    _ => None,
+                };
+                pending.set(count);
+            });
+            let stop_at = self.config.bounded_eviction.then_some(self.node_count as usize - soft_limit);
+            self.check_evictions_within_observe(stop_at);
+        }
+    }
+
     fn observe_inner<O: Observation<V>>(&mut self, coord: C, delta: O) {
         assert!(!coord.is_nan(), "observe(): coordinate is NaN");
-        self.prepare_governance();
-
         // 1. Route to receiver.
         let g_id = gtree::route_to_receiver(&self.gnodes, self.g_root, coord, N);
         let _span = tracing::debug_span!("observe", g = g_id.index()).entered();
@@ -198,14 +198,15 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
             //    propagation.  The spec's step 6 (rebalance) finds
             //    violated nodes; our queue must push eagerly.
             //    Cost: O(depth_v), matching propagate_v_sums.
-            rebalance::push_changed_path_violations(&self.vnodes, entry_id, &mut self.violations);
+            let graph = &mut *self.graph;
+            rebalance::push_changed_path_violations(&graph.vnodes, entry_id, &mut graph.violations);
             // A lowered entry weakens uncle shields under every
             // nonnegative policy, including exact arithmetic.
             if V::DOMAIN == crate::traits::ValueDomain::NonNegative && prospective_own < old_entry {
-                rebalance::push_leaf_removal_violations(&self.vnodes, entry_id, &mut self.violations);
+                rebalance::push_leaf_removal_violations(&graph.vnodes, entry_id, &mut graph.violations);
             }
             if let Some(old) = &old_repair_candidates {
-                rebalance::enqueue_local_repair_candidates(&self.vnodes, old, &mut self.violations);
+                rebalance::enqueue_local_repair_candidates(&graph.vnodes, old, &mut graph.violations);
             }
             #[cfg(test)]
             if V::DOMAIN == crate::traits::ValueDomain::NonNegative {
@@ -235,18 +236,19 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
         self.audit_after_split();
 
         #[cfg(test)]
-        assert!(
-            !crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.replace(false)),
-            "interrupted before rebalance"
-        );
+        if crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.replace(false)) {
+            SPLIT_HOOK_CAPTURE.with(|capture| capture.set(Some((self.commit_state, self.structural_mutation_counts.splits))));
+            panic!("interrupted before rebalance");
+        }
 
         // 6. Drain violation queue.
         let all_entries_finite = self.entries_finite();
+        let graph = &mut *self.graph;
         let new_gnodes = rebalance::rebalance_with_entry_state(
-            &mut self.vnodes,
-            &mut self.gnodes,
-            &mut self.violations,
-            self.live_depth_evict,
+            &mut graph.vnodes,
+            &mut graph.gnodes,
+            &mut graph.violations,
+            graph.live_depth_evict,
             N,
             all_entries_finite,
         );

@@ -531,12 +531,12 @@ pub struct GvGraph<C: Coordinate, V: Accumulator, const N: u32> {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum CommitState {
+pub enum CommitState {
     Ready,
     Interrupted,
 }
 
-pub(crate) struct MutationScope<'a, C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u32> {
+pub struct MutationScope<'a, C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u32> {
     pub(crate) graph: &'a mut GvGraph<C, V, N>,
     armed: bool,
     completed: bool,
@@ -545,9 +545,8 @@ pub(crate) struct MutationScope<'a, C: Coordinate, V: Accumulator + crate::trait
 
 impl<'a, C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u32> MutationScope<'a, C, V, N> {
     pub(crate) fn new(graph: &'a mut GvGraph<C, V, N>) -> Self {
-        assert_eq!(
-            graph.commit_state,
-            CommitState::Ready,
+        assert!(
+            graph.commit_state == CommitState::Ready,
             "graph mutation refused: interrupted commit"
         );
         Self {
@@ -568,12 +567,20 @@ impl<'a, C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u3
             <V::Consistency as SealedPolicy<V>>::begin_mutation(policy_permit(), &self.graph.consistency_evidence);
     }
 
-    pub(crate) fn complete(mut self) {
+    pub(crate) fn complete(&mut self) {
         if let Some(guard) = self.governance_guard.take() {
             self.graph.finish_governance(Some(guard));
         }
         self.graph.commit_state = CommitState::Ready;
         self.completed = true;
+    }
+}
+
+#[cfg(test)]
+impl<C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u32> GvGraph<C, V, N> {
+    pub(crate) fn with_test_mutation<R>(&mut self, f: impl FnOnce(&mut MutationScope<'_, C, V, N>) -> R) -> R {
+        let mut scope = MutationScope::new(self);
+        f(&mut scope)
     }
 }
 
@@ -637,8 +644,14 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
         guard.complete(established);
     }
 
+    /// Withdraw count availability from a non-ready checker snapshot without
+    /// modifying stored evidence. This does not make arbitrary interrupted
+    /// structure safe to traverse or grant a public inspection contract.
     pub(crate) fn consistency_snapshot(&self) -> <<V as Accumulator>::Consistency as SealedPolicy<V>>::Evidence {
         let mut evidence = self.consistency_evidence.clone();
+        if self.commit_state != CommitState::Ready {
+            <V::Consistency as SealedPolicy<V>>::withdraw_count(policy_permit(), &mut evidence);
+        }
         for (_, node) in self.gnodes.iter_occupied() {
             <V::Consistency as SealedPolicy<V>>::own(policy_permit(), &mut evidence, node.own);
         }

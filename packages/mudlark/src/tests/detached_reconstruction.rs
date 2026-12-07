@@ -19,8 +19,8 @@
 //!   bounded extraction returns an error when checked subtraction refuses a transition.
 //! - `bounded_reconstruction_extracts_only_requested_layers`:
 //!   bounded extraction validates and matches the full image prefix.
-//! - `graph_reconstruction_refuses_until_revalidation`:
-//!   an interrupted IEEE nonnegative graph cannot certify a reconstruction until reuse succeeds.
+//! - `graph_reconstruction_refuses_after_interrupted_commit`:
+//!   interrupted IEEE and exact graphs refuse graph-backed reconstruction permanently.
 
 use crate::pewei::{BoundLayer, BoundSnapshot, Layer, Pewei, ReconstructionError, Terminal, Transition};
 use crate::traits::consistency::private::SealedPolicy;
@@ -31,8 +31,16 @@ thread_local! {
     static REFUSE_REFINEMENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+fn panic_text(payload: &(dyn std::any::Any + Send)) -> &str {
+    payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied())
+        .expect("string payload")
+}
+
 #[test]
-fn graph_reconstruction_refuses_until_revalidation() {
+fn graph_reconstruction_refuses_after_interrupted_commit() {
     let mut graph: crate::GvGraph<u64, f64, 8> = crate::GvGraph::new(crate::testing::f64_default_config());
     let needs_revalidation = |graph: &crate::GvGraph<u64, f64, 8>| {
         <crate::IeeeF64 as SealedPolicy<f64>>::needs_establishment(policy_permit(), &graph.consistency_evidence)
@@ -41,12 +49,21 @@ fn graph_reconstruction_refuses_until_revalidation() {
     graph.observe(42, 10.0);
     crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
     let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(42, 1.0)));
-    assert!(interrupted.is_err());
+    let payload = interrupted.expect_err("injected interruption");
+    assert_eq!(panic_text(&*payload), "interrupted before rebalance");
     assert!(needs_revalidation(&graph));
     assert_eq!(graph.try_reconstruct(8), Err(ReconstructionError::GraphNeedsRevalidation));
-    graph.observe(220, 0.0);
-    assert!(!needs_revalidation(&graph));
-    assert!(graph.try_reconstruct(8).is_ok());
+    let reused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(220, 0.0)));
+    let payload = reused.expect_err("interrupted graph must refuse reuse");
+    assert_eq!(panic_text(&*payload), "graph mutation refused: interrupted commit");
+
+    let mut exact: crate::GvGraph<u64, u64, 8> = crate::GvGraph::new(crate::testing::default_config());
+    exact.observe(42, 10);
+    crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exact.observe(42, 1)));
+    let payload = interrupted.expect_err("injected interruption");
+    assert_eq!(panic_text(&*payload), "interrupted before rebalance");
+    assert_eq!(exact.try_reconstruct(8), Err(ReconstructionError::GraphNeedsRevalidation));
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]

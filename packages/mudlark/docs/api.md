@@ -1,6 +1,6 @@
 # Mudlark — Public API Reference
 
-**Current surface and selected target.** The signatures and compiling examples below describe the current code. ADR-M-045 through ADR-M-050 select a further 2.0 migration that is not implemented yet: checked configuration and limits, an independently controlled creation depth, complete value-ordered budget maintenance, an owning ready/degraded mutation surface, a distinct contour overlap carrier, and a degraded-only archive. A target statement in those records is not a callable method in this reference until its implementation arrives.
+**Current surface and selected target.** The signatures and compiling examples below describe the current code. A common first-commit guard now refuses later mutation after an interrupted commit under every value policy. ADR-M-045 through ADR-M-050 also select checked configuration and limits, an independently controlled creation depth, complete value-ordered budget maintenance, an owning ready/degraded mutation surface, a distinct contour overlap carrier, and a degraded-only archive. Those further APIs are not implemented yet; a target statement in the records is not a callable method in this reference until its implementation arrives.
 
 The target removes public `Config` struct literals and its `budget`, `depth_evict`, `alpha_relax` and `bounded_eviction` fields; removes `GvGraph::check_evictions`, `depth_evict` and `depth_buffer`; and replaces direct mutable `GvGraph` mutation and mutation-trait calls with an owning handle that reports ready, refused or degraded outcomes. `depth_create` becomes an independent validated creation-policy input. Checked `SplitThreshold<V>`, `NodeBudget` and `PolicyLimit` values, runtime hard/policy-limit setters, effective-ceiling/source accessors and a consuming `degrade` operation are selected targets. Explicit hard-limit construction reports the requested and effective values and whether addressability clamped the request before installation. Ready graph reads remain ready-only; degraded state has persistence but no graph inspection or restoration API in 2.0.
 
@@ -401,7 +401,7 @@ Methods (require `V: Proratable`):
 on refusal. A scalar image has no arithmetic certificate, so a negative
 nonnegative-domain rounded residual is refused. `GvGraph::try_reconstruct(max_layer)`
 builds an internal bound snapshot and applies the same layer truncation.
-In the current API it returns `GraphNeedsRevalidation` while an IEEE nonnegative graph is unestablished after an interrupted mutation; a later mutation that actually revalidates the graph can make this read available again. Exact, opaque and signed graphs do not enter that legacy reuse protocol. The selected owning surface instead retains degraded state without a graph-backed reconstruction method or 2.0 restoration transition.
+Graph-backed reconstruction returns `GraphNeedsRevalidation` for an interrupted graph under every policy, before extraction or traversal. The compatibility name does not provide a recovery operation. Exact, opaque and signed graphs share this common interruption boundary. The selected owning surface instead retains degraded state without a graph-backed reconstruction method or 2.0 restoration transition.
 It silently clamps a negative residual only within its certified bound
 and refuses one beyond that bound; exact nonnegative values are never
 clamped. Signed residuals remain computed, including negative values,
@@ -782,7 +782,7 @@ format to parse.
 #### `ReconstructionError`
 
 `ReconstructionError` is the non-exhaustive error from fallible
-reconstruction. In the current API, `GraphNeedsRevalidation` refuses graph-backed reconstruction while an interrupted IEEE nonnegative graph awaits reuse validation; it does not authorize inspection of the selected degraded owner.
+reconstruction. `GraphNeedsRevalidation` refuses graph-backed reconstruction for an interrupted graph under every policy. Its compatibility name does not imply a recovery operation or authorize inspection of the selected degraded owner.
 `InvalidGeometry(GeometryError)` carries image validation
 failure or an internal reconstructed span depth that cannot fit `u32`;
 `UnrepresentableSubtraction` denotes a checked subtraction that
@@ -1499,7 +1499,7 @@ pub fn check_all_invariants<C: Coordinate, V: Accumulator + Inspectable, const N
 violations; it prints indeterminate assessments without treating them
 as failures. Count evidence assumes a completed graph mutation;
 same-thread callback mutations use separate count frames. After a caught
-mutation panic on an IEEE nonnegative graph in the current API, the count is withdrawn on reuse; assessments use the radii without intersecting the lost count. Partial writes are not rolled back. Infallible reads, including `extract`, `extract_to`, `layers` and `layers_to`, are unspecified until a later mutation actually revalidates the graph; `GvGraph::try_reconstruct` instead returns `GraphNeedsRevalidation` while the graph is unestablished. Exact, opaque and signed graphs have no reuse validation, so partial writes persist. In the selected owning surface, every policy retains degraded ownership after a committed interruption, with no graph read, implicit reuse recovery or restoration operation in 2.0. Pre-write refusal leaves the ready owner usable; a returned post-write failure and an actual unwind both leave the retained owner degraded, though only the former returns a typed result.
+committed mutation panic, partial writes are not rolled back. The current mutable API marks the graph interrupted before its first commit write under every policy and permanently refuses later mutation; pre-commit validation or arithmetic refusal leaves it usable. Infallible reads, including `extract`, `extract_to`, `layers` and `layers_to`, are unsupported on an interrupted legacy graph. `GvGraph::try_reconstruct` returns `GraphNeedsRevalidation` before traversal under every policy, with no recovery operation despite that compatibility name. Retained count data cannot certify a non-ready checker snapshot; the snapshot omits count availability, including while a commit is armed. This does not make arbitrary interrupted storage safe to inspect. In the selected owning surface, every policy retains degraded ownership after a committed interruption, with no graph read or restoration operation in 2.0. A returned post-write failure and an actual unwind both leave the retained owner degraded, though only the former returns a typed result.
 NaN own values and nonnegative-domain copy corruption are violations;
 matching NaN stored aggregates arising from admitted mixed-sign infinite
 arithmetic in a signed graph remain indeterminate. A NaN versus finite
@@ -1748,12 +1748,13 @@ in the method index.
 
 #### `Extend<(C, O)>` semantics
 
-`Extend` is exactly equivalent to calling `observe()` for each
-`(coord, delta)` pair in iterator order — the implementation is a
+On successful completion, `Extend` has the same numerical and structural result as calling `observe()` for each
+`(coord, delta)` pair in iterator order — the current implementation is a
 plain `for` loop with no deferred or batched structural work. Each
 observation runs the full `observe()` pipeline (accumulate →
 propagate → split → rebalance → evict → plateau normalise), so the
 graph's invariants hold after every element, not just at the end.
+The current loop has a separate mutation boundary for each element. A single outer failure boundary for bulk insertion remains selected, not implemented.
 
 No batch optimisation is feasible here: every `observe()` may trigger
 splits that change routing boundaries, rebalances that reshape the

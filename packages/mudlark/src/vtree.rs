@@ -245,9 +245,8 @@ pub fn propagate_evictable_flags<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, s
     }
 }
 
-/// Compute the true V-Tree depth without caching (for debug assertions).
-#[cfg(debug_assertions)]
-fn v_depth_uncached<V: Accumulator>(vnodes: &Arena<VNode<V>>, id: VSlotPointer) -> u32 {
+/// Compute the true V-Tree depth without changing the cache.
+pub fn v_depth_uncached<V: Accumulator>(vnodes: &Arena<VNode<V>>, id: VSlotPointer) -> u32 {
     let node = vnodes.get(id.index());
     node.parent.map_or(0, |p| v_depth_uncached(vnodes, p) + 1)
 }

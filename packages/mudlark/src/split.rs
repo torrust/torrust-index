@@ -12,14 +12,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::arena::Arena;
 use crate::gnode::GNode;
-use crate::graph::GvGraph;
+use crate::graph::{GvGraph, MutationScope};
 use crate::handle::{GSlotPointer, VSlotPointer};
 use crate::rebalance::{Nd, contract, push_promoted_violations, push_side_effect_violations};
-use crate::traits::consistency::policy_permit;
-use crate::traits::consistency::private::SealedPolicy;
 use crate::traits::{Accumulator, Coordinate, Inspectable};
 use crate::vnode::{DEPTH_STALE, PackedChildren, VKind, VNode};
-use crate::vtree::{propagate_evictable_flags, v_depth};
+use crate::vtree::{propagate_evictable_flags, v_depth_uncached};
 
 /// Attempt to split a G-node, subject to guards and depth gates.
 ///
@@ -37,49 +35,45 @@ use crate::vtree::{propagate_evictable_flags, v_depth};
 /// Panics if the entry's V-parent link is inconsistent (the parent
 /// was confirmed to exist but is `None` after the bootstrap check).
 pub fn attempt_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
-    graph: &mut GvGraph<C, V, N>,
+    scope: &mut MutationScope<'_, C, V, N>,
     g_id: GSlotPointer,
 ) {
-    let g = graph.gnodes.get(g_id.index());
-
-    // Guard: must be terminal (no G-children).
-    if g.left.is_some() || g.right.is_some() {
-        return;
-    }
-
-    // Guard: interval must be divisible.
-    if g.depth == N {
-        return;
-    }
-
-    // Guard: sum must exceed split threshold θ.
-    if g.sum.partial_cmp(&graph.config.split_threshold) != Some(std::cmp::Ordering::Greater) {
-        return;
-    }
-
-    // Guard: entry must exist.
-    let Some(entry_id) = g.entry else {
-        return;
+    let (entry_id, old_repair_candidates) = {
+        let graph = &**scope;
+        let g = graph.gnodes.get(g_id.index());
+        if g.left.is_some() || g.right.is_some() || g.depth == N {
+            return;
+        }
+        if g.sum.partial_cmp(&graph.config.split_threshold) != Some(std::cmp::Ordering::Greater) {
+            return;
+        }
+        let Some(entry_id) = g.entry else {
+            return;
+        };
+        (
+            entry_id,
+            crate::rebalance::snapshot_local_repair_candidates(&graph.vnodes, entry_id),
+        )
     };
-    let old_repair_candidates = crate::rebalance::snapshot_local_repair_candidates(&graph.vnodes, entry_id);
-    let governance_guard = <V::Consistency as SealedPolicy<V>>::begin_mutation(policy_permit(), &graph.consistency_evidence);
-    graph.prepare_governance();
 
     // Bootstrap case: entry is V-root with no parent.
-    if graph.vnodes.get(entry_id.index()).parent.is_none() {
+    if scope.vnodes.get(entry_id.index()).parent.is_none() {
+        scope.arm();
+        let graph = &mut **scope;
         bootstrap_split(graph, g_id);
         queue_split_neighborhoods(graph, entry_id, old_repair_candidates.as_deref());
         #[cfg(test)]
         crate::rebalance::note_queue_event("bootstrap split");
-        graph.finish_governance(governance_guard);
         return;
     }
 
     // Preprocessing: if V-parent is 3-node, contract first.
-    let p_id = graph.vnodes.get(entry_id.index()).parent.unwrap();
-    let contracted = if let VKind::Structural { children, .. } = &graph.vnodes.get(p_id.index()).kind
-        && children.len() == 3
-    {
+    let p_id = scope.vnodes.get(entry_id.index()).parent.unwrap();
+    let should_contract =
+        matches!(&scope.vnodes.get(p_id.index()).kind, VKind::Structural { children, .. } if children.len() == 3);
+    if should_contract {
+        scope.arm();
+        let graph = &mut **scope;
         let _span = tracing::debug_span!(
             "split_preprocess",
             p = %Nd(&graph.vnodes, p_id),
@@ -89,27 +83,25 @@ pub fn attempt_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
         push_side_effect_violations(&graph.vnodes, p_id, &mut graph.violations);
         push_side_effect_violations(&graph.vnodes, merged, &mut graph.violations);
         push_promoted_violations(&graph.vnodes, p_id, &mut graph.violations);
-        true
-    } else {
-        false
-    };
+    }
 
     // Depth gate (checked against post-contraction position).
     // Re-read entry_id — the G-node's entry link is unchanged by contraction.
-    let entry_id = graph.gnodes.get(g_id.index()).entry.unwrap();
-    if v_depth(&graph.vnodes, entry_id) > graph.live_depth_create {
-        if contracted {
+    let entry_id = scope.gnodes.get(g_id.index()).entry.unwrap();
+    if v_depth_uncached(&scope.vnodes, entry_id) > scope.live_depth_create {
+        if should_contract {
+            let graph = &mut **scope;
             queue_split_neighborhoods(graph, entry_id, old_repair_candidates.as_deref());
         }
-        graph.finish_governance(governance_guard);
         return;
     }
 
+    scope.arm();
+    let graph = &mut **scope;
     catalytic_split(graph, g_id);
     queue_split_neighborhoods(graph, entry_id, old_repair_candidates.as_deref());
     #[cfg(test)]
     crate::rebalance::note_queue_event("catalytic split");
-    graph.finish_governance(governance_guard);
 }
 
 fn queue_split_neighborhoods<C: Coordinate, V: Accumulator, const N: u32>(
