@@ -64,7 +64,7 @@ fn exhaustive_eight_bit_cells() {
 #[test]
 fn eight_bit_graph_routes_every_point_into_derived_cells() {
     let config = Config {
-        split_threshold: 0u64,
+        split_threshold: 1u64,
         depth_create: 100,
         depth_evict: 101,
         budget: None,
@@ -73,8 +73,8 @@ fn eight_bit_graph_routes_every_point_into_derived_cells() {
     };
     let mut graph: GvGraph<u8, u64, 8> = GvGraph::new(config);
     for _ in 0..8 {
-        graph.observe(0, 1u64);
-        graph.observe(u8::MAX, 1u64);
+        graph.observe(0, 2u64);
+        graph.observe(u8::MAX, 2u64);
     }
     assert!(graph.node_count() > 1, "observations must materialise paths");
     for point in u8::MIN..=u8::MAX {
@@ -173,7 +173,7 @@ fn wide_graph_publishes_top_boundary_and_queries_top_unit() {
 #[test]
 fn split_wide_graph_keeps_exact_bounds_across_read_surfaces() {
     let config = Config {
-        split_threshold: 0u64,
+        split_threshold: 1u64,
         depth_create: 4,
         depth_evict: 5,
         budget: None,
@@ -182,7 +182,7 @@ fn split_wide_graph_keeps_exact_bounds_across_read_surfaces() {
     };
     let mut graph: GvGraph<u128, u64, 128> = GvGraph::new(config);
     for _ in 0..8 {
-        graph.observe(u128::MAX, 1);
+        graph.observe(u128::MAX, 2);
     }
     let cell = graph.get(u128::MAX);
     assert!(cell.depth > 1);

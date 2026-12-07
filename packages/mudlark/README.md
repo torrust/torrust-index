@@ -96,6 +96,8 @@ let config = Config {
 let mut g = GvGraph::<u64, u64, 3>::new(config);
 ```
 
+The split threshold must compare strictly above neutral importance. Zero, negative and unordered thresholds are rejected at graph construction. Positive infinity is accepted and is never crossed by the threshold test. Accumulation and independent structural checks remain enabled. The current field still stores `V`; the checked `SplitThreshold<V>` representation remains a selected target.
+
 `GvGraph` also implements `Extend<(C, O)>` for bulk-loading and `Clone`
 for checkpoint-and-fork workflows. `from_observations(config, iter)`
 combines construction and bulk-load in one call.

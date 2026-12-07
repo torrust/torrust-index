@@ -1,12 +1,12 @@
 # ADR-M-045: Constructor-Checked Configuration and Runtime Limits
 
-**Status:** Selected target for 2.0
+**Status:** Partially implemented for 2.0; remaining mechanisms are selected targets
 
 **Date:** 2026-12-06
 
 **Spec:** §§IDEA M-7.2–7.5, §IDEA M-15.1
 
-**Spec divergence:** Yes — checked configuration, capacity guarantees and runtime setters are targets until implemented.
+**Spec divergence:** Yes — graph construction validates the split-threshold domain in DC-045-2, including the never-crossed meaning of positive infinity. The public checked configuration representations, capacity guarantees and runtime setters remain targets; CFG-I1 is not yet fully implemented.
 
 **API:** §API M-5.1 and §API M-5.2; constructors, limit setters and accessors require amendment
 

@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Integer reconstruction will partition each inherited background exactly, placing an odd remainder on the geometric right. Contour `plateau_energy` and `cross_plateau_energy` will move to a distinct sufficient overlap carrier in both full and energy-only results; `energy` and eligible `exact_energy` keep their ledger meanings. These result and arithmetic migrations are targets, not current output contracts.
 
 ### Changed
+- Validate the split threshold at construction: zero, negative and unordered values are refused; positive infinity remains an admitted never-crossed threshold. The field still stores `V`, and the checked threshold representation remains a target.
 - Remove the redundant normalization-total consistency check C09; retain per-key normalization and independent plateau consistency checks.
 - Bound unsigned scaling by the input for ratios in `[0,1]`, including values near the integer limit.
 - Eviction withdraws a terminal child's V-entry before raising its parent's entry, so transferring a representable maximum value no longer overflows a transient V-tree sum.

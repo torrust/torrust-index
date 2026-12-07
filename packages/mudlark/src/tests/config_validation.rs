@@ -12,7 +12,16 @@
 //!
 //! # Test index
 //!
-//! ## `depth_create` / `depth_evict` boundary (D-I3)
+//! ## Split threshold domain
+//!
+//! | Test | Focus |
+//! |------|-------|
+//! | [`split_threshold_zero_unsigned_is_invalid`] | neutral unsigned value refused |
+//! | [`split_threshold_negative_and_nan_are_invalid`] | negative and unordered float values refused |
+//! | [`split_threshold_positive_is_valid`] | positive value accepted and zero observation does not split |
+//! | [`split_threshold_infinity_is_never_crossed`] | positive infinity accepted with no threshold split |
+//!
+//! ## Current `depth_create` / `depth_evict` constraint
 //!
 //! | Test | Focus |
 //! |------|-------|
@@ -72,6 +81,42 @@
 use crate::graph::{Config, GvGraph};
 use crate::testing::default_config;
 
+#[test]
+#[should_panic(expected = "split threshold must compare strictly above neutral importance")]
+fn split_threshold_zero_unsigned_is_invalid() {
+    validate(Config {
+        split_threshold: 0,
+        ..default_config()
+    });
+}
+
+#[test]
+fn split_threshold_negative_and_nan_are_invalid() {
+    for threshold in [-1.0, f64::NAN] {
+        let mut config = crate::testing::f64_default_config();
+        config.split_threshold = threshold;
+        let result = std::panic::catch_unwind(|| GvGraph::<u64, f64, 8>::new(config));
+        assert!(result.is_err(), "threshold {threshold:?} must be refused");
+    }
+}
+
+#[test]
+fn split_threshold_positive_is_valid() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    graph.observe(42, 0.0);
+    assert_eq!(graph.node_count(), 1);
+}
+
+#[test]
+fn split_threshold_infinity_is_never_crossed() {
+    let mut config = crate::testing::f64_default_config();
+    config.split_threshold = f64::INFINITY;
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(config);
+    graph.observe(42, f64::INFINITY);
+    assert_eq!(graph.node_count(), 1);
+    assert_eq!(graph.get(42).intensity, f64::INFINITY);
+}
+
 // ── Helpers ─────────────────────────────────────────────────────
 
 /// Instantiate a graph to trigger `Config::validate()`.
@@ -79,7 +124,7 @@ fn validate(cfg: Config<u64>) {
     let _g: GvGraph<u64, u64, 8> = GvGraph::new(cfg);
 }
 
-// ── depth_create / depth_evict boundary (D-I3) ─────────────────
+// ── Current depth_create / depth_evict constraint ─────────────
 
 #[test]
 fn depth_create_one_less_than_evict_is_valid() {

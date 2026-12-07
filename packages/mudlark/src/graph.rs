@@ -208,6 +208,11 @@ pub struct Config<V: Accumulator> {
     ///
     /// Lower values produce finer spatial resolution at the cost of
     /// more nodes; higher values keep the tree coarser.
+    /// The value must compare strictly above neutral importance. Zero,
+    /// negative and unordered thresholds are rejected at construction.
+    /// Positive infinity is accepted and never crossed by the threshold
+    /// test; accumulation and independent structural checks remain enabled.
+    /// This field still stores `V`; a checked `SplitThreshold<V>` is a target.
     pub split_threshold: V,
     /// Initial maximum V-Tree depth at which new splits are allowed.
     ///
@@ -219,7 +224,7 @@ pub struct Config<V: Accumulator> {
     pub depth_create: u32,
     /// Minimum V-Tree depth at which entries become eligible for eviction
     ///
-    /// Must be strictly greater than
+    /// Under the current depth-gate implementation, must be strictly greater than
     /// [`depth_create`](Self::depth_create) — the gap is the
     /// *buffer zone*.  Entries in the buffer zone are too deep to
     /// create children but not yet deep enough to be evicted, giving
@@ -253,13 +258,18 @@ impl<V: Accumulator> Config<V> {
     /// Validate the configuration.
     ///
     /// Checks:
-    /// - D-I3: `D_create < D_evict`.
+    /// - The split threshold compares strictly above neutral importance.
+    /// - Current depth-gate constraint: `D_create < D_evict`.
     /// - `D_create ≥ 1` (root must be able to subdivide).
     /// - `alpha_relax ∈ (0.0, 1.0)`.
     fn validate(&self) {
         assert!(
+            self.split_threshold.partial_cmp(&V::zero()) == Some(std::cmp::Ordering::Greater),
+            "Config: split threshold must compare strictly above neutral importance"
+        );
+        assert!(
             self.depth_create < self.depth_evict,
-            "Config: D_create ({}) must be < D_evict ({}) (idea.md D-I3)",
+            "Config: D_create ({}) must be < D_evict ({}) (current depth-gate constraint)",
             self.depth_create,
             self.depth_evict
         );
@@ -570,7 +580,8 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     /// # Panics
     ///
     /// - If `N > C::BITS` (compile-time domain validation).
-    /// - If `config.depth_create >= config.depth_evict` (D-I3).
+    /// - If the split threshold does not compare strictly above neutral importance.
+    /// - If `config.depth_create >= config.depth_evict` under the current depth-gate constraint.
     ///
     /// # Examples
     ///

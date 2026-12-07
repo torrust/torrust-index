@@ -816,6 +816,8 @@ pub struct Config<V: Accumulator> {
 }
 ```
 
+The split threshold must compare strictly above neutral importance. Zero, negative and unordered thresholds are rejected at graph construction. Positive infinity is accepted and is never crossed by the threshold test. Accumulation and independent structural checks remain enabled. The current field still stores `V`; the checked `SplitThreshold<V>` representation remains a selected target.
+
 `alpha_relax` controls the **hysteresis band** for dynamic depth-gate
 adjustment (§IDEA M-7.4). When a `budget` is set, the system tightens
 both gates in lockstep (lowering `D_evict` and `D_create` by 1)

@@ -18,7 +18,7 @@
 //! | [`queue_oracle_covers_observation_raise_and_lower`] | Candidate coverage across local entry changes |
 //! | [`queue_oracle_covers_absorption_and_removal`] | Candidate coverage across entry replacement and removal |
 //! | [`queue_oracle_covers_repair_regrouping`] | Candidate coverage across repair topology changes |
-//! | [`queue_oracle_covers_zero_split_and_decay`] | Zero insertion and bulk replacement |
+//! | [`queue_oracle_covers_bootstrap_split_and_decay`] | Zero insertion without a split, bootstrap split and bulk replacement |
 //! | [`queue_oracle_covers_clone`] | Pending key repair survives a graph clone |
 //! | [`missing_plateau_radius_owner_is_reported`] | Plateau evidence map coherence |
 //! | [`opaque_copy_and_sum`] | Copy mismatch without sum certification |
@@ -887,29 +887,28 @@ fn queue_oracle_covers_grandparent_contraction() {
 }
 
 #[test]
-fn queue_oracle_covers_zero_split_and_decay() {
-    let mut zero_config = crate::testing::f64_default_config();
-    zero_config.split_threshold = -1.0;
-    let mut zero: GvGraph<u64, f64, 8> = GvGraph::new(zero_config);
-    crate::rebalance::with_queue_oracle(|| zero.observe(42, 0.0));
-    assert!(zero.structural_mutation_counts().splits > 0);
+fn queue_oracle_covers_bootstrap_split_and_decay() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    crate::rebalance::with_queue_oracle(|| {
+        graph.observe(42, 0.0);
+        assert_eq!(graph.structural_mutation_counts().splits, 0);
+        graph.observe(42, 10.0);
+    });
+    assert!(graph.structural_mutation_counts().splits > 0);
     let events = crate::rebalance::queue_oracle_events();
     assert!(events.contains(&"bootstrap split"), "missing bootstrap split: {events:?}");
 
-    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
-    graph.observe(42, 10.0);
     crate::rebalance::with_queue_oracle(|| graph.decay(graph.g_root(), 0.5, 0.0));
 }
 
 #[test]
 fn queue_oracle_covers_zero_absorption() {
-    let mut config = crate::testing::f64_default_config();
-    config.split_threshold = -1.0;
-    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(config);
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
     crate::rebalance::with_queue_oracle(|| {
-        graph.observe(42, 0.0);
+        graph.observe(42, 10.0);
         let root = graph.gnodes.get(graph.g_root.index());
         let child = root.left.expect("bootstrap left child");
+        assert_eq!(graph.gnodes.get(child.index()).own, 0.0);
         let entry = graph.gnodes.get(child.index()).entry.expect("zero child entry");
         counted_evict_tip(&mut graph, entry);
         crate::rebalance::rebalance(
@@ -1617,10 +1616,15 @@ fn negative_increment_and_decay_restoration() {
 #[cfg(feature = "dynamic-contour-tracking")]
 #[test]
 fn negative_plateau_rounding_uses_radius_after_count_history_expires() {
-    let mut config = crate::testing::f64_default_config();
-    config.split_threshold = -1.0;
-    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(config);
-    graph.observe(10, 0.0);
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    graph.observe(10, 10.0);
+    graph.decay(graph.g_root(), 0.0, 0.0);
+    let root = graph.gnodes.get(graph.g_root.index());
+    let left = root.left.expect("split left child survives decay");
+    let right = root.right.expect("split right child survives decay");
+    assert_eq!(root.own, 0.0);
+    assert_eq!(graph.gnodes.get(left.index()).own, 0.0);
+    assert_eq!(graph.gnodes.get(right.index()).own, 0.0);
     graph.config.split_threshold = f64::INFINITY;
     graph.observe(10, 1e16);
     graph.observe(200, 1.0);
