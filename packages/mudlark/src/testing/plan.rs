@@ -253,10 +253,18 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
     ///
     /// # Panics
     ///
-    /// Panics if `count` is zero, including when `cycles` is zero.
+    /// Panics if `count` is zero or the declared last hotspot
+    /// coordinate exceeds `u64::MAX`, including when `cycles` is zero.
     #[must_use]
     pub fn interleaved_hotspots(mut self, start: u64, count: u64, spacing: u64, delta: V, burst: usize, cycles: usize) -> Self {
         assert!(count > 0, "hotspot count must be positive");
+        let last_offset = (count - 1)
+            .checked_mul(spacing)
+            .expect("hotspot spacing exceeds the coordinate range");
+        assert!(
+            start.checked_add(last_offset).is_some(),
+            "hotspot extent exceeds the coordinate range"
+        );
         for cycle in 0..cycles {
             let coord = C::from_u64(start + (cycle as u64 % count) * spacing);
             self.observations.extend(std::iter::repeat_n((coord, delta), burst));
@@ -275,10 +283,19 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
     ///
     /// # Panics
     ///
-    /// Panics if `width` is zero, including when `n` is zero.
+    /// Panics if `width` is zero or either included region endpoint
+    /// exceeds `u64::MAX`, including when `n` is zero.
     #[must_use]
     pub fn cousin_rivalry(mut self, a_start: u64, b_start: u64, width: u64, base: V, step: V, n: usize) -> Self {
         assert!(width > 0, "cousin width must be positive");
+        assert!(
+            a_start.checked_add(width - 1).is_some(),
+            "first cousin extent exceeds the coordinate range"
+        );
+        assert!(
+            b_start.checked_add(width - 1).is_some(),
+            "second cousin extent exceeds the coordinate range"
+        );
         for i in 0..n {
             let offset = i as u64 % width;
             #[allow(clippy::cast_precision_loss)]
@@ -468,8 +485,20 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
     /// `0, step, 2·step, …, (k−1)·step`, each `reps_per_stair`
     /// times, at intensity `base × k`.  Forces sibling subtrees to
     /// fill evenly before the tree grows vertically.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the declared last stair coordinate cannot fit in
+    /// `u64`, even when `reps_per_stair` is zero.
     #[must_use]
     pub fn staircase(mut self, step: u64, stairs: usize, reps_per_stair: usize, base: V) -> Self {
+        if stairs > 0 {
+            let last_index = u64::try_from(stairs - 1).expect("stair count exceeds the coordinate range");
+            assert!(
+                last_index.checked_mul(step).is_some(),
+                "staircase extent exceeds the coordinate range"
+            );
+        }
         for stair in 1..=stairs {
             #[allow(clippy::cast_precision_loss)]
             let delta = V::from_f64(base.to_f64_approx() * (stair as f64));
@@ -625,18 +654,22 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
     /// # Panics
     ///
     /// Panics if `domain` is zero, including when `n` is zero.
+    /// Coordinate parity is formed in wide arithmetic before reduction.
     #[must_use]
     pub fn checkerboard(mut self, domain: u64, delta_even: V, delta_odd: V, n: usize) -> Self {
         assert!(domain > 0, "checkerboard domain must be positive");
         let half = n / 2;
+        let wide_domain = u128::from(domain);
         // Even coords
         for i in 0..half {
-            let coord = (i as u64 * 2) % domain;
+            let wide_index = u128::try_from(i).expect("index fits the wide coordinate carrier");
+            let coord = u64::try_from((wide_index * 2) % wide_domain).expect("reduced coordinate fits u64");
             self.observations.push((C::from_u64(coord), delta_even));
         }
         // Odd coords
         for i in 0..(n - half) {
-            let coord = (i as u64 * 2 + 1) % domain;
+            let wide_index = u128::try_from(i).expect("index fits the wide coordinate carrier");
+            let coord = u64::try_from((wide_index * 2 + 1) % wide_domain).expect("reduced coordinate fits u64");
             self.observations.push((C::from_u64(coord), delta_odd));
         }
         self
@@ -659,10 +692,10 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
                     self.observations.push((C::from_u64(right), delta));
                 }
             }
-            left += 1;
-            if right == 0 {
+            if left == right {
                 break;
             }
+            left += 1;
             right -= 1;
         }
         self
@@ -674,8 +707,17 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
     /// Creates initially shared then diverging violation paths,
     /// exercising the transition from single-spine to cousin
     /// topology.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `center + max_spread` cannot fit in `u64`, including
+    /// when `burst_per_step` is zero. The lower side saturates at zero.
     #[must_use]
     pub fn repulsion_walk(mut self, center: u64, delta: V, max_spread: u64, burst_per_step: usize) -> Self {
+        assert!(
+            center.checked_add(max_spread).is_some(),
+            "repulsion upper extent exceeds the coordinate range"
+        );
         for offset in 0..=max_spread {
             let a = center.saturating_sub(offset);
             let b = center + offset;
@@ -732,7 +774,8 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
     /// # Panics
     ///
     /// Panics if `domain` is zero or `center` is outside it, including
-    /// when `rounds` or `obs_per_round` is zero.
+    /// when `rounds` or `obs_per_round` is zero. Upper endpoints and
+    /// inclusive widths are formed in wide arithmetic before clipping.
     #[must_use]
     pub fn pulse_decay(mut self, center: u64, domain: u64, base: V, rounds: usize, obs_per_round: usize) -> Self {
         assert!(domain > 0, "pulse domain must be positive");
@@ -740,11 +783,15 @@ impl<C: Coordinate, V: Accumulator + Inspectable> Plan<C, V> {
         for k in 0..rounds {
             #[allow(clippy::cast_precision_loss)]
             let delta = V::from_f64(base.to_f64_approx() / (k as f64 + 1.0));
-            let lo = center.saturating_sub(k as u64);
-            let hi = (center + k as u64).min(domain - 1);
-            let width = hi - lo + 1;
+            let wide_k = u128::try_from(k).expect("round index fits the wide coordinate carrier");
+            let lo = u64::try_from(u128::from(center).saturating_sub(wide_k)).expect("lower endpoint fits u64");
+            let hi = u64::try_from(u128::from(center).saturating_add(wide_k).min(u128::from(domain - 1)))
+                .expect("clipped upper endpoint fits u64");
+            let width = u128::from(hi) - u128::from(lo) + 1;
             for j in 0..obs_per_round {
-                let coord = C::from_u64(lo + (j as u64 % width));
+                let offset = u128::try_from(j).expect("observation index fits the wide coordinate carrier") % width;
+                let position = u64::try_from(u128::from(lo) + offset).expect("clipped coordinate fits u64");
+                let coord = C::from_u64(position);
                 self.observations.push((coord, delta));
             }
         }

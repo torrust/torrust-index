@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking changes
 
-- Hidden workload builders reject invalid divisors and shift counts explicitly in every profile, including invalid parameter sets with zero requested output. Their consuming signatures remain unchanged.
+- Hidden workload builders reject invalid divisors, shift counts and unrepresentable declared coordinate extents explicitly in every profile, including invalid parameter sets with zero requested output. Their consuming signatures remain unchanged.
 - Require `Accumulator::checked_add`, `Accumulator::DOMAIN` and a sealed consistency policy; `check_all_invariants` now returns `InvariantReport` rather than a list of strings. Nonnegative graphs refuse negative or unordered prospective own values in every profile, and the refusal panic text now names the declared domain. Use `SignedF32` or `SignedF64` for signed floating observations.
 
 #### Selected contract pending implementation
@@ -23,7 +23,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Integer reconstruction will partition each inherited background exactly, placing an odd remainder on the geometric right. Contour `plateau_energy` and `cross_plateau_energy` will move to a distinct sufficient overlap carrier in both full and energy-only results; `energy` and eligible `exact_energy` keep their ledger meanings. These result and arithmetic migrations are targets, not current output contracts.
 
 ### Changed
-
 - Remove the redundant normalization-total consistency check C09; retain per-key normalization and independent plateau consistency checks.
 - Bound unsigned scaling by the input for ratios in `[0,1]`, including values near the integer limit.
 - Eviction withdraws a terminal child's V-entry before raising its parent's entry, so transferring a representable maximum value no longer overflows a transient V-tree sum.
@@ -42,6 +41,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Release tracing reports plateau and rebalance findings without panicking; explicit invariant assertions still panic on established violations.
 - Current implementation only: after a caught mutation panic, partial writes remain. On IEEE nonnegative graphs infallible reads are unspecified until a later mutation successfully revalidates the graph, while `GvGraph::try_reconstruct` returns `GraphNeedsRevalidation` during that interval; reuse refolds derived values and withdraws count evidence whose pending stages were lost. Exact, opaque and signed graphs have no reuse validation, so partial writes persist. The selected owning aftermath removes ordinary reuse of an interrupted graph for every policy.
 - Depth-limited fallible graph-backed reconstruction traverses and validates only the requested layers; malformed layers below the requested depth are outside that result.
+
+### Fixed
+
+- Prevent coordinate overflow in workload endpoint, clipping and progression calculations.
 
 ### Added
 

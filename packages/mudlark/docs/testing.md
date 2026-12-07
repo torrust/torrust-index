@@ -122,7 +122,7 @@ infrastructure used by both unit and integration tests:
 | `.nested_bursts()`             | Multi-level nested burst hierarchy         |
 | `.then()`                      | Concatenate two plans                      |
 
-Builders that divide by a domain or width reject a zero divisor at entry; the two-half builders require a domain of at least two. `pulse_decay` requires a positive domain and an in-domain centre. `fractal_spray` and `nested_bursts` accept at most 63 levels, and `depth_ladder` accepts at most 64 bits. These checks also apply when the requested output count is zero; valid zero-count requests still produce an empty phase. `GraphCreator` delegates these contracts to `Plan`. The checks do not promise successful allocation or bound generation time.
+Builders that divide by a domain or width reject a zero divisor at entry; the two-half builders require a domain of at least two. `pulse_decay` requires a positive domain and an in-domain centre. `fractal_spray` and `nested_bursts` accept at most 63 levels, and `depth_ladder` accepts at most 64 bits. Interleaved hotspots, cousin regions and staircases validate their declared included endpoints even for short or zero-output requests; repulsion validates its upper extent, and pulse neighborhoods clip in wide arithmetic. These checks also apply when the requested output count is zero; valid zero-count requests still produce an empty phase. `GraphCreator` delegates these contracts to `Plan`. The checks do not promise successful allocation or bound generation time.
 
 #### Preset plans (`presets.rs`)
 

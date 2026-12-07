@@ -11,6 +11,10 @@
 //! | `burst_rejects_invalid_spread_domain_before_hotspot` | delegated spread validation precedes the hot phase |
 //! | `graph_creator_preserves_plan_rejection` | fluent delegation does not bypass validation |
 //! | `depth_ladder_accepts_full_width` | the inclusive shift boundary remains valid |
+//! | `pincer_at_max_stops_after_its_endpoint` | the final coordinate does not overflow progression |
+//! | `declared_extents_accept_max_and_reject_overflow` | included endpoints, not exclusive ends, are validated |
+//! | `pulse_decay_clips_a_top_end_neighborhood` | wide clipping and inclusive width stay representable |
+//! | `repulsion_rejects_unrepresentable_upper_extent` | upper-side overflow is refused before generation |
 
 use torrust_mudlark::testing::{GraphCreator, Plan, default_config};
 
@@ -78,4 +82,51 @@ fn depth_ladder_accepts_full_width() {
     let plan = UPlan::new().depth_ladder(64, 1, 1);
     assert_eq!(plan.observations.len(), 65);
     assert!(plan.observations.iter().any(|&(coordinate, _)| coordinate == 1u64 << 63));
+}
+
+#[test]
+fn pincer_at_max_stops_after_its_endpoint() {
+    let plan = UPlan::new().pincer(u64::MAX, u64::MAX, 1, 1);
+    assert_eq!(plan.observations, [(u64::MAX, 1)]);
+    assert_eq!(UPlan::new().pincer(2, 1, 1, 1).observations, Vec::new());
+}
+
+#[test]
+fn declared_extents_accept_max_and_reject_overflow() {
+    let included = UPlan::new().interleaved_hotspots(u64::MAX - 2, 3, 1, 1, 1, 3);
+    assert_eq!(included.observations.last(), Some(&(u64::MAX, 1)));
+    assert!(std::panic::catch_unwind(|| UPlan::new().interleaved_hotspots(u64::MAX - 1, 3, 1, 1, 0, 0)).is_err());
+
+    let cousins = UPlan::new().cousin_rivalry(u64::MAX - 1, 0, 2, 1, 1, 2);
+    assert_eq!(cousins.observations[0].0, u64::MAX - 1);
+    assert!(std::panic::catch_unwind(|| UPlan::new().cousin_rivalry(u64::MAX, 0, 2, 1, 1, 0)).is_err());
+
+    let stairs = UPlan::new().staircase(u64::MAX, 2, 1, 1);
+    assert_eq!(stairs.observations.last().map(|(coordinate, _)| *coordinate), Some(u64::MAX));
+    assert!(std::panic::catch_unwind(|| UPlan::new().staircase(u64::MAX, 3, 0, 1)).is_err());
+}
+
+#[test]
+fn pulse_decay_clips_a_top_end_neighborhood() {
+    let plan = UPlan::new().pulse_decay(u64::MAX - 1, u64::MAX, 1, 3, 3);
+    let coordinates: Vec<_> = plan.observations.iter().map(|&(coordinate, _)| coordinate).collect();
+    assert_eq!(
+        coordinates,
+        [
+            u64::MAX - 1,
+            u64::MAX - 1,
+            u64::MAX - 1,
+            u64::MAX - 2,
+            u64::MAX - 1,
+            u64::MAX - 2,
+            u64::MAX - 3,
+            u64::MAX - 2,
+            u64::MAX - 1,
+        ]
+    );
+}
+
+#[test]
+fn repulsion_rejects_unrepresentable_upper_extent() {
+    assert!(std::panic::catch_unwind(|| UPlan::new().repulsion_walk(u64::MAX, 1, 1, 0)).is_err());
 }
