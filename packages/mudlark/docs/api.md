@@ -843,7 +843,7 @@ construction-time values.
 No `Default` impl. Validated at construction:
 
 - `split_threshold` compares strictly above neutral importance.
-- `depth_create < depth_evict` (D-I3).
+- `depth_create < depth_evict` (current depth-gate constraint).
 - `depth_create >= 1`.
 - `alpha_relax ∈ (0.0, 1.0)`.
 - When `budget` is `Some`: budget > max(3^(buffer+1), 2\*(D_create−1)).

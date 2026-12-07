@@ -661,7 +661,7 @@ pub struct Config<V: Accumulator> {
 }
 ```
 
-Validated at construction: `split_threshold` compares strictly above neutral importance, `D_create < D_evict` (D-I3), `D_create ≥ 1`,
+Validated at construction: `split_threshold` compares strictly above neutral importance, `D_create < D_evict` (current depth-gate constraint), `D_create ≥ 1`,
 `alpha_relax ∈ (0.0, 1.0)`, and when `budget` is `Some`, the budget
 must exceed `max(3^(buffer+1), 2*(D_create−1))` (ADR-M-018).
 
