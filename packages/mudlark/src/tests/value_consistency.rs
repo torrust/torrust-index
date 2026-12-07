@@ -30,7 +30,7 @@
 //! | [`opaque_graph_reports_copy_and_unknown_sums`] | Graph copy mismatch with opaque sums |
 //! | [`observation_commits_own_to_entry`] | Validated own/entry copy coherence |
 //! | [`count_is_monotonic_and_clone_preserves_it`] | Lifetime count and no-op decay |
-//! | [`decay_validates_whole_buffer_once`] | Custom attenuation is evaluated once before any write |
+//! | [`decay_validates_whole_buffer_once`] | Uniform and selective attenuation are evaluated once and refused before any write |
 //! | [`exact_evidence_has_no_layout_cost`] | Evidence and node layouts |
 //! | [`diagnostic_folds_do_not_advance_mutation_count`] | Check arithmetic is excluded from mutation history |
 //! | [`nested_observation_preserves_outer_count`] | A callback's second graph keeps its own count frame |
@@ -1740,39 +1740,46 @@ fn decay_validates_whole_buffer_once() {
         alpha_relax: 0.75,
         bounded_eviction: true,
     };
-    let mut graph: GvGraph<u64, Metered, 8> = GvGraph::new(config);
-    graph.observe(42, Metered(1));
-    graph.observe(200, Metered(2));
-    let before_own: Vec<_> = graph.gnodes.iter_occupied().map(|(index, node)| (index, node.own)).collect();
-    let before_v: Vec<_> = graph
-        .vnodes
-        .iter_occupied()
-        .map(|(index, node)| (index, node.intensity))
-        .collect();
-    #[cfg(feature = "dynamic-contour-tracking")]
-    let before_plateaus = graph.plateaus.clone();
-    ATTENUATION_CALLS.store(0, Ordering::SeqCst);
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.decay(graph.g_root(), 0.5, 0.0)));
-    assert!(outcome.is_err());
-    assert_eq!(ATTENUATION_CALLS.load(Ordering::SeqCst), before_own.len());
-    assert_eq!(
-        graph
-            .gnodes
-            .iter_occupied()
-            .map(|(index, node)| (index, node.own))
-            .collect::<Vec<_>>(),
-        before_own
-    );
-    assert_eq!(
-        graph
+    for q in [0.0, 0.5] {
+        let mut graph: GvGraph<u64, Metered, 8> = GvGraph::new(config.clone());
+        graph.observe(42, Metered(1));
+        graph.observe(200, Metered(2));
+        let before_own: Vec<_> = graph.gnodes.iter_occupied().map(|(index, node)| (index, node.own)).collect();
+        let before_v: Vec<_> = graph
             .vnodes
             .iter_occupied()
             .map(|(index, node)| (index, node.intensity))
-            .collect::<Vec<_>>(),
-        before_v
-    );
-    #[cfg(feature = "dynamic-contour-tracking")]
-    assert_eq!(graph.plateaus, before_plateaus);
+            .collect();
+        #[cfg(feature = "dynamic-contour-tracking")]
+        let before_plateaus = graph.plateaus.clone();
+        ATTENUATION_CALLS.store(0, Ordering::SeqCst);
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.decay(graph.g_root(), 0.5, q)));
+        let panic = outcome.expect_err("negative own value must be refused");
+        let message = panic.downcast_ref::<String>().expect("domain refusal has a string payload");
+        assert!(
+            message.contains("stored own value is outside the declared domain"),
+            "{message}"
+        );
+        assert_eq!(ATTENUATION_CALLS.load(Ordering::SeqCst), before_own.len());
+        assert_eq!(
+            graph
+                .gnodes
+                .iter_occupied()
+                .map(|(index, node)| (index, node.own))
+                .collect::<Vec<_>>(),
+            before_own
+        );
+        assert_eq!(
+            graph
+                .vnodes
+                .iter_occupied()
+                .map(|(index, node)| (index, node.intensity))
+                .collect::<Vec<_>>(),
+            before_v
+        );
+        #[cfg(feature = "dynamic-contour-tracking")]
+        assert_eq!(graph.plateaus, before_plateaus);
+    }
 }
 
 #[test]

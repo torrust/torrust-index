@@ -8,6 +8,7 @@
 //! public mutation entry-point for the `GvGraph`.
 
 use crate::graph::GvGraph;
+use crate::handle::{GSlotPointer, VSlotPointer};
 use crate::traits::consistency::policy_permit;
 use crate::traits::consistency::private::SealedPolicy;
 use crate::traits::{Accumulator, Coordinate, Inspectable, Observation};
@@ -16,6 +17,14 @@ use crate::{gtree, rebalance, split, vtree};
 #[cfg(test)]
 thread_local! {
     pub(crate) static PENDING_BEFORE_BUDGET_EVICTION: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+struct PreparedObservation<V> {
+    receiver: GSlotPointer,
+    old_own: V,
+    prospective_own: V,
+    value_v: V,
+    old_repair_candidates: Option<Vec<VSlotPointer>>,
 }
 
 impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N> {
@@ -79,17 +88,15 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         let g_id = gtree::route_to_receiver(&self.gnodes, self.g_root, coord, N);
         let _span = tracing::debug_span!("observe", g = g_id.index()).entered();
         let count_scope = crate::rounding_count::Scope::begin();
+        let PreparedObservation {
+            receiver: g_id,
+            old_own,
+            prospective_own,
+            value_v,
+            old_repair_candidates,
+        } = self.prepare_observation(g_id, delta);
 
-        // 2a. Accumulate into G-node own value.
-        let old_own = self.gnodes.get(g_id.index()).own;
-        let prospective_own = crate::rounding_count::observation(O::ROUNDING_STAGES, || O::accumulate(old_own, delta));
-        crate::graph::validate_prospective_own(prospective_own);
-        let value_v = crate::rounding_count::observation(O::ROUNDING_STAGES, || O::accumulate(V::zero(), delta));
-        let old_repair_candidates = self
-            .gnodes
-            .get(g_id.index())
-            .entry
-            .and_then(|entry| rebalance::snapshot_local_repair_candidates(&self.vnodes, entry));
+        // 2a. Commit the prepared G-node own value.
         self.gnodes.get_mut(g_id.index()).own = prospective_own;
         <V::Consistency as SealedPolicy<V>>::own(policy_permit(), &mut self.consistency_evidence, prospective_own);
         <V::Consistency as SealedPolicy<V>>::observation(
@@ -211,6 +218,25 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         self.audit_after_observe();
         <V::Consistency as SealedPolicy<V>>::record(policy_permit(), &mut self.consistency_evidence, count_scope.finish());
         self.finish_governance(governance_guard);
+    }
+
+    fn prepare_observation<O: Observation<V>>(&self, receiver: GSlotPointer, delta: O) -> PreparedObservation<V> {
+        let old_own = self.gnodes.get(receiver.index()).own;
+        let prospective_own = crate::rounding_count::observation(O::ROUNDING_STAGES, || O::accumulate(old_own, delta));
+        crate::graph::validate_prospective_own(prospective_own);
+        let value_v = crate::rounding_count::observation(O::ROUNDING_STAGES, || O::accumulate(V::zero(), delta));
+        let old_repair_candidates = self
+            .gnodes
+            .get(receiver.index())
+            .entry
+            .and_then(|entry| rebalance::snapshot_local_repair_candidates(&self.vnodes, entry));
+        PreparedObservation {
+            receiver,
+            old_own,
+            prospective_own,
+            value_v,
+            old_repair_candidates,
+        }
     }
 
     fn evict_over_soft_limit(&mut self) {

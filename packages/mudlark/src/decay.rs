@@ -25,6 +25,11 @@ use crate::traits::consistency::private::SealedPolicy;
 use crate::traits::{Accumulator, Attenuatable, Coordinate, Inspectable};
 use crate::{gtree, rebalance, vtree};
 
+struct PreparedDecay<V> {
+    order: Vec<GSlotPointer>,
+    staged: Vec<(GSlotPointer, V)>,
+}
+
 impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> GvGraph<C, V, N> {
     /// Apply temporal decay to a G-subtree.
     ///
@@ -170,7 +175,11 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
     /// and `sum` by the same factor preserves G-I1 within the subtree.
     fn decay_uniform(&mut self, root: GSlotPointer, att: f64, is_global: bool) {
         let _span = tracing::debug_span!("decay_uniform", root = root.index(), att, is_global,).entered();
+        let prepared = self.prepare_decay_uniform(root, att);
+        self.commit_decay_uniform(root, is_global, prepared);
+    }
 
+    fn prepare_decay_uniform(&self, root: GSlotPointer, att: f64) -> PreparedDecay<V> {
         // 1. DFS walk: collect affected nodes in pre-order.
         //    Do NOT scale g.sum directly — integer truncation means
         //    floor(sum*λ) ≠ floor(own*λ) + floor(child.sum*λ).
@@ -199,6 +208,11 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
         for &(_, own) in &staged {
             crate::graph::validate_prospective_own(own);
         }
+        PreparedDecay { order, staged }
+    }
+
+    fn commit_decay_uniform(&mut self, root: GSlotPointer, is_global: bool, prepared: PreparedDecay<V>) {
+        let PreparedDecay { order, staged } = prepared;
         for &(gid, own) in &staged {
             let node = self.gnodes.get_mut(gid.index());
             node.own = own;
@@ -281,7 +295,11 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
     #[allow(clippy::too_many_lines)]
     fn decay_selective(&mut self, root: GSlotPointer, att: f64, q: f64, is_global: bool) {
         let _span = tracing::debug_span!("decay_selective", root = root.index(), att, q, is_global,).entered();
+        let prepared = self.prepare_decay_selective(root, att, q);
+        self.commit_decay_selective(root, is_global, prepared);
+    }
 
+    fn prepare_decay_selective(&self, root: GSlotPointer, att: f64, q: f64) -> PreparedDecay<V> {
         let d_root = self.gnode_depth(root);
 
         // 1. DFS pass 1: collect nodes in pre-order and find the
@@ -377,6 +395,12 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
         for &(_, own) in &staged {
             crate::graph::validate_prospective_own(own);
         }
+        PreparedDecay { order, staged }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn commit_decay_selective(&mut self, root: GSlotPointer, is_global: bool, prepared: PreparedDecay<V>) {
+        let PreparedDecay { order, staged } = prepared;
         for &(gid, new_own) in &staged {
             self.gnodes.get_mut(gid.index()).own = new_own;
             <V::Consistency as SealedPolicy<V>>::own(policy_permit(), &mut self.consistency_evidence, new_own);
