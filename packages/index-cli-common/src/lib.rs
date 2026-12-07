@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT-0
+// SPDX-FileCopyrightText: 2026 Torrust project contributors
+
 //! Shared CLI scaffolding for Torrust Index command-line tools (ADR-T-010).
 //!
 //! Every helper binary uses this crate for:

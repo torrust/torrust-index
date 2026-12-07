@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT-0
+// SPDX-FileCopyrightText: 2026 Torrust project contributors
+
 //! # `torrust-index-cli-common` — integration tests
 //!
 //! These tests exercise the crate's **public** surface
