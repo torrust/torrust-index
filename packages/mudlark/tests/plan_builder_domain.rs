@@ -12,6 +12,7 @@
 //! | `graph_creator_preserves_plan_rejection` | fluent delegation does not bypass validation |
 //! | `depth_ladder_accepts_full_width` | the inclusive shift boundary remains valid |
 //! | `pincer_at_max_stops_after_its_endpoint` | the final coordinate does not overflow progression |
+//! | `pincer_even_extent_emits_both_middle_coordinates` | an even extent visits each center coordinate once |
 //! | `declared_extents_accept_max_and_reject_overflow` | included endpoints, not exclusive ends, are validated |
 //! | `pulse_decay_clips_a_top_end_neighborhood` | wide clipping and inclusive width stay representable |
 //! | `repulsion_rejects_unrepresentable_upper_extent` | upper-side overflow is refused before generation |
@@ -19,7 +20,20 @@
 use torrust_mudlark::testing::{GraphCreator, Plan, default_config};
 
 type UPlan = Plan<u64, u64>;
-type InvalidCase = (&'static str, fn() -> UPlan);
+type InvalidCase = (&'static str, &'static str, fn() -> UPlan);
+
+fn assert_refusal<T>(name: &str, expected: &str, build: impl FnOnce() -> T + std::panic::UnwindSafe) {
+    let result = std::panic::catch_unwind(build);
+    let Err(payload) = result else {
+        panic!("{name} accepted an invalid parameter");
+    };
+    let message = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied())
+        .expect("refusal panic has a text payload");
+    assert!(message.contains(expected), "{name} panicked for another reason: {message}");
+}
 
 #[test]
 fn fractal_spray_uses_wide_midpoint_product() {
@@ -38,29 +52,54 @@ fn neighborhood_burst_clips_upper_endpoint() {
 #[test]
 fn invalid_divisors_and_shifts_refuse_even_without_output() {
     let cases: &[InvalidCase] = &[
-        ("spread", || UPlan::new().spread(0, 1, 0)),
-        ("sweep", || UPlan::new().sweep(0, 0)),
-        ("skewed", || UPlan::new().skewed(0, 0)),
-        ("random spray", || UPlan::new().random_spray(1, 0, 1, 0)),
-        ("bit-flip walk", || UPlan::new().bit_flip_walk(0, 1, 0)),
-        ("checkerboard", || UPlan::new().checkerboard(0, 1, 1, 0)),
-        ("golden spiral", || UPlan::new().golden_spiral(0, 1, 0)),
-        ("diamond", || UPlan::new().diamond(1, 1, 0)),
-        ("sibling flood", || UPlan::new().sibling_flood(1, 1, 1, 0)),
-        ("mirrored growth", || UPlan::new().mirrored_growth(1, 1, 0)),
-        ("interleaved hotspots", || UPlan::new().interleaved_hotspots(0, 0, 1, 1, 0, 0)),
-        ("cousin rivalry", || UPlan::new().cousin_rivalry(0, 1, 0, 1, 1, 0)),
-        ("pulse domain", || UPlan::new().pulse_decay(0, 0, 1, 0, 0)),
-        ("pulse center", || UPlan::new().pulse_decay(1, 1, 1, 0, 0)),
-        ("fractal depth", || UPlan::new().fractal_spray(2, 1, 64)),
-        ("nested levels", || UPlan::new().nested_bursts(2, 1, 64, 0)),
-        ("ladder bits", || UPlan::new().depth_ladder(65, 1, 0)),
+        ("spread", "spread domain must be positive", || UPlan::new().spread(0, 1, 0)),
+        ("sweep", "sweep domain must be positive", || UPlan::new().sweep(0, 0)),
+        ("skewed", "skewed domain must be positive", || UPlan::new().skewed(0, 0)),
+        ("random spray", "random spray domain must be positive", || {
+            UPlan::new().random_spray(1, 0, 1, 0)
+        }),
+        ("bit-flip walk", "bit-flip domain must be positive", || {
+            UPlan::new().bit_flip_walk(0, 1, 0)
+        }),
+        ("checkerboard", "checkerboard domain must be positive", || {
+            UPlan::new().checkerboard(0, 1, 1, 0)
+        }),
+        ("golden spiral", "spiral domain must be positive", || {
+            UPlan::new().golden_spiral(0, 1, 0)
+        }),
+        ("diamond", "diamond domain must contain two coordinates", || {
+            UPlan::new().diamond(1, 1, 0)
+        }),
+        ("sibling flood", "sibling domain must contain two coordinates", || {
+            UPlan::new().sibling_flood(1, 1, 1, 0)
+        }),
+        ("mirrored growth", "mirrored domain must contain two coordinates", || {
+            UPlan::new().mirrored_growth(1, 1, 0)
+        }),
+        ("interleaved hotspots", "hotspot count must be positive", || {
+            UPlan::new().interleaved_hotspots(0, 0, 1, 1, 0, 0)
+        }),
+        ("cousin rivalry", "cousin width must be positive", || {
+            UPlan::new().cousin_rivalry(0, 1, 0, 1, 1, 0)
+        }),
+        ("pulse domain", "pulse domain must be positive", || {
+            UPlan::new().pulse_decay(0, 0, 1, 0, 0)
+        }),
+        ("pulse center", "pulse center must lie in the domain", || {
+            UPlan::new().pulse_decay(1, 1, 1, 0, 0)
+        }),
+        ("fractal depth", "fractal depth must not exceed 63", || {
+            UPlan::new().fractal_spray(2, 1, 64)
+        }),
+        ("nested levels", "nested burst levels must not exceed 63", || {
+            UPlan::new().nested_bursts(2, 1, 64, 0)
+        }),
+        ("ladder bits", "ladder bits must not exceed 64", || {
+            UPlan::new().depth_ladder(65, 1, 0)
+        }),
     ];
-    for (name, build) in cases {
-        assert!(
-            std::panic::catch_unwind(build).is_err(),
-            "{name} accepted an invalid structural parameter"
-        );
+    for (name, expected, build) in cases {
+        assert_refusal(name, expected, build);
     }
     assert_eq!(UPlan::new().spread(1, 1, 0).observations, Vec::new());
 }
@@ -92,18 +131,33 @@ fn pincer_at_max_stops_after_its_endpoint() {
 }
 
 #[test]
+fn pincer_even_extent_emits_both_middle_coordinates() {
+    let plan = UPlan::new().pincer(u64::MAX - 3, u64::MAX, 1, 1);
+    assert_eq!(
+        plan.observations,
+        [(u64::MAX - 3, 1), (u64::MAX, 1), (u64::MAX - 2, 1), (u64::MAX - 1, 1)]
+    );
+}
+
+#[test]
 fn declared_extents_accept_max_and_reject_overflow() {
     let included = UPlan::new().interleaved_hotspots(u64::MAX - 2, 3, 1, 1, 1, 3);
     assert_eq!(included.observations.last(), Some(&(u64::MAX, 1)));
-    assert!(std::panic::catch_unwind(|| UPlan::new().interleaved_hotspots(u64::MAX - 1, 3, 1, 1, 0, 0)).is_err());
+    assert_refusal("hotspot extent", "hotspot extent exceeds the coordinate range", || {
+        UPlan::new().interleaved_hotspots(u64::MAX - 1, 3, 1, 1, 0, 0)
+    });
 
     let cousins = UPlan::new().cousin_rivalry(u64::MAX - 1, 0, 2, 1, 1, 2);
     assert_eq!(cousins.observations[0].0, u64::MAX - 1);
-    assert!(std::panic::catch_unwind(|| UPlan::new().cousin_rivalry(u64::MAX, 0, 2, 1, 1, 0)).is_err());
+    assert_refusal("cousin extent", "first cousin extent exceeds the coordinate range", || {
+        UPlan::new().cousin_rivalry(u64::MAX, 0, 2, 1, 1, 0)
+    });
 
     let stairs = UPlan::new().staircase(u64::MAX, 2, 1, 1);
     assert_eq!(stairs.observations.last().map(|(coordinate, _)| *coordinate), Some(u64::MAX));
-    assert!(std::panic::catch_unwind(|| UPlan::new().staircase(u64::MAX, 3, 0, 1)).is_err());
+    assert_refusal("staircase extent", "staircase extent exceeds the coordinate range", || {
+        UPlan::new().staircase(u64::MAX, 3, 0, 1)
+    });
 }
 
 #[test]
@@ -128,5 +182,9 @@ fn pulse_decay_clips_a_top_end_neighborhood() {
 
 #[test]
 fn repulsion_rejects_unrepresentable_upper_extent() {
-    assert!(std::panic::catch_unwind(|| UPlan::new().repulsion_walk(u64::MAX, 1, 1, 0)).is_err());
+    assert_refusal(
+        "repulsion extent",
+        "repulsion upper extent exceeds the coordinate range",
+        || UPlan::new().repulsion_walk(u64::MAX, 1, 1, 0),
+    );
 }

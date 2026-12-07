@@ -7,7 +7,8 @@
 //! | --- | --- |
 //! | `u128_identity_ratio_avoids_product_overflow` | a representable identity needs no wider product |
 //! | `u64_identity_ratio_keeps_existing_result` | narrower integer arithmetic stays unchanged |
-//! | `unsigned_scale_by_stays_within_input` | nonamplifying ratios do not exceed a wide unsigned input |
+//! | `unsigned_scale_by_caps_rounded_overshoot` | identity ratios cannot round a wide unsigned value upward |
+//! | `unsigned_scale_by_preserves_zero_and_half` | other nonamplifying ratios retain their ordinary results |
 
 use torrust_mudlark::Proratable;
 
@@ -25,11 +26,19 @@ fn u64_identity_ratio_keeps_existing_result() {
 }
 
 #[test]
-fn unsigned_scale_by_stays_within_input() {
+fn unsigned_scale_by_caps_rounded_overshoot() {
     let near_u64_limit = u64::MAX - 1;
     let near_u128_limit = u128::MAX - 1;
     assert_eq!(near_u64_limit.scale_by(1.0), near_u64_limit);
     assert_eq!(near_u128_limit.scale_by(1.0), near_u128_limit);
+    let above_exact_float_range = (1u64 << 53) + 3;
+    assert_eq!(above_exact_float_range.scale_by(1.0), above_exact_float_range);
+}
+
+#[test]
+fn unsigned_scale_by_preserves_zero_and_half() {
+    let near_u64_limit = u64::MAX - 1;
+    let near_u128_limit = u128::MAX - 1;
     assert_eq!(near_u64_limit.scale_by(0.0), 0);
     assert_eq!(near_u128_limit.scale_by(0.0), 0);
     assert!(near_u64_limit.scale_by(0.5) <= near_u64_limit);

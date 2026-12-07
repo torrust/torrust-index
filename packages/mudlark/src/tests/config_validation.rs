@@ -17,7 +17,8 @@
 //! | Test | Focus |
 //! |------|-------|
 //! | [`split_threshold_zero_unsigned_is_invalid`] | neutral unsigned value refused |
-//! | [`split_threshold_negative_and_nan_are_invalid`] | negative and unordered float values refused |
+//! | [`split_threshold_negative_is_invalid`] | negative float value refused for the declared reason |
+//! | [`split_threshold_nan_is_invalid`] | unordered float value refused for the declared reason |
 //! | [`split_threshold_positive_is_valid`] | positive value accepted and zero observation does not split |
 //! | [`split_threshold_infinity_is_never_crossed`] | positive infinity accepted with no threshold split |
 //!
@@ -91,13 +92,19 @@ fn split_threshold_zero_unsigned_is_invalid() {
 }
 
 #[test]
-fn split_threshold_negative_and_nan_are_invalid() {
-    for threshold in [-1.0, f64::NAN] {
-        let mut config = crate::testing::f64_default_config();
-        config.split_threshold = threshold;
-        let result = std::panic::catch_unwind(|| GvGraph::<u64, f64, 8>::new(config));
-        assert!(result.is_err(), "threshold {threshold:?} must be refused");
-    }
+#[should_panic(expected = "split threshold must compare strictly above neutral importance")]
+fn split_threshold_negative_is_invalid() {
+    let mut config = crate::testing::f64_default_config();
+    config.split_threshold = -1.0;
+    let _graph: GvGraph<u64, f64, 8> = GvGraph::new(config);
+}
+
+#[test]
+#[should_panic(expected = "split threshold must compare strictly above neutral importance")]
+fn split_threshold_nan_is_invalid() {
+    let mut config = crate::testing::f64_default_config();
+    config.split_threshold = f64::NAN;
+    let _graph: GvGraph<u64, f64, 8> = GvGraph::new(config);
 }
 
 #[test]
