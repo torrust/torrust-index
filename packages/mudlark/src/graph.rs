@@ -531,11 +531,16 @@ pub struct GvGraph<C: Coordinate, V: Accumulator, const N: u32> {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Publication state for the graph's common mutation boundary.
 pub enum CommitState {
     Ready,
     Interrupted,
 }
 
+/// Holds exclusive mutation authority from preparation through finalization.
+///
+/// Callers arm immediately before the first graph write and complete only after
+/// all nested structural work and evidence recording have finished.
 pub struct MutationScope<'a, C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u32> {
     pub(crate) graph: &'a mut GvGraph<C, V, N>,
     armed: bool,
@@ -544,6 +549,7 @@ pub struct MutationScope<'a, C: Coordinate, V: Accumulator + crate::traits::Insp
 }
 
 impl<'a, C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u32> MutationScope<'a, C, V, N> {
+    /// Refuse an interrupted owner before preparation can publish a write.
     pub(crate) fn new(graph: &'a mut GvGraph<C, V, N>) -> Self {
         assert!(
             graph.commit_state == CommitState::Ready,
@@ -557,6 +563,7 @@ impl<'a, C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u3
         }
     }
 
+    /// Publish interruption before the first graph write; nested work shares this scope.
     pub(crate) fn arm(&mut self) {
         if self.armed {
             return;
@@ -567,6 +574,7 @@ impl<'a, C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u3
             <V::Consistency as SealedPolicy<V>>::begin_mutation(policy_permit(), &self.graph.consistency_evidence);
     }
 
+    /// Publish readiness after all trailing repair and evidence recording.
     pub(crate) fn complete(&mut self) {
         if !self.armed {
             return;
@@ -581,6 +589,7 @@ impl<'a, C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u3
 
 #[cfg(test)]
 impl<C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u32> GvGraph<C, V, N> {
+    /// Run a private primitive sequence under one common owner.
     pub(crate) fn with_test_mutation<R>(&mut self, f: impl FnOnce(&mut MutationScope<'_, C, V, N>) -> R) -> R {
         let mut scope = MutationScope::new(self);
         f(&mut scope)

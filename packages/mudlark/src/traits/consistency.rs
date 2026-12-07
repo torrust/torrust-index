@@ -201,9 +201,6 @@ impl FloatEvidence {
     }
 
     fn begin_mutation(&self) -> GovernanceGuard {
-        if self.governance.load(std::sync::atomic::Ordering::Relaxed) == TRACKED_PENDING {
-            return GovernanceGuard { governance: None };
-        }
         if self.governance.load(std::sync::atomic::Ordering::Relaxed) == ESTABLISHED {
             self.governance.store(TRACKED_PENDING, std::sync::atomic::Ordering::Relaxed);
         }
@@ -231,12 +228,8 @@ impl FloatEvidence {
         self.nonfinite_entries == Some(0)
     }
 
-    fn needs_establishment(&self) -> bool {
+    pub(crate) fn needs_establishment(&self) -> bool {
         self.governance.load(std::sync::atomic::Ordering::Relaxed) == UNESTABLISHED
-    }
-
-    fn mark_pending(&self) {
-        self.governance.store(TRACKED_PENDING, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -1267,12 +1260,7 @@ pub mod private {
         fn nonfinite_entries(_: super::PolicyPermit, _: &Self::Evidence) -> Option<u64> {
             None
         }
-        fn needs_establishment(_: super::PolicyPermit, _: &Self::Evidence) -> bool {
-            false
-        }
         fn withdraw_count(_: super::PolicyPermit, _: &mut Self::Evidence) {}
-        fn recount_entries(_: super::PolicyPermit, _: &mut Self::Evidence, _: Option<u64>) {}
-        fn mark_governance_pending(_: super::PolicyPermit, _: &Self::Evidence) {}
         fn finite_entry(_: super::PolicyPermit, _: V) -> bool {
             false
         }
@@ -1467,17 +1455,8 @@ pub mod private {
                 fn nonfinite_entries(_: super::PolicyPermit, evidence: &FloatEvidence) -> Option<u64> {
                     evidence.nonfinite_entries
                 }
-                fn needs_establishment(_: super::PolicyPermit, evidence: &FloatEvidence) -> bool {
-                    <$value as Accumulator>::DOMAIN == crate::traits::ValueDomain::NonNegative && evidence.needs_establishment()
-                }
                 fn withdraw_count(_: super::PolicyPermit, evidence: &mut FloatEvidence) {
                     evidence.count = None;
-                }
-                fn recount_entries(_: super::PolicyPermit, evidence: &mut FloatEvidence, count: Option<u64>) {
-                    evidence.nonfinite_entries = count;
-                }
-                fn mark_governance_pending(_: super::PolicyPermit, evidence: &FloatEvidence) {
-                    evidence.mark_pending();
                 }
                 fn finite_entry(_: super::PolicyPermit, value: $value) -> bool {
                     ($scalar)(value).is_finite()

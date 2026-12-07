@@ -245,7 +245,9 @@ pub fn propagate_evictable_flags<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, s
     }
 }
 
-/// Compute the true V-Tree depth without changing the cache.
+/// Compute the true V-Tree depth without changing or warming the cache.
+/// Split gating and eviction revalidation use this read-only O(depth) path
+/// before their first possible graph write.
 pub fn v_depth_uncached<V: Accumulator>(vnodes: &Arena<VNode<V>>, id: VSlotPointer) -> u32 {
     let node = vnodes.get(id.index());
     node.parent.map_or(0, |p| v_depth_uncached(vnodes, p) + 1)
@@ -253,8 +255,8 @@ pub fn v_depth_uncached<V: Accumulator>(vnodes: &Arena<VNode<V>>, id: VSlotPoint
 
 /// Compute the V-Tree depth (number of parent hops) of node `id`.
 ///
-/// The V-root has depth 0. Used by the depth gate in `attempt_split`
-/// and eviction re-verification.
+/// The V-root has depth 0. Callers that can update the cache use this path;
+/// mutation preflight uses `v_depth_uncached` instead.
 ///
 /// Uses opportunistic caching with path warming (ADR-M-029):
 /// - Fast path: return cached depth if valid

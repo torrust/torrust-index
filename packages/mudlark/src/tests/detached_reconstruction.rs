@@ -23,8 +23,7 @@
 //!   interrupted IEEE and exact graphs refuse graph-backed reconstruction permanently.
 
 use crate::pewei::{BoundLayer, BoundSnapshot, Layer, Pewei, ReconstructionError, Terminal, Transition};
-use crate::traits::consistency::private::SealedPolicy;
-use crate::traits::consistency::{Tracked, policy_permit};
+use crate::traits::consistency::Tracked;
 use crate::{Endpoint, SignedF32};
 
 thread_local! {
@@ -42,9 +41,7 @@ fn panic_text(payload: &(dyn std::any::Any + Send)) -> &str {
 #[test]
 fn graph_reconstruction_refuses_after_interrupted_commit() {
     let mut graph: crate::GvGraph<u64, f64, 8> = crate::GvGraph::new(crate::testing::f64_default_config());
-    let needs_revalidation = |graph: &crate::GvGraph<u64, f64, 8>| {
-        <crate::IeeeF64 as SealedPolicy<f64>>::needs_establishment(policy_permit(), &graph.consistency_evidence)
-    };
+    let needs_revalidation = |graph: &crate::GvGraph<u64, f64, 8>| graph.consistency_evidence.needs_establishment();
     assert!(!needs_revalidation(&graph));
     graph.observe(42, 10.0);
     crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
