@@ -90,6 +90,7 @@ fn no_split_when_not_terminal() {
     // Bootstrap split creates children — root is no longer terminal.
     graph.with_test_mutation(|scope| {
         attempt_split(scope, root.slot());
+        assert_eq!(scope.violations, []);
         scope.complete();
     });
     assert_eq!(graph.node_count(), 3);
@@ -98,6 +99,7 @@ fn no_split_when_not_terminal() {
     let count_before = graph.node_count();
     graph.with_test_mutation(|scope| {
         attempt_split(scope, root.slot());
+        assert_eq!(scope.violations, []);
         scope.complete();
     });
     assert_eq!(graph.node_count(), count_before);
@@ -117,6 +119,7 @@ fn no_split_when_below_threshold() {
     graph.recompute_plateau(&crate::plateau::BasisEdge(crate::Endpoint::Value(0u64)));
     graph.with_test_mutation(|scope| {
         attempt_split(scope, root.slot());
+        assert_eq!(scope.violations, []);
         scope.complete();
     });
     // sum=3 < θ=5, no split.
@@ -137,6 +140,7 @@ fn no_split_when_at_exact_threshold() {
     graph.recompute_plateau(&crate::plateau::BasisEdge(crate::Endpoint::Value(0u64)));
     graph.with_test_mutation(|scope| {
         attempt_split(scope, root.slot());
+        assert_eq!(scope.violations, []);
         scope.complete();
     });
     // sum=5 == θ=5, guard uses `>` so no split.
@@ -159,6 +163,7 @@ fn no_split_when_width_1() {
     graph.vnodes.get_mut(entry_id.index()).intensity = 100;
     graph.with_test_mutation(|scope| {
         attempt_split(scope, root.slot());
+        assert_eq!(scope.violations, []);
         scope.complete();
     });
     assert_eq!(graph.node_count(), 1);
@@ -178,6 +183,7 @@ fn no_split_when_entry_is_none() {
     graph.gnodes.get_mut(root.index()).sum = 100;
     graph.with_test_mutation(|scope| {
         attempt_split(scope, root.slot());
+        assert_eq!(scope.violations, []);
         scope.complete();
     });
     assert_eq!(graph.node_count(), 1);
@@ -199,6 +205,7 @@ fn bootstrap_split_creates_correct_structure() {
     graph.with_test_mutation(|scope| {
         attempt_split(scope, root.slot());
 
+        assert_eq!(scope.violations, []);
         scope.complete();
     });
 
@@ -266,6 +273,7 @@ fn catalytic_split_after_bootstrap() {
     graph.vnodes.get_mut(entry_id.index()).intensity = 10;
     graph.with_test_mutation(|scope| {
         attempt_split(scope, root.slot());
+        assert_eq!(scope.violations, []);
         scope.complete();
     });
     assert_eq!(graph.node_count(), 3);
@@ -292,20 +300,21 @@ fn catalytic_split_after_bootstrap() {
         graph.violations.push(le_entry);
     }
 
-    graph.with_test_mutation(|scope| {
+    let new_gnodes = graph.with_test_mutation(|scope| {
         attempt_split(scope, left_id);
-
+        let graph = &mut *scope.graph;
+        let new_gnodes = crate::rebalance::rebalance(
+            &mut graph.vnodes,
+            &mut graph.gnodes,
+            &mut graph.violations,
+            graph.live_depth_evict,
+            3,
+        );
+        graph.handle_legacy_promotes(&new_gnodes);
+        assert_eq!(scope.violations, []);
         scope.complete();
+        new_gnodes
     });
-
-    let new_gnodes = crate::rebalance::rebalance(
-        &mut graph.vnodes,
-        &mut graph.gnodes,
-        &mut graph.violations,
-        graph.live_depth_evict,
-        3,
-    );
-    graph.handle_legacy_promotes(&new_gnodes);
 
     // G-Tree: root + left + right + left.left + left.right = 5 nodes.
     assert_eq!(graph.node_count(), 5);
@@ -345,6 +354,7 @@ fn catalytic_split_is_violation_free() {
     graph.vnodes.get_mut(entry_id.index()).intensity = 10;
     graph.with_test_mutation(|scope| {
         attempt_split(scope, root.slot());
+        assert_eq!(scope.violations, []);
         scope.complete();
     });
 
@@ -359,6 +369,7 @@ fn catalytic_split_is_violation_free() {
     crate::vtree::propagate_v_sums(&mut graph.vnodes, le_entry);
     graph.with_test_mutation(|scope| {
         attempt_split(scope, left_id);
+        assert_eq!(scope.violations, []);
         scope.complete();
     });
 
@@ -395,6 +406,7 @@ fn depth_gate_rejects_deep_split() {
     graph.vnodes.get_mut(entry_id.index()).intensity = 10;
     graph.with_test_mutation(|scope| {
         attempt_split(scope, root.slot());
+        assert_eq!(scope.violations, []);
         scope.complete();
     });
     assert_eq!(graph.node_count(), 3);
@@ -425,18 +437,18 @@ fn depth_gate_rejects_deep_split() {
 
     graph.with_test_mutation(|scope| {
         attempt_split(scope, left_id);
-
+        let graph = &mut *scope.graph;
+        let new_gnodes = crate::rebalance::rebalance(
+            &mut graph.vnodes,
+            &mut graph.gnodes,
+            &mut graph.violations,
+            graph.live_depth_evict,
+            3,
+        );
+        graph.handle_legacy_promotes(&new_gnodes);
+        assert_eq!(scope.violations, []);
         scope.complete();
     });
-
-    let new_gnodes = crate::rebalance::rebalance(
-        &mut graph.vnodes,
-        &mut graph.gnodes,
-        &mut graph.violations,
-        graph.live_depth_evict,
-        3,
-    );
-    graph.handle_legacy_promotes(&new_gnodes);
     // Should NOT have split — depth gate denied.
     assert_eq!(graph.node_count(), 3);
     crate::invariants::assert_invariants(&graph);
@@ -457,6 +469,7 @@ fn preprocessing_contraction_before_catalytic_split() {
     graph.vnodes.get_mut(entry_id.index()).intensity = 10;
     graph.with_test_mutation(|scope| {
         attempt_split(scope, root.slot());
+        assert_eq!(scope.violations, []);
         scope.complete();
     });
     assert_eq!(graph.node_count(), 3); // root, left, right
@@ -472,6 +485,7 @@ fn preprocessing_contraction_before_catalytic_split() {
     crate::vtree::propagate_v_sums(&mut graph.vnodes, le_entry);
     graph.with_test_mutation(|scope| {
         attempt_split(scope, left_id);
+        assert_eq!(scope.violations, []);
         scope.complete();
     });
     assert_eq!(graph.node_count(), 5);
@@ -489,6 +503,7 @@ fn preprocessing_contraction_before_catalytic_split() {
     crate::vtree::propagate_v_sums(&mut graph.vnodes, re_entry);
     graph.with_test_mutation(|scope| {
         attempt_split(scope, right_id);
+        assert_eq!(scope.violations, []);
         scope.complete();
     });
 
@@ -538,6 +553,7 @@ fn bootstrap_split_plateau_count() {
     graph.with_test_mutation(|scope| {
         attempt_split(scope, root.slot());
 
+        assert_eq!(scope.violations, []);
         scope.complete();
     });
     crate::invariants::assert_invariants(&graph);
@@ -561,6 +577,7 @@ fn bootstrap_split_plateau_depth() {
     graph.with_test_mutation(|scope| {
         attempt_split(scope, root.slot());
 
+        assert_eq!(scope.violations, []);
         scope.complete();
     });
     crate::invariants::assert_invariants(&graph);

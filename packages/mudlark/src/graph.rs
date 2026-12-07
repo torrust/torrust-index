@@ -565,6 +565,7 @@ impl<'a, C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u3
 
     /// Publish interruption before the first graph write; nested work shares this scope.
     pub(crate) fn arm(&mut self) {
+        debug_assert!(!self.completed, "mutation scope cannot arm after completion");
         if self.armed {
             return;
         }
@@ -575,6 +576,9 @@ impl<'a, C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u3
     }
 
     /// Publish readiness after all trailing repair and evidence recording.
+    /// An unarmed scope has made no graph write, so completion returns early.
+    /// The private test wrapper lends its scope to primitive sequences, which
+    /// is why this method retains a mutable receiver instead of consuming it.
     pub(crate) fn complete(&mut self) {
         if !self.armed {
             return;

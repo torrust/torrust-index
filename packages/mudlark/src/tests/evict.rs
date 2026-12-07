@@ -120,6 +120,7 @@ fn graph_with_nested_split() -> GvGraph<u64, u64, 4> {
     crate::vtree::propagate_v_sums(&mut graph.vnodes, entry);
     graph.with_test_mutation(|scope| {
         attempt_split(scope, left);
+        assert_eq!(scope.violations, []);
         scope.complete();
     });
 
@@ -142,6 +143,7 @@ fn evict_and_rebalance<C: Coordinate, V: Accumulator + Inspectable, const N: u32
             N,
         );
         graph.handle_legacy_promotes(&new_gnodes);
+        assert_eq!(scope.violations, []);
         scope.complete();
     });
 }
@@ -446,6 +448,7 @@ fn full_width_u8_missing_half_and_restoration_route_exactly() {
     crate::vtree::propagate_v_sums(&mut graph.vnodes, parent_entry);
     graph.with_test_mutation(|scope| {
         attempt_split(scope, parent);
+        assert_eq!(scope.violations, []);
         scope.complete();
     });
 
@@ -459,21 +462,25 @@ fn full_width_u8_missing_half_and_restoration_route_exactly() {
         .get(child.index())
         .entry
         .expect("nested child must have an entry");
-    graph.with_test_mutation(|scope| evict_tip(scope, child_entry));
-    assert_eq!(graph.structural_mutation_counts().evictions, 1);
-    for point in u8::MIN..=u8::MAX {
-        let cell = graph.get(point);
-        assert!(cell.end.contains_from(cell.start, point));
-        assert_eq!(cell.end, <u8 as Coordinate>::cell_end(cell.start, cell.depth, 8));
-    }
-
-    let parent_entry = graph
-        .gnodes
-        .get(parent.index())
-        .entry
-        .expect("semi-internal parent must retain its entry");
-    let restored_child = legacy_promote(&mut graph.vnodes, &mut graph.gnodes, parent_entry, 8);
-    graph.handle_legacy_promotes(&[restored_child]);
+    graph.with_test_mutation(|scope| {
+        evict_tip(scope, child_entry);
+        assert_eq!(scope.structural_mutation_counts().evictions, 1);
+        for point in u8::MIN..=u8::MAX {
+            let cell = scope.get(point);
+            assert!(cell.end.contains_from(cell.start, point));
+            assert_eq!(cell.end, <u8 as Coordinate>::cell_end(cell.start, cell.depth, 8));
+        }
+        let parent_entry = scope
+            .gnodes
+            .get(parent.index())
+            .entry
+            .expect("semi-internal parent must retain its entry");
+        let graph = &mut *scope.graph;
+        let restored_child = legacy_promote(&mut graph.vnodes, &mut graph.gnodes, parent_entry, 8);
+        graph.handle_legacy_promotes(&[restored_child]);
+        assert_eq!(scope.violations, []);
+        scope.complete();
+    });
     assert_eq!(graph.structural_mutation_counts().restorations, 1);
     for point in u8::MIN..=u8::MAX {
         let cell = graph.get(point);
@@ -499,20 +506,24 @@ fn legacy_promotion_records_a_restoration() {
         .entry
         .expect("nested child must have an entry");
 
-    graph.with_test_mutation(|scope| evict_tip(scope, child_entry));
-    let after_eviction = graph.structural_mutation_counts();
-    assert_eq!(after_eviction.splits, 4);
-    assert_eq!(after_eviction.evictions, 1);
-    assert_eq!(after_eviction.restorations, 0);
-    assert_eq!(graph.node_count(), 4);
-
-    let parent_entry = graph
-        .gnodes
-        .get(parent.index())
-        .entry
-        .expect("semi-internal parent must retain its entry");
-    let restored_child = legacy_promote(&mut graph.vnodes, &mut graph.gnodes, parent_entry, 4);
-    graph.handle_legacy_promotes(&[restored_child]);
+    graph.with_test_mutation(|scope| {
+        evict_tip(scope, child_entry);
+        let after_eviction = scope.structural_mutation_counts();
+        assert_eq!(after_eviction.splits, 4);
+        assert_eq!(after_eviction.evictions, 1);
+        assert_eq!(after_eviction.restorations, 0);
+        assert_eq!(scope.node_count(), 4);
+        let parent_entry = scope
+            .gnodes
+            .get(parent.index())
+            .entry
+            .expect("semi-internal parent must retain its entry");
+        let graph = &mut *scope.graph;
+        let restored_child = legacy_promote(&mut graph.vnodes, &mut graph.gnodes, parent_entry, 4);
+        graph.handle_legacy_promotes(&[restored_child]);
+        assert_eq!(scope.violations, []);
+        scope.complete();
+    });
 
     let after_restoration = graph.structural_mutation_counts();
     assert_eq!(after_restoration.splits, 4, "restoration is not a bisection");
@@ -560,16 +571,20 @@ fn semi_internal_count_returns_to_zero_on_restoration() {
         .entry
         .expect("nested child must have an entry");
 
-    graph.with_test_mutation(|scope| evict_tip(scope, child_entry));
-    assert_eq!(graph.semi_internal_count(), 1, "the parent lost one of its two children");
-
-    let parent_entry = graph
-        .gnodes
-        .get(parent.index())
-        .entry
-        .expect("semi-internal parent must retain its entry");
-    let restored_child = legacy_promote(&mut graph.vnodes, &mut graph.gnodes, parent_entry, 4);
-    graph.handle_legacy_promotes(&[restored_child]);
+    graph.with_test_mutation(|scope| {
+        evict_tip(scope, child_entry);
+        assert_eq!(scope.semi_internal_count(), 1, "the parent lost one of its two children");
+        let parent_entry = scope
+            .gnodes
+            .get(parent.index())
+            .entry
+            .expect("semi-internal parent must retain its entry");
+        let graph = &mut *scope.graph;
+        let restored_child = legacy_promote(&mut graph.vnodes, &mut graph.gnodes, parent_entry, 4);
+        graph.handle_legacy_promotes(&[restored_child]);
+        assert_eq!(scope.violations, []);
+        scope.complete();
+    });
 
     // Restoration is the transition that ends the semi-internal state
     // without removing the node, so the scan must fall back to zero.
@@ -599,6 +614,7 @@ fn splits_saturate_at_the_ceiling() {
     crate::vtree::propagate_v_sums(&mut graph.vnodes, entry);
     graph.with_test_mutation(|scope| {
         attempt_split(scope, right);
+        assert_eq!(scope.violations, []);
         scope.complete();
     });
 
@@ -651,16 +667,20 @@ fn restorations_saturate_at_the_ceiling() {
         .entry
         .expect("nested child must have an entry");
 
-    graph.with_test_mutation(|scope| evict_tip(scope, child_entry));
-    graph.structural_mutation_counts.restorations = u64::MAX;
-
-    let parent_entry = graph
-        .gnodes
-        .get(parent.index())
-        .entry
-        .expect("semi-internal parent must retain its entry");
-    let restored_child = legacy_promote(&mut graph.vnodes, &mut graph.gnodes, parent_entry, 4);
-    graph.handle_legacy_promotes(&[restored_child]);
+    graph.with_test_mutation(|scope| {
+        evict_tip(scope, child_entry);
+        scope.structural_mutation_counts.restorations = u64::MAX;
+        let parent_entry = scope
+            .gnodes
+            .get(parent.index())
+            .entry
+            .expect("semi-internal parent must retain its entry");
+        let graph = &mut *scope.graph;
+        let restored_child = legacy_promote(&mut graph.vnodes, &mut graph.gnodes, parent_entry, 4);
+        graph.handle_legacy_promotes(&[restored_child]);
+        assert_eq!(scope.violations, []);
+        scope.complete();
+    });
 
     assert_eq!(graph.node_count(), 5, "the missing child is back");
     let counts = graph.structural_mutation_counts();

@@ -392,7 +392,8 @@ fn transition_from_node<C: Coordinate, V: Accumulator, const N: u32, const WITH_
 /// The first inner write arms one boundary for the whole call. A later
 /// refused observation, iterator failure, or iterator destructor panic after
 /// an earlier commit leaves the graph interrupted. Before any inner commit,
-/// a refusal leaves the graph usable.
+/// a refusal leaves the graph usable. An interrupted graph is refused before
+/// the iterator is converted.
 ///
 /// # Examples
 ///

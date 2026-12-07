@@ -23,6 +23,7 @@
 //! | [`queue_oracle_covers_repair_regrouping`] | Candidate coverage across repair topology changes |
 //! | [`queue_oracle_covers_bootstrap_split_and_decay`] | Zero insertion without a split, bootstrap split and bulk replacement |
 //! | [`queue_oracle_covers_clone`] | Pending key repair survives a graph clone |
+//! | [`pending_queue_drains_without_eligible_tip`] | Pending key work drains within one active scope even with no removable tip |
 //! | [`missing_plateau_radius_owner_is_reported`] | Plateau evidence map coherence |
 //! | [`opaque_copy_and_sum`] | Copy mismatch without sum certification |
 //! | [`nan_copy_is_mismatch`] | NaN cannot establish copy coherence |
@@ -44,6 +45,7 @@
 //! | [`interrupted_mutation_retains_degraded_owner`] | Exact, IEEE, signed and opaque graphs refuse reuse after a commit interruption |
 //! | [`nested_split_keeps_outer_interruption`] | A completed split cannot publish readiness before its enclosing observation, including with an ineligible IEEE numerical guard |
 //! | [`abandoned_scope_and_earlier_clone_are_independent`] | Forgotten and unfinished scopes refuse reuse while an earlier clone remains ready |
+//! | [`signed_nonready_snapshot_withdraws_count`] | Signed IEEE checker snapshots lose count certification after unwind and forgotten scope |
 //! | [`bulk_prewrite_refusal_preserves_ready_owner`] | First-item validation and user arithmetic failures leave bulk ownership ready |
 //! | [`bulk_later_refusal_retains_interruption`] | A committed prefix leaves bulk ownership interrupted after later refusal |
 //! | [`bulk_iterator_failures_follow_commit_boundary`] | Iterator and destructor panics depend on whether an inner item committed |
@@ -511,6 +513,7 @@ fn prewrite_refusal_preserves_ready_owner() {
     let before_own = graph.gnodes.get(root).own;
     let before_entry = graph.vnodes.get(entry.index()).intensity;
     let before_count = graph.consistency_evidence.count;
+    let before_governance = graph.consistency_evidence.governance.load(Ordering::Relaxed);
     let before_queue = graph.violations.clone();
     let before_cache = graph.vnodes.get(entry.index()).cached_depth.load(Ordering::Relaxed);
 
@@ -525,6 +528,10 @@ fn prewrite_refusal_preserves_ready_owner() {
     assert_eq!(graph.gnodes.get(root).own, before_own);
     assert_eq!(graph.vnodes.get(entry.index()).intensity, before_entry);
     assert_eq!(graph.consistency_evidence.count, before_count);
+    assert_eq!(
+        graph.consistency_evidence.governance.load(Ordering::Relaxed),
+        before_governance
+    );
     assert_eq!(graph.violations, before_queue);
     assert_eq!(
         graph.vnodes.get(entry.index()).cached_depth.load(Ordering::Relaxed),
@@ -636,9 +643,38 @@ fn abandoned_scope_and_earlier_clone_are_independent() {
 }
 
 #[test]
+fn signed_nonready_snapshot_withdraws_count() {
+    let config = Config {
+        split_threshold: SignedF64(5.0),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    };
+    let mut unwound: GvGraph<u64, SignedF64, 8> = GvGraph::new(config.clone());
+    crate::graph_budget::PANIC_BEFORE_V_PROPAGATION.with(|flag| flag.set(true));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unwound.observe(42, SignedF64(1.0))));
+    let payload = result.expect_err("injected signed interruption");
+    assert_eq!(panic_text(&*payload), "interrupted before V propagation");
+    assert!(unwound.consistency_evidence.count.is_some());
+    assert_eq!(unwound.consistency_snapshot().count, None);
+
+    let mut forgotten: GvGraph<u64, SignedF64, 8> = GvGraph::new(config);
+    let mut scope = crate::graph::MutationScope::new(&mut forgotten);
+    scope.arm();
+    assert_eq!(scope.consistency_snapshot().count, None);
+    std::mem::forget(scope);
+    assert!(forgotten.consistency_evidence.count.is_some());
+    assert_eq!(forgotten.consistency_snapshot().count, None);
+    assert_commit_refusal(|| forgotten.observe(42, SignedF64(1.0)));
+}
+
+#[test]
 fn bulk_prewrite_refusal_preserves_ready_owner() {
     let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
     let before_count = graph.consistency_evidence.count;
+    let before_governance = graph.consistency_evidence.governance.load(Ordering::Relaxed);
     let before_queue = graph.violations.clone();
     let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.extend([(42, -1.0)])));
     let payload = refused.expect_err("first item must refuse negative own");
@@ -649,6 +685,10 @@ fn bulk_prewrite_refusal_preserves_ready_owner() {
     assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
     assert_eq!(graph.total_sum(), 0.0);
     assert_eq!(graph.consistency_evidence.count, before_count);
+    assert_eq!(
+        graph.consistency_evidence.governance.load(Ordering::Relaxed),
+        before_governance
+    );
     assert_eq!(graph.violations, before_queue);
     graph.extend(std::iter::empty::<(u64, f64)>());
     assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
@@ -737,12 +777,12 @@ fn bulk_inner_work_finishes_before_next_item() {
         saw_completion: std::rc::Rc<Cell<bool>>,
     }
     impl Iterator for Probe {
-        type Item = (u64, u64);
+        type Item = (u64, f64);
         fn next(&mut self) -> Option<Self::Item> {
             match self.requested {
                 0 => {
                     self.requested = 1;
-                    Some((42, 1))
+                    Some((20, 100.0))
                 }
                 1 => {
                     let snapshot = crate::graph_extract::BULK_ITEM_SNAPSHOT
@@ -752,13 +792,23 @@ fn bulk_inner_work_finishes_before_next_item() {
                     assert!(snapshot.queue_empty, "the inner queue is drained before the next request");
                     self.saw_completion.set(true);
                     self.requested = 2;
-                    Some((200, 1))
+                    Some((200, 1.0))
                 }
                 _ => None,
             }
         }
     }
-    let mut graph: GvGraph<u64, u64, 8> = GvGraph::new(crate::testing::default_config());
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    for coordinate in [20, 70, 140, 220] {
+        graph.observe(coordinate, 10.0);
+    }
+    graph.config.split_threshold = f64::MAX;
+    let mut premise = graph.clone();
+    crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| premise.observe(20, 100.0)));
+    let payload = result.expect_err("raised first item must reach pending repair");
+    assert_eq!(panic_text(&*payload), "interrupted before rebalance");
+    assert_ne!(premise.violations, [], "the first item must queue repair work");
     let saw_completion = std::rc::Rc::new(Cell::new(false));
     crate::graph_extract::BULK_ITEM_SNAPSHOT.with(|capture| capture.set(None));
     crate::graph_extract::CAPTURE_BULK_ITEM.with(|capture| capture.set(true));
@@ -769,7 +819,7 @@ fn bulk_inner_work_finishes_before_next_item() {
     crate::graph_extract::CAPTURE_BULK_ITEM.with(|capture| capture.set(false));
     assert!(saw_completion.get());
     assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
-    assert_eq!(graph.total_sum(), 2);
+    assert_eq!(graph.total_sum(), 141.0);
 }
 
 #[test]
@@ -969,6 +1019,42 @@ fn queue_oracle_covers_clone() {
     });
     assert!(crate::rebalance::queue_oracle_saw_violations());
     assert_eq!(crate::rebalance::find_violated_nodes(&copy.vnodes), Vec::new());
+    assert_ne!(graph.violations, []);
+}
+
+#[test]
+fn pending_queue_drains_without_eligible_tip() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    for coordinate in [20, 70, 140, 220] {
+        graph.observe(coordinate, 10.0);
+    }
+    let receiver = crate::gtree::route_to_receiver(&graph.gnodes, graph.g_root, 20, 8);
+    let entry = graph.gnodes.get(receiver.index()).entry.expect("receiver entry");
+    let raised = graph.gnodes.get(receiver.index()).own + 100.0;
+    graph.gnodes.get_mut(receiver.index()).own = raised;
+    graph.vnodes.get_mut(entry.index()).intensity = raised;
+    crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, entry, raised);
+    crate::vtree::propagate_v_sums(&mut graph.vnodes, entry);
+    crate::gtree::recompute_g_sums(&mut graph.gnodes, receiver);
+    #[cfg(feature = "dynamic-contour-tracking")]
+    {
+        let keys: Vec<_> = graph.plateaus.keys().copied().collect();
+        for key in keys {
+            graph.recompute_plateau(&key);
+        }
+    }
+    graph.violations = crate::rebalance::find_violated_nodes(&graph.vnodes);
+    assert_ne!(graph.violations, []);
+    graph.live_depth_evict = u32::MAX;
+    crate::rebalance::with_queue_oracle(|| {
+        graph.with_test_mutation(|scope| {
+            assert_eq!(scope.check_evictions_within_observe(None), 0);
+            assert_eq!(scope.violations, []);
+            assert_eq!(crate::rebalance::find_violated_nodes(&scope.vnodes), []);
+        });
+    });
+    assert!(crate::rebalance::queue_oracle_saw_violations());
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
 }
 
 #[test]
@@ -1035,33 +1121,31 @@ fn queue_oracle_covers_three_to_two_removal() {
     crate::rebalance::with_queue_oracle(|| {
         graph.with_test_mutation(|scope| {
             crate::split::attempt_split(scope, left);
-            scope.complete();
+            let entry = scope
+                .gnodes
+                .iter_occupied()
+                .find_map(|(_, node)| {
+                    let entry = node.entry?;
+                    let parent = scope.vnodes.get(entry.index()).parent?;
+                    if !node.is_terminal() {
+                        return None;
+                    }
+                    match &scope.vnodes.get(parent.index()).kind {
+                        crate::vnode::VKind::Structural { children, .. } if children.len() == 3 => Some(entry),
+                        _ => None,
+                    }
+                })
+                .expect("terminal entry under a three-child V parent");
+            counted_evict_tip(scope, entry);
+            let graph = &mut *scope.graph;
+            crate::rebalance::rebalance(
+                &mut graph.vnodes,
+                &mut graph.gnodes,
+                &mut graph.violations,
+                graph.live_depth_evict,
+                8,
+            );
         });
-    });
-    let entry = graph
-        .gnodes
-        .iter_occupied()
-        .find_map(|(_, node)| {
-            let entry = node.entry?;
-            let parent = graph.vnodes.get(entry.index()).parent?;
-            if !node.is_terminal() {
-                return None;
-            }
-            match &graph.vnodes.get(parent.index()).kind {
-                crate::vnode::VKind::Structural { children, .. } if children.len() == 3 => Some(entry),
-                _ => None,
-            }
-        })
-        .expect("terminal entry under a three-child V parent");
-    crate::rebalance::with_queue_oracle(|| {
-        graph.with_test_mutation(|scope| counted_evict_tip(scope, entry));
-        crate::rebalance::rebalance(
-            &mut graph.vnodes,
-            &mut graph.gnodes,
-            &mut graph.violations,
-            graph.live_depth_evict,
-            8,
-        );
     });
     let events = crate::rebalance::queue_oracle_events();
     assert!(
@@ -1124,33 +1208,33 @@ fn queue_oracle_covers_parent_contraction() {
     let root = graph.g_root;
     let left = graph.gnodes.get(root.index()).left.expect("bootstrap left child");
     let right = graph.gnodes.get(root.index()).right.expect("bootstrap right child");
-    graph.with_test_mutation(|scope| {
-        crate::split::attempt_split(scope, left);
-        scope.complete();
-    });
-    let entry = graph.gnodes.get(right.index()).entry.expect("right entry");
-    let parent = graph.vnodes.get(entry.index()).parent.expect("V parent");
-    let crate::vnode::VKind::Structural { children, .. } = &graph.vnodes.get(parent.index()).kind else {
-        panic!("V parent must be structural");
-    };
-    assert_eq!(children.len(), 3);
-
-    graph.gnodes.get_mut(right.index()).own = 1000.0;
-    crate::gtree::recompute_g_sums(&mut graph.gnodes, right);
-    graph.vnodes.get_mut(entry.index()).intensity = 1000.0;
-    graph.vnodes.get_mut(entry.index()).intensity_radius = crate::traits::consistency::leaf_radius(1000.0);
-    crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, entry, 1000.0);
-    crate::vtree::propagate_v_sums(&mut graph.vnodes, entry);
-    graph.violations = crate::rebalance::find_violated_nodes(&graph.vnodes);
-    assert_ne!(graph.violations, Vec::new());
     crate::rebalance::with_queue_oracle(|| {
-        crate::rebalance::rebalance(
-            &mut graph.vnodes,
-            &mut graph.gnodes,
-            &mut graph.violations,
-            graph.live_depth_evict,
-            8,
-        );
+        graph.with_test_mutation(|scope| {
+            crate::split::attempt_split(scope, left);
+            let entry = scope.gnodes.get(right.index()).entry.expect("right entry");
+            let parent = scope.vnodes.get(entry.index()).parent.expect("V parent");
+            let crate::vnode::VKind::Structural { children, .. } = &scope.vnodes.get(parent.index()).kind else {
+                panic!("V parent must be structural");
+            };
+            assert_eq!(children.len(), 3);
+
+            let graph = &mut *scope.graph;
+            graph.gnodes.get_mut(right.index()).own = 1000.0;
+            crate::gtree::recompute_g_sums(&mut graph.gnodes, right);
+            graph.vnodes.get_mut(entry.index()).intensity = 1000.0;
+            graph.vnodes.get_mut(entry.index()).intensity_radius = crate::traits::consistency::leaf_radius(1000.0);
+            crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, entry, 1000.0);
+            crate::vtree::propagate_v_sums(&mut graph.vnodes, entry);
+            graph.violations = crate::rebalance::find_violated_nodes(&graph.vnodes);
+            assert_ne!(graph.violations, Vec::new());
+            crate::rebalance::rebalance(
+                &mut graph.vnodes,
+                &mut graph.gnodes,
+                &mut graph.violations,
+                graph.live_depth_evict,
+                8,
+            );
+        });
     });
     assert!(crate::rebalance::queue_oracle_saw_violations());
     let events = crate::rebalance::queue_oracle_events();
@@ -1168,37 +1252,37 @@ fn queue_oracle_covers_grandparent_contraction() {
     graph.observe(42, 10.0);
     graph.config.split_threshold = 5.0;
     let left = graph.gnodes.get(graph.g_root.index()).left.expect("bootstrap left child");
-    graph.with_test_mutation(|scope| {
-        crate::split::attempt_split(scope, left);
-        scope.complete();
-    });
-    let grandchild = graph.gnodes.get(left.index()).left.expect("catalytic left child");
-    let entry = graph.gnodes.get(grandchild.index()).entry.expect("grandchild entry");
-    let parent = graph.vnodes.get(entry.index()).parent.expect("V parent");
-    let grandparent = graph.vnodes.get(parent.index()).parent.expect("V grandparent");
-    let crate::vnode::VKind::Structural { children, .. } = &graph.vnodes.get(grandparent.index()).kind else {
-        panic!("V grandparent must be structural");
-    };
-    assert_eq!(children.len(), 3);
-
-    graph.gnodes.get_mut(grandchild.index()).own = 1000.0;
-    crate::gtree::recompute_g_sums(&mut graph.gnodes, grandchild);
-    graph.vnodes.get_mut(entry.index()).intensity = 1000.0;
-    graph.vnodes.get_mut(entry.index()).intensity_radius = crate::traits::consistency::leaf_radius(1000.0);
-    crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, entry, 1000.0);
-    crate::vtree::propagate_v_sums(&mut graph.vnodes, entry);
-    graph.violations = crate::rebalance::find_violated_nodes(&graph.vnodes);
-    assert!(crate::rebalance::is_violated(&graph.vnodes, entry));
-    graph.violations.retain(|candidate| *candidate != entry);
-    graph.violations.push(entry);
     crate::rebalance::with_queue_oracle(|| {
-        crate::rebalance::rebalance(
-            &mut graph.vnodes,
-            &mut graph.gnodes,
-            &mut graph.violations,
-            graph.live_depth_evict,
-            8,
-        );
+        graph.with_test_mutation(|scope| {
+            crate::split::attempt_split(scope, left);
+            let grandchild = scope.gnodes.get(left.index()).left.expect("catalytic left child");
+            let entry = scope.gnodes.get(grandchild.index()).entry.expect("grandchild entry");
+            let parent = scope.vnodes.get(entry.index()).parent.expect("V parent");
+            let grandparent = scope.vnodes.get(parent.index()).parent.expect("V grandparent");
+            let crate::vnode::VKind::Structural { children, .. } = &scope.vnodes.get(grandparent.index()).kind else {
+                panic!("V grandparent must be structural");
+            };
+            assert_eq!(children.len(), 3);
+
+            let graph = &mut *scope.graph;
+            graph.gnodes.get_mut(grandchild.index()).own = 1000.0;
+            crate::gtree::recompute_g_sums(&mut graph.gnodes, grandchild);
+            graph.vnodes.get_mut(entry.index()).intensity = 1000.0;
+            graph.vnodes.get_mut(entry.index()).intensity_radius = crate::traits::consistency::leaf_radius(1000.0);
+            crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, entry, 1000.0);
+            crate::vtree::propagate_v_sums(&mut graph.vnodes, entry);
+            graph.violations = crate::rebalance::find_violated_nodes(&graph.vnodes);
+            assert!(crate::rebalance::is_violated(&graph.vnodes, entry));
+            graph.violations.retain(|candidate| *candidate != entry);
+            graph.violations.push(entry);
+            crate::rebalance::rebalance(
+                &mut graph.vnodes,
+                &mut graph.gnodes,
+                &mut graph.violations,
+                graph.live_depth_evict,
+                8,
+            );
+        });
     });
     assert!(crate::rebalance::queue_oracle_saw_violations());
     let events = crate::rebalance::queue_oracle_events();
@@ -2080,6 +2164,8 @@ fn decay_validates_whole_buffer_once() {
             .iter()
             .position(|(_, own)| *own == Metered(3))
             .expect("refusing node");
+        // The changed node is the G-root, so it precedes the refusing child
+        // in both arena order and the decay traversal.
         assert!(valid < refusing, "a changed node precedes the refusing node");
         let before_v: Vec<_> = graph
             .vnodes
