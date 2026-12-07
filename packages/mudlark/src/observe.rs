@@ -20,6 +20,7 @@ thread_local! {
     pub(crate) static SPLIT_HOOK_CAPTURE: std::cell::Cell<Option<(crate::graph::CommitState, u64)>> = const { std::cell::Cell::new(None) };
 }
 
+/// Values and dependency identities staged without changing graph-owned state.
 struct PreparedObservation<V> {
     receiver: GSlotPointer,
     old_own: V,
@@ -87,6 +88,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         scope.complete();
     }
 
+    /// Validate and stage both observation results before the first graph write.
     fn prepare_observation<O: Observation<V>>(&self, receiver: GSlotPointer, delta: O) -> PreparedObservation<V> {
         let old_own = self.gnodes.get(receiver.index()).own;
         let prospective_own = crate::rounding_count::observation(O::ROUNDING_STAGES, || O::accumulate(old_own, delta));
@@ -149,6 +151,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
         }
     }
 
+    /// Commit staged observation values and finish all trailing work under one authority.
     fn observe_inner<O: Observation<V>>(&mut self, coord: C, delta: O) {
         assert!(!coord.is_nan(), "observe(): coordinate is NaN");
         // 1. Route to receiver.
@@ -222,6 +225,8 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
         gtree::recompute_g_sums(&mut self.gnodes, g_id);
 
         // 4. Plateau sum maintenance (no-op without `plateau` feature).
+        // The metadata callback retains its order after aggregate propagation.
+        // A panic here is armed trailing work and leaves the graph interrupted.
         self.plateau_after_observe(
             g_id,
             value_v,

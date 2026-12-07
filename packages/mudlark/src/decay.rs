@@ -25,6 +25,7 @@ use crate::traits::consistency::private::SealedPolicy;
 use crate::traits::{Accumulator, Attenuatable, Coordinate, Inspectable};
 use crate::{gtree, rebalance, vtree};
 
+/// Ordered validated own values carried into the commit pass unchanged.
 struct PreparedDecay<V> {
     order: Vec<GSlotPointer>,
     staged: Vec<(GSlotPointer, V)>,
@@ -104,6 +105,7 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
 
     /// Single-pass scale: λ(a + b) = λa + λb, so scaling both `own`
     /// and `sum` by the same factor preserves G-I1 within the subtree.
+    /// Stage and validate each uniform result without graph-owned writes.
     fn prepare_decay_uniform(&self, root: GSlotPointer, att: f64) -> PreparedDecay<V> {
         // 1. DFS walk: collect affected nodes in pre-order.
         //    Do NOT scale g.sum directly — integer truncation means
@@ -136,6 +138,7 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
         PreparedDecay { order, staged }
     }
 
+    /// Commit the staged uniform values without reevaluating attenuation.
     fn commit_decay_uniform(&mut self, root: GSlotPointer, is_global: bool, prepared: PreparedDecay<V>) {
         let PreparedDecay { order, staged } = prepared;
         for &(gid, own) in &staged {
@@ -217,6 +220,7 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
     /// The depth range for the factor table is derived from the
     /// *actual* maximum G-tree depth within the subtree. Geometric
     /// depth is bounded by N for integer and float coordinates.
+    /// Stage and validate each selective result without graph-owned writes.
     fn prepare_decay_selective(&self, root: GSlotPointer, att: f64, q: f64) -> PreparedDecay<V> {
         let d_root = self.gnode_depth(root);
 
@@ -316,6 +320,7 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
         PreparedDecay { order, staged }
     }
 
+    /// Commit the staged selective values without reevaluating attenuation.
     #[allow(clippy::too_many_lines)]
     fn commit_decay_selective(&mut self, root: GSlotPointer, is_global: bool, prepared: PreparedDecay<V>) {
         let PreparedDecay { order, staged } = prepared;

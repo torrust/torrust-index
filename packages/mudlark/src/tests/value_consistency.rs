@@ -281,6 +281,9 @@ impl Observation<f64> for UnknownDelta {
 }
 
 static ATTENUATION_CALLS: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    static ATTENUATION_REFUSE: Cell<bool> = const { Cell::new(true) };
+}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, PartialOrd, Ord)]
 struct Metered(i64);
@@ -317,7 +320,13 @@ impl Inspectable for Metered {
 impl Attenuatable for Metered {
     fn attenuate(self, _factor: f64) -> Self {
         ATTENUATION_CALLS.fetch_add(1, Ordering::SeqCst);
-        if self.0 > 0 { Self(-1) } else { self }
+        if ATTENUATION_REFUSE.with(Cell::get) && self.0 == 3 {
+            Self(-1)
+        } else if self.0 > 0 {
+            Self(self.0 + 1)
+        } else {
+            self
+        }
     }
 }
 
@@ -1919,9 +1928,12 @@ fn decay_validates_whole_buffer_once() {
     };
     for q in [0.0, 0.5] {
         let mut graph: GvGraph<u64, Metered, 8> = GvGraph::new(config.clone());
-        graph.observe(42, Metered(1));
-        graph.observe(200, Metered(2));
+        graph.observe(42, Metered(2));
+        graph.observe(200, Metered(3));
         let before_own: Vec<_> = graph.gnodes.iter_occupied().map(|(index, node)| (index, node.own)).collect();
+        let valid = before_own.iter().position(|(_, own)| *own == Metered(2)).expect("changed node");
+        let refusing = before_own.iter().position(|(_, own)| *own == Metered(3)).expect("refusing node");
+        assert!(valid < refusing, "a changed node precedes the refusing node");
         let before_v: Vec<_> = graph
             .vnodes
             .iter_occupied()
@@ -1956,8 +1968,12 @@ fn decay_validates_whole_buffer_once() {
         );
         #[cfg(feature = "dynamic-contour-tracking")]
         assert_eq!(graph.plateaus, before_plateaus);
-        graph.observe(42, Metered(1));
+        ATTENUATION_REFUSE.with(|flag| flag.set(false));
+        ATTENUATION_CALLS.store(0, Ordering::SeqCst);
+        graph.decay(graph.g_root(), 0.5, q);
+        assert_eq!(ATTENUATION_CALLS.load(Ordering::SeqCst), before_own.len());
         assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
+        ATTENUATION_REFUSE.with(|flag| flag.set(true));
     }
 }
 
