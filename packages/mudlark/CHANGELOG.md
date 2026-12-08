@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Graph construction rejects zero, negative and unordered split thresholds. Positive infinity remains valid and is never crossed.
 - Hidden workload builders reject invalid divisors, shift counts and unrepresentable declared coordinate extents explicitly in every profile, including invalid parameter sets with zero requested output. Their consuming signatures remain unchanged.
 - Require `Accumulator::checked_add`, `Accumulator::DOMAIN` and a sealed consistency policy; `check_all_invariants` now returns `InvariantReport` rather than a list of strings. Nonnegative graphs refuse negative or unordered prospective own values in every profile, and the refusal panic text now names the declared domain. Use `SignedF32` or `SignedF64` for signed floating observations.
+- Observation and decay refuse an unrepresentable prospective total before the first graph write. A later refused item in an already-committed bulk insertion still interrupts the outer operation.
 
 #### Selected contract pending implementation
 

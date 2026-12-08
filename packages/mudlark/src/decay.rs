@@ -18,6 +18,8 @@
 //!
 //! $$\ln\lambda(d) = \ln(\text{att}) \cdot (1 + q \cdot (2d_\text{local}/D - 1))$$
 
+use std::collections::HashMap;
+
 use crate::graph::{GvGraph, MutationScope};
 use crate::handle::{GNodeId, GSlotPointer};
 use crate::traits::consistency::policy_permit;
@@ -53,6 +55,7 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
     /// - `root` is not live (freed arena slot).
     /// - `attenuation < 0.0` or `attenuation.is_nan()`.
     /// - `q < 0.0`, `q > 1.0`, or `q.is_nan()`.
+    /// - The staged own values produce an unrepresentable whole G total.
     /// - An interrupted commit permanently refuses later mutation under every
     ///   value policy, including a factor-one call. Invalid parameters or
     ///   staged own values refuse before the first graph write. Signed IEEE
@@ -103,9 +106,9 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
 
     // ── Uniform path (q = 0) ────────────────────────────────────
 
-    /// Single-pass scale: λ(a + b) = λa + λb, so scaling both `own`
-    /// and `sum` by the same factor preserves G-I1 within the subtree.
-    /// Stage and validate each uniform result without graph-owned writes.
+    /// Stage each uniform own value once and validate the resulting whole
+    /// graph before commitment. Stored sums are refolded from committed own
+    /// values because integer attenuation can truncate each node differently.
     fn prepare_decay_uniform(&self, root: GSlotPointer, att: f64) -> PreparedDecay<V> {
         // 1. DFS walk: collect affected nodes in pre-order.
         //    Do NOT scale g.sum directly — integer truncation means
@@ -136,6 +139,19 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
             crate::graph::validate_prospective_own(own);
         }
         PreparedDecay { order, staged }
+    }
+
+    /// Validate the prospective G fold without altering stored values or evidence.
+    fn checked_decay_total(&self, root: GSlotPointer, prepared: &PreparedDecay<V>) -> Option<V> {
+        let mut sums = HashMap::with_capacity(prepared.order.len());
+        for &(id, own) in prepared.staged.iter().rev() {
+            let node = self.gnodes.get(id.index());
+            let child_sum =
+                |child: Option<GSlotPointer>| child.map_or_else(|| Some(V::zero()), |child| sums.get(&child).copied());
+            let sum = gtree::checked_fold(own, child_sum(node.left)?, child_sum(node.right)?)?;
+            sums.insert(id, sum);
+        }
+        gtree::checked_ancestor_total(&self.gnodes, root, *sums.get(&root)?)
     }
 
     /// Commit the staged uniform values without reevaluating attenuation.
@@ -442,11 +458,19 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> M
         if q == 0.0 {
             let _span = tracing::debug_span!("decay_uniform", root = root.index(), att = attenuation, is_global).entered();
             let prepared = self.prepare_decay_uniform(root, attenuation);
+            assert!(
+                self.checked_decay_total(root, &prepared).is_some(),
+                "decay: prospective total is not representable"
+            );
             self.arm();
             self.commit_decay_uniform(root, is_global, prepared);
         } else {
             let _span = tracing::debug_span!("decay_selective", root = root.index(), att = attenuation, q, is_global).entered();
             let prepared = self.prepare_decay_selective(root, attenuation, q);
+            assert!(
+                self.checked_decay_total(root, &prepared).is_some(),
+                "decay: prospective total is not representable"
+            );
             self.arm();
             self.commit_decay_selective(root, is_global, prepared);
         }

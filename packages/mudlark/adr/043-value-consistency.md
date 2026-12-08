@@ -11,7 +11,7 @@
 
 ## Selected maintenance and ownership amendments
 
-**Spec divergence:** C09 retirement and common commit guarding without automatic reuse recovery are implemented. Actual-stored-change plateau maintenance, prospective whole-total publication, public typed ownership, value-ordered maintenance and distinct overlap carriers remain targets.
+**Spec divergence:** C09 retirement, common commit guarding without automatic reuse recovery, and prospective whole-total publication for observation and decay are implemented. Actual-stored-change plateau maintenance, public typed ownership, value-ordered maintenance and distinct overlap carriers remain targets.
 
 C09 is retired without renumbering: both operands rebuild unchanged G values. C08, C10 and C13–C15 remain. C11/C12 move with the distinct overlap-carrier and result forms in ADR-M-037. Exact cross-type observations maintain plateaus from actual stored own changes and recomputation, rather than reporting an admitted stored change as an unrepairable bridge mismatch. Prospective own and whole-total arithmetic are validated before the outer commit boundary, including the qualifying nonnegative total; a detectable refusal before arming leaves the ready graph unchanged.
 

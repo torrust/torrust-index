@@ -409,7 +409,7 @@ repair):
 ```text
 observe(coord, delta):
   1.  Validate and route             — non-writing preparation
-      Stage and validate prospective own and value copy; capture repair dependencies
+      Stage own and value copy; check the prospective whole G fold and capture repair dependencies
       Arm common interruption state  — immediately before the first graph write
   2a. Commit prepared g.own          — GNode direct mutation
   2b. Update V-entry intensity       — VNode + vtree::propagate_v_sums
@@ -613,7 +613,7 @@ Both paths: scale `g.own` → recompute `g.sum` bottom-up via
 `gtree::recompute_g_sums_subtree` → fix ancestor sums → sync
 V-entry intensities → `vtree::recompute_all_v_intensities` →
 detect and repair V-I3 violations through rebalance.
-Both paths prepare and validate the full staged own-value set before the common scope arms and commits it. A no-op factor returns before arming on a ready graph, while the entry check refuses an already interrupted graph first. Numerical evidence, plateau repair and tracing cleanup finish before readiness is published.
+Both paths prepare and validate the full staged own-value set and its prospective whole G fold before the common scope arms and commits it. A no-op factor returns before arming on a ready graph, while the entry check refuses an already interrupted graph first. Numerical evidence, plateau repair and tracing cleanup finish before readiness is published.
 
 Integer truncation means `floor(sum × λ) ≠ floor(own × λ) +
 floor(child.sum × λ)`, so `g.sum` is never scaled directly —

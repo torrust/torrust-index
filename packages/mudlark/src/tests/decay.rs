@@ -50,6 +50,7 @@
 //! |------|-------|
 //! | [`decay_selective_subtree_preserves_invariants`] | invariants hold for selective subtree decay |
 //! | [`decay_selective_subtree_leaves_other_half_unchanged`] | sibling subtree energy unaffected |
+//! | [`decay_refuses_unrepresentable_whole_total_before_write`] | both paths check a fitting subtree against its unaffected sibling |
 //!
 //! ## Composition
 //!
@@ -159,6 +160,43 @@ use crate::graph::{Config, GvGraph};
 use crate::invariants::assert_invariants;
 use crate::testing::{Plan, budget_config, decay_config, f64_default_config, run};
 use crate::traits::Inspectable;
+
+#[test]
+fn decay_refuses_unrepresentable_whole_total_before_write() {
+    for q in [0.0, 0.5] {
+        let mut g = GvGraph::<u8, u8, 8>::new(Config {
+            split_threshold: 1,
+            depth_create: 1,
+            depth_evict: 2,
+            budget: None,
+            alpha_relax: 0.5,
+            bounded_eviction: true,
+        });
+        g.observe(0, 100u8);
+        g.observe(128, 100u8);
+        assert_eq!(g.total_sum(), 200);
+        let right = g.gnodes.get(g.g_root.index()).right.expect("right child after split");
+        let right_id = g.gnode_id_from_slot(right);
+        let before_own = g.gnodes.get(right.index()).own_value();
+        let before_queue = g.violations.clone();
+
+        let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| g.decay(right_id, 2.0, q)));
+        let payload = refused.expect_err("whole-total refusal");
+        let message = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied());
+        assert_eq!(message, Some("decay: prospective total is not representable"));
+        assert_eq!(g.commit_state, crate::graph::CommitState::Ready);
+        assert_eq!(g.gnodes.get(right.index()).own_value(), before_own);
+        assert_eq!(g.total_sum(), 200);
+        assert_eq!(g.violations, before_queue);
+        assert_invariants(&g);
+
+        g.decay(right_id, 0.5, q);
+        assert_invariants(&g);
+    }
+}
 
 /// Build a `GvGraph<u64, u64, 4>` (domain `[0, 16)`) and populate
 /// it with known observations to create a multi-depth tree.

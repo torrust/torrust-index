@@ -1,6 +1,6 @@
 # Mudlark — Public API Reference
 
-**Current surface and selected target.** The signatures and compiling examples below describe the current code. A common first-commit guard now refuses later mutation after an interrupted commit under every value policy. ADR-M-045 through ADR-M-050 also select checked configuration and limits, an independently controlled creation depth, complete value-ordered budget maintenance, an owning ready/degraded mutation surface, a distinct contour overlap carrier, and a degraded-only archive. Those further APIs are not implemented yet; a target statement in the records is not a callable method in this reference until its implementation arrives.
+**Current surface and selected target.** The signatures and compiling examples below describe the current code. A common first-commit guard now refuses later mutation after an interrupted commit under every value policy. Observation and decay check prospective whole totals before their first writes. ADR-M-045 through ADR-M-050 also select checked configuration and limits, an independently controlled creation depth, complete value-ordered budget maintenance, an owning ready/degraded mutation surface, a distinct contour overlap carrier, and a degraded-only archive. Those further APIs are not implemented yet; a target statement in the records is not a callable method in this reference until its implementation arrives.
 
 The target removes public `Config` struct literals and its `budget`, `depth_evict`, `alpha_relax` and `bounded_eviction` fields; removes `GvGraph::check_evictions`, `depth_evict` and `depth_buffer`; and replaces direct mutable `GvGraph` mutation and mutation-trait calls with an owning handle that reports ready, refused or degraded outcomes. `depth_create` becomes an independent validated creation-policy input. Checked `SplitThreshold<V>`, `NodeBudget` and `PolicyLimit` values, runtime hard/policy-limit setters, effective-ceiling/source accessors and a consuming `degrade` operation are selected targets. Explicit hard-limit construction reports the requested and effective values and whether addressability clamped the request before installation. Ready graph reads remain ready-only; degraded state has persistence but no graph inspection or restoration API in 2.0.
 
@@ -1197,9 +1197,11 @@ effect on accumulator values is determined by the `V: Attenuatable`
 implementation (e.g. built-in integers saturate via `as` cast).
 
 Panics if `root` is not live (freed by eviction), `attenuation` is
-negative or NaN, or `q` outside `[0, 1]` or NaN. Does not trigger
-eviction. Invariants (G-I1, V-I1, V-I3) are restored via trailing
-rebalance.
+negative or NaN, `q` outside `[0, 1]` or NaN, or the prospective whole
+G total is not representable. Each affected own value is evaluated
+once; its subtree total and the unchanged ancestors are checked before
+the first write. Does not trigger eviction. Invariants (G-I1, V-I1,
+V-I3) are restored via trailing rebalance.
 
 > **Stale-handle panic — rationale and caveats.**
 >
@@ -1620,7 +1622,11 @@ within-bound assessment. Unknown work makes plateau sum history
 indeterminate; a completed decay rebuild may restore that history.
 
 `observe()` refuses a negative or unordered prospective own value in
-a nonnegative graph before any write, in every build profile. Ordered
+a nonnegative graph before any write, in every build profile. It also
+checks the prospective whole G total in production fold order and
+refuses an unrepresentable result before the first write, even if the
+receiving own value fits. V entries copy the same represented own
+values; there is no separate V importance carrier to validate. Ordered
 infinity is admitted, but infinity-dependent sum assessments are
 indeterminate. Infinite decay of mixed-sign signed own values can
 produce NaN stored sums; a copy check involving such a sum is likewise

@@ -19,6 +19,39 @@ fn fresh_sum<C: Coordinate, V: Accumulator>(gnodes: &Arena<GNode<C, V>>, id: GSl
     node.own_pair().add(child(node.left).add(child(node.right)))
 }
 
+/// Check the same child-before-own fold order used by `fresh_sum` without
+/// changing graph storage or recording numerical evidence.
+pub fn checked_fold<V: Accumulator>(own: V, left: V, right: V) -> Option<V> {
+    own.checked_add(left.checked_add(right)?)
+}
+
+/// Check the changed path above a subtree before its first committed write.
+/// `subtree_sum` is the prospective sum at `start`.
+pub fn checked_ancestor_total<C: Coordinate, V: Accumulator>(
+    gnodes: &Arena<GNode<C, V>>,
+    start: GSlotPointer,
+    subtree_sum: V,
+) -> Option<V> {
+    let mut child_id = start;
+    let mut child_sum = subtree_sum;
+    while let Some(parent_id) = gnodes.get(child_id.index()).parent {
+        let parent = gnodes.get(parent_id.index());
+        let left = if parent.left == Some(child_id) {
+            child_sum
+        } else {
+            parent.left.map_or_else(V::zero, |id| gnodes.get(id.index()).sum_value())
+        };
+        let right = if parent.right == Some(child_id) {
+            child_sum
+        } else {
+            parent.right.map_or_else(V::zero, |id| gnodes.get(id.index()).sum_value())
+        };
+        child_sum = checked_fold(parent.own_value(), left, right)?;
+        child_id = parent_id;
+    }
+    Some(child_sum)
+}
+
 /// Route to the terminal or semi-internal G-node that should receive
 /// an observation at coordinate `x`.
 ///

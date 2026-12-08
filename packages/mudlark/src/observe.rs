@@ -51,6 +51,8 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     ///
     /// In every build profile, panics before writing if the prospective
     /// own value is unordered or, for a nonnegative domain, below zero.
+    /// It also refuses when the prospective whole G total cannot be
+    /// represented in production fold order, even if the receiver fits.
     /// Ordered infinity is admitted. Signed graphs admit negative own
     /// values, but nonnegative sampling and governance guarantees do not
     /// apply to them. See ADR-M-033 for the governance limits.
@@ -93,6 +95,11 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         let old_own = self.gnodes.get(receiver.index()).own_value();
         let prospective_own = crate::rounding_count::observation(O::ROUNDING_STAGES, || O::accumulate(old_own, delta));
         crate::graph::validate_prospective_own(prospective_own);
+        let receiver_node = self.gnodes.get(receiver.index());
+        let child_sum = |id: Option<GSlotPointer>| id.map_or_else(V::zero, |id| self.gnodes.get(id.index()).sum_value());
+        let prospective_sum = gtree::checked_fold(prospective_own, child_sum(receiver_node.left), child_sum(receiver_node.right))
+            .and_then(|sum| gtree::checked_ancestor_total(&self.gnodes, receiver, sum));
+        assert!(prospective_sum.is_some(), "observe(): prospective total is not representable");
         let value_v = crate::rounding_count::observation(O::ROUNDING_STAGES, || O::accumulate(V::zero(), delta));
         let old_repair_candidates = self
             .gnodes
