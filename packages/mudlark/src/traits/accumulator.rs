@@ -47,6 +47,11 @@ use super::{
 ///
 /// # Contract
 ///
+/// Every carrier must make represented equality at zero compatible with
+/// addition: if `x == Self::zero()`, then `Self::add(a, x) == a` for every
+/// represented `a` for which that sum is representable. Terminal eviction
+/// uses this equality to skip depositing a zero child (ADR-M-014).
+///
 /// ## Algebraic contract — the Standard configuration
 ///
 /// Exact nonnegative implementations satisfy the Standard configuration from
@@ -98,11 +103,6 @@ use super::{
 /// ### P4 — Identity element (implies P3)
 ///
 /// > `add(a, zero()) == a` for all `a`.
-///
-/// A represented value comparing equal to `zero()` must act as that identity
-/// in addition: equality at zero is a congruence for addition. The eviction
-/// shortcut tests represented equality, so an arbitrary `PartialEq` that
-/// identifies a non-identity value with zero cannot use that shortcut.
 ///
 /// The ground element is the additive identity.  Enables:
 ///
@@ -162,8 +162,8 @@ use super::{
 /// > (§IDEA M-8.8) considers subtraction an independent opt-in
 /// > capability — the core observation/split/rebalance cycle needs
 /// > only `zero` + `add`.  This implementation bundles `sub` into
-/// > `Accumulator` for ergonomics: PEWEI refinement,
-/// > `Node::refinement()`, and range queries use subtraction
+/// > `Accumulator` for ergonomics: detached `Node::refinement()`,
+/// > reconstruction with hidden operands, and range queries use subtraction
 /// > pervasively, and every built-in type supports it.  Custom
 /// > types that logically lack subtraction can provide a panicking
 /// > stub.
@@ -224,7 +224,7 @@ use super::{
 /// Omitting the two law associations is a missing-item error even when the
 /// policy and every operation are otherwise valid:
 ///
-/// ```compile_fail
+/// ```compile_fail,E0046
 /// use torrust_mudlark::{Accumulator, Opaque, ValueDomain};
 /// #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
 /// struct NoLaws(u8);
@@ -300,9 +300,6 @@ pub trait Accumulator: Copy + PartialOrd + Debug + Default + Send + Sync + 'stat
     /// Under the Standard configuration, this is simultaneously the
     /// minimum value (P2), the identity for `add` (P4), and the
     /// idempotent `add(zero(), zero()) == zero()` (P3).
-    /// Any represented value comparing equal to this identity must also be
-    /// an identity for addition. The terminal-zero eviction shortcut relies
-    /// on that equality congruence (ADR-M-014).
     fn zero() -> Self;
 
     /// Same-type addition for internal sum propagation (G-I1).

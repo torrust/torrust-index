@@ -1489,6 +1489,8 @@ not certify sums. `checked_add` and `checked_sub` must agree with their
 ordinary counterparts whenever they return a value. Cross-type
 arithmetic is handled by `Observation<V>`.
 
+Every carrier must make equality at zero compatible with addition: whenever a represented `x == V::zero()`, adding `x` to a represented `a` gives `a` when that sum is representable. Terminal eviction uses that equality for its zero-child shortcut. A custom equality that groups a non-identity value with zero violates this value-trait contract.
+
 Every custom accumulator names `Addition` and `Difference` separately. `Unspecified` makes no optional assertion; `ExactCancellativeAddition` asserts the exact-addition law, and `ExactRepresentedDifference` asserts represented difference under that law's premise. `AdditionLaw` and `DifferenceLaw` are sealed library traits; callers choose the provided law types rather than implementing new ones. A carrier may declare exact addition and leave difference unspecified, or make neither declaration. A difference declaration alone does not qualify a stored replacement. The selected checked replacement uses both laws and falls back to a fresh fold when an intermediate check refuses; graph observation-plateau dispatch on those laws remains pending.
 
 | Custom carrier | `Consistency` | `Addition` | `Difference` | Present property bounds |

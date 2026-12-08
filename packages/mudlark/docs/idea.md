@@ -705,7 +705,7 @@ Two kinds of fold are not designated:
 - **derived quantities:** folds whose operands' expansions overlap, and differences of unfixed sign;
 - **prospective calculations:** totals of a proposed state.
 
-Under Exact Difference for the ledger, a node's sum less its own value equals (g). Otherwise (g) is used directly.
+Under Exact Realised Addition and Exact Difference for the ledger, a node's sum less its own value equals (g). Otherwise (g) is used directly.
 
 $$\textbf{A-I1 (Bounded Parts):}\quad \text{each designated fold the structure performs is a bounded fold of one carrier's parts}$$
 
@@ -741,7 +741,7 @@ The structure adopts the following contracts for carriers that meet A-I1's premi
 
 **A-O2 (Currency).** At every publication boundary, every stored aggregate is current. Within a mutation, a fold, comparison or check reads a stored aggregate as an operand only while that aggregate is current. An aggregate becomes current in one of two ways:
 - by recomputation from current operands: an upward refold recomputes each ancestor from its current children (§8.9);
-- or, under Exact Difference for its carrier, by applying a stored change. The part's prior and new values are captured before the part is overwritten, and the update combines the aggregate's identified prior-state value with that change. A prior-state value is read only for this purpose, never as a current operand.
+- or, under both Exact Realised Addition and Exact Difference for its carrier, by applying a stored change. The part's prior and new values are captured before the part is overwritten, and the update combines the aggregate's identified prior-state value with that change. A prior-state value is read only for this purpose, never as a current operand.
 
 An aggregate is never changed by a requested amount that the part did not receive (§8.5). Each carrier follows its own stored change.
 
@@ -753,7 +753,7 @@ Range pro-ration keeps its contract (§5.5.2) on every ledger, signed ones inclu
 
 **A-O4 (Derived quantities).** A derived quantity is computed only in a carrier that represents every value it takes, or by arithmetic that reports, rather than returns, a result that is undefined or unrepresentable. The contour range's plateau energy and cross-plateau energy are computed in the overlap carrier the type names (§CR.10.5). Where no overlap carrier is named, the structure does not compute them.
 
-**A-O5 (Prospective totals).** A mutation that can raise a carrier's total computes each qualifying carrier's prospective total before its first write, using arithmetic that reports an unrepresentable result. It refuses if any total is unrepresentable. The prospective total is the fold of the parts the mutation will store. Under Exact Difference for that carrier, it may instead be computed as the current total with the replaced parts removed and their replacements added.
+**A-O5 (Prospective totals).** A mutation that can raise a carrier's total computes each qualifying carrier's prospective total before its first write, using arithmetic that reports an unrepresentable result. It refuses if any total is unrepresentable. The prospective total is the fold of the parts the mutation will store. Under both Exact Realised Addition and Exact Difference for that carrier, it may instead be computed as the current total with the replaced parts removed and their replacements added.
 - *Lemma:* if every prospective total lies in $R$, the written state has its total in $R$.
 
 These contracts are stated for the sequential execution model (§17.3). A concurrent realisation makes each prospective check indivisible with the writes it guards.
@@ -2435,7 +2435,7 @@ function observe(x, Δ):
     maintain_to_target(L)                      // §12.6
 ```
 
-Each carrier follows the value it actually stored. Under Exact Difference a captured prior aggregate may instead receive the stored change from the captured prior part to the new part (A-O2). The requested observation amount is not itself a change to an aggregate when a mapping rounds or saturates. Before publication, all stored folds and caches are current.
+Each carrier follows the value it actually stored. Under both Exact Realised Addition and Exact Difference a captured prior aggregate may instead receive the stored change from the captured prior part to the new part (A-O2). The requested observation amount is not itself a change to an aggregate when a mapping rounds or saturates. Before publication, all stored folds and caches are current.
 
 ---
 
@@ -2472,7 +2472,7 @@ The receiver's importance is updated from its captured prior value through the p
 
 #### 8.3.4 Step 4: G-Tree Sum Propagation
 
-Recompute each G sum from the stored own value and current child sums, beginning at the receiver and walking to the root (G-I1). Refresh affected plateau sums from their current bases. Under Exact Difference, applying the captured stored change to an identified prior aggregate is also valid (A-O2). Every fold reads current operands, so A-I1 applies when its carrier premises hold. The path cost is $O(d_{\text{geo}})$ apart from plateau maintenance.
+Recompute each G sum from the stored own value and current child sums, beginning at the receiver and walking to the root (G-I1). Refresh affected plateau sums from their current bases. Under both Exact Realised Addition and Exact Difference, applying the captured stored change to an identified prior aggregate is also valid (A-O2). Every fold reads current operands, so A-I1 applies when its carrier premises hold. The path cost is $O(d_{\text{geo}})$ apart from plateau maintenance.
 
 #### 8.3.5 Step 5: Contour Refinement
 
@@ -2896,12 +2896,12 @@ Unless the table says otherwise, a property's laws concern the type's realised o
 |---|---|---|---|
 | **Nonnegative Order** | The ledger | (i) The ledger's mathematical domain $D$ carries a total order $\preceq$ such that $(D, +, \text{zero}, \preceq)$ satisfies P0, P2, P4 and P5. (ii) Every admitted represented value is at least zero. (iii) The realised comparison agrees with $\preceq$ on represented values. The represented set need not be closed under addition. | none |
 | **Exact Realised Addition** | The ledger's addition | Mathematical addition is associative, commutative and cancellative, and has $\text{zero}$ as its identity, including for mathematical values outside the represented set. Realised addition gives the exact mathematical result whenever representable; checked addition reports an unrepresentable result instead of rounding, saturating or wrapping. Regrouped finite folds agree when their required intermediates are representable. It does not assert represented closure, nonnegativity, order compatibility, represented differences, exact sharing or aggregate currency; a fallback fold need not succeed. | none |
-| **Exact Difference** | A carrier's difference operation: Subtraction for the ledger; for the importance carrier, a difference operation it provides (under the standard configuration, the ledger's) | For represented $a$ and $b$: if some represented $d$ satisfies $a \oplus d = b$ exactly, the realised difference returns that $d$, which is unique. Otherwise it reports that no representable difference exists. | Realised addition is exact on represented values |
+| **Exact Difference** | A carrier's difference operation: Subtraction for the ledger; for the importance carrier, a difference operation it provides (under the standard configuration, the ledger's) | For represented $a$ and $b$: if some represented $d$ satisfies $a \oplus d = b$ exactly, the realised difference returns that $d$, which is unique. Otherwise it reports that no representable difference exists. | Exact Realised Addition |
 | **Bounded Share** | Range pro-ration | For every finite represented part $x$ with $\text{zero} \preceq x$, and every $0 \leq p \leq t$ with $t > 0$: the pro-rated share $s$ satisfies $\text{zero} \preceq s \preceq x$, where $s$ is the type's value for $x \cdot p / t$, rounded as range pro-ration permits. The same holds for scaling by $r \in [0, 1]$. | Nonnegative Order |
 | **Exact Overlap Carrier** | Contour-range energy (§CR.10.5) | The type names a carrier $E$ with exact realised arithmetic, whose mathematical domain is a commutative group. It also names an injective map $\iota$ from represented ledger values into $E$, with $\iota(a + b) = \iota(a) + \iota(b)$ whenever $a + b$ is represented. $E$ represents every plateau energy and cross-plateau energy of every coherent state the type admits. | Realised ledger addition is exact on represented values |
 | **Rounded Overlap Carrier** | Contour-range energy (§CR.10.5) | The type names a signed binary floating carrier $E$ that holds each represented ledger value exactly. Both quantities are computed in $E$ by rounded arithmetic, and a result may be infinite. Where an operation has no defined result, the quantity has no numeric value. The realisation reports this either as a not-a-number value of $E$ or as an explicit unavailable outcome. A not-a-number value reported this way marks an undefined derived result, not invalid stored state (§6.2.1). | Ledger values are binary floating values |
 
-A consistency policy (§2.9.1) governs comparison and certification. It says nothing about which properties a type asserts.
+A consistency policy (§2.9.1) governs comparison and certificates, not arithmetic. It says nothing about which properties a type asserts. A captured stored-change computation may establish the required current-fold value under both Exact Realised Addition and Exact Difference; otherwise current parts are folded. An opaque policy does not exclude a declared property.
 
 ### 8.9 Propagation Helpers
 
@@ -5648,7 +5648,7 @@ average since all entries have equal weight.
 
 An observation's write set includes its receiving G-node, affected G and V ancestors, nearby uncle neighborhoods, plateau bases that change, and any split or eviction it induces. The sequential model has one mutation at a time and no observer of intermediate states. Aggregates follow the actual stored values (A-O2); qualifying prospective totals and creation measures are checked before their guarded writes (A-O5, D-I5).
 
-**Shared aggregate paths.** Two observations may touch the same G or V ancestors. Exact addition is commutative, but a stored change still has to be derived from captured prior and new parts under Exact Difference; rounded refolds must use current children. A concurrent realisation makes each prospective check indivisible with its commit and publishes a coherent snapshot for queries and sampling, including current aggregate and cache values. Atomic addition by itself does not establish those obligations.
+**Shared aggregate paths.** Two observations may touch the same G or V ancestors. Exact addition is commutative, but a stored change still has to be derived from captured prior and new parts under both Exact Realised Addition and Exact Difference; rounded refolds must use current children. A concurrent realisation makes each prospective check indivisible with its commit and publishes a coherent snapshot for queries and sampling, including current aggregate and cache values. Atomic addition by itself does not establish those obligations.
 
 **Local structural paths.** Violation detection reads a node, its parent and grandparent, and the grandparent's children (§11.2). A primitive changes a bounded neighborhood around that relationship (§§11.3–11.6). Splits and evictions additionally touch the corresponding G-parent, V-parent, flags and plateau bases. Repairs of a violation at V-depth $d$ affect the levels $d$, $d-1$ and $d-2$ locally; a later side effect can schedule another repair elsewhere.
 
@@ -5697,7 +5697,7 @@ Ordinary usable state and degraded retained state are distinct. An interruption 
 The usable-graph requirements $U$:
 - **(U1) Topology.** The G-Tree is a G-shape (§7.2) satisfying G-I3. The V-Tree satisfies V-I0, V-I2 and V-I5, with two-way links and every V-node reachable. Entries and G-nodes correspond both ways (V-I4, and G-I4 or copy coherence).
 - **(U2) Flags.** V-I6, V-I6b and V-I7.
-- **(U3) Aggregates, by consistency policy.**
+- **(U3) Current aggregates and policy certificates.**
   - *Exact:* every stored aggregate is current and, under A-I1's premises, representable.
   - *Rounded:* every stored aggregate is a fresh fold of the stored parts, and each certificate (§6.2.1) is valid or marked unavailable.
   - *Opaque:* every stored aggregate is a fresh fold of the stored parts, with no numerical certification claimed.

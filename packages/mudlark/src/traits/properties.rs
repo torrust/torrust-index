@@ -6,7 +6,7 @@
 //! Properties assert laws without changing the base contract of any
 //! operation. Addition and difference properties are derived from accumulator
 //! law associations; the other properties remain direct implementations.
-//! Graph operations do not yet require these traits.
+//! Graph operations do not yet require these traits (ADR-M-046, DC-046-6).
 
 use super::{Accumulator, ExactCancellativeAddition, ExactRepresentedDifference, Proratable};
 
@@ -77,7 +77,7 @@ impl<T: Accumulator<Addition = ExactCancellativeAddition>> ExactRealisedAddition
 /// A custom type cannot implement the derived trait by hand. This complete
 /// carrier already receives the implementation from its law declaration:
 ///
-/// ```compile_fail
+/// ```compile_fail,E0119
 /// use torrust_mudlark::{Accumulator, ExactDifference, ExactCancellativeAddition,
 ///     ExactRepresentedDifference, Opaque, ValueDomain};
 /// #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
@@ -98,7 +98,7 @@ impl<T: Accumulator<Addition = ExactCancellativeAddition>> ExactRealisedAddition
 ///
 /// An unspecified declaration cannot claim the derived trait either:
 ///
-/// ```compile_fail
+/// ```compile_fail,E0271
 /// use torrust_mudlark::{Accumulator, ExactDifference, Opaque, Unspecified, ValueDomain};
 /// #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
 /// struct Local(u8);
@@ -114,6 +114,27 @@ impl<T: Accumulator<Addition = ExactCancellativeAddition>> ExactRealisedAddition
 ///     fn checked_sub(self, rhs: Self) -> Option<Self> { self.0.checked_sub(rhs.0).map(Self) }
 /// }
 /// impl ExactDifference for Local {} // E0271: difference law does not satisfy the bound.
+/// ```
+///
+/// Selecting an exact consistency policy does not supply an arithmetic law:
+///
+/// ```compile_fail,E0271
+/// use torrust_mudlark::{Accumulator, Exact, ExactDifference, Unspecified, ValueDomain};
+/// #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, PartialOrd)]
+/// struct Local(u8);
+/// impl Accumulator for Local {
+///     type Consistency = Exact;
+///     type Addition = Unspecified;
+///     type Difference = Unspecified;
+///     const DOMAIN: ValueDomain = ValueDomain::NonNegative;
+///     fn zero() -> Self { Self(0) }
+///     fn add(self, rhs: Self) -> Self { Self(self.0 + rhs.0) }
+///     fn checked_add(self, rhs: Self) -> Option<Self> { self.0.checked_add(rhs.0).map(Self) }
+///     fn sub(self, rhs: Self) -> Self { Self(self.0 - rhs.0) }
+///     fn checked_sub(self, rhs: Self) -> Option<Self> { self.0.checked_sub(rhs.0).map(Self) }
+/// }
+/// fn needs_difference<T: ExactDifference>() {}
+/// needs_difference::<Local>();
 /// ```
 pub trait ExactDifference: Accumulator<Difference = ExactRepresentedDifference> {}
 

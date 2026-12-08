@@ -392,12 +392,12 @@ A *property* is a further assertion over an operation or a carrier. It adds a gu
   - (iii) Realised comparison agrees with $\preceq$ on represented values.
   - The represented set need not be closed under addition.
 - **Exact Realised Addition** (over ledger addition). Mathematical addition is associative, commutative and cancellative, with $\text{zero}$ as identity even for unrepresented mathematical values. Realised addition agrees exactly with it whenever the result is representable; checked addition refuses other results rather than rounding, saturating or wrapping. Regrouped finite folds agree when their required intermediates are representable. This asserts neither represented closure, sign, order, a represented difference, exact sharing nor aggregate currency, and does not guarantee a successful fallback fold.
-- **Exact Difference** (per carrier, over its difference operation). Premise: realised addition is exact on represented values. If a represented $d$ with $a \oplus d = b$ exists, the realised difference returns it, and it is unique. Otherwise the operation reports that none exists.
+- **Exact Difference** (per carrier, over its difference operation). Premise: Exact Realised Addition. If a represented $d$ with $a \oplus d = b$ exists, the realised difference returns it, and it is unique. Otherwise the operation reports that none exists.
 - **Bounded Share** (over range pro-ration). Premise: Nonnegative Order. For every finite represented $x \succeq \text{zero}$ and every $0 \leq p \leq t$ with $t > 0$, the type's pro-rated share $s$ satisfies $\text{zero} \preceq s \preceq x$. The same holds for scaling by $r \in [0, 1]$.
 - **Exact Overlap Carrier.** Premise: realised ledger addition is exact. A carrier $E$ with exact arithmetic over a commutative group, and an injective $\iota$ that preserves addition. $E$ represents every plateau energy and cross-plateau energy (§9.4) of every coherent state.
 - **Rounded Overlap Carrier.** Premise: the ledger's values are binary floating values. A signed binary floating $E$ that holds each ledger value exactly, with both quantities computed in $E$ by rounded arithmetic. Results may be infinite. An undefined operation leaves the quantity with no numeric value. This is reported either as a not-a-number value, which then marks an undefined derived result and not invalid stored state (§A.8.4), or as an explicit unavailable outcome.
 
-A consistency policy governs comparison and certification only.
+A consistency policy governs comparison and certificates, not arithmetic. A captured stored-change computation may establish a required current-fold value under both Exact Realised Addition and Exact Difference; otherwise current parts are folded. An opaque policy does not exclude a declared property.
 
 ---
 
@@ -411,7 +411,7 @@ An observation $(x, \Delta)$ triggers a sequence of code maintenance operations:
 
 2. **Accumulate mass.** Validate qualifying prospective totals before writing, capture prior own and importance values, then store the ledger mapping and projected importance. The commit phase begins at the first write.
 
-3. **Propagate aggregates.** Refold G sums and V intensities from current stored parts and children along their root-ward paths. Under Exact Difference, a captured prior aggregate may instead receive the part's stored change. Each carrier follows its actual new value, not the requested amount; prospective totals were checked in validation (§A.17).
+3. **Propagate aggregates.** Refold G sums and V intensities from current stored parts and children along their root-ward paths. Under both Exact Realised Addition and Exact Difference, a captured prior aggregate may instead receive the part's stored change. Each carrier follows its actual new value, not the requested amount; prospective totals were checked in validation (§A.17).
 
 4. **Detect violations.** The importance increase may cause the entry or its tournament ancestors to exceed their uncles. Walk the tournament path, checking V-I3 at each level.
 
@@ -1493,18 +1493,18 @@ Deletion symmetric with $-1$. Every element shifts in exactly one component. No 
 
 *Proof.* Lemma A.17.1 and the initial-segment property. $\square$
 
-**Proposition A.17.3.** In a coherent state, folds (a) to (g) are bounded. G-I1 and V-I1/V-I4 give disjoint decompositions of stored parts; plateau and contour bases are non-ancestral (§9.4); and a range sum uses at most one share of each own part. An upward refold reads only current operands. Under Exact Difference for the ledger, (g) equals a node's sum less its own value. Without that property the equality can fail: with aggregation $\max$, own value $5$ and child aggregate $2$, the node aggregate is $5$, yet $5$ less $5$ is not $2$. $\square$
+**Proposition A.17.3.** In a coherent state, folds (a) to (g) are bounded. G-I1 and V-I1/V-I4 give disjoint decompositions of stored parts; plateau and contour bases are non-ancestral (§9.4); and a range sum uses at most one share of each own part. An upward refold reads only current operands. Under both Exact Realised Addition and Exact Difference for the ledger, (g) equals a node's sum less its own value. Without that conjunction the equality can fail: with aggregation $\max$, own value $5$ and child aggregate $2$, the node aggregate is $5$, yet $5$ less $5$ is not $2$. $\square$
 
 **Producer contracts.** The structure adopts:
 - **A-O1.** No designated fold is performed on a state that stores a moving part at both its source and its destination. Derived quantities are not constrained.
-- **A-O2.** At every publication boundary, every stored aggregate is current. Within a mutation, an aggregate is read as an operand only while it is current. An aggregate is made current either by recomputation from current operands, or, under Exact Difference, by a stored change. For a stored change, the part's prior and new values are captured before the part is overwritten, and the update uses the aggregate's identified prior-state value. An aggregate is never changed by a requested amount the part did not receive. Each carrier follows its own stored change.
+- **A-O2.** At every publication boundary, every stored aggregate is current. Within a mutation, an aggregate is read as an operand only while it is current. An aggregate is made current either by recomputation from current operands, or, under both Exact Realised Addition and Exact Difference, by a stored change. For a stored change, the part's prior and new values are captured before the part is overwritten, and the update uses the aggregate's identified prior-state value. An aggregate is never changed by a requested amount the part did not receive. Each carrier follows its own stored change.
 - **A-O3.** A partial range sum on a ledger meeting A-I1's premises uses the type's share under Bounded Share, and otherwise the lesser of the share and the part.
 - **A-O4.** A derived quantity is computed only in a carrier that represents every value it takes, or by arithmetic that reports undefined or unrepresentable results. The two contour quantities are computed only in a named overlap carrier.
-- **A-O5.** Each qualifying prospective total is computed before the first write, with arithmetic that reports unrepresentable results, and the mutation refuses if any total is unrepresentable. Under Exact Difference, the total may be computed by removing the replaced parts and adding their replacements.
+- **A-O5.** Each qualifying prospective total is computed before the first write, with arithmetic that reports unrepresentable results, and the mutation refuses if any total is unrepresentable. Under both Exact Realised Addition and Exact Difference, the total may be computed by removing the replaced parts and adding their replacements.
 
 **Lemma A.17.4 (A-O1).** Withdrawing before depositing passes through the pointwise minimum of the two endpoint states. Publishing a fully built state has no intermediate state. $\square$
 
-**Lemma A.17.5 (A-O2).** Under Exact Difference, combining a captured prior-state aggregate with $d$, where $o \oplus d = o'$ (or with the inverse change for a decrease), yields a current aggregate. So does recomputation from current operands. An update that is neither leaves an aggregate that Theorem A.17.2 does not bound. $\square$
+**Lemma A.17.5 (A-O2).** Under both Exact Realised Addition and Exact Difference, combining a captured prior-state aggregate with $d$, where $o \oplus d = o'$ (or with the inverse change for a decrease), yields a current aggregate. So does recomputation from current operands. An update that is neither leaves an aggregate that Theorem A.17.2 does not bound. $\square$
 
 **Lemma A.17.6 (A-O3).** The share actually used is at most its part, so it is a share in the sense of these definitions. Where the exact share $x p / t$ is defined, it is at most $x$. A capped share therefore lies, in the order, between the type's share and the exact share; for real-valued shares, it is no farther from the exact share. The statement holds share by share. $\square$
 
@@ -1538,7 +1538,7 @@ Everything is stated for the sequential execution model (§A.18). Liveness and c
 - **$U$, the usable-graph requirements.**
   - **(U1) Topology.** The G-Tree is a G-shape (§A.11) satisfying G-I3 (§2.4). The V-Tree satisfies V-I0, V-I2 and V-I5 (§2.4), with two-way links and every V-node reachable. Entries and G-nodes correspond both ways (V-I4, and G-I4 or copy coherence, §2.4).
   - **(U2) Flags.** V-I6, V-I6b and V-I7 (§2.4).
-  - **(U3) Aggregates, by consistency policy (§3.2).**
+  - **(U3) Current aggregates and policy certificates (§3.2).**
     - *Exact:* every stored aggregate is current and, under A-I1's premises (§A.17), representable.
     - *Rounded:* every stored aggregate is a fresh fold of the stored parts, and each certificate (§A.8.4) is valid or marked unavailable.
     - *Opaque:* every stored aggregate is a fresh fold of the stored parts, with no numerical certification claimed.

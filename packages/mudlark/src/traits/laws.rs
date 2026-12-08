@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Torrust project contributors
 
-//! Library-owned declarations about represented arithmetic.
+//! Library-owned declarations about represented arithmetic (ADR-M-046, DC-046-6).
 
 use super::Accumulator;
 
@@ -107,7 +107,7 @@ pub struct ExactRepresentedDifference;
 ///
 /// A library law type must be used for the association:
 ///
-/// ```compile_fail
+/// ```compile_fail,E0277
 /// use torrust_mudlark::{Accumulator, Opaque, Unspecified, ValueDomain};
 /// #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
 /// struct Local(u8);

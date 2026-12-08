@@ -59,7 +59,7 @@
 //! | [`u64_sub_underflow_panics`] | underflow panics in debug builds |
 //! | [`u64_add_overflow_panics`] | overflow panics in debug builds |
 //! | [`unsigned_arithmetic_properties`] | optional property bounds and checked difference on unsigned types |
-//! | [`declared_arithmetic_laws_select_replacement`] | Qualified, mixed and unspecified declarations select checked replacement or fresh folding |
+//! | [`declared_arithmetic_laws_select_replacement`] | Qualified, addition-only, difference-only and unspecified declarations select checked replacement or fresh folding under ADR-M-046 DC-046-6 |
 //!
 //! ## Inspectable
 //!
@@ -195,6 +195,32 @@ impl Accumulator for AdditionOnly {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+struct DifferenceOnly(u8);
+
+impl Accumulator for DifferenceOnly {
+    type Consistency = Opaque;
+    type Addition = Unspecified;
+    type Difference = ExactRepresentedDifference;
+    const DOMAIN: ValueDomain = ValueDomain::NonNegative;
+
+    fn zero() -> Self {
+        Self(0)
+    }
+    fn add(self, other: Self) -> Self {
+        Self(self.0 + other.0)
+    }
+    fn checked_add(self, other: Self) -> Option<Self> {
+        self.0.checked_add(other.0).map(Self)
+    }
+    fn sub(self, other: Self) -> Self {
+        Self(self.0 - other.0)
+    }
+    fn checked_sub(self, other: Self) -> Option<Self> {
+        self.0.checked_sub(other.0).map(Self)
+    }
+}
+
 #[test]
 fn declared_arithmetic_laws_select_replacement() {
     fn qualified<T: ExactRealisedAddition + ExactDifference>() {}
@@ -209,6 +235,10 @@ fn declared_arithmetic_laws_select_replacement() {
     );
     assert_eq!(
         crate::traits::checked_replacement(AdditionOnly(10), AdditionOnly(3), AdditionOnly(5)),
+        None
+    );
+    assert_eq!(
+        crate::traits::checked_replacement(DifferenceOnly(10), DifferenceOnly(3), DifferenceOnly(5)),
         None
     );
     assert_eq!(crate::traits::checked_replacement(10.0f64, 3.0, 5.0), None);

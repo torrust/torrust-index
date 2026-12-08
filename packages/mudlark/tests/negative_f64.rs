@@ -218,36 +218,17 @@ fn release_exact_cancellation_to_zero() {
 /// explicit invariant inspection reports the remaining violation.
 #[test]
 fn signed_negative_delta_reports_residuals() {
-    let result = panic::catch_unwind(|| {
-        let mut g: GvGraph<u64, SignedF64, 8> = GvGraph::new(signed_config());
-        for _ in 0..20 {
-            g.observe(42u64, SignedF64(10.0));
-        }
-        g.observe(200u64, SignedF64(1.0));
-        g.observe(200u64, SignedF64(-5.0));
-        g
-    });
-
-    match result {
-        Err(payload) => {
-            assert!(
-                panic_message(&payload).contains("residual violations"),
-                "unexpected panic: {}",
-                panic_message(&payload)
-            );
-        }
-        Ok(g) => {
-            let errors = check_all_invariants(&g);
-            if !errors.violations.is_empty() {
-                let has_v_i3 = errors.violations.iter().any(|e| e.contains("V-I3"));
-                eprintln!(
-                    "Invariant violations (expected): {} total, \
-                     V-I3 present: {has_v_i3}",
-                    errors.violations.len()
-                );
-            }
-        }
+    let mut g: GvGraph<u64, SignedF64, 8> = GvGraph::new(signed_config());
+    for _ in 0..20 {
+        g.observe(42u64, SignedF64(10.0));
     }
+    g.observe(200u64, SignedF64(1.0));
+    g.observe(200u64, SignedF64(-5.0));
+    let report = check_all_invariants(&g);
+    assert!(
+        report.violations.iter().any(|message| message.contains("V-I3")),
+        "signed residual must remain visible: {report:?}"
+    );
 }
 
 /// Negative deltas can cause the rebalancer to panic, or — if the
