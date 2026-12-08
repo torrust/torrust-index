@@ -945,18 +945,9 @@ impl<V: Accumulator> Tracked<V> {
     }
 
     /// Attach an unavailable enclosure to a diagnostic plateau scalar.
-    #[cfg(all(debug_assertions, not(feature = "dynamic-contour-tracking")))]
+    #[cfg(any(debug_assertions, feature = "dynamic-contour-tracking"))]
     pub(crate) fn uncertified_plateau<C: crate::Coordinate>(plateau: &crate::plateau::Plateau<C, V>) -> Self {
         Self::stored(plateau.sum, unavailable_radius::<V>())
-    }
-
-    /// Form a comparison-only pair for a detached replay of a plateau.
-    #[cfg(feature = "dynamic-contour-tracking")]
-    pub(crate) const fn diagnostic_plateau<C: crate::Coordinate>(
-        plateau: &crate::plateau::Plateau<C, V>,
-        radius: <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius,
-    ) -> Self {
-        Self::stored(plateau.sum, radius)
     }
 
     /// Compare a public scalar result against a derived pair in debug diagnostics.

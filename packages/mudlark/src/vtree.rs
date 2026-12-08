@@ -308,7 +308,14 @@ pub fn invalidate_depth_subtree<V: Accumulator>(vnodes: &Arena<VNode<V>>, root: 
 pub fn update_parent_cached_intensity<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, child_id: VSlotPointer, new_intensity: V) {
     let parent = vnodes.get(child_id.index()).parent;
     let child_pair = vnodes.get(child_id.index()).intensity_pair();
-    debug_assert_eq!(child_pair.parts().0, new_intensity);
+    debug_assert!(
+        child_pair.parts().0 == new_intensity
+            || (child_pair.parts().0.partial_cmp(&child_pair.parts().0).is_none()
+                && new_intensity.partial_cmp(&new_intensity).is_none())
+            || crate::traits::consistency::image_bits(child_pair.parts().0)
+                .zip(crate::traits::consistency::image_bits(new_intensity))
+                .is_some_and(|(actual, supplied)| actual == supplied)
+    );
     let Some(p_id) = parent else { return };
     let p = vnodes.get_mut(p_id.index());
     if let VKind::Structural { children, .. } = &mut p.kind
@@ -329,7 +336,14 @@ pub fn replace_child_in_parent<V: Accumulator>(
     new_intensity: V,
 ) {
     let child_pair = vnodes.get(new_child.index()).intensity_pair();
-    debug_assert_eq!(child_pair.parts().0, new_intensity);
+    debug_assert!(
+        child_pair.parts().0 == new_intensity
+            || (child_pair.parts().0.partial_cmp(&child_pair.parts().0).is_none()
+                && new_intensity.partial_cmp(&new_intensity).is_none())
+            || crate::traits::consistency::image_bits(child_pair.parts().0)
+                .zip(crate::traits::consistency::image_bits(new_intensity))
+                .is_some_and(|(actual, supplied)| actual == supplied)
+    );
     let p = vnodes.get_mut(parent.index());
     if let VKind::Structural { children, .. } = &mut p.kind {
         children.replace_child_pair(old_child, new_child, child_pair);

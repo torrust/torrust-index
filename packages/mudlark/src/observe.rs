@@ -119,7 +119,9 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         // The O(n) audit runs in debug builds and when DEBUG tracing is active.
         if cfg!(debug_assertions) || tracing::enabled!(tracing::Level::DEBUG) {
             let remaining = crate::diagnostic::audit_violations(&self.vnodes, &self.violations, "POST-OBSERVE");
-            debug_assert!(remaining.is_empty(), "POST-OBSERVE: residual violations: {remaining:?}");
+            if V::DOMAIN == crate::traits::ValueDomain::NonNegative {
+                debug_assert!(remaining.is_empty(), "POST-OBSERVE: residual violations: {remaining:?}");
+            }
         }
 
         #[cfg(feature = "dynamic-contour-tracking")]

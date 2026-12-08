@@ -4330,7 +4330,7 @@ function remove_terminal(v):
     withdraw_g_child_part(g)
     unlink_child(p, g)
     p.own ← receiving_own
-    refold_g_ancestors_and_affected_plateaus()
+    refold_g_ancestors()
 
     if g.sum is not a proven exact zero identity:
         raise_parent_v_entry_in_resulting_topology(p)
@@ -4340,8 +4340,9 @@ function remove_terminal(v):
     refresh_exposure_and_terminal_flags(p)
     enqueue_old_and_new_uncles_after_removal()
     refresh_v_caches_and_count_evidence()
+    deallocate_unlinked_g_node(g)
     rebuild_affected_plateau_bases_and_sums()
-    destroy_unlinked_entry_and_node(v, g)
+    reconcile_unchanged_affected_plateau_references()
     repair_queued_candidates_before_ready_publication()
 ```
 

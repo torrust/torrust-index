@@ -219,9 +219,9 @@ fn release_exact_cancellation_to_zero() {
     );
 }
 
-/// After building structure, a negative delta can create
-/// irresolvable V-I3 violations — the rebalancer's safety net
-/// panics with "residual violations".
+/// After building structure, a negative delta can leave native V-I3
+/// violations. Signed residual audits are diagnostic in both profiles;
+/// explicit invariant inspection reports the remaining violation.
 #[test]
 #[cfg(not(debug_assertions))]
 fn release_negative_delta_causes_irresolvable_violations() {

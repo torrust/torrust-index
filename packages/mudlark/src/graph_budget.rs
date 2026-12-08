@@ -246,7 +246,6 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
                 continue;
             }
 
-            self.arm();
             evict::evict_tip(self, v_id);
             evicted += 1;
 

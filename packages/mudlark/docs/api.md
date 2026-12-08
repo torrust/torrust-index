@@ -469,8 +469,9 @@ Methods (require `V: Weighable`): `snr() -> Option<f64>`
 >
 > In exact arithmetic, refinement is the child contribution $R=S-B$.
 > The struct stores it as a field (DC-021-2 Option C). Graph extraction
-> folds the current child sums, preserving their represented result and
-> evidence. Rounded `total − baseline` can have different scalar bits.
+> folds the current child sums for the scalar refinement. The image does
+> not carry that fold's evidence. Rounded `total − baseline` can have
+> different scalar bits.
 >
 > **`baseline` and `total` are authoritative.** The PEWEI reconstruction
 > code (`descend`) reads only those two fields; it never touches
@@ -1517,11 +1518,11 @@ checked operation count with its history flags. The radius encloses the
 exact combination of currently represented leaves, not the original
 observation stream. Count evidence remains an independent companion;
 its premise may fail or its count may exhaust while a fresh radius still
-supports an assessment. Derived G/V values and cached child copies are
-stored with their evidence as private pairs. Plateau value and evidence
-updates use one owner, while the public plateau and image shapes remain
-scalar-valued. `WithinBound` means the compared intervals
-overlap under applicable evidence, not exact scalar equality. Missing,
+supports an assessment. Derived G/V values use private paired storage;
+cached child values and radii occupy private parallel arrays. Plateau
+value and evidence updates use one owner, while the public plateau and
+image shapes remain scalar-valued. `WithinBound` means the compared
+intervals overlap under applicable evidence, not exact scalar equality. Missing,
 unsupported or nonfinite evidence yields `Indeterminate`, never a
 numerical success. Signed cancellation can make an otherwise finite
 bound too broad to certify a useful relation. Exact policies retain

@@ -472,7 +472,14 @@ pub fn contract<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlotPointer) -
     let m_terminal = a_terminal || b_terminal;
     let isolate_pair = vnodes.get(isolate.0.index()).intensity_pair();
     let merged_pair = vnodes.get(m_id.index()).intensity_pair();
-    debug_assert_eq!(merged_int, merged_pair.parts().0);
+    debug_assert!(
+        merged_int == merged_pair.parts().0
+            || (merged_int.partial_cmp(&merged_int).is_none()
+                && merged_pair.parts().0.partial_cmp(&merged_pair.parts().0).is_none())
+            || crate::traits::consistency::image_bits(merged_int)
+                .zip(crate::traits::consistency::image_bits(merged_pair.parts().0))
+                .is_some_and(|(computed, stored)| computed == stored)
+    );
 
     let p_node = vnodes.get_mut(p.index());
     if let VKind::Structural { children, has_evictable } = &mut p_node.kind {
@@ -1841,10 +1848,15 @@ fn rebalance_with_state<C: Coordinate, V: Accumulator + Inspectable>(
         if !remaining.is_empty() {
             tracing::error!(?remaining, "rebalance residual governance violations");
         }
-        debug_assert!(
-            remaining.is_empty(),
-            "rebalance finished with residual violations: {remaining:?}"
-        );
+        // Signed values retain native ordering without a stopping theorem.
+        // Keep their residuals diagnostic, as in release, while retaining
+        // the assertion for the nonnegative governance domain.
+        if V::DOMAIN == ValueDomain::NonNegative {
+            debug_assert!(
+                remaining.is_empty(),
+                "rebalance finished with residual violations: {remaining:?}"
+            );
+        }
     }
 
     new_gnodes

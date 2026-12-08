@@ -14,8 +14,6 @@
 type PlateauBasisEntry<C, V> = (BasisEdge<C>, u32, C, Endpoint<C>, V);
 #[cfg(feature = "dynamic-contour-tracking")]
 type TrackedBasisEntry<C, V> = (GSlotPointer, BasisEdge<C>, u32, C, Endpoint<C>, V);
-#[cfg(feature = "dynamic-contour-tracking")]
-type Radius<V> = <<V as Accumulator>::Consistency as crate::traits::consistency::private::SealedPolicy<V>>::Radius;
 
 #[cfg(feature = "dynamic-contour-tracking")]
 pub struct AbsorptionPlateauSnapshot<C: Coordinate> {
@@ -223,6 +221,42 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         self.plateaus.get_mut(&key).expect("maintained plateau").sum = sum;
     }
 
+    /// Remove one evidence key to exercise the independent mirror check.
+    #[cfg(all(test, feature = "dynamic-contour-tracking"))]
+    pub(crate) fn remove_plateau_radius_for_test(&mut self, key: BasisEdge<C>) {
+        self.plateau_radii.remove_radius(radius_permit(), &key);
+    }
+
+    /// Check that every maintained value key has one evidence key.
+    #[cfg(all(test, feature = "dynamic-contour-tracking"))]
+    pub(crate) fn plateau_evidence_keys_match_for_test(&self) -> bool {
+        self.plateau_radii
+            .radius_len(radius_permit())
+            .is_none_or(|len| len == self.plateaus.len())
+            && self
+                .plateaus
+                .keys()
+                .all(|key| self.plateau_radii.contains_radius(radius_permit(), key))
+    }
+
+    /// Install synthetic plateau values with unavailable evidence at the same keys.
+    #[cfg(all(test, feature = "dynamic-contour-tracking"))]
+    pub(crate) fn replace_plateau_values_for_test(&mut self, plateaus: std::collections::BTreeMap<BasisEdge<C>, Plateau<C, V>>) {
+        let mut radii: <<V as Accumulator>::Consistency as crate::traits::consistency::private::SealedPolicy<V>>::PlateauRadii<
+            C,
+        > = RadiusMap::empty(radius_permit());
+        for &key in plateaus.keys() {
+            radii.put_radius(radius_permit(), key, crate::traits::consistency::unavailable_radius::<V>());
+        }
+        self.replace_plateau_maps(plateaus, radii);
+    }
+
+    /// Clear a synthetic mirror and its evidence before rebuilding it.
+    #[cfg(all(test, feature = "dynamic-contour-tracking"))]
+    pub(crate) fn clear_plateaus_for_test(&mut self) {
+        self.replace_plateau_maps(std::collections::BTreeMap::new(), RadiusMap::empty(radius_permit()));
+    }
+
     /// Apply a maintained plateau update while its value and evidence are held together.
     #[cfg(feature = "dynamic-contour-tracking")]
     fn update_plateau_sum_pair(
@@ -375,11 +409,15 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
                 {
                     report.violations.push(format!("C13: plateau geometry differs at {key:?}"));
                 }
-                let static_radius = Self::static_plateau_radius(rebuilt_radii.as_ref(), key, static_plateau.sum);
+                let static_pair = rebuilt_radii
+                    .as_ref()
+                    .and_then(|radii| radii.get(&key).copied())
+                    .filter(|pair| pair.parts().0 == static_plateau.sum)
+                    .unwrap_or_else(|| crate::traits::consistency::Tracked::uncertified_plateau(static_plateau));
                 crate::invariants::assess_tracked(
                     "C13",
                     self.plateau_sum_pair(key),
-                    crate::traits::consistency::Tracked::diagnostic_plateau(static_plateau, static_radius),
+                    static_pair,
                     &self.consistency_evidence,
                     detached_stages,
                     crate::traits::consistency::RelationKind::Plateau,
@@ -450,24 +488,6 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
             tracing::error!(dump = %crate::invariants::dump_gtree::<C, V, N>(self), "G-TREE DUMP");
         }
         crate::invariants::emit_mutation_report(&report, label);
-    }
-
-    #[cfg(feature = "dynamic-contour-tracking")]
-    fn static_plateau_radius(
-        rebuilt: Option<&BTreeMap<BasisEdge<C>, crate::traits::consistency::Tracked<V>>>,
-        key: BasisEdge<C>,
-        sum: V,
-    ) -> Radius<V> {
-        rebuilt
-            .and_then(|radii| radii.get(&key))
-            .map_or_else(crate::traits::consistency::unavailable_radius::<V>, |tracked| {
-                let (rebuilt_sum, radius) = tracked.parts();
-                if rebuilt_sum == sum {
-                    radius
-                } else {
-                    crate::traits::consistency::unavailable_radius::<V>()
-                }
-            })
     }
 
     #[cfg(feature = "dynamic-contour-tracking")]

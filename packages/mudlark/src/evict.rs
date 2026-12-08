@@ -27,7 +27,7 @@ thread_local! {
 /// Evict a single terminal G-node via its V-entry (ADR-M-014).
 ///
 /// Performs:
-/// 1. Capture the old receiving and removal neighborhoods.
+/// 1. Validate both membership identities and capture the old removal path.
 /// 2. Remove the child's V-entry and refold its removal path.
 /// 3. Unlink the G-child and deposit its value into the parent together.
 /// 4. Refresh G sums, then raise the receiving V-entry and its path.
@@ -38,7 +38,7 @@ thread_local! {
 ///
 /// # Panics
 ///
-/// - If the V-entry is not backed by a terminal G-node.
+/// - If the V-entry is not backed by a terminal G-node with matching links.
 /// - If the G-node has no parent (G-root eviction is forbidden).
 #[allow(clippy::too_many_lines)] // Plateau maintenance adds ~40 lines.
 pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
@@ -57,7 +57,7 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     // Read the backing G-node from the V-entry.
     let gnode_id = match &graph.vnodes.get(v_id.index()).kind {
         VKind::Entry { gnode, is_evictable, .. } => {
-            debug_assert!(*is_evictable, "evict_tip: V-entry {} is not evictable", v_id.index());
+            assert!(*is_evictable, "evict_tip: V-entry {} is not evictable", v_id.index());
             *gnode
         }
         VKind::Structural { .. } => panic!("evict_tip: V-node {} is structural, not an entry", v_id.index()),
@@ -74,13 +74,32 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
         .parent
         .expect("evict_tip: terminal G-node must have a parent");
     span.record("parent", parent_id.index());
+    let child = graph.gnodes.get(gnode_id.index());
+    assert!(child.is_terminal(), "evict_tip: backing G-node is not terminal");
+    assert_eq!(child.entry, Some(v_id), "evict_tip: G-node and V-entry identities differ");
+    let parent = graph.gnodes.get(parent_id.index());
+    let child_is_left = if parent.left == Some(gnode_id) {
+        true
+    } else if parent.right == Some(gnode_id) {
+        false
+    } else {
+        panic!(
+            "evict_tip: G-node {} is not a child of parent {}",
+            gnode_id.index(),
+            parent_id.index()
+        );
+    };
+    let parent_entry = parent.entry.expect("evict_tip: parent must have V-entry (has dependents)");
+    assert!(
+        matches!(&graph.vnodes.get(parent_entry.index()).kind, VKind::Entry { gnode, .. } if *gnode == parent_id),
+        "evict_tip: parent G-node and V-entry identities differ"
+    );
 
     // ── 1. Absorption: parent.own += child.sum (ADR-M-014) ────────
     let child_pair = graph.gnodes.get(gnode_id.index()).sum_pair();
     let child_sum = child_pair.parts().0;
     let old_parent_own = graph.gnodes.get(parent_id.index()).own_value();
     let parent_pair_before = graph.gnodes.get(parent_id.index()).sum_pair();
-    let child = graph.gnodes.get(gnode_id.index());
     // A terminal zero is a represented leaf identity. Keep unchanged
     // parent values, including their IEEE zero sign.
     let zero_child = child.is_terminal() && child.own_value() == V::zero() && child_sum == V::zero();
@@ -97,11 +116,6 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
         crate::graph::validate_prospective_own(value);
         Some(value)
     };
-    let parent_entry = graph
-        .gnodes
-        .get(parent_id.index())
-        .entry
-        .expect("evict_tip: parent must have V-entry (has dependents)");
     // Capture the removal neighborhood while every old V identity is live.
     let v_parent = graph.vnodes.get(v_id.index()).parent;
     let (child_count, change_point, collapse_sibling) = v_parent.map_or((0, None, None), |p| {
@@ -141,23 +155,23 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     graph.v_root = vtree::vtree_remove_leaf(&mut graph.vnodes, &mut graph.gnodes, v_id, graph.v_root);
     #[cfg(test)]
     PANIC_AFTER_V_REMOVAL.with(|flag| {
-        assert!(!flag.replace(false), "interrupted between absorption transfer phases");
+        if flag.replace(false) {
+            assert!(
+                graph.gnodes.get(parent_id.index()).own_value() == old_parent_own,
+                "receiving own changed before source removal completed"
+            );
+            panic!("interrupted between absorption transfer phases");
+        }
     });
 
     // Unlink and deposit are adjacent: no designated fold observes both
     // the source G leaf and its replacement in the parent's own slot.
     {
         let p = graph.gnodes.get_mut(parent_id.index());
-        if p.left == Some(gnode_id) {
+        if child_is_left {
             p.left = None;
-        } else if p.right == Some(gnode_id) {
-            p.right = None;
         } else {
-            panic!(
-                "evict_tip: G-node {} is not a child of parent {}",
-                gnode_id.index(),
-                parent_id.index()
-            );
+            p.right = None;
         }
     }
     if let Some(new_parent_own) = new_parent_own {

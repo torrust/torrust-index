@@ -28,6 +28,8 @@
 //! | [`evict_both_children_makes_parent_terminal`] | both children evicted → parent regains terminal + exposed status |
 //! | [`zero_child_preserves_parent_scalar_bits`] | zero absorption keeps receiving pairs and skips G/plateau numerical walks |
 //! | [`interrupted_absorption_refuses_reuse`] | an interruption between V removal and G transfer permanently refuses later mutation |
+//! | [`broken_absorption_link_refuses_before_write`] | corrupt G membership refuses without interrupting or changing the graph |
+//! | [`public_eviction_refuses_broken_membership_at_the_commit_boundary`] | first-candidate refusal stays ready; refusal after an earlier removal interrupts |
 //! | [`standalone_eviction_interruption_retains_owner`] | Committed removal and empty trailing evidence writes keep refusal armed |
 //! | [`evict_after_observations_conserves_energy`] | eviction after additional observations still conserves energy |
 //!
@@ -293,7 +295,10 @@ fn standalone_eviction_interruption_retains_owner() {
 #[test]
 fn interrupted_absorption_refuses_reuse() {
     let mut graph = graph_with_split();
+    graph.observe(0, 1);
     let child_entry = left_entry(&graph);
+    let child_id = graph.gnodes.get(graph.g_root().index()).left.expect("left child");
+    assert_ne!(graph.gnodes.get(child_id.index()).sum_value(), 0);
     crate::evict::PANIC_AFTER_V_REMOVAL.with(|flag| flag.set(true));
     let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         graph.with_test_mutation(|scope| evict_tip(scope, child_entry));
@@ -312,6 +317,89 @@ fn interrupted_absorption_refuses_reuse() {
         .map(String::as_str)
         .or_else(|| payload.downcast_ref::<&str>().copied());
     assert_eq!(message, Some("graph mutation refused: interrupted commit"));
+}
+
+#[test]
+fn broken_absorption_link_refuses_before_write() {
+    let mut graph = graph_with_split();
+    let child_entry = left_entry(&graph);
+    let root = graph.g_root();
+    let child = graph.gnodes.get(root.index()).left.expect("left child");
+    graph.gnodes.get_mut(root.index()).left = None;
+    let before = format!("{graph:?}");
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        graph.with_test_mutation(|scope| evict_tip(scope, child_entry));
+    }));
+    let payload = refused.expect_err("broken child link must refuse eviction");
+    let message = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied());
+    let expected = format!(
+        "evict_tip: G-node {} is not a child of parent {}",
+        child.index(),
+        root.index()
+    );
+    assert_eq!(message, Some(expected.as_str()));
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
+    assert_eq!(format!("{graph:?}"), before);
+}
+
+#[test]
+fn public_eviction_refuses_broken_membership_at_the_commit_boundary() {
+    fn break_link(graph: &mut GvGraph<u64, u64, 4>, entry: VSlotPointer) -> String {
+        let VKind::Entry { gnode: child, .. } = graph.vnodes.get(entry.index()).kind else {
+            panic!("candidate must be a V-entry");
+        };
+        let parent = graph
+            .gnodes
+            .get(child.index())
+            .parent
+            .expect("candidate must have a G-parent");
+        let p = graph.gnodes.get_mut(parent.index());
+        if p.left == Some(child) {
+            p.left = None;
+        } else {
+            assert_eq!(p.right, Some(child));
+            p.right = None;
+        }
+        format!(
+            "evict_tip: G-node {} is not a child of parent {}",
+            child.index(),
+            parent.index()
+        )
+    }
+    fn payload_text(payload: &(dyn std::any::Any + Send)) -> &str {
+        payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .expect("string panic payload")
+    }
+
+    let mut first = graph_with_split();
+    first.live_depth_evict = 0;
+    let candidates = scan_for_candidates(&first);
+    assert!(candidates.len() >= 2, "split must offer a later candidate");
+    let expected = break_link(&mut first, candidates[0]);
+    let before = format!("{first:?}");
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| first.check_evictions()));
+    let payload = refused.expect_err("first candidate must refuse");
+    assert_eq!(payload_text(&*payload), expected);
+    assert_eq!(first.commit_state, crate::graph::CommitState::Ready);
+    assert_eq!(format!("{first:?}"), before);
+
+    let mut later = graph_with_split();
+    later.live_depth_evict = 0;
+    let candidates = scan_for_candidates(&later);
+    assert!(candidates.len() >= 2, "split must offer a later candidate");
+    let expected = break_link(&mut later, candidates[1]);
+    let before_evictions = later.structural_mutation_counts().evictions;
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| later.check_evictions()));
+    let payload = refused.expect_err("later candidate must refuse after an eviction");
+    assert_eq!(payload_text(&*payload), expected);
+    assert!(later.structural_mutation_counts().evictions > before_evictions);
+    assert_eq!(later.commit_state, crate::graph::CommitState::Interrupted);
 }
 
 /// Return the V-entry id for a G-node's right child.

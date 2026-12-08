@@ -293,7 +293,7 @@ fn make_graph_with_topology(build_tree: impl FnOnce(&mut Arena<GNode<u64, u64>>)
     let built = graph.build_plateaus();
 
     // Install them into the graph's mirror.
-    graph.plateaus = built;
+    graph.replace_plateau_values_for_test(built);
     graph.plateau_basis = PlateauBasis::new();
 
     // Reconstruct plateau_basis by DFS — same as build_plateaus but
@@ -378,7 +378,7 @@ fn compare_build_vs_collect_place(graph: &mut GvGraph<u64, u64, 8>) -> (PlateauM
     let built = graph.build_plateaus();
 
     // Clear the mirror.
-    graph.plateaus.clear();
+    graph.clear_plateaus_for_test();
     graph.plateau_basis = crate::plateau::PlateauBasis::new();
     graph.pending_p_i4.clear();
 

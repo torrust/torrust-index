@@ -525,7 +525,7 @@ exist on the struct. All maintenance hooks compile to no-ops.
   AND `v_depth > D_evict` AND not G-root.
 - **Scan:** `scan_for_candidates()` — pre-order DFS with
   `has_evictable` pruning.
-- **Tip eviction (ADR-M-014):** `evict_tip()` captures both old neighborhoods, removes the child's V leaf and refolds its path, then unlinks the G child and deposits its value into the parent without an intervening designated fold. It refreshes the G and receiving V paths, repairs affected plateau expressions, enqueues both dependency paths and deallocates the G node. The enclosing operation drains the queue before publication.
+- **Tip eviction (ADR-M-014):** `evict_tip()` validates the G/V identities and captures the old V removal neighborhood, receiving entry identity and affected plateau keys before writing. It removes the child's V leaf and refolds its path, then unlinks the G child and deposits its value into the parent without an intervening designated fold. It refreshes the G and receiving V paths, repairs affected plateau expressions, enqueues both dependency paths and deallocates the G node. The enclosing operation drains the queue before publication.
 - **Two-phase pattern:** collect candidates, then re-verify and evict.
   Bounded mode stops after a budget-derived limit.
 - **Wiring:** `observe()` triggers eviction automatically when
@@ -560,8 +560,8 @@ Each V-entry is classified by backing G-node state:
 
 - `Terminal` — leaf G-node (no G-children).
 - `Transition` — internal or semi-internal G-node. Stores
-  `baseline` (g.own), `total` (g.sum), `refinement` (total −
-  baseline). `snr()` returns `Option<f64>`.
+  `baseline` (g.own), `total` (g.sum), and scalar `refinement`
+  (the fold of current G-child sums). `snr()` returns `Option<f64>`.
 
 Empty / zero-intensity trees emit 1 layer with 1 zero-intensity
 terminal. All types serde-gated. Implementation lives in

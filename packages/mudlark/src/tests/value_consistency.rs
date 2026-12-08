@@ -17,6 +17,9 @@
 //! | [`interrupted_mutation_refuses_reuse_without_refolding`] | Interrupted folds cannot authorize reuse |
 //! | [`eviction_refuses_interrupted_graph_without_eligible_tip`] | Eviction refuses even without an eligible tip |
 //! | [`ineligible_graph_mutations_complete_without_numerical_governance`] | Signed and nonfinite mutations complete under common readiness; zero decay re-establishes finite governance after repair |
+//! | [`signed_opposite_infinities_keep_cache_copying`] | NaN sums remain copyable after opposite signed infinities meet |
+//! | [`opaque_signed_nan_sum_keeps_cache_copying`] | An unordered custom scalar does not make cache copying panic |
+//! | [`signed_opposite_infinities_keep_native_residuals_diagnostic`] | Signed native residuals remain diagnostic through observation and eviction |
 //! | [`coherence_partition_separates_numerical_findings_from_storage_failures`] | Numerical findings do not erase storage checks |
 //! | [`queue_oracle_covers_observation_raise_and_lower`] | Candidate coverage across local entry changes |
 //! | [`queue_oracle_covers_absorption_and_removal`] | Candidate coverage across entry replacement and removal |
@@ -38,7 +41,7 @@
 //! | [`count_is_monotonic_and_clone_preserves_it`] | Lifetime count and no-op decay |
 //! | [`decay_validates_whole_buffer_once`] | Uniform and selective attenuation are evaluated once and refused before any write |
 //! | [`exact_evidence_has_no_layout_cost`] | Evidence and node layouts |
-//! | [`plateau_value_and_evidence_keys_survive_refolds`] | Normalization and refolding preserve the paired plateau key set |
+//! | [`plateau_value_and_evidence_keys_survive_refolds`] | Multi-key normalization restores a missing value and evidence key before refolding |
 //! | [`diagnostic_folds_do_not_advance_mutation_count`] | Check arithmetic is excluded from mutation history |
 //! | [`nested_observation_preserves_outer_count`] | A callback's second graph keeps its own count frame |
 //! | [`nested_count_scope_restores_after_unwind`] | Unwinding restores an enclosing frame |
@@ -59,8 +62,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::invariants::{ConsistencyOutcome, InvariantReport, assert_invariants, assess};
 use crate::traits::consistency::private::SealedPolicy;
-#[cfg(feature = "dynamic-contour-tracking")]
-use crate::traits::consistency::radius_permit;
 use crate::traits::consistency::{FloatEvidence, RelationKind, checked_fold, policy_permit};
 use crate::traits::{Accumulator, Attenuatable, Exact, Inspectable, Observation, Opaque, SignedF64, ValueDomain};
 use crate::{Config, GvGraph};
@@ -250,6 +251,44 @@ impl Accumulator for Thirds {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
 struct Approx(u64);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+struct OpaqueFloat(f64);
+
+impl Accumulator for OpaqueFloat {
+    type Consistency = Opaque;
+    const DOMAIN: ValueDomain = ValueDomain::Signed;
+
+    fn zero() -> Self {
+        Self(0.0)
+    }
+
+    fn add(self, other: Self) -> Self {
+        Self(self.0 + other.0)
+    }
+
+    fn checked_add(self, other: Self) -> Option<Self> {
+        Some(self.add(other))
+    }
+
+    fn sub(self, other: Self) -> Self {
+        Self(self.0 - other.0)
+    }
+
+    fn checked_sub(self, other: Self) -> Option<Self> {
+        Some(self.sub(other))
+    }
+}
+
+impl Inspectable for OpaqueFloat {
+    fn to_f64_approx(self) -> f64 {
+        self.0
+    }
+
+    fn from_f64(value: f64) -> Self {
+        Self(value)
+    }
+}
 
 impl Accumulator for Approx {
     type Consistency = Opaque;
@@ -931,6 +970,106 @@ fn ineligible_graph_mutations_complete_without_numerical_governance() {
 }
 
 #[test]
+fn signed_opposite_infinities_keep_cache_copying() {
+    let config = Config {
+        split_threshold: SignedF64(5.0),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    };
+    let mut graph: GvGraph<u64, SignedF64, 8> = GvGraph::new(config);
+    graph.observe(42, SignedF64(10.0));
+    let root = graph.gnodes.get(graph.g_root.index());
+    let left = root.left.expect("split has a left child");
+    let right = root.right.expect("split has a right child");
+    let left_entry = graph.gnodes.get(left.index()).entry.expect("left V entry");
+    let right_entry = graph.gnodes.get(right.index()).entry.expect("right V entry");
+
+    // Change only V-entry copies so the fixture isolates cache propagation
+    // from the graph's separate ordering repair.
+    graph
+        .vnodes
+        .get_mut(left_entry.index())
+        .set_intensity_center_for_test(SignedF64(f64::INFINITY));
+    crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, left_entry, SignedF64(f64::INFINITY));
+    graph
+        .vnodes
+        .get_mut(right_entry.index())
+        .set_intensity_center_for_test(SignedF64(f64::NEG_INFINITY));
+    crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, right_entry, SignedF64(f64::NEG_INFINITY));
+    crate::vtree::propagate_v_sums(&mut graph.vnodes, left_entry);
+    assert!(
+        graph
+            .vnodes
+            .get(graph.v_root.expect("V root").index())
+            .intensity_value()
+            .0
+            .is_nan()
+    );
+}
+
+#[test]
+fn opaque_signed_nan_sum_keeps_cache_copying() {
+    let config = Config {
+        split_threshold: OpaqueFloat(5.0),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    };
+    let mut graph: GvGraph<u64, OpaqueFloat, 8> = GvGraph::new(config);
+    graph.observe(42, OpaqueFloat(10.0));
+    let root = graph.gnodes.get(graph.g_root.index());
+    let left = root.left.expect("split has a left child");
+    let right = root.right.expect("split has a right child");
+    let left_entry = graph.gnodes.get(left.index()).entry.expect("left V entry");
+    let right_entry = graph.gnodes.get(right.index()).entry.expect("right V entry");
+    graph
+        .vnodes
+        .get_mut(left_entry.index())
+        .set_intensity_center_for_test(OpaqueFloat(f64::INFINITY));
+    crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, left_entry, OpaqueFloat(f64::INFINITY));
+    graph
+        .vnodes
+        .get_mut(right_entry.index())
+        .set_intensity_center_for_test(OpaqueFloat(f64::NEG_INFINITY));
+    crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, right_entry, OpaqueFloat(f64::NEG_INFINITY));
+    crate::vtree::propagate_v_sums(&mut graph.vnodes, left_entry);
+    assert!(
+        graph
+            .vnodes
+            .get(graph.v_root.expect("V root").index())
+            .intensity_value()
+            .0
+            .is_nan()
+    );
+}
+
+#[test]
+fn signed_opposite_infinities_keep_native_residuals_diagnostic() {
+    let config = Config {
+        split_threshold: SignedF64(5.0),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    };
+    let mut graph: GvGraph<u64, SignedF64, 8> = GvGraph::new(config);
+    graph.observe(42, SignedF64(10.0));
+    graph.observe(42, SignedF64(f64::INFINITY));
+    graph.observe(200, SignedF64(f64::NEG_INFINITY));
+    assert!(graph.gnodes.get(graph.g_root.index()).sum_value().0.is_nan());
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
+    graph.live_depth_evict = 0;
+    assert!(graph.check_evictions() > 0);
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
+}
+
+#[test]
 fn coherence_partition_separates_numerical_findings_from_storage_failures() {
     let mut graph = float_consumer_graph();
     let root = graph.g_root.index();
@@ -1535,11 +1674,7 @@ fn missing_plateau_radius_owner_is_reported() {
     let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
     graph.observe(42, 10.0);
     let key = *graph.plateaus.keys().next().expect("plateau");
-    crate::traits::consistency::RadiusMap::<u64, f64, crate::traits::consistency::FloatRadius>::remove_radius(
-        &mut graph.plateau_radii,
-        radius_permit(),
-        &key,
-    );
+    graph.remove_plateau_radius_for_test(key);
     let report = crate::invariants::check_all_invariants(&graph);
     assert!(
         report
@@ -1569,15 +1704,12 @@ fn eviction_rebuilds_every_affected_plateau_reference() {
                 .iter()
                 .map(|&id| leaf_sum(graph, id))
                 .sum();
-            let radius = crate::traits::consistency::RadiusMap::<u64, f32, crate::traits::consistency::FloatRadius>::get_radius(
-                &graph.plateau_radii,
-                radius_permit(),
-                &key,
-            );
+            let (center, radius) = graph.plateau_sum_pair(key).parts();
             assert!(
-                crate::traits::consistency::radius_covers_reference(plateau.sum, radius, reference),
+                crate::traits::consistency::radius_covers_reference(center, radius, reference),
                 "plateau {key:?} misses its represented leaves"
             );
+            assert_eq!(center, plateau.sum);
         }
     }
 
@@ -2319,28 +2451,18 @@ fn exact_evidence_has_no_layout_cost() {
 #[cfg(feature = "dynamic-contour-tracking")]
 #[test]
 fn plateau_value_and_evidence_keys_survive_refolds() {
-    use crate::traits::consistency::{RadiusMap, radius_permit};
-
-    let mut graph = float_consumer_graph();
-    let assert_keys = |graph: &GvGraph<u64, f64, 8>| {
-        assert_eq!(
-            RadiusMap::<u64, f64, crate::traits::consistency::FloatRadius>::radius_len(&graph.plateau_radii, radius_permit()),
-            Some(graph.plateaus.len())
-        );
-        for key in graph.plateaus.keys() {
-            assert!(
-                RadiusMap::<u64, f64, crate::traits::consistency::FloatRadius>::contains_radius(
-                    &graph.plateau_radii,
-                    radius_permit(),
-                    key
-                )
-            );
-        }
-    };
-
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    for coord in 0..64 {
+        graph.observe(coord, 6.1);
+    }
+    assert!(graph.plateaus.len() > 1, "fixture needs distinct plateau keys");
+    let missing_key = *graph.plateaus.keys().nth(1).expect("second plateau");
+    graph.remove_plateau_pair(missing_key);
+    assert!(!graph.plateaus.contains_key(&missing_key));
     graph.plateaus_dirty = true;
     graph.normalize_plateaus();
-    assert_keys(&graph);
+    assert!(graph.plateaus.contains_key(&missing_key));
+    assert!(graph.plateau_evidence_keys_match_for_test());
     graph.plateau_recompute_sums("plateau key ownership");
-    assert_keys(&graph);
+    assert!(graph.plateau_evidence_keys_match_for_test());
 }

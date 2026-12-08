@@ -54,12 +54,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep native-order residual audits diagnostic for every signed graph in both profiles. Release emits them only with DEBUG tracing; `check_all_invariants` reports them explicitly without tracing.
+- Refuse corrupt eviction membership before removing either represented source. A first-candidate refusal in `check_evictions` leaves the graph ready and unchanged; a later refusal after an earlier eviction interrupts the batch.
 - Prevent coordinate overflow in workload endpoint, clipping and progression calculations.
 
 ### Added
 
 - Add `Pewei::try_total_energy()` and `ReconstructionError::UnrepresentableAddition` for checked detached image arithmetic.
-
 - Add optional `NonnegativeOrder`, `ExactDifference` and `BoundedShare` contracts, independent of consistency policy; unsigned built-ins implement them. Property assertions refine existing operations; numerical consistency policy and sampling capabilities remain separate.
 - `Endpoint<C>` and `Extent<C>` now implement `Hash` when `C` does, so tagged integer boundaries and widths can be map or set keys without losing their variant.
 - `SignedF32` and `SignedF64` now implement `Display` by formatting their inner float, including in diagnostic plan runners.

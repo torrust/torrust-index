@@ -156,7 +156,7 @@ impl<V: Accumulator> PackedChildren<V> {
         Tracked::from_cached_child(self, index)
     }
 
-    /// Return the two stored parts only to the evidence owner.
+    /// Return the two stored parts for the evidence owner within this crate.
     pub(crate) const fn cached_parts(&self, index: usize) -> (V, <<V as Accumulator>::Consistency as SealedPolicy<V>>::Radius) {
         (self.intensities[index], self.radii[index])
     }
@@ -189,7 +189,7 @@ impl<V: Accumulator> PackedChildren<V> {
     ///
     /// # Panics
     ///
-    /// Panics if the old child is absent or the replacement is already present.
+    /// Panics if the old child is absent. In debug builds, also panics if the replacement is already present.
     pub(crate) fn replace_child_pair(&mut self, old: VSlotPointer, new: VSlotPointer, intensity: Tracked<V>) {
         let index = self.find_index(old).expect("replace_child_pair: old id not found");
         debug_assert!(
@@ -336,9 +336,13 @@ impl<V: Accumulator> PackedChildren<V> {
     }
 
     /// Add a child and copy its complete authoritative intensity.
+    ///
+    /// # Panics
+    ///
+    /// Panics if already a 3-node.
     pub(crate) fn add_child_pair(&mut self, id: VSlotPointer, intensity: Tracked<V>) {
         let (center, radius) = intensity.parts();
-        assert!(self.len == 2, "add_child: already a 3-node");
+        assert!(self.len == 2, "add_child_pair: already a 3-node");
         self.ids[2] = Some(id);
         self.intensities[2] = center;
         self.radii[2] = radius;
