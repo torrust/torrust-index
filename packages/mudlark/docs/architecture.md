@@ -525,10 +525,7 @@ exist on the struct. All maintenance hooks compile to no-ops.
   AND `v_depth > D_evict` AND not G-root.
 - **Scan:** `scan_for_candidates()` — pre-order DFS with
   `has_evictable` pruning.
-- **Tip eviction (ADR-M-014):** `evict_tip()` — absorbs `child.sum`
-  into `parent.own`, unlinks, propagates V-sums and evictable flags,
-  removes V-entry, deallocates G-node. Energy conservation verified
-  by `debug_assert`.
+- **Tip eviction (ADR-M-014):** `evict_tip()` captures both old neighborhoods, removes the child's V leaf and refolds its path, then unlinks the G child and deposits its value into the parent without an intervening designated fold. It refreshes the G and receiving V paths, repairs affected plateau expressions, enqueues both dependency paths and deallocates the G node. The enclosing operation drains the queue before publication.
 - **Two-phase pattern:** collect candidates, then re-verify and evict.
   Bounded mode stops after a budget-derived limit.
 - **Wiring:** `observe()` triggers eviction automatically when

@@ -20,6 +20,7 @@
 //! | [`coherence_partition_separates_numerical_findings_from_storage_failures`] | Numerical findings do not erase storage checks |
 //! | [`queue_oracle_covers_observation_raise_and_lower`] | Candidate coverage across local entry changes |
 //! | [`queue_oracle_covers_absorption_and_removal`] | Candidate coverage across entry replacement and removal |
+//! | [`queue_oracle_covers_parent_contraction`] | A live violation remains covered through a separate terminal removal and repair |
 //! | [`queue_oracle_covers_repair_regrouping`] | Candidate coverage across repair topology changes |
 //! | [`queue_oracle_covers_bootstrap_split_and_decay`] | Zero insertion without a split, bootstrap split and bulk replacement |
 //! | [`queue_oracle_covers_legacy_promotion`] | One scoped split, absorption and drained violated-entry repair reaches legacy promotion |
@@ -1256,8 +1257,20 @@ fn queue_oracle_covers_parent_contraction() {
                 .set_intensity_radius_for_test(crate::traits::consistency::leaf_radius(1000.0));
             crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, entry, 1000.0);
             crate::vtree::propagate_v_sums(&mut graph.vnodes, entry);
+            #[cfg(feature = "dynamic-contour-tracking")]
+            {
+                let keys: Vec<_> = graph.plateaus.keys().copied().collect();
+                for key in keys {
+                    graph.recompute_plateau(&key);
+                }
+            }
             graph.violations = crate::rebalance::find_violated_nodes(&graph.vnodes);
             assert_ne!(graph.violations, Vec::new());
+            let removable = graph.gnodes.get(left.index()).left.expect("split left child");
+            let removable_entry = graph.gnodes.get(removable.index()).entry.expect("terminal entry");
+            counted_evict_tip(scope, removable_entry);
+            assert_ne!(crate::rebalance::find_violated_nodes(&scope.vnodes), []);
+            let graph = &mut *scope.graph;
             crate::rebalance::rebalance(
                 &mut graph.vnodes,
                 &mut graph.gnodes,
@@ -1627,8 +1640,10 @@ fn eviction_rebuilds_every_affected_plateau_reference() {
         }
         let child = find_candidate(scope).expect("eviction below distinct plateau keys");
         let entry = scope.gnodes.get(child.index()).entry.expect("terminal entry");
+        crate::graph_plateau::take_absorption_translations();
         counted_evict_tip(scope, entry);
         check_plateaus(scope);
+        assert!(crate::graph_plateau::take_absorption_translations() > 0);
     });
 }
 

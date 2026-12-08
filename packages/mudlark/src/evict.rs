@@ -19,16 +19,22 @@ use crate::traits::{Accumulator, Coordinate, Inspectable};
 use crate::vnode::VKind;
 use crate::{rebalance, vtree};
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static PANIC_AFTER_V_REMOVAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Evict a single terminal G-node via its V-entry (ADR-M-014).
 ///
 /// Performs:
-/// 1. Absorption: `parent.own += child.sum`.
-/// 2. Unlink child from parent (`left = None` or `right = None`).
-/// 3. Update parent's V-entry intensity; propagate V-sums.
-/// 4. Ancestor-walk violation check (ADR-M-003 push pattern).
-/// 5. Update `is_exposed` → propagate `has_evictable`.
-/// 6. Remove V-entry via `vtree_remove_leaf()`.
-/// 7. Deallocate G-node; decrement `node_count`.
+/// 1. Capture the old receiving and removal neighborhoods.
+/// 2. Remove the child's V-entry and refold its removal path.
+/// 3. Unlink the G-child and deposit its value into the parent together.
+/// 4. Refresh G sums, then raise the receiving V-entry and its path.
+/// 5. Enqueue receiving and removal dependencies and update flags.
+/// 6. Deallocate the G-child and finish affected plateau maintenance.
+///
+/// The enclosing mutation owns the repair drain and final publication.
 ///
 /// # Panics
 ///
@@ -78,6 +84,12 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     // A terminal zero is a represented leaf identity. Keep unchanged
     // parent values, including their IEEE zero sign.
     let zero_child = child.is_terminal() && child.own_value() == V::zero() && child_sum == V::zero();
+    #[cfg(feature = "dynamic-contour-tracking")]
+    let prior_plateaus = if zero_child || !<V::Consistency as SealedPolicy<V>>::needs_restoration_scan(policy_permit()) {
+        Vec::new()
+    } else {
+        graph.snapshot_absorption_plateaus(parent_id)
+    };
     let new_parent_own = if zero_child {
         None
     } else {
@@ -85,15 +97,55 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
         crate::graph::validate_prospective_own(value);
         Some(value)
     };
+    let parent_entry = graph
+        .gnodes
+        .get(parent_id.index())
+        .entry
+        .expect("evict_tip: parent must have V-entry (has dependents)");
+    // Capture the removal neighborhood while every old V identity is live.
+    let v_parent = graph.vnodes.get(v_id.index()).parent;
+    let (child_count, change_point, collapse_sibling) = v_parent.map_or((0, None, None), |p| {
+        let count = match &graph.vnodes.get(p.index()).kind {
+            VKind::Structural { children, .. } => children.len(),
+            VKind::Entry { .. } => 0,
+        };
+        match count {
+            3 => (3, Some(p), None),
+            2 => {
+                let sibling = match &graph.vnodes.get(p.index()).kind {
+                    VKind::Structural { children, .. } => {
+                        let (c0, _) = children.get(0);
+                        let (c1, _) = children.get(1);
+                        Some(if c0 == v_id { c1 } else { c0 })
+                    }
+                    VKind::Entry { .. } => None,
+                };
+                (2, graph.vnodes.get(p.index()).parent, sibling)
+            }
+            _ => (count, None, None),
+        }
+    });
     scope.arm();
     let graph = &mut **scope;
 
-    if let Some(new_parent_own) = new_parent_own {
-        graph.gnodes.get_mut(parent_id.index()).set_own_value(new_parent_own);
-        <V::Consistency as SealedPolicy<V>>::own(policy_permit(), &mut graph.consistency_evidence, new_parent_own);
-    }
+    // Withdraw the child copy and physically remove its V leaf before
+    // depositing the same value at the receiver. The removal refolds its
+    // old V path in the topology that will receive the parent update.
+    let removed_entry = graph.vnodes.get(v_id.index()).intensity_value();
+    <V::Consistency as SealedPolicy<V>>::entry_change(
+        policy_permit(),
+        &mut graph.consistency_evidence,
+        Some(removed_entry),
+        None,
+    );
+    graph.v_root = vtree::vtree_remove_leaf(&mut graph.vnodes, &mut graph.gnodes, v_id, graph.v_root);
+    #[cfg(test)]
+    PANIC_AFTER_V_REMOVAL.with(|flag| {
+        assert!(!flag.replace(false), "interrupted between absorption transfer phases");
+    });
 
-    // ── 2. Unlink child from parent ─────────────────────────────
+    // Unlink and deposit are adjacent: no designated fold observes both
+    // the source G leaf and its replacement in the parent's own slot.
     {
         let p = graph.gnodes.get_mut(parent_id.index());
         if p.left == Some(gnode_id) {
@@ -107,6 +159,10 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
                 parent_id.index()
             );
         }
+    }
+    if let Some(new_parent_own) = new_parent_own {
+        graph.gnodes.get_mut(parent_id.index()).set_own_value(new_parent_own);
+        <V::Consistency as SealedPolicy<V>>::own(policy_permit(), &mut graph.consistency_evidence, new_parent_own);
     }
 
     // Verify G-sum invariant: parent.sum should be unchanged (ADR-M-014 proof).
@@ -157,33 +213,10 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
         crate::gtree::recompute_g_sums(&mut graph.gnodes, parent_id);
     }
 
-    // ── 3. Update parent's V-entry intensity ────────────────────
+    // ── Update the receiving V-entry in the resulting topology ──
     if !zero_child {
-        // Withdraw the child's represented copy before changing the
-        // parent's copy. For nonnegative values this avoids transient
-        // double-counting; signed values can still exceed their range
-        // during the intermediate transfer.
-        let old_child_entry = graph.vnodes.get(v_id.index()).intensity_value();
-        <V::Consistency as SealedPolicy<V>>::entry_change(
-            policy_permit(),
-            &mut graph.consistency_evidence,
-            Some(old_child_entry),
-            Some(V::zero()),
-        );
-        graph
-            .vnodes
-            .get_mut(v_id.index())
-            .set_intensity_pair(crate::traits::consistency::Tracked::zero());
-        vtree::update_parent_cached_intensity(&mut graph.vnodes, v_id, V::zero());
-        vtree::propagate_v_sums(&mut graph.vnodes, v_id);
-
-        let p_entry_id = graph
-            .gnodes
-            .get(parent_id.index())
-            .entry
-            .expect("evict_tip: parent must have V-entry (has dependents)");
         let p_own = graph.gnodes.get(parent_id.index()).own_value();
-        let old_entry = graph.vnodes.get(p_entry_id.index()).intensity_value();
+        let old_entry = graph.vnodes.get(parent_entry.index()).intensity_value();
         <V::Consistency as SealedPolicy<V>>::entry_change(
             policy_permit(),
             &mut graph.consistency_evidence,
@@ -191,12 +224,12 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
             Some(p_own),
         );
         let parent_own_pair = graph.gnodes.get(parent_id.index()).own_pair();
-        graph.vnodes.get_mut(p_entry_id.index()).set_intensity_pair(parent_own_pair);
-        vtree::update_parent_cached_intensity(&mut graph.vnodes, p_entry_id, p_own);
-        vtree::propagate_v_sums(&mut graph.vnodes, p_entry_id);
+        graph.vnodes.get_mut(parent_entry.index()).set_intensity_pair(parent_own_pair);
+        vtree::update_parent_cached_intensity(&mut graph.vnodes, parent_entry, p_own);
+        vtree::propagate_v_sums(&mut graph.vnodes, parent_entry);
 
-        // ── 4. Ancestor-walk violation check (ADR-M-003 pattern) ──
-        let mut check_id = Some(p_entry_id);
+        // The receiving path may have stronger entries than before.
+        let mut check_id = Some(parent_entry);
         while let Some(id) = check_id {
             if rebalance::may_need_repair(&graph.vnodes, id) {
                 graph.violations.push(id);
@@ -223,47 +256,6 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
         }
         vtree::propagate_evictable_flags(&mut graph.vnodes, p_entry_id);
     }
-
-    // ── 6. Remove V-entry via vtree_remove_leaf() ───────────────
-    // Save the structural change point before removal: the parent
-    // survives in the 3→2 case; in the 2-node collapse case the
-    // parent is destroyed and the grandparent becomes the change point.
-    //
-    // Also capture the surviving sibling in the 2-node collapse case
-    // for source-7 violation checking (§IDEA M-11.11.3).
-    let v_parent = graph.vnodes.get(v_id.index()).parent;
-    let (child_count, change_point, collapse_sibling) = v_parent.map_or((0, None, None), |p| {
-        let count = match &graph.vnodes.get(p.index()).kind {
-            VKind::Structural { children, .. } => children.len(),
-            VKind::Entry { .. } => 0,
-        };
-        match count {
-            3 => (3, Some(p), None), // 3→2: parent survives
-            2 => {
-                // 2-node collapse: find the surviving sibling.
-                let sibling = match &graph.vnodes.get(p.index()).kind {
-                    VKind::Structural { children, .. } => {
-                        // Find the child that is NOT v_id.
-                        let (c0, _) = children.get(0);
-                        let (c1, _) = children.get(1);
-                        if c0 == v_id { Some(c1) } else { Some(c0) }
-                    }
-                    VKind::Entry { .. } => None,
-                };
-                (2, graph.vnodes.get(p.index()).parent, sibling) // collapse: grandparent
-            }
-            _ => (count, None, None),
-        }
-    });
-
-    let removed_entry = graph.vnodes.get(v_id.index()).intensity_value();
-    <V::Consistency as SealedPolicy<V>>::entry_change(
-        policy_permit(),
-        &mut graph.consistency_evidence,
-        Some(removed_entry),
-        None,
-    );
-    graph.v_root = vtree::vtree_remove_leaf(&mut graph.vnodes, &mut graph.gnodes, v_id, graph.v_root);
 
     // ── 6b. Leaf-removal violation walk (§IDEA M-11.11.3, source 6) ─────
     // The child's intensity was withdrawn before the parent's update.
@@ -374,17 +366,8 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
         // After membership settles, rebuild each surviving key touched
         // by a path basis member against the fresh G pairs.
         if !zero_child && <V::Consistency as SealedPolicy<V>>::needs_restoration_scan(policy_permit()) {
-            let mut keys = std::collections::BTreeSet::new();
-            let mut cursor = Some(parent_id);
-            while let Some(id) = cursor {
-                if let Some(key) = graph.plateau_basis.plateau_key(id) {
-                    keys.insert(key);
-                }
-                cursor = graph.gnodes.get(id.index()).parent;
-            }
-            for key in keys {
-                graph.recompute_plateau(&key);
-            }
+            let new_own = graph.gnodes.get(parent_id.index()).own_value();
+            graph.reconcile_absorption_plateaus(prior_plateaus, parent_id, old_parent_own, child_pair, new_own);
         }
 
         if tracing::enabled!(tracing::Level::DEBUG) {

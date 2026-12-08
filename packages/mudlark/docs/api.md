@@ -1267,6 +1267,8 @@ pub fn check_evictions(&mut self) -> u32;
 Evict all eligible candidates (unbounded). Returns the number evicted.
 Trailing rebalance restores V-I3.
 
+Each absorbed terminal leaves the V tree before its value is deposited into the G parent; the receiving V path is then refreshed in the resulting topology. Nonzero IEEE transfers refold changed G sums and reconcile affected plateau references, while a proven zero terminal skips those added numerical walks. A caught interruption after removal leaves the graph unusable for further mutation under the common commit boundary.
+
 Cost per call includes the candidate scan, each actual eviction’s maintenance and the trailing repair work. Charge selected IEEE evidence and exact-key comparisons as in ADR-M-044. §THEORY M-A.7 leaves the linear-cascade hypothesis open and supplies no total convergence-cost guarantee with or without P4; individual successful drains require the exact or selected finite IEEE premises of §THEORY M-A.8.
 
 #### G-node introspection (ADR-M-036)

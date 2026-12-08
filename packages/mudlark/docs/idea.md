@@ -4297,14 +4297,14 @@ For qualifying nonnegative exact values, withdrawal lowers the intermediate tota
 
 ### 12.5 The Removal Operation
 
-A removal first captures context and checks that the selected G-node is a non-root terminal with a matching V-entry. It withdraws the V-leaf, transfers the G contribution, unlinks the G-node and removes the V-entry, then refolds changed paths, refreshes caches and flags, enumerates changed-uncle candidates and updates affected plateaus. Destruction follows once no live link needs the removed slot. The receiving parent was nonterminal when the child was selected, so it is not an eligible removal candidate until the unlink changes its state. Current candidate selection then considers it for a later removal in the same maintenance call.
+A removal first captures context and checks that the selected G-node is a non-root terminal with a matching V-entry. It physically removes the V-leaf and refolds its old path before transferring the G contribution and unlinking the G-node; the receiving entry is then raised in the resulting topology. It refreshes caches and flags, enumerates changed-uncle candidates and updates affected plateaus. Destruction follows once no live link needs the removed slot. The receiving parent was nonterminal when the child was selected, so it is not an eligible removal candidate until the unlink changes its state. Current candidate selection then considers it for a later removal in the same maintenance call.
 
 1. Validate terminal membership, root exclusion and the matching V-entry; capture old adjacency and identities.
 2. Compute the receiving value and any required checked arithmetic before overwriting either source; recognize an exact-zero child for the numerical shortcut.
-3. Withdraw the child's V-leaf so an intermediate V fold does not count both source and replacement.
-4. Refold the withdrawal path and retain its old and new ordering candidates.
+3. Physically remove the child's V-leaf so an intermediate V fold does not count both source and replacement.
+4. Refold the removal path and retain its old and new ordering candidates.
 5. Transfer the child's G contribution, unlink its G-node and absorb into the parent as one primary block.
-6. Remove the obsolete V-entry identity and account for collapse or reparenting without discarding pending candidates.
+6. Account for the V-parent collapse or reparenting caused by removal without discarding pending candidates.
 7. Raise the parent's V-entry in the resulting topology and refold its receiving path.
 8. Refresh structural eligibility, changed-uncle neighborhoods, V caches, G/V folds and count evidence.
 9. Rebuild or update affected plateau bases, sums and radius references under their arithmetic policy.
@@ -4323,7 +4323,7 @@ function remove_terminal(v):
 
     // Withdrawal precedes the receiving increase. The old leaf is no
     // longer a live part of any designated V fold after this point.
-    withdraw_v_leaf_value(v)
+    remove_v_leaf(v)  // shrink a ternary parent or collapse a binary one
     refold_removal_path(); retain_changed_old_and_new_candidates()
 
     // Primary G transfer: unlinking storage is not a second live part.
@@ -4332,7 +4332,6 @@ function remove_terminal(v):
     p.own ← receiving_own
     refold_g_ancestors_and_affected_plateaus()
 
-    remove_v_leaf(v)  // shrink a ternary parent or collapse a binary one
     if g.sum is not a proven exact zero identity:
         raise_parent_v_entry_in_resulting_topology(p)
         refold_receiving_path()
@@ -5587,7 +5586,7 @@ The middle rows show why a snapshot order would be wrong: after LL, LR is no lon
 
 #### 16.4.3 LL Collapse and RL Collapse
 
-Before LL, $s_1$ has children LL and LR. Capture $m_1$, LR and the old uncle neighborhoods; withdraw LL's zero leaf, unlink $[0,2)$ from L and remove LL's V-entry. The binary $s_1$ disappears and LR becomes a direct child of $m_1$. L is now semi-internal, exposed on $[0,2)$ and not evictable while LR survives. The V neighborhood is $SR=(L(15),m_1(8),root(10))$ and $m_1=(R(8),LR(0),s_2(0))$, with $s_2=(RL(0),RR(0))$. The G sums remain $L=15$, $R=8$, root $=10+15+8=33$; the V-root also folds to 33. At $m_1$'s children, the strongest uncle is $L(15)$, so $R(8)$, LR(0) and $s_2(0)$ satisfy V-I3. RL and RR have uncles $R(8)$ and LR(0), so both zero entries satisfy V-I3. The flags identify LR, RL and RR as current terminals; L and R still have dependents.
+Before LL, $s_1$ has children LL and LR. Capture $m_1$, LR and the old uncle neighborhoods; remove LL's zero V-leaf and refold its old path before unlinking $[0,2)$ from L. The binary $s_1$ disappears and LR becomes a direct child of $m_1$. L is now semi-internal, exposed on $[0,2)$ and not evictable while LR survives. The V neighborhood is $SR=(L(15),m_1(8),root(10))$ and $m_1=(R(8),LR(0),s_2(0))$, with $s_2=(RL(0),RR(0))$. The G sums remain $L=15$, $R=8$, root $=10+15+8=33$; the V-root also folds to 33. At $m_1$'s children, the strongest uncle is $L(15)$, so $R(8)$, LR(0) and $s_2(0)$ satisfy V-I3. RL and RR have uncles $R(8)$ and LR(0), so both zero entries satisfy V-I3. The flags identify LR, RL and RR as current terminals; L and R still have dependents.
 
 The contour after LL has plateau $P_1=[0,2)$ at depth one with basis L and structural sum 15, and $P_2=[2,8)$ at depth two with basis LR and R and structural sum $0+8=8$. L's span reaches into the second run, a one-hop thatch. The plateau sums add to 23, not the G-root sum 33, because root own 10 is not a basis contribution to either plateau; P-I1–P-I4 concern tiling, basis minimality and thatch, not equality of plateau sums with total energy. The contour steps at 0 and 2, the two runs are disjoint, and the sole thatch is permitted. P-I5's depth bound remains one hop.
 

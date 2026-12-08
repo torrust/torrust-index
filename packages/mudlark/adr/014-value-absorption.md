@@ -13,7 +13,7 @@ path. Exact and Opaque values keep their existing scalar mutation path.
 
 **Updated:** 2026-12-06
 
-**Spec divergence:** The shipped graph retains the earlier absorption order and eviction path. The transfer and complete-coverage sequence below is selected for budget maintenance.
+**Spec divergence:** The shipped graph withdraws the child's V leaf before the adjacent G unlink and deposit, then refolds the receiving paths and completes affected plateau maintenance. The selected value-ordered budget maintenance in ADR-M-045 remains separate from this transfer.
 
 **API:** [§API M-5.2](../docs/api.md#manual-eviction)
 (`check_evictions` — absorption on eviction)
@@ -162,8 +162,7 @@ while let Some(id) = check_id {
 ```
 
 **(b) Child withdrawal and V-Tree structural removal.**
-Withdrawing the child's value before the parent's increase and then
-removing its zeroed entry can decrease ancestor intensities,
+Removing the child's V leaf before the parent's increase can decrease ancestor intensities,
 weakening uncle shields. The spec defines four push functions
 dispatched by the V-parent's pre-removal child count:
 

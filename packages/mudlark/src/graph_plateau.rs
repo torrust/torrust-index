@@ -17,6 +17,15 @@ type TrackedBasisEntry<C, V> = (GSlotPointer, BasisEdge<C>, u32, C, Endpoint<C>,
 #[cfg(feature = "dynamic-contour-tracking")]
 type Radius<V> = <<V as Accumulator>::Consistency as crate::traits::consistency::private::SealedPolicy<V>>::Radius;
 
+#[cfg(feature = "dynamic-contour-tracking")]
+pub struct AbsorptionPlateauSnapshot<C: Coordinate> {
+    key: BasisEdge<C>,
+    members: Vec<(GSlotPointer, u64)>,
+    center_bits: u64,
+    multiplicity: usize,
+    finite: bool,
+}
+
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
@@ -35,6 +44,18 @@ use crate::traits::{Accumulator, Coordinate, Inspectable};
 #[cfg(all(test, feature = "dynamic-contour-tracking"))]
 thread_local! {
     static CONSISTENCY_FAULT: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    static AFFECTED_PATH_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static ABSORPTION_TRANSLATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(all(test, feature = "dynamic-contour-tracking"))]
+pub fn take_affected_path_visits() -> usize {
+    AFFECTED_PATH_VISITS.with(|visits| visits.replace(0))
+}
+
+#[cfg(all(test, feature = "dynamic-contour-tracking"))]
+pub fn take_absorption_translations() -> usize {
+    ABSORPTION_TRANSLATIONS.with(|count| count.replace(0))
 }
 
 #[cfg(all(test, debug_assertions, feature = "dynamic-contour-tracking"))]
@@ -75,6 +96,125 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     #[cfg(feature = "dynamic-contour-tracking")]
     pub(crate) fn plateau_sum_pair(&self, key: BasisEdge<C>) -> crate::traits::consistency::Tracked<V> {
         crate::traits::consistency::Tracked::from_plateau_maps(&self.plateaus, &self.plateau_radii, key)
+    }
+
+    /// Find plateau keys whose basis may contain a changed G-path contribution.
+    ///
+    /// Call before and after a structural transfer: the old and new basis
+    /// memberships may name different keys, and either set can require a fold.
+    #[cfg(feature = "dynamic-contour-tracking")]
+    pub(crate) fn affected_plateau_keys_on_path(&self, start: GSlotPointer) -> std::collections::BTreeSet<BasisEdge<C>> {
+        let mut keys = std::collections::BTreeSet::new();
+        let mut cursor = Some(start);
+        while let Some(id) = cursor {
+            #[cfg(test)]
+            AFFECTED_PATH_VISITS.with(|visits| visits.set(visits.get() + 1));
+            if let Some(key) = self.plateau_basis.plateau_key(id) {
+                keys.insert(key);
+            }
+            cursor = self.gnodes.get(id.index()).parent;
+        }
+        keys
+    }
+
+    /// Capture old memberships before absorption changes G sums or basis keys.
+    ///
+    /// Only IEEE callers use this representation: their finite binary32 and
+    /// binary64 centers survive the diagnostic f64 projection bit for bit.
+    #[cfg(feature = "dynamic-contour-tracking")]
+    pub(crate) fn snapshot_absorption_plateaus(&self, start: GSlotPointer) -> Vec<AbsorptionPlateauSnapshot<C>> {
+        let mut multiplicities = BTreeMap::new();
+        let mut cursor = Some(start);
+        while let Some(id) = cursor {
+            #[cfg(test)]
+            AFFECTED_PATH_VISITS.with(|visits| visits.set(visits.get() + 1));
+            if let Some(key) = self.plateau_basis.plateau_key(id) {
+                *multiplicities.entry(key).or_insert(0usize) += 1;
+            }
+            cursor = self.gnodes.get(id.index()).parent;
+        }
+        multiplicities
+            .into_iter()
+            .map(|(key, multiplicity)| {
+                let center = self.plateaus[&key].sum.to_f64_approx();
+                let mut finite = center.is_finite();
+                let members = self
+                    .plateau_basis
+                    .basis_elements(&key)
+                    .iter()
+                    .map(|&id| {
+                        let value = self.gnodes.get(id.index()).sum_value().to_f64_approx();
+                        finite &= value.is_finite();
+                        (id, value.to_bits())
+                    })
+                    .collect();
+                AbsorptionPlateauSnapshot {
+                    key,
+                    members,
+                    center_bits: center.to_bits(),
+                    multiplicity,
+                    finite,
+                }
+            })
+            .collect()
+    }
+
+    /// Rebuild changed basis expressions and translate only unchanged ones.
+    ///
+    /// Membership and scalar-bit equality are checked against the captured
+    /// old path. A newly placed key, a nonfinite operand, or an expression
+    /// that cannot be shown unchanged takes the complete current fold.
+    #[cfg(feature = "dynamic-contour-tracking")]
+    pub(crate) fn reconcile_absorption_plateaus(
+        &mut self,
+        prior: Vec<AbsorptionPlateauSnapshot<C>>,
+        start: GSlotPointer,
+        old_own: V,
+        child: crate::traits::consistency::Tracked<V>,
+        new_own: V,
+    ) {
+        let mut old: BTreeMap<_, _> = prior.into_iter().map(|snapshot| (snapshot.key, snapshot)).collect();
+        let mut keys: std::collections::BTreeSet<_> = old.keys().copied().collect();
+        keys.extend(self.affected_plateau_keys_on_path(start));
+        for key in keys {
+            if !self.plateaus.contains_key(&key) {
+                continue;
+            }
+            let Some(snapshot) = old.remove(&key) else {
+                self.recompute_plateau(&key);
+                continue;
+            };
+            let center = self.plateaus[&key].sum.to_f64_approx();
+            let members: Vec<_> = self
+                .plateau_basis
+                .basis_elements(&key)
+                .iter()
+                .map(|&id| {
+                    let value = self.gnodes.get(id.index()).sum_value().to_f64_approx();
+                    (id, value)
+                })
+                .collect();
+            let unchanged = snapshot.finite
+                && center.is_finite()
+                && center.to_bits() == snapshot.center_bits
+                && members.iter().all(|(_, value)| value.is_finite())
+                && members.len() == snapshot.members.len()
+                && members
+                    .iter()
+                    .zip(&snapshot.members)
+                    .all(|((id, value), (old_id, old_bits))| id == old_id && value.to_bits() == *old_bits);
+            if unchanged {
+                #[cfg(test)]
+                ABSORPTION_TRANSLATIONS.with(|count| count.set(count.get() + 1));
+                let mut pair = self.plateau_sum_pair(key);
+                for _ in 0..snapshot.multiplicity {
+                    pair = pair.after_absorption(old_own, child, new_own);
+                }
+                self.update_plateau_sum_pair(key, |_, _| pair);
+            } else {
+                self.recompute_plateau(&key);
+            }
+        }
     }
 
     /// Alter only one maintained scalar in an independent corruption fixture.

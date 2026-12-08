@@ -24,8 +24,10 @@
 //! |------|-------|
 //! | [`evict_single_left_child`] | evict left child; parent keeps right, energy conserved |
 //! | [`evict_single_right_child`] | evict right child; parent keeps left, energy conserved |
+//! | [`maximum_total_moves_between_v_branches`] | a representable maximum crosses distinct V branches without a transient overflow |
 //! | [`evict_both_children_makes_parent_terminal`] | both children evicted → parent regains terminal + exposed status |
-//! | [`zero_child_preserves_parent_scalar_bits`] | zero absorption leaves the parent's own and sum bits intact |
+//! | [`zero_child_preserves_parent_scalar_bits`] | zero absorption keeps receiving pairs and skips G/plateau numerical walks |
+//! | [`interrupted_absorption_refuses_reuse`] | an interruption between V removal and G transfer permanently refuses later mutation |
 //! | [`standalone_eviction_interruption_retains_owner`] | Committed removal and empty trailing evidence writes keep refusal armed |
 //! | [`evict_after_observations_conserves_energy`] | eviction after additional observations still conserves energy |
 //!
@@ -171,6 +173,13 @@ fn zero_child_preserves_parent_scalar_bits() {
     crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, root_entry, -0.0);
     crate::vtree::propagate_v_sums(&mut graph.vnodes, root_entry);
 
+    let own_before = graph.gnodes.get(root.index()).own_pair();
+    let sum_before = graph.gnodes.get(root.index()).sum_pair();
+    let entry_before = graph.vnodes.get(root_entry.index()).intensity_pair();
+    crate::gtree::take_refold_visits();
+    #[cfg(feature = "dynamic-contour-tracking")]
+    crate::graph_plateau::take_affected_path_visits();
+
     graph.with_test_mutation(|scope| evict_tip(scope, child_entry));
 
     assert_eq!(graph.gnodes.get(root.index()).own_value().to_bits(), (-0.0f64).to_bits());
@@ -179,6 +188,74 @@ fn zero_child_preserves_parent_scalar_bits() {
         graph.vnodes.get(root_entry.index()).intensity_value().to_bits(),
         (-0.0f64).to_bits()
     );
+    assert_eq!(graph.gnodes.get(root.index()).own_pair().parts().1, own_before.parts().1);
+    assert_eq!(graph.gnodes.get(root.index()).sum_pair().parts().1, sum_before.parts().1);
+    assert_eq!(
+        graph.vnodes.get(root_entry.index()).intensity_pair().parts().1,
+        entry_before.parts().1
+    );
+    assert_eq!(crate::gtree::take_refold_visits(), 0);
+    #[cfg(feature = "dynamic-contour-tracking")]
+    assert_eq!(crate::graph_plateau::take_affected_path_visits(), 0);
+
+    let mut nonzero: GvGraph<u64, f64, 4> = GraphCreator::new(crate::testing::f64_default_config())
+        .observe(3, 10.0)
+        .observe(0, 1.0)
+        .build();
+    let receiver = nonzero.g_root();
+    let source = nonzero
+        .gnodes
+        .get(receiver.index())
+        .left
+        .expect("split must create a left child");
+    let source_entry = nonzero.gnodes.get(source.index()).entry.expect("source must have an entry");
+    assert_ne!(nonzero.gnodes.get(source.index()).sum_value(), 0.0);
+    crate::gtree::take_refold_visits();
+    #[cfg(feature = "dynamic-contour-tracking")]
+    crate::graph_plateau::take_affected_path_visits();
+    nonzero.with_test_mutation(|scope| evict_tip(scope, source_entry));
+    assert!(crate::gtree::take_refold_visits() > 0);
+    #[cfg(feature = "dynamic-contour-tracking")]
+    assert!(crate::graph_plateau::take_affected_path_visits() > 0);
+}
+
+#[test]
+fn maximum_total_moves_between_v_branches() {
+    let mut graph = GvGraph::<u8, u8, 8>::new(Config {
+        split_threshold: 1,
+        depth_create: 3,
+        depth_evict: 4,
+        budget: None,
+        alpha_relax: 0.5,
+        bounded_eviction: true,
+    });
+    for (coordinate, weight) in [(0, 2), (128, 2), (64, 2), (192, 2), (32, 2), (96, 2), (0, 243)] {
+        graph.observe(coordinate, weight);
+    }
+    assert_eq!(graph.total_sum(), u8::MAX);
+    let source = graph
+        .gnodes
+        .iter_occupied()
+        .filter_map(|(_, node)| (node.is_terminal() && node.sum_value() > 0).then_some(node.entry).flatten())
+        .find(|&entry| {
+            let VKind::Entry { gnode, .. } = graph.vnodes.get(entry.index()).kind else {
+                return false;
+            };
+            let Some(parent) = graph.gnodes.get(gnode.index()).parent else {
+                return false;
+            };
+            let Some(receiver) = graph.gnodes.get(parent.index()).entry else {
+                return false;
+            };
+            graph.vnodes.get(entry.index()).parent != graph.vnodes.get(receiver.index()).parent
+        })
+        .expect("a terminal source and receiver occupy distinct V branches");
+    let transfer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        evict_and_rebalance(&mut graph, source);
+    }));
+    assert!(transfer.is_ok(), "representable maximum transfer must not panic");
+    assert_eq!(graph.total_sum(), u8::MAX);
+    assert_invariants(&graph);
 }
 
 #[test]
@@ -211,6 +288,30 @@ fn standalone_eviction_interruption_retains_owner() {
     assert_eq!(panic_text(&*payload), "interrupted during eviction completion");
     assert_eq!(empty.structural_mutation_counts().evictions, 0);
     assert_eq!(empty.commit_state, crate::graph::CommitState::Interrupted);
+}
+
+#[test]
+fn interrupted_absorption_refuses_reuse() {
+    let mut graph = graph_with_split();
+    let child_entry = left_entry(&graph);
+    crate::evict::PANIC_AFTER_V_REMOVAL.with(|flag| flag.set(true));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        graph.with_test_mutation(|scope| evict_tip(scope, child_entry));
+    }));
+    let payload = interrupted.expect_err("armed transfer must interrupt");
+    let message = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied());
+    assert_eq!(message, Some("interrupted between absorption transfer phases"));
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.check_evictions()));
+    let payload = refused.expect_err("interrupted graph must refuse mutation");
+    let message = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied());
+    assert_eq!(message, Some("graph mutation refused: interrupted commit"));
 }
 
 /// Return the V-entry id for a G-node's right child.

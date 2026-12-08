@@ -102,11 +102,23 @@ pub fn route_to_receiver<C: Coordinate, V: Accumulator>(
 pub fn recompute_g_sums<C: Coordinate, V: Accumulator>(gnodes: &mut Arena<GNode<C, V>>, start: GSlotPointer) {
     let mut current = Some(start);
     while let Some(id) = current {
+        #[cfg(test)]
+        REFOLD_VISITS.with(|visits| visits.set(visits.get() + 1));
         let sum = fresh_sum(gnodes, id);
         let g = gnodes.get_mut(id.index());
         g.set_sum_pair(sum);
         current = g.parent;
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static REFOLD_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub fn take_refold_visits() -> usize {
+    REFOLD_VISITS.with(|visits| visits.replace(0))
 }
 
 /// Recompute `g.sum` for every G-node in a subtree, bottom-up.
