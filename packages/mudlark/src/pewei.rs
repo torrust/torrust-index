@@ -141,6 +141,9 @@ pub enum ReconstructionError {
     /// normally catches this first; this remains a defensive error for
     /// inconsistent custom arithmetic.
     UnrepresentableSubtraction,
+    /// An addition performed while reconstructing or totaling a detached
+    /// image was not representable.
+    UnrepresentableAddition,
     /// An exact value produced a negative span in a nonnegative domain.
     NegativeExact,
     /// A rounded negative span lies wholly below its certified interval.
@@ -158,6 +161,7 @@ impl std::fmt::Display for ReconstructionError {
             Self::GraphNeedsRevalidation => f.write_str("graph is interrupted; reconstruction is unavailable"),
             Self::InvalidGeometry(error) => write!(f, "invalid PEWEI geometry: {error}"),
             Self::UnrepresentableSubtraction => f.write_str("unrepresentable detached subtraction"),
+            Self::UnrepresentableAddition => f.write_str("unrepresentable detached addition"),
             Self::NegativeExact => f.write_str("negative exact intensity in a nonnegative domain"),
             Self::NegativeBeyondBound => f.write_str("negative intensity beyond its certified bound"),
             Self::NegativeWithoutEvidence => f.write_str("negative intensity without a usable certificate"),
@@ -662,18 +666,40 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
     /// let pewei = g.extract();
     /// assert_eq!(pewei.total_energy(), 15);
     /// ```
-    #[must_use]
-    pub fn total_energy(&self) -> V {
+    /// Fold the image's transition baselines and terminal values with checked
+    /// arithmetic, returning the first unrepresentable addition.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReconstructionError::UnrepresentableAddition`] when a
+    /// performed addition has no represented result.
+    pub fn try_total_energy(&self) -> Result<V, ReconstructionError> {
         let mut acc = V::zero();
         for layer in &self.layers {
             for t in &layer.transitions {
-                acc = V::add(acc, t.baseline);
+                acc = acc
+                    .checked_add(t.baseline)
+                    .ok_or(ReconstructionError::UnrepresentableAddition)?;
             }
             for t in &layer.terminals {
-                acc = V::add(acc, t.intensity);
+                acc = acc
+                    .checked_add(t.intensity)
+                    .ok_or(ReconstructionError::UnrepresentableAddition)?;
             }
         }
-        acc
+        Ok(acc)
+    }
+
+    /// Sum image energy, panicking if the detached fold is not representable.
+    ///
+    /// # Panics
+    ///
+    /// Panics when a transition baseline or terminal intensity cannot be
+    /// added to the accumulated image total.
+    #[must_use]
+    pub fn total_energy(&self) -> V {
+        self.try_total_energy()
+            .unwrap_or_else(|_| panic!("Pewei::total_energy(): unrepresentable detached addition"))
     }
 }
 
@@ -706,7 +732,7 @@ impl<C: Coordinate, V: Accumulator + Proratable> Pewei<C, V> {
     ///
     /// # Panics
     ///
-    /// Panics with a reconstruction error if geometry is invalid, subtraction is
+    /// Panics with a reconstruction error if geometry is invalid, addition or subtraction is
     /// unrepresentable, or a nonnegative span has a negative intensity that
     /// cannot be certified as rounding noise. A scalar image carries no
     /// certificate: a nonnegative float span that rounds negative can panic
@@ -760,7 +786,7 @@ impl<C: Coordinate, V: Accumulator + Proratable> Pewei<C, V> {
     /// # Errors
     ///
     /// Returns [`ReconstructionError`] for malformed geometry, unrepresentable
-    /// subtraction, or a negative nonnegative-domain span without a usable
+    /// addition or subtraction, or a negative nonnegative-domain span without a usable
     /// certificate (or beyond that certificate).
     pub fn try_reconstruct(&self, max_layer: usize) -> Result<Vec<Span<C, V>>, ReconstructionError> {
         self.reconstruct_internal(max_layer, None)
@@ -960,13 +986,17 @@ impl<V: Accumulator> DetachedValue<V> {
         }
     }
 
-    fn add(self, right: Self) -> Self {
+    fn add(self, right: Self) -> Result<Self, ReconstructionError> {
         match self.tracked.zip(right.tracked) {
-            Some((a, b)) => Self::stored(a.add(b)),
-            None => Self {
-                center: V::add(self.center, right.center),
-                tracked: None,
-            },
+            Some((a, b)) => a
+                .checked_add(b)
+                .map(Self::stored)
+                .ok_or(ReconstructionError::UnrepresentableAddition),
+            None => self
+                .center
+                .checked_add(right.center)
+                .map(|center| Self { center, tracked: None })
+                .ok_or(ReconstructionError::UnrepresentableAddition),
         }
     }
 
@@ -1072,7 +1102,7 @@ fn descend<C: Coordinate, V: Accumulator + Proratable>(
         }),
         Some(nr @ NodeRef::Terminal { layer, idx }) => {
             let t = &layers[layer as usize].terminals[idx as usize];
-            let value = accumulated.add(node_total(layers, bounds, nr));
+            let value = accumulated.add(node_total(layers, bounds, nr))?;
             output.push(Span {
                 start,
                 end,
@@ -1090,7 +1120,7 @@ fn descend<C: Coordinate, V: Accumulator + Proratable>(
             };
             let total = node_total(layers, bounds, NodeRef::Transition { layer, idx });
             let mid = C::midpoint(start, tr.depth, domain_bits).expect("transition must have children");
-            let half_bg = accumulated.add(baseline).half();
+            let half_bg = accumulated.add(baseline)?.half();
             let child_depth = g_depth + 1;
             let left_ref = lookup.get(start, child_depth);
             let right_ref = lookup.get(mid, child_depth);
@@ -1105,7 +1135,7 @@ fn descend<C: Coordinate, V: Accumulator + Proratable>(
                     output.push(Span {
                         start: mid,
                         end,
-                        intensity: half_bg.add(remainder).emit(certified)?,
+                        intensity: half_bg.add(remainder)?.emit(certified)?,
                         depth: tr.depth + 1,
                     });
                 }
@@ -1114,7 +1144,7 @@ fn descend<C: Coordinate, V: Accumulator + Proratable>(
                     output.push(Span {
                         start,
                         end: Endpoint::Value(mid),
-                        intensity: half_bg.add(remainder).emit(certified)?,
+                        intensity: half_bg.add(remainder)?.emit(certified)?,
                         depth: tr.depth + 1,
                     });
                     descend(context, (mid, end), child_depth, half_bg, output)?;
@@ -1122,7 +1152,7 @@ fn descend<C: Coordinate, V: Accumulator + Proratable>(
                 (None, None) => output.push(Span {
                     start,
                     end,
-                    intensity: accumulated.add(total).emit(certified)?,
+                    intensity: accumulated.add(total)?.emit(certified)?,
                     depth: tr.depth,
                 }),
             }
@@ -1211,8 +1241,9 @@ pub struct Layer<C: Coordinate, V: Accumulator> {
 /// capture finer detail. The transition node records both the
 /// **baseline** (energy accumulated before subdivision) and the
 /// **total** (baseline + all descendant contributions). The
-/// difference, `refinement = total - baseline`, measures how much
-/// energy the finer scales contributed.
+/// mathematical difference, `refinement = total - baseline`, measures how much
+/// energy the finer scales contributed. The graph extractor folds actual child
+/// sums for this field, so rounded scalar bits can differ from subtraction.
 ///
 /// During [`Pewei::reconstruct()`], the baseline is pro-rated as
 /// uniform background across the region while children layer
@@ -1263,7 +1294,8 @@ pub struct Transition<C: Coordinate, V: Accumulator> {
     pub baseline: V,
     /// Total energy: `g.sum` — baseline + all descendant contributions.
     pub total: V,
-    /// Refinement energy: `total - baseline`. Stored for convenience
+    /// Refinement energy. Graph extraction folds the current child sums;
+    /// rounded bits may differ from `total - baseline`. Stored for convenience
     /// (DC-021-2 Option C).
     pub refinement: V,
     /// G-Tree depth of this node.
@@ -1435,4 +1467,20 @@ impl<C: Coordinate, V: Accumulator> Terminal<C, V> {
 }
 
 #[cfg(test)]
-mod tests {}
+mod tests {
+    //! | Test | Focus |
+    //! | --- | --- |
+    //! | `detached_hidden_remainder_refuses_unrepresentable_subtraction` | checked hidden-part subtraction reports its error |
+
+    use super::{DetachedValue, ReconstructionError};
+
+    #[test]
+    fn detached_hidden_remainder_refuses_unrepresentable_subtraction() {
+        let total = DetachedValue::<u8>::scalar(0);
+        let hidden_part = DetachedValue::<u8>::scalar(1);
+        assert_eq!(
+            total.sub(hidden_part).map(|value| value.center),
+            Err(ReconstructionError::UnrepresentableSubtraction)
+        );
+    }
+}

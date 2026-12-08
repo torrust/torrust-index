@@ -356,10 +356,13 @@ pub struct Pewei<C: Coordinate, V: Accumulator> {
 
 Methods: `layer_count() -> usize` ($O(1)$),
 `node_count() -> usize` ($O(L)$ where $L$ = `layer_count()`),
+`try_total_energy() -> Result<V, ReconstructionError>` and
 `total_energy() -> V` ($O(n)$ where $n$ = `node_count()`), and
 `validate() -> Result<(), GeometryError>` (checks the entire image).
 For a depth-limited extraction (`v_depth_limit.is_some()`),
-`total_energy()` returns only the energy of the visible layers.
+both total-energy methods fold only the visible layers. The fallible
+method reports an unrepresentable performed addition; `total_energy()`
+delegates to it and panics with `Pewei::total_energy(): unrepresentable detached addition` on refusal.
 
 > **Design note — `total_energy()` is $O(n)$, not $O(1)$.**
 > Most `Pewei` accessors are $O(1)$; `total_energy()` (and
@@ -453,7 +456,7 @@ pub struct Transition<C: Coordinate, V: Accumulator> {
     pub end: Endpoint<C>,
     pub baseline: V,     // g.own
     pub total: V,        // g.sum
-    pub refinement: V,   // total − baseline
+    pub refinement: V,   // folded current child contribution in a graph extraction
     pub depth: u32,      // G-Tree depth
     pub v_depth: u32,    // V-Tree depth at extraction time
 }
@@ -464,44 +467,43 @@ Methods (require `V: Weighable`): `snr() -> Option<f64>`
 
 > **`Transition.refinement` — stored vs. derived (§THEORY M-8.2).**
 >
-> The theory defines refinement as _derived_: $R = S - B$. The struct
-> stores it as a field. This is an intentional denormalisation
-> (DC-021-2 Option C) for ergonomics and self-documenting serialisation.
+> In exact arithmetic, refinement is the child contribution $R=S-B$.
+> The struct stores it as a field (DC-021-2 Option C). Graph extraction
+> folds the current child sums, preserving their represented result and
+> evidence. Rounded `total − baseline` can have different scalar bits.
 >
 > **`baseline` and `total` are authoritative.** The PEWEI reconstruction
 > code (`descend`) reads only those two fields; it never touches
 > `refinement`. The sole consumer of the stored `refinement` is
-> `snr()`, which trusts the field without re-deriving. If the invariant
-> `refinement == total − baseline` is violated, `snr()` silently
-> returns an incorrect ratio, but reconstruction is unaffected.
+> `snr()`, which trusts the field without re-deriving. A caller-built
+> field that does not represent its intended child contribution can
+> therefore give an incorrect ratio without affecting reconstruction.
 >
 > **Consistency is a caller obligation.** The struct has all-`pub`
 > fields and (with the `serde` feature) a derived `Deserialize` impl,
 > so nothing prevents constructing an inconsistent value via struct
-> literal or deserialisation. This is the same contract as, say,
-> `std::ops::Range` — the library documents the invariant rather than
-> enforcing it at the type level. The trade-off is justified by three
+> literal or deserialisation. The library cannot infer the original child
+> fold from `baseline` and `total` alone. The trade-off is justified by three
 > facts:
 >
 > 1. `Transition` is `Copy` — once constructed it cannot be mutated
 >    field-by-field, so inconsistency can only arise at creation time,
 >    never by incremental drift.
-> 2. The only production construction site (`graph_extract`) computes
->    the field correctly via `V::sub(g.sum, g.own)`.
+> 2. The graph extraction site computes the field from authoritative
+>    current child sums, without reconstructing missing operands by subtraction.
 > 3. Adding a private-fields-plus-constructor pattern would sacrifice
 >    destructuring, pattern matching, and the lightweight data-record
 >    ergonomics that make the PEWEI output pleasant to consume.
 >
-> Compare the live-tree path: `NodeView::refinement()` is a _method_
-> that derives the same quantity on the fly. The difference is
-> appropriate — `NodeView` borrows into a mutable graph where values
-> change between calls, so caching would be unsound. `Transition` is
-> a frozen snapshot where caching is safe.
+> Compare the detached `NodeView::refinement()` method: its value holds
+> only `own` and `sum`, so it still subtracts them. The rounded result
+> can differ from a graph-extracted transition's child fold.
 >
 > **Practical guidance for downstream code.** If you construct
 > `Transition` values by hand (tests, synthetic benchmarks, custom
-> deserialisation), always set `refinement` to `V::sub(total, baseline)`.
-> A `debug_assert_eq!` in test harnesses is cheap insurance.
+> deserialisation), set `refinement` to the intended child contribution.
+> When only `total` and `baseline` are known, subtraction is a detached
+> approximation and can be unrepresentable for a custom carrier.
 
 #### `Terminal<C, V>` — `Copy`
 
@@ -786,7 +788,8 @@ reconstruction. `GraphNeedsRevalidation` refuses graph-backed reconstruction for
 `InvalidGeometry(GeometryError)` carries image validation
 failure or an internal reconstructed span depth that cannot fit `u32`;
 `UnrepresentableSubtraction` denotes a checked subtraction that
-cannot be represented; `NegativeExact`, `NegativeBeyondBound` and
+cannot be represented; `UnrepresentableAddition` denotes a performed
+detached addition that cannot be represented. `NegativeExact`, `NegativeBeyondBound` and
 `NegativeWithoutEvidence` distinguish the three nonnegative-domain
 refusals; `InvalidEvidenceBinding` guards the private graph-backed image
 against a mismatched snapshot. Match with a wildcard arm for future

@@ -7,7 +7,7 @@
 //! Extracted from `graph.rs` per ADR-M-030 Phase D.
 
 use crate::graph::{Config, GvGraph};
-use crate::handle::VSlotPointer;
+use crate::handle::{GSlotPointer, VSlotPointer};
 use crate::traits::{Accumulator, Coordinate, Inspectable, Proratable};
 
 #[cfg(test)]
@@ -109,12 +109,12 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     ///
     /// # Panics
     ///
-    /// Panics if the accumulator's ordinary subtraction panics while
-    /// deriving a transition refinement.
+    /// Panics if the accumulator's ordinary addition panics while
+    /// folding a transition's current child sums.
     #[must_use]
     pub fn extract_to(&self, v_depth_limit: u32) -> crate::pewei::Pewei<C, V> {
         self.extract_internal::<false>(v_depth_limit)
-            .unwrap_or_else(|_| unreachable!("unchecked extraction cannot return a subtraction error"))
+            .unwrap_or_else(|_| unreachable!("unchecked extraction cannot return an arithmetic error"))
             .into_image()
     }
 
@@ -192,7 +192,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
                             });
                         }
                         GState::SemiInternal | GState::Internal => {
-                            let transition = transition_from_node::<C, V, N, WITH_BOUNDS>(g, g_depth, bfs_depth)?;
+                            let transition = transition_from_node::<C, V, N, WITH_BOUNDS>(&self.gnodes, g, g_depth, bfs_depth)?;
                             if WITH_BOUNDS {
                                 bound_layers[bfs_depth as usize].transitions.push(g.sum_pair());
                             }
@@ -359,16 +359,25 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
 }
 
 fn transition_from_node<C: Coordinate, V: Accumulator, const N: u32, const WITH_BOUNDS: bool>(
+    gnodes: &crate::arena::Arena<crate::gnode::GNode<C, V>>,
     node: &crate::gnode::GNode<C, V>,
     depth: u32,
     v_depth: u32,
 ) -> Result<crate::pewei::Transition<C, V>, crate::pewei::ReconstructionError> {
     let refinement = if WITH_BOUNDS {
-        node.sum_value()
-            .checked_sub(node.own_value())
-            .ok_or(crate::pewei::ReconstructionError::UnrepresentableSubtraction)?
+        let child = |id: Option<GSlotPointer>| {
+            id.map_or_else(crate::traits::consistency::Tracked::zero, |id| {
+                gnodes.get(id.index()).sum_pair()
+            })
+        };
+        child(node.left)
+            .checked_add(child(node.right))
+            .ok_or(crate::pewei::ReconstructionError::UnrepresentableAddition)?
+            .parts()
+            .0
     } else {
-        V::sub(node.sum_value(), node.own_value())
+        let child = |id: Option<GSlotPointer>| id.map_or_else(V::zero, |id| gnodes.get(id.index()).sum_value());
+        V::add(child(node.left), child(node.right))
     };
     Ok(crate::pewei::Transition {
         start: node.lo,

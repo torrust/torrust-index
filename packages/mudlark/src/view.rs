@@ -427,13 +427,16 @@ impl<C: Coordinate, V: Accumulator> Node<C, V> {
         self.state == GState::Terminal
     }
 
-    /// Refinement energy: `sum - own`
+    /// Refinement energy derived from this detached view as `sum - own`.
     ///
     /// Quantifies how much energy in this node's region comes from
     /// child nodes rather than direct accumulation. For terminal
     /// nodes (no children) this is always zero; for internal or
     /// semi-internal nodes it reveals how much spatial detail exists
     /// beneath this level of the tree.
+    /// The view does not carry child operands. Graph extraction folds the
+    /// current child sums directly, so rounded refinement bits can differ
+    /// from this subtraction.
     ///
     /// # Examples
     ///

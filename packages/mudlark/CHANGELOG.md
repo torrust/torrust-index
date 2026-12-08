@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Hidden workload builders reject invalid divisors, shift counts and unrepresentable declared coordinate extents explicitly in every profile, including invalid parameter sets with zero requested output. Their consuming signatures remain unchanged.
 - Require `Accumulator::checked_add`, `Accumulator::DOMAIN` and a sealed consistency policy; `check_all_invariants` now returns `InvariantReport` rather than a list of strings. Nonnegative graphs refuse negative or unordered prospective own values in every profile, and the refusal panic text now names the declared domain. Use `SignedF32` or `SignedF64` for signed floating observations.
 - Observation and decay refuse an unrepresentable prospective total before the first graph write. A later refused item in an already-committed bulk insertion still interrupts the outer operation.
+- `Pewei::total_energy` delegates to checked image-total arithmetic. For unsigned overflow, its panic message changes from `attempt to add with overflow` to `Pewei::total_energy(): unrepresentable detached addition`.
 
 #### Selected contract pending implementation
 
@@ -29,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Internal G/V derived values and cached child copies now move with their numerical evidence; plateau normalization and refolding update value and evidence through one owner. Public scalar layouts and count evidence remain unchanged.
+- Graph-extracted refinement is folded from current child sums; rounded bits can differ from detached `sum - own`. Detached reconstruction reports an unrepresentable performed addition instead of an arithmetic panic.
 - Graph-backed fallible reconstruction refuses interrupted graphs under every policy. The compatibility error `GraphNeedsRevalidation` no longer implies an available revalidation operation.
 - Remove the redundant normalization-total consistency check C09; retain per-key normalization and independent plateau consistency checks.
 - Bound unsigned scaling by the input for ratios in `[0,1]`, including values near the integer limit.
@@ -54,6 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Prevent coordinate overflow in workload endpoint, clipping and progression calculations.
 
 ### Added
+
+- Add `Pewei::try_total_energy()` and `ReconstructionError::UnrepresentableAddition` for checked detached image arithmetic.
 
 - Add optional `NonnegativeOrder`, `ExactDifference` and `BoundedShare` contracts, independent of consistency policy; unsigned built-ins implement them. Property assertions refine existing operations; numerical consistency policy and sampling capabilities remain separate.
 - `Endpoint<C>` and `Extent<C>` now implement `Hash` when `C` does, so tagged integer boundaries and widths can be map or set keys without losing their variant.

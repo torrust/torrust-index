@@ -66,6 +66,8 @@
 //! | [`empty_pewei_counts`] | `layer_count`, `node_count`, `total_energy` on empty PEWEI |
 //! | [`pewei_node_count_and_energy`] | counts and energy for a two-layer PEWEI |
 //! | [`total_energy_f64`] | `total_energy` with `f64` values |
+//! | [`checked_detached_addition_refuses_signed_cancellation_image`] | valid geometry can have an unrepresentable performed addition |
+//! | [`unsigned_image_total_refuses_overflow`] | checked image total and convenience panic use the fixed addition error |
 //!
 //! ## Serde round-trip
 //!
@@ -128,6 +130,161 @@
 use crate::Pewei;
 use crate::pewei::{Layer, Terminal, Transition};
 use crate::testing::{GraphCreator, default_config, low_threshold_config};
+
+fn panic_text(payload: &(dyn std::any::Any + Send)) -> Option<&str> {
+    payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied())
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct SignedByte(i8);
+
+impl crate::Accumulator for SignedByte {
+    type Consistency = crate::Exact;
+    const DOMAIN: crate::ValueDomain = crate::ValueDomain::Signed;
+
+    fn zero() -> Self {
+        Self(0)
+    }
+
+    fn add(self, right: Self) -> Self {
+        Self(self.0.checked_add(right.0).expect("signed byte addition"))
+    }
+
+    fn checked_add(self, right: Self) -> Option<Self> {
+        self.0.checked_add(right.0).map(Self)
+    }
+
+    fn sub(self, right: Self) -> Self {
+        Self(self.0.checked_sub(right.0).expect("signed byte subtraction"))
+    }
+
+    fn checked_sub(self, right: Self) -> Option<Self> {
+        self.0.checked_sub(right.0).map(Self)
+    }
+}
+
+impl crate::Proratable for SignedByte {
+    fn prorate(self, portion: u64, total: u64) -> Self {
+        let value = i128::from(self.0) * i128::from(portion) / i128::from(total);
+        Self(i8::try_from(value).expect("represented signed byte share"))
+    }
+
+    fn scale_by(self, factor: f64) -> Self {
+        let value = f64::from(self.0) * factor;
+        Self(num_traits::ToPrimitive::to_i8(&value).expect("represented signed byte scale"))
+    }
+}
+
+fn signed_cancellation_image() -> Pewei<u8, SignedByte> {
+    Pewei {
+        domain_start: 0,
+        domain_end: crate::Endpoint::Value(2),
+        domain_bits: 1,
+        geometry_version: 2,
+        v_depth_limit: None,
+        layers: vec![
+            Layer {
+                transitions: vec![Transition {
+                    start: 0,
+                    end: crate::Endpoint::Value(2),
+                    baseline: SignedByte(100),
+                    total: SignedByte(100),
+                    refinement: SignedByte(0),
+                    depth: 0,
+                    v_depth: 0,
+                }],
+                terminals: vec![],
+            },
+            Layer {
+                transitions: vec![],
+                terminals: vec![
+                    Terminal {
+                        start: 0,
+                        end: crate::Endpoint::Value(1),
+                        intensity: SignedByte(100),
+                        depth: 1,
+                        v_depth: 1,
+                    },
+                    Terminal {
+                        start: 1,
+                        end: crate::Endpoint::Value(2),
+                        intensity: SignedByte(-100),
+                        depth: 1,
+                        v_depth: 1,
+                    },
+                ],
+            },
+        ],
+    }
+}
+
+#[test]
+fn checked_detached_addition_refuses_signed_cancellation_image() {
+    let image = signed_cancellation_image();
+    image.validate().expect("signed image geometry is valid");
+    assert_eq!(
+        image.try_total_energy(),
+        Err(crate::ReconstructionError::UnrepresentableAddition)
+    );
+    assert_eq!(
+        image.try_reconstruct(1),
+        Err(crate::ReconstructionError::UnrepresentableAddition)
+    );
+
+    let total_panic = std::panic::catch_unwind(|| image.total_energy()).expect_err("image total must refuse");
+    assert_eq!(
+        panic_text(&*total_panic),
+        Some("Pewei::total_energy(): unrepresentable detached addition")
+    );
+    let reconstruction_panic = std::panic::catch_unwind(|| image.reconstruct(1)).expect_err("reconstruction must refuse");
+    assert_eq!(
+        panic_text(&*reconstruction_panic),
+        Some("PEWEI reconstruction refused an invalid or uncertified span: UnrepresentableAddition")
+    );
+}
+
+#[test]
+fn unsigned_image_total_refuses_overflow() {
+    let image = Pewei::<u8, u8> {
+        domain_start: 0,
+        domain_end: crate::Endpoint::Value(2),
+        domain_bits: 1,
+        geometry_version: 2,
+        v_depth_limit: None,
+        layers: vec![Layer {
+            transitions: vec![],
+            terminals: vec![
+                Terminal {
+                    start: 0,
+                    end: crate::Endpoint::Value(1),
+                    intensity: 250,
+                    depth: 1,
+                    v_depth: 0,
+                },
+                Terminal {
+                    start: 1,
+                    end: crate::Endpoint::Value(2),
+                    intensity: 10,
+                    depth: 1,
+                    v_depth: 0,
+                },
+            ],
+        }],
+    };
+    image.validate().expect("two terminal cells have valid geometry");
+    assert_eq!(
+        image.try_total_energy(),
+        Err(crate::ReconstructionError::UnrepresentableAddition)
+    );
+    let payload = std::panic::catch_unwind(|| image.total_energy()).expect_err("unsigned total overflow");
+    assert_eq!(
+        panic_text(&*payload),
+        Some("Pewei::total_energy(): unrepresentable detached addition")
+    );
+}
 
 #[test]
 fn full_width_image_validates_and_reconstructs_to_above_max() {
@@ -509,6 +666,7 @@ fn pewei_node_count_and_energy() {
     assert_eq!(p.node_count(), 3);
     // total_energy = transition.baseline + terminal intensities
     // = 10 + 25 + 15 = 50  (equals the G-root sum)
+    assert_eq!(p.try_total_energy(), Ok(50));
     assert_eq!(p.total_energy(), 50);
 }
 

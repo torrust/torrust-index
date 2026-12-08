@@ -1030,6 +1030,19 @@ impl<V: Accumulator> Tracked<V> {
         Self { center, radius }
     }
 
+    pub(crate) fn checked_add(self, right: Self) -> Option<Self> {
+        let center = self.center.checked_add(right.center)?;
+        let radius = <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius::add(
+            RadiusPermit(()),
+            self.center,
+            self.radius,
+            right.center,
+            right.radius,
+            center,
+        );
+        Some(Self { center, radius })
+    }
+
     #[cfg(debug_assertions)]
     pub(crate) fn sub(self, right: Self) -> Self {
         let center = V::sub(self.center, right.center);

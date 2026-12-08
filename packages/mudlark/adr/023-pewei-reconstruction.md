@@ -5,7 +5,7 @@
 **Date:** 2026-02-26
 **Updated:** 2026-12-06
 
-**Spec divergence:** The shipped integer reconstruction still duplicates a rounded half in some branches. The conserving partition below is selected for both reconstruction paths, and checked image-total arithmetic remains a target. The original algorithm listing predates tagged endpoints and describes reconstruction steps, not the current public field types.
+**Spec divergence:** The shipped integer reconstruction still duplicates a rounded half in some branches. The conserving partition below is selected for both reconstruction paths. Checked image-total arithmetic and performed detached additions now refuse unrepresentable results. The original algorithm listing predates tagged endpoints and describes reconstruction steps, not the current public field types.
 
 **Phase:** 4 (Output)
 

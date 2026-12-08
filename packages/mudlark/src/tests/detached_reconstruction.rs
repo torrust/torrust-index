@@ -15,8 +15,8 @@
 //!   method delegates refusal to a documented panic.
 //! - `fresh_local_image_producer_bounds_survive_eviction_and_truncation`:
 //!   extracted transitions match fresh G folds and satisfy the reserved local producer bound.
-//! - `graph_reconstruction_reports_unrepresentable_refinement`:
-//!   bounded extraction returns an error when checked subtraction refuses a transition.
+//! - `graph_extraction_refolds_refinement_without_subtraction`:
+//!   bounded and scalar graph extraction use current child sums when subtraction refuses.
 //! - `bounded_reconstruction_extracts_only_requested_layers`:
 //!   bounded extraction validates and matches the full image prefix.
 //! - `graph_reconstruction_refuses_after_interrupted_commit`:
@@ -110,7 +110,7 @@ impl crate::Proratable for RefusingValue {
 }
 
 #[test]
-fn graph_reconstruction_reports_unrepresentable_refinement() {
+fn graph_extraction_refolds_refinement_without_subtraction() {
     let mut graph: crate::GvGraph<u64, RefusingValue, 8> = crate::GvGraph::new(crate::Config {
         split_threshold: RefusingValue(5),
         depth_create: 3,
@@ -133,9 +133,13 @@ fn graph_reconstruction_reports_unrepresentable_refinement() {
         })
         .expect("graph has a transition with represented refinement");
     REFUSE_REFINEMENT.with(|flag| flag.set(true));
-    let result = graph.try_reconstruct(transition_layer);
+    let plain = graph.extract();
+    let bounded = graph.extract_internal::<true>(u32::MAX);
     REFUSE_REFINEMENT.with(|flag| flag.set(false));
-    assert_eq!(result, Err(ReconstructionError::UnrepresentableSubtraction));
+    assert_eq!(plain.layers, graph.extract().layers);
+    let bounded = bounded.expect("child refinement does not require subtraction");
+    assert_eq!(bounded.image.layers, plain.layers);
+    assert!(transition_layer < bounded.image.layers.len());
 }
 
 #[test]

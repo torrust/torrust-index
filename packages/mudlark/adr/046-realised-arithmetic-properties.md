@@ -6,7 +6,7 @@
 
 **Spec:** §IDEA M-2.9, §IDEA M-8.8.4, §THEORY M-5.4, §THEORY M-A.17
 
-**Spec divergence:** Yes — `NonnegativeOrder`, `ExactDifference` and `BoundedShare`, with explicit unsigned implementations, are available. Unsigned sharing satisfies the declared bounded-share contract, and partial range queries retain the general cap. Observation and decay check their prospective whole G totals before the first write. Graph algorithms do not yet dispatch on the marker traits. Property-qualified updates, the remaining general arithmetic changes, and both overlap-provider traits with their consumers remain targets.
+**Spec divergence:** Yes — `NonnegativeOrder`, `ExactDifference` and `BoundedShare`, with explicit unsigned implementations, are available. Unsigned sharing satisfies the declared bounded-share contract, and partial range queries retain the general cap. Observation and decay check their prospective whole G totals before the first write. Graph extraction folds current child sums, and detached image totals and reconstruction check performed additions. Graph algorithms do not yet dispatch on the marker traits. Property-qualified updates, the remaining graph arithmetic changes, and both overlap-provider traits with their consumers remain targets.
 
 **API:** §API M-2 and affected observation, decay, query and reconstruction contracts
 

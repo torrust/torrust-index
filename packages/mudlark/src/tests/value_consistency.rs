@@ -16,7 +16,7 @@
 //! | [`interrupted_mutation_retains_count_without_certification`] | Retained count is unavailable to checker snapshots |
 //! | [`interrupted_mutation_refuses_reuse_without_refolding`] | Interrupted folds cannot authorize reuse |
 //! | [`eviction_refuses_interrupted_graph_without_eligible_tip`] | Eviction refuses even without an eligible tip |
-//! | [`ineligible_graph_mutations_complete_without_numerical_governance`] | Signed and nonfinite mutations complete under common readiness |
+//! | [`ineligible_graph_mutations_complete_without_numerical_governance`] | Signed and nonfinite mutations complete under common readiness; zero decay re-establishes finite governance after repair |
 //! | [`coherence_partition_separates_numerical_findings_from_storage_failures`] | Numerical findings do not erase storage checks |
 //! | [`queue_oracle_covers_observation_raise_and_lower`] | Candidate coverage across local entry changes |
 //! | [`queue_oracle_covers_absorption_and_removal`] | Candidate coverage across entry replacement and removal |
@@ -915,6 +915,17 @@ fn ineligible_graph_mutations_complete_without_numerical_governance() {
     infinite.observe(200, 1.0);
     infinite.observe(220, 1.0);
     infinite.decay(infinite.g_root(), 0.9, 0.0);
+    assert_eq!(infinite.commit_state, crate::graph::CommitState::Ready);
+    let finite_reference: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    let established_state = finite_reference.consistency_evidence.governance.load(Ordering::Relaxed);
+    infinite.decay(infinite.g_root(), 0.0, 0.0);
+    assert!(infinite.entries_finite());
+    assert_eq!(infinite.violations, []);
+    assert_eq!(crate::rebalance::find_violated_nodes_for_repair(&infinite.vnodes), []);
+    assert_eq!(
+        infinite.consistency_evidence.governance.load(Ordering::Relaxed),
+        established_state
+    );
     assert_eq!(infinite.commit_state, crate::graph::CommitState::Ready);
 }
 
