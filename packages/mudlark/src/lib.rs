@@ -29,9 +29,9 @@
 //! within factor 1.44 of Shannon entropy (see §IDEA M-7 for the proof
 //! sketch).
 //!
-//! The value type `V` (implementing [`Accumulator`]) must be
-//! non-negative and start from zero — that is, `zero()` is both the
-//! smallest possible value and the identity for addition.
+//! The value type `V` (implementing [`Accumulator`]) declares its sign
+//! domain and starts from an additive identity. Nonnegative values admit
+//! the Standard governance premises; signed values have narrower guarantees.
 //!
 //! The formal spec defines a general importance interface with a menu
 //! of algebraic properties that a value type *may* satisfy (see
@@ -42,9 +42,11 @@
 //!
 //! Built-in unsigned integers and floats provide the operation capabilities
 //! used by [`GvGraph`]. Optional [`NonnegativeOrder`],
-//! [`ExactDifference`] and [`BoundedShare`] refine those operations with
-//! additional laws; unsigned built-ins implement them, while floats and
-//! signed wrappers do not. These properties are independent of numerical
+//! [`ExactRealisedAddition`], [`ExactDifference`] and [`BoundedShare`] refine
+//! those operations with additional laws. The two exact traits are derived
+//! from required law associations; unsigned built-ins declare both exact
+//! laws, while floats and signed wrappers leave them unspecified. The other
+//! properties remain direct assertions. These laws are independent of numerical
 //! consistency policy and sampling capability. Exact nonnegative arithmetic
 //! supports the Standard configuration's ordering and depth arguments;
 //! IEEE rounding does not establish exact associativity. Signed integer
@@ -184,8 +186,10 @@ mod _readme {}
 //
 // Surface 2 — Film (ADR-M-032 §S2, operational types):
 //   graph:    Config, GvGraph, StructuralMutationCounts
-//   traits:   Accumulator, Attenuatable, BoundedShare, Coordinate,
-//             ExactDifference, Inspectable, NonnegativeOrder,
+//   traits:   Accumulator, AdditionLaw, Attenuatable, BoundedShare, Coordinate,
+//             DifferenceLaw, ExactDifference, ExactRealisedAddition,
+//             ExactCancellativeAddition, ExactRepresentedDifference,
+//             Inspectable, NonnegativeOrder, Unspecified,
 //             Observation, Proratable, Rng, SpatialRead,
 //             SpatialWrite, TemporalDecay, Weighable,
 //             WeightedSampler
@@ -201,8 +205,9 @@ pub use handle::GNodeId;
 pub use pewei::{Layer, Pewei, ReconstructionError, Terminal, Transition};
 pub use plateau::{BasisEdge, Plateau};
 pub use traits::{
-    Accumulator, Attenuatable, BoundedShare, ConsistencyPolicy, Coordinate, Exact, ExactDifference, IeeeF32, IeeeF64,
-    Inspectable, NonnegativeOrder, Observation, Opaque, Proratable, Rng, ScalableObservation, SignedF32, SignedF64, SpatialRead,
-    SpatialWrite, TemporalDecay, ValueDomain, Weighable, WeightedSampler,
+    Accumulator, AdditionLaw, Attenuatable, BoundedShare, ConsistencyPolicy, Coordinate, DifferenceLaw, Exact,
+    ExactCancellativeAddition, ExactDifference, ExactRealisedAddition, ExactRepresentedDifference, IeeeF32, IeeeF64, Inspectable,
+    NonnegativeOrder, Observation, Opaque, Proratable, Rng, ScalableObservation, SignedF32, SignedF64, SpatialRead, SpatialWrite,
+    TemporalDecay, Unspecified, ValueDomain, Weighable, WeightedSampler,
 };
 pub use view::{Cell, Node, Span};

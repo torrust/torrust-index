@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Require `Accumulator::checked_add`, `Accumulator::DOMAIN` and a sealed consistency policy; `check_all_invariants` now returns `InvariantReport` rather than a list of strings. Nonnegative graphs refuse negative or unordered prospective own values in every profile, and the refusal panic text now names the declared domain. Use `SignedF32` or `SignedF64` for signed floating observations.
 - Observation and decay refuse an unrepresentable prospective total before the first graph write. A later refused item in an already-committed bulk insertion still interrupts the outer operation.
 - `Pewei::total_energy` delegates to checked image-total arithmetic. For unsigned overflow, its panic message changes from `attempt to add with overflow` to `Pewei::total_energy(): unrepresentable detached addition`.
+- Custom `Accumulator` implementations must now declare `Addition` and `Difference` using the sealed library law types. `ExactDifference` is derived from the difference declaration and cannot be implemented by hand; `ExactRealisedAddition` is derived from the addition declaration. Choose `Unspecified` for either law when its assertion is not justified.
 
 #### Selected contract pending implementation
 
@@ -32,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Internal G/V derived values and cached child copies now move with their numerical evidence; plateau normalization and refolding update value and evidence through one owner. Public scalar layouts and count evidence remain unchanged.
 - Graph-extracted refinement is folded from current child sums; rounded bits can differ from detached `sum - own`. Detached reconstruction reports an unrepresentable performed addition instead of an arithmetic panic.
 - Graph-backed fallible reconstruction refuses interrupted graphs under every policy. The compatibility error `GraphNeedsRevalidation` no longer implies an available revalidation operation.
+- Arithmetic declarations do not yet change observation-plateau maintenance; law-selected replacement and its general-fold fallback remain pending.
 - Remove the redundant normalization-total consistency check C09; retain per-key normalization and independent plateau consistency checks.
 - Bound unsigned scaling by the input for ratios in `[0,1]`, including values near the integer limit.
 - Eviction withdraws a terminal child's V-entry before raising its parent's entry, so transferring a representable maximum value no longer overflows a transient V-tree sum.
@@ -62,6 +64,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Add `Pewei::try_total_energy()` and `ReconstructionError::UnrepresentableAddition` for checked detached image arithmetic.
 - Add optional `NonnegativeOrder`, `ExactDifference` and `BoundedShare` contracts, independent of consistency policy; unsigned built-ins implement them. Property assertions refine existing operations; numerical consistency policy and sampling capabilities remain separate.
+- Add sealed `AdditionLaw` and `DifferenceLaw` selections (`Unspecified`, `ExactCancellativeAddition`, `ExactRepresentedDifference`) and the derived-only `ExactRealisedAddition` assertion. Unsigned built-ins declare both exact laws; floats and signed wrappers leave both unspecified. Numerical policy does not infer a law.
 - `Endpoint<C>` and `Extent<C>` now implement `Hash` when `C` does, so tagged integer boundaries and widths can be map or set keys without losing their variant.
 - `SignedF32` and `SignedF64` now implement `Display` by formatting their inner float, including in diagnostic plan runners.
 
@@ -95,6 +98,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Migration from 1.x
 
+- Add `type Addition = Unspecified; type Difference = Unspecified;` to a custom `Accumulator` when no optional arithmetic law is established, or choose the matching exact law types where their full contracts hold. Remove manual `ExactDifference` implementations and express that assertion through the associated type.
 - Do not catch a committed mutation panic and continue using the same graph. Discard it; an independent clone or detached image created before the interruption remains independent. A demonstrated pre-commit validation refusal permits continued use. Public owning outcomes and degraded persistence remain unavailable until their implementations land.
 - Replace zero split thresholds with positive values suited to the scale of the observations; construction now rejects zero, negative and unordered thresholds. Positive infinity is a never-crossed threshold, not a way to disable all creation or maintenance.
 - Replace custom `Coordinate::domain_max`, two-argument `midpoint`, width and finality implementations with depth-derived `midpoint`/`cell_end`, tagged `Endpoint`/`Extent` and tagged `next_value`. Handle `AboveMax` explicitly: a full-width `MAX` coordinate is in the domain, while `Value(MAX)` excludes it as an end. Use `<u64 as Coordinate>::midpoint(lo, depth, n)` when the inherent primitive method would shadow the trait call. Float graphs above exact resolution 24 (`f32`) or 53 (`f64`) must reduce `N` or use an explicit integer address mapping; sub-unit refinement is unavailable in this graph type.

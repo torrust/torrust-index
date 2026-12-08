@@ -7,7 +7,7 @@ identity checks: sealed policies compare native exact values or assess
 IEEE evidence. `Inspectable` remains for diagnostics and value synthesis.
 
 **Status:** Decided (trait surface revised — see Addendum 2;
-**Spec divergence:** Earlier sections preserve implementation and decision context. `NonnegativeOrder`, `ExactDifference` and `BoundedShare` are implemented as optional refinements of existing operations. Existing graph operations acquire no required property bound. The overlap-provider traits and property-qualified update paths remain targets under ADR-M-046.
+**Spec divergence:** Earlier sections preserve implementation and decision context. `Accumulator` now declares sealed addition and difference laws, and `ExactRealisedAddition` and `ExactDifference` are derived-only refinements; `NonnegativeOrder` and `BoundedShare` remain direct implementations. Existing graph operations acquire no required property bound. The overlap-provider traits and property-qualified observation update paths remain targets under ADR-M-046.
 
 accumulator sub-traits added — see Addendum 3)  
 **Date:** 2026-02-24  
@@ -535,3 +535,5 @@ computation is structural. This remains a required method on
 ## Selected 2.0 amendment
 
 Named arithmetic properties refine existing operations. Merely declaring a property does not change an existing operation contract; consumers request and rely on the property explicitly.
+
+Addition and difference laws are required associations on `Accumulator`. Their library-owned choices let a custom carrier decline either assertion with `Unspecified`; an exact-addition declaration does not require represented difference. `ExactRealisedAddition` and `ExactDifference` are blanket-derived from their respective associations, so an implementation cannot claim them independently. `NonnegativeOrder` and `BoundedShare` retain direct implementations. These declarations do not add a property bound to existing graph operations; observation-plateau dispatch remains pending.

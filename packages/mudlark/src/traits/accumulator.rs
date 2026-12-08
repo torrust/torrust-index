@@ -3,7 +3,10 @@
 
 use std::fmt::Debug;
 
-use super::{ConsistencyPolicy, Exact, IeeeF32, IeeeF64, ValueDomain};
+use super::{
+    AdditionLaw, ConsistencyPolicy, DifferenceLaw, Exact, ExactCancellativeAddition, ExactRepresentedDifference, IeeeF32,
+    IeeeF64, Unspecified, ValueDomain,
+};
 
 /// Intensity / accumulation type for the G-V Tree.
 ///
@@ -26,9 +29,11 @@ use super::{ConsistencyPolicy, Exact, IeeeF32, IeeeF64, ValueDomain};
 ///
 /// Built-in unsigned integers and floats implement these operation
 /// capabilities. Optional [`NonnegativeOrder`](super::NonnegativeOrder),
+/// [`ExactRealisedAddition`](super::ExactRealisedAddition),
 /// [`ExactDifference`](super::ExactDifference) and
 /// [`BoundedShare`](super::BoundedShare) are separate semantic assertions:
-/// unsigned built-ins implement them, while floats and signed wrappers do not.
+/// unsigned built-ins declare the exact addition and difference laws and
+/// implement the direct properties, while floats and signed wrappers do not.
 /// Custom accumulators implement only the capabilities and properties they
 /// can support.
 ///
@@ -93,6 +98,11 @@ use super::{ConsistencyPolicy, Exact, IeeeF32, IeeeF64, ValueDomain};
 /// ### P4 — Identity element (implies P3)
 ///
 /// > `add(a, zero()) == a` for all `a`.
+///
+/// A represented value comparing equal to `zero()` must act as that identity
+/// in addition: equality at zero is a congruence for addition. The eviction
+/// shortcut tests represented equality, so an arbitrary `PartialEq` that
+/// identifies a non-identity value with zero cannot use that shortcut.
 ///
 /// The ground element is the additive identity.  Enables:
 ///
@@ -174,13 +184,15 @@ use super::{ConsistencyPolicy, Exact, IeeeF32, IeeeF64, ValueDomain};
 ///
 /// # Examples
 ///
-/// A custom accumulator must declare its policy and domain:
+/// A custom accumulator must declare its policy, domain and arithmetic laws:
 ///
 /// ```compile_fail
-/// use torrust_mudlark::{Accumulator, ValueDomain};
+/// use torrust_mudlark::{Accumulator, Unspecified, ValueDomain};
 /// #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
 /// struct Missing(u64);
 /// impl Accumulator for Missing {
+///     type Addition = Unspecified;
+///     type Difference = Unspecified;
 ///     const DOMAIN: ValueDomain = ValueDomain::NonNegative;
 ///     fn zero() -> Self { Self(0) }
 ///     fn add(self, other: Self) -> Self { Self(self.0 + other.0) }
@@ -193,10 +205,12 @@ use super::{ConsistencyPolicy, Exact, IeeeF32, IeeeF64, ValueDomain};
 /// A float carrier without `Eq` cannot select `Exact`:
 ///
 /// ```compile_fail
-/// use torrust_mudlark::{Accumulator, Exact, ValueDomain};
+/// use torrust_mudlark::{Accumulator, Exact, Unspecified, ValueDomain};
 /// #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
 /// struct Rounded(f64);
 /// impl Accumulator for Rounded {
+///     type Addition = Unspecified;
+///     type Difference = Unspecified;
 ///     type Consistency = Exact;
 ///     const DOMAIN: ValueDomain = ValueDomain::NonNegative;
 ///     fn zero() -> Self { Self(0.0) }
@@ -205,6 +219,25 @@ use super::{ConsistencyPolicy, Exact, IeeeF32, IeeeF64, ValueDomain};
 ///     fn sub(self, other: Self) -> Self { Self(self.0 - other.0) }
 ///     fn checked_sub(self, other: Self) -> Option<Self> { Some(self.sub(other)) }
 /// }
+/// ```
+///
+/// Omitting the two law associations is a missing-item error even when the
+/// policy and every operation are otherwise valid:
+///
+/// ```compile_fail
+/// use torrust_mudlark::{Accumulator, Opaque, ValueDomain};
+/// #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+/// struct NoLaws(u8);
+/// impl Accumulator for NoLaws {
+///     type Consistency = Opaque;
+///     const DOMAIN: ValueDomain = ValueDomain::NonNegative;
+///     fn zero() -> Self { Self(0) }
+///     fn add(self, rhs: Self) -> Self { Self(self.0 + rhs.0) }
+///     fn checked_add(self, rhs: Self) -> Option<Self> { self.0.checked_add(rhs.0).map(Self) }
+///     fn sub(self, rhs: Self) -> Self { Self(self.0 - rhs.0) }
+///     fn checked_sub(self, rhs: Self) -> Option<Self> { self.0.checked_sub(rhs.0).map(Self) }
+/// }
+/// # fn main() {}
 /// ```
 ///
 /// ```
@@ -251,6 +284,14 @@ pub trait Accumulator: Copy + PartialOrd + Debug + Default + Send + Sync + 'stat
     /// Library policy used to assess stored value relations.
     type Consistency: ConsistencyPolicy<Self>;
 
+    /// Law asserted for represented addition; choose [`Unspecified`] when no
+    /// exact-addition assertion is justified.
+    type Addition: AdditionLaw;
+
+    /// Law asserted for represented subtraction; choose [`Unspecified`] when
+    /// no exact-difference assertion is justified.
+    type Difference: DifferenceLaw;
+
     /// Admissible sign of stored own values.
     const DOMAIN: ValueDomain;
 
@@ -259,6 +300,9 @@ pub trait Accumulator: Copy + PartialOrd + Debug + Default + Send + Sync + 'stat
     /// Under the Standard configuration, this is simultaneously the
     /// minimum value (P2), the identity for `add` (P4), and the
     /// idempotent `add(zero(), zero()) == zero()` (P3).
+    /// Any represented value comparing equal to this identity must also be
+    /// an identity for addition. The terminal-zero eviction shortcut relies
+    /// on that equality congruence (ADR-M-014).
     fn zero() -> Self;
 
     /// Same-type addition for internal sum propagation (G-I1).
@@ -307,6 +351,8 @@ macro_rules! impl_accumulator_uint {
     ($($ty:ty),+) => {$(
         impl Accumulator for $ty {
             type Consistency = Exact;
+            type Addition = ExactCancellativeAddition;
+            type Difference = ExactRepresentedDifference;
             const DOMAIN: ValueDomain = ValueDomain::NonNegative;
 
             #[inline]
@@ -341,6 +387,8 @@ impl_accumulator_uint!(u8, u16, u32, u64, u128);
 
 impl Accumulator for f32 {
     type Consistency = IeeeF32;
+    type Addition = Unspecified;
+    type Difference = Unspecified;
     const DOMAIN: ValueDomain = ValueDomain::NonNegative;
 
     #[inline]
@@ -372,6 +420,8 @@ impl Accumulator for f32 {
 
 impl Accumulator for f64 {
     type Consistency = IeeeF64;
+    type Addition = Unspecified;
+    type Difference = Unspecified;
     const DOMAIN: ValueDomain = ValueDomain::NonNegative;
 
     #[inline]

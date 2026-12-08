@@ -11,7 +11,7 @@
 //! types are compatible with `GvGraph<C, V, N>`.
 //!
 //! The declarations below describe the current API. [`NonnegativeOrder`],
-//! [`ExactDifference`] and [`BoundedShare`] are available as optional
+//! [`ExactRealisedAddition`], [`ExactDifference`] and [`BoundedShare`] are available as optional
 //! refinements of existing operations; declaring a property does not change
 //! an operation's base contract. Numerical consistency policy controls
 //! evidence and diagnostics, while sampling uses its own weight capability.
@@ -21,7 +21,7 @@
 //! Built-in unsigned integers and floats implement the operation capabilities
 //! listed here. Optional arithmetic properties are separate assertions with
 //! per-type implementations. Unsigned built-ins assert [`NonnegativeOrder`],
-//! [`ExactDifference`] and [`BoundedShare`]; this does not imply that floats
+//! [`ExactRealisedAddition`], [`ExactDifference`] and [`BoundedShare`]; this does not imply that floats
 //! or signed wrappers assert them.
 //!
 //! # Analogy
@@ -54,6 +54,7 @@
 //! | [`Weighable`] | Developability measure | Scalar weight projection (`f64`) for proportional sampling |
 //! | [`Proratable`] | Partial-grain densitometry | Fractional subdivision for range-query overlap |
 //! | [`NonnegativeOrder`] | Ordered nonnegative chemistry | Mathematical order and realised comparison laws |
+//! | [`ExactRealisedAddition`] | Exact combination | Represented addition under cancellative mathematical addition |
 //! | [`ExactDifference`] | Exact material difference | Represented subtraction under exact addition |
 //! | [`BoundedShare`] | Bounded portion | Nonamplifying pro-ration and scaling |
 //! | [`Inspectable`] | Lab densitometer calibration | Diagnostic `f64` projection for logging and synthesis |
@@ -101,7 +102,8 @@
 //!
 //! Built-in unsigned integers and floats implement the operation sub-traits,
 //! so they provide the listed operations. The optional arithmetic properties
-//! are separate assertions; unsigned built-ins implement all three. For
+//! are separate assertions; unsigned built-ins declare the two exact laws and
+//! directly implement the nonnegative and bounded-share properties. For
 //! **custom accumulator types**, implement only what you need:
 //!
 //! | I want to…                                       | Required bounds on `V`                    |
@@ -113,8 +115,10 @@
 //! | All operations                                   | All four (any built-in type satisfies all) |
 //!
 //! [`Rng`], [`Observation`] and the optional arithmetic-property traits
-//! support user extensions. A property implementation asserts its documented
-//! laws and premises; it does not change the underlying operation contract.
+//! support user extensions. The addition and difference traits are derived
+//! from [`Accumulator`] law associations and cannot be implemented by hand;
+//! [`NonnegativeOrder`] and [`BoundedShare`] remain direct assertions. None
+//! changes the underlying operation contract.
 //!
 //! # Examples
 //!
@@ -186,6 +190,11 @@ pub use coordinate::Coordinate;
 mod accumulator;
 pub use accumulator::Accumulator;
 
+mod laws;
+#[cfg(test)]
+pub use laws::checked_replacement;
+pub use laws::{AdditionLaw, DifferenceLaw, ExactCancellativeAddition, ExactRepresentedDifference, Unspecified};
+
 pub mod consistency;
 pub use consistency::{ConsistencyPolicy, Exact, IeeeF32, IeeeF64, Opaque, ValueDomain};
 
@@ -202,7 +211,7 @@ mod proratable;
 pub use proratable::Proratable;
 
 mod properties;
-pub use properties::{BoundedShare, ExactDifference, NonnegativeOrder};
+pub use properties::{BoundedShare, ExactDifference, ExactRealisedAddition, NonnegativeOrder};
 
 mod inspectable;
 pub use inspectable::Inspectable;

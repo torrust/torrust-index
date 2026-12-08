@@ -46,7 +46,7 @@
 //! | [`release_first_observation_negative_goes_below_zero`] | Cold-start negative drives total below zero |
 //! | [`release_observe_negative_delta_goes_below_zero`] | Negative delta after positive drives below zero |
 //! | [`release_exact_cancellation_to_zero`] | Exact cancellation yields zero total |
-//! | [`release_negative_delta_causes_irresolvable_violations`] | Irresolvable V-I3 violations from negative intensity |
+//! | [`signed_negative_delta_reports_residuals`] | Signed negative intensity leaves residual audits diagnostic in both profiles |
 //! | [`release_sample_with_mixed_sign_children`] | Sampling from incoherent probability weights |
 //! | [`release_negative_intensity_not_detected_as_ghost`] | Below-ground intensity not flagged as ghost |
 //! | [`release_catalytic_split_not_violation_free_with_negative_entries`] | Splits not violation-free with negative entries |
@@ -60,14 +60,9 @@ use std::panic::{self, AssertUnwindSafe};
 
 #[cfg(not(debug_assertions))]
 use support::FixedRng;
-#[cfg(not(debug_assertions))]
-use torrust_mudlark::Config;
-use torrust_mudlark::GvGraph;
-#[cfg(not(debug_assertions))]
-use torrust_mudlark::SignedF64;
-#[cfg(not(debug_assertions))]
 use torrust_mudlark::invariants::check_all_invariants;
 use torrust_mudlark::testing::f64_default_config;
+use torrust_mudlark::{Config, GvGraph, SignedF64};
 
 /// Extract a panic payload as a `&str` (covers both `String` and `&str`).
 fn panic_message(payload: &Box<dyn std::any::Any + Send>) -> &str {
@@ -78,8 +73,7 @@ fn panic_message(payload: &Box<dyn std::any::Any + Send>) -> &str {
         .unwrap_or("")
 }
 
-#[cfg(not(debug_assertions))]
-fn signed_config() -> Config<SignedF64> {
+const fn signed_config() -> Config<SignedF64> {
     let base = f64_default_config();
     Config {
         split_threshold: SignedF64(base.split_threshold),
@@ -223,8 +217,7 @@ fn release_exact_cancellation_to_zero() {
 /// violations. Signed residual audits are diagnostic in both profiles;
 /// explicit invariant inspection reports the remaining violation.
 #[test]
-#[cfg(not(debug_assertions))]
-fn release_negative_delta_causes_irresolvable_violations() {
+fn signed_negative_delta_reports_residuals() {
     let result = panic::catch_unwind(|| {
         let mut g: GvGraph<u64, SignedF64, 8> = GvGraph::new(signed_config());
         for _ in 0..20 {

@@ -67,6 +67,8 @@ fn graph_reconstruction_refuses_after_interrupted_commit() {
 struct RefusingValue(u64);
 
 impl crate::Accumulator for RefusingValue {
+    type Addition = crate::Unspecified;
+    type Difference = crate::Unspecified;
     type Consistency = crate::Exact;
     const DOMAIN: crate::ValueDomain = crate::ValueDomain::NonNegative;
 
@@ -474,6 +476,8 @@ fn signed_residuals_survive_without_evidence() {
 struct ExactInt<const SIGNED: bool>(i64);
 
 impl<const SIGNED: bool> crate::traits::Accumulator for ExactInt<SIGNED> {
+    type Addition = crate::Unspecified;
+    type Difference = crate::Unspecified;
     type Consistency = crate::traits::Exact;
     const DOMAIN: crate::traits::ValueDomain = if SIGNED {
         crate::traits::ValueDomain::Signed

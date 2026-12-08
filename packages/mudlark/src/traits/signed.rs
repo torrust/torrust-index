@@ -3,7 +3,7 @@
 
 //! Signed floating value carriers for graphs.
 
-use super::{Accumulator, Attenuatable, IeeeF32, IeeeF64, Inspectable, Proratable, ValueDomain, Weighable};
+use super::{Accumulator, Attenuatable, IeeeF32, IeeeF64, Inspectable, Proratable, Unspecified, ValueDomain, Weighable};
 
 /// A binary32 graph value admitting negative own values.
 #[repr(transparent)]
@@ -27,6 +27,8 @@ macro_rules! signed_float {
 
         impl Accumulator for $wrapper {
             type Consistency = $policy;
+            type Addition = Unspecified;
+            type Difference = Unspecified;
             const DOMAIN: ValueDomain = ValueDomain::Signed;
 
             fn zero() -> Self {

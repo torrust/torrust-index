@@ -6,7 +6,7 @@
 
 **Spec:** §IDEA M-2.9, §IDEA M-8.8.4, §THEORY M-5.4, §THEORY M-A.17
 
-**Spec divergence:** Yes — `NonnegativeOrder`, `ExactDifference` and `BoundedShare`, with explicit unsigned implementations, are available. Unsigned sharing satisfies the declared bounded-share contract, and partial range queries retain the general cap. Observation and decay check their prospective whole G totals before the first write. Graph extraction folds current child sums, and detached image totals and reconstruction check performed additions. Graph algorithms do not yet dispatch on the marker traits. Property-qualified updates, the remaining graph arithmetic changes, and both overlap-provider traits with their consumers remain targets.
+**Spec divergence:** Yes — the law associations and derived-only addition and difference properties are available, while observation-plateau dispatch on those laws remains pending. `NonnegativeOrder` and `BoundedShare` remain direct assertions. Unsigned sharing satisfies the declared bounded-share contract, and partial range queries retain the general cap. Observation and decay check their prospective whole G totals before the first write. Graph extraction folds current child sums, and detached image totals and reconstruction check performed additions. The remaining graph arithmetic changes and both overlap-provider traits with their consumers remain targets.
 
 **API:** §API M-2 and affected observation, decay, query and reconstruction contracts
 
@@ -27,6 +27,7 @@ A-I1 applies to particular carriers and folds under its premises. Selecting a co
 | Property trait | Contract and premises |
 |---|---|
 | `NonnegativeOrder` | The ledger’s mathematical domain satisfies the specified total, addition-compatible order laws; admitted represented values are nonnegative; realised comparison agrees with that order. Represented values need not be closed under addition. |
+| `ExactRealisedAddition` | Mathematical addition is associative, commutative and cancellative, with `zero()` as identity even for unrepresented mathematical values; realised addition agrees with it when representable, and checked addition refuses other results rather than rounding, saturating or wrapping. Regrouped finite folds agree when required intermediates are representable. It does not assert represented closure, sign, order, a represented difference, exact sharing or current stored aggregates. |
 | `ExactDifference` | Assuming exact realised addition, for represented `a,b`, the difference returns the unique represented `d` satisfying `a+d=b`, if one exists; otherwise it reports that no representable difference exists. |
 | `BoundedShare` | Assuming Nonnegative Order, for finite nonnegative `x`, `0≤p≤t`, `t>0`, the realised pro-rated share lies between zero and `x`. The same holds for scaling by a ratio in `[0,1]`. |
 | `ExactOverlapCarrier` | Assuming exact realised ledger addition, names an exact carrier whose mathematical domain is a commutative group and an injective embedding preserving represented sums. The carrier represents every admitted plateau-energy and cross-plateau-energy result. |
@@ -35,6 +36,8 @@ A-I1 applies to particular carriers and folds under its premises. Selecting a co
 Trait documentation states these contracts and their premises explicitly.
 
 Consistency-policy selection does not automatically implement a property. A type asserting none remains a full core realization. Existing operation contracts are not withdrawn.
+
+**DC-046-6 — Law declarations and derived properties.** Every accumulator selects sealed library-owned `Addition` and `Difference` laws. `Unspecified` asserts no optional arithmetic law; `ExactCancellativeAddition` asserts Exact Realised Addition; `ExactRepresentedDifference` asserts Exact Difference. The property traits are derived from those associations and cannot be implemented independently. Exact addition may be declared without represented difference, and a difference declaration alone does not authorize stored replacement. Both qualifying declarations select a checked replacement from captured old and new parts, with an authoritative fresh fold if a required check refuses; all other combinations use the general fold. A numerical consistency policy does not supply an arithmetic declaration. The declarations name mathematical assertions rather than algorithms, and no existing operation acquires a required property bound.
 
 **DC-046-2 — General paths remain available.**
 

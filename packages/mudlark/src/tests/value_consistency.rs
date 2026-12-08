@@ -231,6 +231,8 @@ struct Thirds(i64);
 
 impl Accumulator for Thirds {
     type Consistency = Exact;
+    type Addition = crate::Unspecified;
+    type Difference = crate::Unspecified;
     const DOMAIN: ValueDomain = ValueDomain::Signed;
     fn zero() -> Self {
         Self(0)
@@ -257,6 +259,8 @@ struct OpaqueFloat(f64);
 
 impl Accumulator for OpaqueFloat {
     type Consistency = Opaque;
+    type Addition = crate::Unspecified;
+    type Difference = crate::Unspecified;
     const DOMAIN: ValueDomain = ValueDomain::Signed;
 
     fn zero() -> Self {
@@ -292,6 +296,8 @@ impl Inspectable for OpaqueFloat {
 
 impl Accumulator for Approx {
     type Consistency = Opaque;
+    type Addition = crate::Unspecified;
+    type Difference = crate::Unspecified;
     const DOMAIN: ValueDomain = ValueDomain::NonNegative;
     fn zero() -> Self {
         Self(0)
@@ -338,6 +344,8 @@ struct Metered(i64);
 
 impl Accumulator for Metered {
     type Consistency = Exact;
+    type Addition = crate::Unspecified;
+    type Difference = crate::Unspecified;
     const DOMAIN: ValueDomain = ValueDomain::NonNegative;
     fn zero() -> Self {
         Self(0)

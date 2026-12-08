@@ -142,6 +142,8 @@ fn panic_text(payload: &(dyn std::any::Any + Send)) -> Option<&str> {
 struct SignedByte(i8);
 
 impl crate::Accumulator for SignedByte {
+    type Addition = crate::Unspecified;
+    type Difference = crate::Unspecified;
     type Consistency = crate::Exact;
     const DOMAIN: crate::ValueDomain = crate::ValueDomain::Signed;
 

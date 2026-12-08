@@ -653,7 +653,7 @@ implement `Accumulator` and all four sub-traits. A user-defined
 type needs only `Accumulator`; sub-traits are opt-in per
 capability needed.
 
-`NonnegativeOrder`, `ExactDifference` and `BoundedShare` are optional semantic properties declared in `properties.rs`. Unsigned built-ins implement them; existing graph operations require none of them. They refine the contracts of existing arithmetic without replacing operations or following from a consistency policy.
+`NonnegativeOrder`, `ExactRealisedAddition`, `ExactDifference` and `BoundedShare` are optional semantic properties. The addition and difference properties are derived from sealed law associations on `Accumulator`; unsigned built-ins declare both exact laws, while floats leave them unspecified. The nonnegative and share properties remain direct implementations. Existing graph operations do not yet dispatch on these laws. They refine existing arithmetic without replacing operations or following from a consistency policy.
 
 `Inspectable` is required by `SpatialRead`, `SpatialWrite`,
 `TemporalDecay`, and `WeightedSampler` trait impls on `GvGraph`

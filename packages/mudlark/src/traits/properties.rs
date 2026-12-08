@@ -3,10 +3,12 @@
 
 //! Optional semantic properties of existing accumulator operations.
 //!
-//! Implementing a property asserts its laws; it does not change the base
-//! contract of any operation. Graph operations do not require these traits.
+//! Properties assert laws without changing the base contract of any
+//! operation. Addition and difference properties are derived from accumulator
+//! law associations; the other properties remain direct implementations.
+//! Graph operations do not yet require these traits.
 
-use super::{Accumulator, Proratable};
+use super::{Accumulator, ExactCancellativeAddition, ExactRepresentedDifference, Proratable};
 
 /// Asserts a nonnegative mathematical domain with a compatible total order.
 ///
@@ -29,13 +31,37 @@ use super::{Accumulator, Proratable};
 /// ```
 pub trait NonnegativeOrder: Accumulator {}
 
-/// Asserts exact represented difference when realised addition is exact.
+/// Asserts exact realised addition on represented values.
+///
+/// Mathematical addition is associative, commutative and cancellative, and
+/// [`Accumulator::zero`] is its identity. Realised addition gives the exact
+/// mathematical result when representable; checked addition refuses other
+/// results. This does not imply represented closure, nonnegativity, a usable
+/// difference, exact sharing or current stored aggregates.
+///
+/// The trait is derived from [`Accumulator::Addition`]; it cannot be
+/// implemented independently.
+///
+/// # Examples
+///
+/// ```
+/// use torrust_mudlark::ExactRealisedAddition;
+/// fn accepts_exact_addition<V: ExactRealisedAddition>() {}
+/// accepts_exact_addition::<u64>();
+/// ```
+pub trait ExactRealisedAddition: Accumulator<Addition = ExactCancellativeAddition> {}
+
+impl<T: Accumulator<Addition = ExactCancellativeAddition>> ExactRealisedAddition for T {}
+
+/// Asserts exact represented difference under an exact-addition premise.
 ///
 /// For represented `a` and `b`, if a represented `d` satisfying `a + d = b`
 /// exists, `b.checked_sub(a)` returns that unique `d`; otherwise it returns
 /// `None`. The premise is exact realised addition on represented values.
 /// This assertion adds no subtraction method and does not change
-/// [`Accumulator::checked_sub`].
+/// [`Accumulator::checked_sub`]. It is derived from the difference-law
+/// association, and the type must separately declare exact addition before
+/// a stored replacement can use the two laws together.
 ///
 /// # Examples
 ///
@@ -47,7 +73,51 @@ pub trait NonnegativeOrder: Accumulator {}
 /// assert_eq!(difference(2u64, 5u64), Some(3));
 /// assert_eq!(difference(5u64, 2u64), None);
 /// ```
-pub trait ExactDifference: Accumulator {}
+///
+/// A custom type cannot implement the derived trait by hand. This complete
+/// carrier already receives the implementation from its law declaration:
+///
+/// ```compile_fail
+/// use torrust_mudlark::{Accumulator, ExactDifference, ExactCancellativeAddition,
+///     ExactRepresentedDifference, Opaque, ValueDomain};
+/// #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+/// struct Local(u8);
+/// impl Accumulator for Local {
+///     type Consistency = Opaque;
+///     type Addition = ExactCancellativeAddition;
+///     type Difference = ExactRepresentedDifference;
+///     const DOMAIN: ValueDomain = ValueDomain::NonNegative;
+///     fn zero() -> Self { Self(0) }
+///     fn add(self, rhs: Self) -> Self { Self(self.0 + rhs.0) }
+///     fn checked_add(self, rhs: Self) -> Option<Self> { self.0.checked_add(rhs.0).map(Self) }
+///     fn sub(self, rhs: Self) -> Self { Self(self.0 - rhs.0) }
+///     fn checked_sub(self, rhs: Self) -> Option<Self> { self.0.checked_sub(rhs.0).map(Self) }
+/// }
+/// impl ExactDifference for Local {} // E0119: blanket implementation conflicts.
+/// ```
+///
+/// An unspecified declaration cannot claim the derived trait either:
+///
+/// ```compile_fail
+/// use torrust_mudlark::{Accumulator, ExactDifference, Opaque, Unspecified, ValueDomain};
+/// #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+/// struct Local(u8);
+/// impl Accumulator for Local {
+///     type Consistency = Opaque;
+///     type Addition = Unspecified;
+///     type Difference = Unspecified;
+///     const DOMAIN: ValueDomain = ValueDomain::NonNegative;
+///     fn zero() -> Self { Self(0) }
+///     fn add(self, rhs: Self) -> Self { Self(self.0 + rhs.0) }
+///     fn checked_add(self, rhs: Self) -> Option<Self> { self.0.checked_add(rhs.0).map(Self) }
+///     fn sub(self, rhs: Self) -> Self { Self(self.0 - rhs.0) }
+///     fn checked_sub(self, rhs: Self) -> Option<Self> { self.0.checked_sub(rhs.0).map(Self) }
+/// }
+/// impl ExactDifference for Local {} // E0271: difference law does not satisfy the bound.
+/// ```
+pub trait ExactDifference: Accumulator<Difference = ExactRepresentedDifference> {}
+
+impl<T: Accumulator<Difference = ExactRepresentedDifference>> ExactDifference for T {}
 
 /// Asserts that nonamplifying shares stay between zero and their input.
 ///
@@ -69,7 +139,6 @@ macro_rules! impl_unsigned_properties {
     ($($ty:ty),+ $(,)?) => {
         $(
             impl NonnegativeOrder for $ty {}
-            impl ExactDifference for $ty {}
             impl BoundedShare for $ty {}
         )+
     };

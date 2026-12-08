@@ -476,9 +476,6 @@ pub fn contract<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlotPointer) -
         merged_int == merged_pair.parts().0
             || (merged_int.partial_cmp(&merged_int).is_none()
                 && merged_pair.parts().0.partial_cmp(&merged_pair.parts().0).is_none())
-            || crate::traits::consistency::image_bits(merged_int)
-                .zip(crate::traits::consistency::image_bits(merged_pair.parts().0))
-                .is_some_and(|(computed, stored)| computed == stored)
     );
 
     let p_node = vnodes.get_mut(p.index());

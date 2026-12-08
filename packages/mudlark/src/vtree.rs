@@ -312,9 +312,6 @@ pub fn update_parent_cached_intensity<V: Accumulator>(vnodes: &mut Arena<VNode<V
         child_pair.parts().0 == new_intensity
             || (child_pair.parts().0.partial_cmp(&child_pair.parts().0).is_none()
                 && new_intensity.partial_cmp(&new_intensity).is_none())
-            || crate::traits::consistency::image_bits(child_pair.parts().0)
-                .zip(crate::traits::consistency::image_bits(new_intensity))
-                .is_some_and(|(actual, supplied)| actual == supplied)
     );
     let Some(p_id) = parent else { return };
     let p = vnodes.get_mut(p_id.index());
@@ -340,9 +337,6 @@ pub fn replace_child_in_parent<V: Accumulator>(
         child_pair.parts().0 == new_intensity
             || (child_pair.parts().0.partial_cmp(&child_pair.parts().0).is_none()
                 && new_intensity.partial_cmp(&new_intensity).is_none())
-            || crate::traits::consistency::image_bits(child_pair.parts().0)
-                .zip(crate::traits::consistency::image_bits(new_intensity))
-                .is_some_and(|(actual, supplied)| actual == supplied)
     );
     let p = vnodes.get_mut(parent.index());
     if let VKind::Structural { children, .. } = &mut p.kind {

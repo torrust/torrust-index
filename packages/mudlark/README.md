@@ -591,7 +591,7 @@ floating carriers implement
 `Proratable`, `Inspectable`).** Custom types need to implement only
 the traits required by the operations they use.
 
-Optional `NonnegativeOrder`, `ExactDifference` and `BoundedShare` assert additional laws about existing operations. Unsigned built-ins implement all three; floats and signed wrappers do not. Existing graph operations require none of them, and consistency policy and sampling capability remain separate.
+Optional `NonnegativeOrder`, `ExactRealisedAddition`, `ExactDifference` and `BoundedShare` assert additional laws about existing operations. Every accumulator declares addition and difference laws: unsigned built-ins declare both exact laws, while floats and signed wrappers choose `Unspecified`. The two exact traits are derived from those declarations; the nonnegative and share traits remain direct assertions. Existing graph operations do not yet dispatch on the laws, and consistency policy and sampling capability remain separate.
 
 **Why `Inspectable` is required by mutation operations like `observe()`.**
 The trait impls on `GvGraph` (e.g. `SpatialWrite`) carry the union of

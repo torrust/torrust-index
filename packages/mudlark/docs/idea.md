@@ -2876,6 +2876,7 @@ Each extension is independent and opt-in:
 
 The five operation capabilities are independent leaves, and properties refine their operations:
 - Bounded Share refines range pro-ration and needs Nonnegative Order.
+- Exact Realised Addition refines addition; its cancellation and checked refusal laws do not follow from a numerical consistency policy.
 - Exact Difference refines a carrier's difference operation.
 - Each overlap property names a carrier for the contour quantities.
 
@@ -2894,6 +2895,7 @@ Unless the table says otherwise, a property's laws concern the type's realised o
 | Property | Asserted over | Contract | Premise |
 |---|---|---|---|
 | **Nonnegative Order** | The ledger | (i) The ledger's mathematical domain $D$ carries a total order $\preceq$ such that $(D, +, \text{zero}, \preceq)$ satisfies P0, P2, P4 and P5. (ii) Every admitted represented value is at least zero. (iii) The realised comparison agrees with $\preceq$ on represented values. The represented set need not be closed under addition. | none |
+| **Exact Realised Addition** | The ledger's addition | Mathematical addition is associative, commutative and cancellative, and has $\text{zero}$ as its identity, including for mathematical values outside the represented set. Realised addition gives the exact mathematical result whenever representable; checked addition reports an unrepresentable result instead of rounding, saturating or wrapping. Regrouped finite folds agree when their required intermediates are representable. It does not assert represented closure, nonnegativity, order compatibility, represented differences, exact sharing or aggregate currency; a fallback fold need not succeed. | none |
 | **Exact Difference** | A carrier's difference operation: Subtraction for the ledger; for the importance carrier, a difference operation it provides (under the standard configuration, the ledger's) | For represented $a$ and $b$: if some represented $d$ satisfies $a \oplus d = b$ exactly, the realised difference returns that $d$, which is unique. Otherwise it reports that no representable difference exists. | Realised addition is exact on represented values |
 | **Bounded Share** | Range pro-ration | For every finite represented part $x$ with $\text{zero} \preceq x$, and every $0 \leq p \leq t$ with $t > 0$: the pro-rated share $s$ satisfies $\text{zero} \preceq s \preceq x$, where $s$ is the type's value for $x \cdot p / t$, rounded as range pro-ration permits. The same holds for scaling by $r \in [0, 1]$. | Nonnegative Order |
 | **Exact Overlap Carrier** | Contour-range energy (§CR.10.5) | The type names a carrier $E$ with exact realised arithmetic, whose mathematical domain is a commutative group. It also names an injective map $\iota$ from represented ledger values into $E$, with $\iota(a + b) = \iota(a) + \iota(b)$ whenever $a + b$ is represented. $E$ represents every plateau energy and cross-plateau energy of every coherent state the type admits. | Realised ledger addition is exact on represented values |

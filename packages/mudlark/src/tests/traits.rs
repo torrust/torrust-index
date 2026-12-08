@@ -59,6 +59,7 @@
 //! | [`u64_sub_underflow_panics`] | underflow panics in debug builds |
 //! | [`u64_add_overflow_panics`] | overflow panics in debug builds |
 //! | [`unsigned_arithmetic_properties`] | optional property bounds and checked difference on unsigned types |
+//! | [`declared_arithmetic_laws_select_replacement`] | Qualified, mixed and unspecified declarations select checked replacement or fresh folding |
 //!
 //! ## Inspectable
 //!
@@ -117,13 +118,19 @@
 use crate::testing::{FixedRng, Plan, SeqRng, TestLcgRng, run_budget_checked};
 use crate::traits::Coordinate;
 use crate::{
-    Accumulator, Attenuatable, BoundedShare, Config, Endpoint, ExactDifference, Extent, Inspectable, NonnegativeOrder,
-    Observation, Proratable, Rng, ScalableObservation, SignedF32, SignedF64, Weighable,
+    Accumulator, Attenuatable, BoundedShare, Config, Endpoint, ExactCancellativeAddition, ExactDifference, ExactRealisedAddition,
+    ExactRepresentedDifference, Extent, Inspectable, NonnegativeOrder, Observation, Opaque, Proratable, Rng, ScalableObservation,
+    SignedF32, SignedF64, Unspecified, ValueDomain, Weighable,
 };
 
 #[test]
 fn unsigned_arithmetic_properties() {
-    fn check<T: NonnegativeOrder + ExactDifference + BoundedShare>(zero: T, low: T, high: T, difference: T) {
+    fn check<T: NonnegativeOrder + ExactRealisedAddition + ExactDifference + BoundedShare>(
+        zero: T,
+        low: T,
+        high: T,
+        difference: T,
+    ) {
         assert_eq!(<T as Accumulator>::checked_sub(high, low), Some(difference));
         assert_eq!(<T as Accumulator>::checked_sub(low, low), Some(zero));
         assert_eq!(<T as Accumulator>::checked_sub(low, high), None);
@@ -134,6 +141,85 @@ fn unsigned_arithmetic_properties() {
     check(0u32, 2, 5, 3);
     check(0u64, 2, 5, 3);
     check(0u128, 2, 5, 3);
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+struct Qualified(u8);
+
+impl Accumulator for Qualified {
+    type Consistency = Opaque;
+    type Addition = ExactCancellativeAddition;
+    type Difference = ExactRepresentedDifference;
+    const DOMAIN: ValueDomain = ValueDomain::NonNegative;
+
+    fn zero() -> Self {
+        Self(0)
+    }
+    fn add(self, other: Self) -> Self {
+        Self(self.0.checked_add(other.0).expect("test addition is representable"))
+    }
+    fn checked_add(self, other: Self) -> Option<Self> {
+        self.0.checked_add(other.0).map(Self)
+    }
+    fn sub(self, other: Self) -> Self {
+        Self(self.0.checked_sub(other.0).expect("test subtraction is representable"))
+    }
+    fn checked_sub(self, other: Self) -> Option<Self> {
+        self.0.checked_sub(other.0).map(Self)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+struct AdditionOnly(u8);
+
+impl Accumulator for AdditionOnly {
+    type Consistency = Opaque;
+    type Addition = ExactCancellativeAddition;
+    type Difference = Unspecified;
+    const DOMAIN: ValueDomain = ValueDomain::NonNegative;
+
+    fn zero() -> Self {
+        Self(0)
+    }
+    fn add(self, other: Self) -> Self {
+        Self(self.0 + other.0)
+    }
+    fn checked_add(self, other: Self) -> Option<Self> {
+        self.0.checked_add(other.0).map(Self)
+    }
+    fn sub(self, other: Self) -> Self {
+        Self(self.0 - other.0)
+    }
+    fn checked_sub(self, other: Self) -> Option<Self> {
+        self.0.checked_sub(other.0).map(Self)
+    }
+}
+
+#[test]
+fn declared_arithmetic_laws_select_replacement() {
+    fn qualified<T: ExactRealisedAddition + ExactDifference>() {}
+    qualified::<Qualified>();
+    assert_eq!(
+        crate::traits::checked_replacement(Qualified(10), Qualified(3), Qualified(5)),
+        Some(Qualified(12))
+    );
+    assert_eq!(
+        crate::traits::checked_replacement(Qualified(255), Qualified(3), Qualified(5)),
+        None
+    );
+    assert_eq!(
+        crate::traits::checked_replacement(AdditionOnly(10), AdditionOnly(3), AdditionOnly(5)),
+        None
+    );
+    assert_eq!(crate::traits::checked_replacement(10.0f64, 3.0, 5.0), None);
+    assert_eq!(<Qualified as Accumulator>::zero().add(Qualified(8)), Qualified(8));
+    assert_eq!(Qualified(2).add(Qualified(5)), Qualified(5).add(Qualified(2)));
+    assert_eq!(
+        Qualified(7).add(Qualified(8)).add(Qualified(9)),
+        Qualified(7).add(Qualified(8).add(Qualified(9)))
+    );
+    assert_eq!(Qualified(8).checked_sub(Qualified(3)), Some(Qualified(5)));
+    assert_eq!(Qualified(3).checked_sub(Qualified(8)), None);
 }
 
 // ── Coordinate tests ────────────────────────────────────────

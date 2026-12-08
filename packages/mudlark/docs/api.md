@@ -6,7 +6,7 @@ The target removes public `Config` struct literals and its `budget`, `depth_evic
 
 For the selected plain-node-count policy, a target of $N$ nodes requires $H\geq2N+1$ to reserve room for structural creation and unrestricted restoration outside maintenance. A policy input $Q$ alone derives $H=2Q+1$ and $L=Q$; removing an explicit hard input retains that derived ceiling while $Q$ remains. The readout distinguishes explicit and derived sources even when their numeric ceilings are equal. Runtime hard-limit installation requires a policy input and checks the prospective pair before publication. A lower policy target completes maintenance before the new tuple is published. A refusal before the first write leaves ready ownership; an interruption after commit begins yields degraded ownership, including a reported failure distinct from an unwind. These are selected behavior, not current callable signatures.
 
-`NonnegativeOrder`, `ExactDifference` and `BoundedShare` are available optional properties refining existing operations without changing their base contracts. Unsigned built-ins implement them; existing graph operations do not require them. The sealed consistency policy controls numerical evidence, and sampling depends on its weight capability separately. The overlap-provider traits and contour-carrier migration remain selected targets. The selected integer reconstruction partition conserves representable mass by assigning an odd remainder to a fixed geometric side. The selected contour result embeds ledger energy into a sufficient overlap carrier before accumulating plateau energy or computing cross energy; current fields still use the ledger type.
+`NonnegativeOrder`, `ExactRealisedAddition`, `ExactDifference` and `BoundedShare` are available optional properties refining existing operations without changing their base contracts. Addition and difference properties are derived from required sealed law associations; unsigned built-ins declare both exact laws. Existing graph operations do not yet dispatch on them. The sealed consistency policy controls numerical evidence, and sampling depends on its weight capability separately. The overlap-provider traits and contour-carrier migration remain selected targets. The selected integer reconstruction partition conserves representable mass by assigning an odd remainder to a fixed geometric side. The selected contour result embeds ledger energy into a sufficient overlap carrier before accumulating plateau energy or computing cross energy; current fields still use the ledger type.
 
 The definitive specification for the public surface of the `torrust-mudlark` crate.
 Everything listed here is intentionally public. Everything else is
@@ -83,7 +83,9 @@ pub use pewei::ReconstructionError;
 
 // Surface 2 — Film (opaque operational types).
 pub use graph::{Config, GvGraph, StructuralMutationCounts};
-pub use traits::{Accumulator, Attenuatable, BoundedShare, Coordinate, ExactDifference, Inspectable, NonnegativeOrder,
+pub use traits::{Accumulator, AdditionLaw, Attenuatable, BoundedShare, Coordinate, DifferenceLaw,
+                 ExactCancellativeAddition, ExactDifference, ExactRealisedAddition, ExactRepresentedDifference,
+                 Inspectable, NonnegativeOrder, Unspecified,
                  ConsistencyPolicy, Exact, IeeeF32, IeeeF64, Opaque,
                  SignedF32, SignedF64, ValueDomain, Observation, Proratable, Rng, ScalableObservation,
                  SpatialRead, SpatialWrite, TemporalDecay, Weighable,
@@ -1457,15 +1459,18 @@ floating subdivision would be representable.
 
 #### `Accumulator`
 
-The core bound on `GvGraph<C, V, N>`. Encodes the [Standard property
+The core bound on `GvGraph<C, V, N>`. The [Standard property
 profile](idea.md#27-recommended-configurations) (P0–P5, ADR-M-033)
-for nonnegative values. IEEE addition is not exactly associative.
+applies when its nonnegative and exact mathematical premises hold; the
+base trait does not assert those optional laws. IEEE addition is not exactly associative.
 Signed float wrappers admit negative own values but do not inherit
 nonnegative sampling or governance guarantees.
 
 ```rust
 pub trait Accumulator: Copy + PartialOrd + Debug + Default + Send + Sync + 'static {
     type Consistency: ConsistencyPolicy<Self>;
+    type Addition: AdditionLaw;
+    type Difference: DifferenceLaw;
     const DOMAIN: ValueDomain;
     fn zero() -> Self;
     fn add(self, other: Self) -> Self;
@@ -1476,13 +1481,23 @@ pub trait Accumulator: Copy + PartialOrd + Debug + Default + Send + Sync + 'stat
 ```
 
 Provided for `u8`..`u128`, `f32`, `f64`, `SignedF32` and `SignedF64`.
-Unsigned values select `Exact`; primitive floats select their IEEE
+Unsigned values select `Exact` and both exact arithmetic laws; primitive floats select their IEEE
 policy and `NonNegative`; signed wrappers select their IEEE policy and
-`Signed`. A custom `Eq` value may select `Exact`; a rounded custom
+`Signed`. Both floating families declare `Unspecified` for addition and difference. A custom `Eq` value may select `Exact`; a rounded custom
 value without `Eq` may select `Opaque`, which checks copies but does
 not certify sums. `checked_add` and `checked_sub` must agree with their
 ordinary counterparts whenever they return a value. Cross-type
 arithmetic is handled by `Observation<V>`.
+
+Every custom accumulator names `Addition` and `Difference` separately. `Unspecified` makes no optional assertion; `ExactCancellativeAddition` asserts the exact-addition law, and `ExactRepresentedDifference` asserts represented difference under that law's premise. `AdditionLaw` and `DifferenceLaw` are sealed library traits; callers choose the provided law types rather than implementing new ones. A carrier may declare exact addition and leave difference unspecified, or make neither declaration. A difference declaration alone does not qualify a stored replacement. The selected checked replacement uses both laws and falls back to a fresh fold when an intermediate check refuses; graph observation-plateau dispatch on those laws remains pending.
+
+| Custom carrier | `Consistency` | `Addition` | `Difference` | Present property bounds |
+|---|---|---|---|---|
+| General rounded carrier | `Opaque` | `Unspecified` | `Unspecified` | Neither exact property |
+| Exact addition only | `Opaque` | `ExactCancellativeAddition` | `Unspecified` | `ExactRealisedAddition` only |
+| Exact represented arithmetic | `Opaque` | `ExactCancellativeAddition` | `ExactRepresentedDifference` | Both derived exact properties |
+
+These are independent declarations: choosing `Opaque` does not prevent an exact arithmetic law, and choosing `Exact` as a consistency policy does not supply one. A custom type must justify the full mathematical law it declares, including behavior at its finite boundary.
 
 `ConsistencyPolicy<V>` is sealed and has no public methods. `Exact`,
 `IeeeF32`, `IeeeF64` and `Opaque` are its library selections.
@@ -1532,7 +1547,7 @@ constructor or image extension exposes them. `Debug` and finding text
 may show evidence for diagnosis but are unstable and must not be parsed.
 
 Additional operation capabilities are gated behind independent sub-traits
-(ADR-M-009 Addendum 3, ADR-M-033). Built-in unsigned integers and floats implement all four operation sub-traits. Optional arithmetic properties are separate assertions with per-type implementations.
+(ADR-M-009 Addendum 3, ADR-M-033). Built-in unsigned integers and floats implement all four operation sub-traits. Optional arithmetic properties are separate assertions. The addition and difference traits are derived from declarations, while `NonnegativeOrder` and `BoundedShare` remain direct implementations. Numerical policy never implies an arithmetic law.
 
 #### `Attenuatable`
 
@@ -1595,10 +1610,18 @@ pub trait NonnegativeOrder: Accumulator {}
 
 #### `ExactDifference`
 
-Under exact realised addition, `b.checked_sub(a)` returns the unique represented `d` satisfying `a + d = b`, or `None` when no represented solution exists. This property does not add a method or change the `Accumulator` operation.
+Under exact realised addition, `b.checked_sub(a)` returns the unique represented `d` satisfying `a + d = b`, or `None` when no represented solution exists. This property does not add a method or change the `Accumulator` operation. It is derived from `Accumulator::Difference = ExactRepresentedDifference`; a manual implementation is not accepted. The exact-addition premise is separately declared for a replacement operation.
 
 ```rust
-pub trait ExactDifference: Accumulator {}
+pub trait ExactDifference: Accumulator<Difference = ExactRepresentedDifference> {}
+```
+
+#### `ExactRealisedAddition`
+
+The mathematical operation is associative, commutative and cancellative, and `zero()` is its identity even outside the represented set. Realised addition gives the exact mathematical result when representable; checked addition reports other results as unavailable rather than rounding, saturating or wrapping. Regrouped finite folds agree when their required intermediates fit. This property does not assert represented closure, sign, order, a represented difference, exact sharing or current stored aggregates; a fallback fold can still fail. It is derived from `Accumulator::Addition = ExactCancellativeAddition` and cannot be implemented by hand.
+
+```rust
+pub trait ExactRealisedAddition: Accumulator<Addition = ExactCancellativeAddition> {}
 ```
 
 #### `BoundedShare`
