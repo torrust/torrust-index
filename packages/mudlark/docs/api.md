@@ -1510,7 +1510,10 @@ checked operation count with its history flags. The radius encloses the
 exact combination of currently represented leaves, not the original
 observation stream. Count evidence remains an independent companion;
 its premise may fail or its count may exhaust while a fresh radius still
-supports an assessment. `WithinBound` means the compared intervals
+supports an assessment. Derived G/V values and cached child copies are
+stored with their evidence as private pairs. Plateau value and evidence
+updates use one owner, while the public plateau and image shapes remain
+scalar-valued. `WithinBound` means the compared intervals
 overlap under applicable evidence, not exact scalar equality. Missing,
 unsupported or nonfinite evidence yields `Indeterminate`, never a
 numerical success. Signed cancellation can make an otherwise finite

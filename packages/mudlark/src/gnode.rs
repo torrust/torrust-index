@@ -18,8 +18,27 @@
 
 use crate::Endpoint;
 use crate::handle::{GSlotPointer, VSlotPointer};
-use crate::traits::consistency::private::SealedPolicy;
+use crate::traits::consistency::{RepresentedLeaf, Tracked};
 use crate::traits::{Accumulator, Coordinate};
+
+/// A represented own value can be changed only through its node's commit method.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy)]
+pub struct OwnSlot<V: Accumulator>(V);
+
+impl<V: Accumulator> OwnSlot<V> {
+    pub(crate) fn zero() -> Self {
+        Self(V::zero())
+    }
+
+    fn dead() -> Self {
+        Self(V::default())
+    }
+
+    const fn value(self) -> V {
+        self.0
+    }
+}
 
 /// A spatial node in the G-Tree.
 ///
@@ -37,11 +56,9 @@ pub struct GNode<C, V: Accumulator> {
     /// Geometric depth of this cell.
     pub(crate) depth: u32,
     /// Total value: `own + children.sum`. Maintained by G-Tree propagation.
-    pub(crate) sum: V,
-    /// Evidence for the derived sum; own remains a represented leaf.
-    pub(crate) sum_radius: <<V as Accumulator>::Consistency as SealedPolicy<V>>::Radius,
+    pub(crate) sum: Tracked<V>,
     /// Direct accumulation at this node (observations received here).
-    pub(crate) own: V,
+    pub(crate) own: OwnSlot<V>,
     /// Left G-child, covering `[lo, mid)`.
     pub(crate) left: Option<GSlotPointer>,
     /// Right G-child, covering `[mid, hi)`.
@@ -136,6 +153,56 @@ pub enum GState {
 }
 
 impl<C, V: Accumulator> GNode<C, V> {
+    /// Create the initial represented root with its sum evidence.
+    pub(crate) fn root(lo: C) -> Self {
+        Self {
+            lo,
+            depth: 0,
+            sum: Tracked::zero(),
+            own: OwnSlot::zero(),
+            left: None,
+            right: None,
+            parent: None,
+            entry: None,
+        }
+    }
+
+    /// Return the current derived sum with its evidence.
+    pub(crate) const fn sum_pair(&self) -> Tracked<V> {
+        self.sum
+    }
+
+    /// Return the scalar center of the derived sum.
+    pub(crate) const fn sum_value(&self) -> V {
+        self.sum.parts().0
+    }
+
+    /// Replace the derived sum and evidence together.
+    pub(crate) const fn set_sum_pair(&mut self, sum: Tracked<V>) {
+        self.sum = sum;
+    }
+
+    /// Set only the stored center in a fixture, leaving its evidence unchanged.
+    #[cfg(test)]
+    pub(crate) const fn set_sum_center_for_test(&mut self, sum: V) {
+        self.sum = self.sum.with_center_for_test(sum);
+    }
+
+    /// Return the represented value received directly by this cell.
+    pub(crate) const fn own_value(&self) -> V {
+        self.own.value()
+    }
+
+    /// Read the current own slot as a represented leaf.
+    pub(crate) fn own_pair(&self) -> Tracked<V> {
+        Tracked::from_leaf(RepresentedLeaf::from_own_slot(self))
+    }
+
+    /// Commit a validated replacement for the directly received value.
+    pub(crate) const fn set_own_value(&mut self, own: V) {
+        self.own = OwnSlot(own);
+    }
+
     /// Derive the categorical state from child pointers (ADR-M-016).
     #[inline]
     #[must_use]
@@ -217,9 +284,8 @@ impl<C: Default, V: Accumulator> Default for GNode<C, V> {
         Self {
             lo: C::default(),
             depth: 0,
-            sum: V::default(),
-            sum_radius: crate::traits::consistency::unavailable_radius::<V>(),
-            own: V::default(),
+            sum: Tracked::dead(),
+            own: OwnSlot::dead(),
             left: None,
             right: None,
             parent: None,

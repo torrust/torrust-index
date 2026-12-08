@@ -2,6 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Torrust project contributors
 
 //! Library-selected value consistency policies and sign domains.
+//! Derived pairs can be assembled from raw parts only inside this evidence
+//! owner. A represented leaf comes from an owning G slot or a detached
+//! baseline; checked derived operations and cache copies keep evidence bound
+//! to its scalar center. Uncertified projections retain unavailable evidence.
 //!
 //! A downstream crate cannot construct or read the detached plateau radius
 //! association through a public policy bound.
@@ -839,16 +843,163 @@ pub struct Tracked<V: Accumulator> {
     radius: <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius,
 }
 
+/// Authority for a scalar that is a currently represented leaf.
+///
+/// Only an owning own slot or a detached transition baseline supplies a
+/// nonzero value. The additive identity is independently a represented leaf.
+#[derive(Clone, Copy)]
+pub struct RepresentedLeaf<V: Accumulator>(V);
+
+impl<V: Accumulator> RepresentedLeaf<V> {
+    pub(crate) const fn center(&self) -> V {
+        self.0
+    }
+    pub(crate) fn zero() -> Self {
+        Self(V::zero())
+    }
+
+    pub(crate) const fn from_own_slot<C>(node: &crate::gnode::GNode<C, V>) -> Self {
+        Self(node.own_value())
+    }
+
+    pub(crate) const fn from_detached_baseline(baseline: &crate::pewei::DetachedBaseline<V>) -> Self {
+        Self(baseline.center())
+    }
+}
+
 impl<V: Accumulator> Tracked<V> {
-    pub(crate) fn leaf(center: V) -> Self {
+    fn leaf(center: V) -> Self {
         Self {
             center,
             radius: <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius::leaf(RadiusPermit(()), center),
         }
     }
 
-    pub(crate) const fn stored(center: V, radius: <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius) -> Self {
+    pub(crate) fn zero() -> Self {
+        Self::from_leaf(RepresentedLeaf::zero())
+    }
+
+    pub(crate) fn from_leaf(leaf: RepresentedLeaf<V>) -> Self {
+        Self::leaf(leaf.0)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn leaf_for_test(center: V) -> Self {
+        Self::leaf(center)
+    }
+
+    const fn stored(center: V, radius: <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius) -> Self {
         Self { center, radius }
+    }
+
+    /// A dead arena slot has no represented reference.
+    pub(crate) fn dead() -> Self {
+        Self::stored(V::default(), unavailable_radius::<V>())
+    }
+
+    /// Retain the prior enclosure when the current absorption recomputation is representable.
+    pub(crate) fn checked_absorption_recompute(self, own: V, left: V, right: V) -> Option<Self> {
+        let children = left.checked_add(right)?;
+        let center = own.checked_add(children)?;
+        Some(Self::stored(center, self.radius))
+    }
+
+    /// An unpublished structural copy has no stored enclosure until its refold.
+    pub(crate) fn unpublished_copy(self) -> Self {
+        Self::stored(self.center, unavailable_radius::<V>())
+    }
+
+    /// Keep a structural placeholder's scalar addition before its paired refold.
+    pub(crate) fn unpublished_sum(self, right: Self) -> Self {
+        Self::stored(V::add(self.center, right.center), unavailable_radius::<V>())
+    }
+
+    /// A partial own projection has no certified represented-leaf enclosure.
+    pub(crate) fn projected_own(self, ratio: f64) -> Self
+    where
+        V: crate::traits::Proratable,
+    {
+        let projected = self.center.scale_by(ratio);
+        let center = if V::DOMAIN == crate::traits::ValueDomain::NonNegative && projected > self.center {
+            self.center
+        } else {
+            projected
+        };
+        Self::stored(center, unavailable_radius::<V>())
+    }
+
+    /// Reassemble a cached copy from the cache owner's value and evidence arrays.
+    pub(crate) const fn from_cached_child(children: &crate::vnode::PackedChildren<V>, index: usize) -> Self {
+        let (center, radius) = children.cached_parts(index);
+        Self::stored(center, radius)
+    }
+
+    /// Read a maintained plateau from its value and evidence owners.
+    #[cfg(feature = "dynamic-contour-tracking")]
+    pub(crate) fn from_plateau_maps<C: crate::Coordinate>(
+        plateaus: &std::collections::BTreeMap<crate::plateau::BasisEdge<C>, crate::plateau::Plateau<C, V>>,
+        radii: &<<V as Accumulator>::Consistency as private::SealedPolicy<V>>::PlateauRadii<C>,
+        key: crate::plateau::BasisEdge<C>,
+    ) -> Self {
+        Self::stored(plateaus[&key].sum, radii.get_radius(RadiusPermit(()), &key))
+    }
+
+    /// Attach an unavailable enclosure to a diagnostic plateau scalar.
+    #[cfg(all(debug_assertions, not(feature = "dynamic-contour-tracking")))]
+    pub(crate) fn uncertified_plateau<C: crate::Coordinate>(plateau: &crate::plateau::Plateau<C, V>) -> Self {
+        Self::stored(plateau.sum, unavailable_radius::<V>())
+    }
+
+    /// Form a comparison-only pair for a detached replay of a plateau.
+    #[cfg(feature = "dynamic-contour-tracking")]
+    pub(crate) const fn diagnostic_plateau<C: crate::Coordinate>(
+        plateau: &crate::plateau::Plateau<C, V>,
+        radius: <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius,
+    ) -> Self {
+        Self::stored(plateau.sum, radius)
+    }
+
+    /// Compare a public scalar result against a derived pair in debug diagnostics.
+    #[cfg(debug_assertions)]
+    pub(crate) const fn diagnostic_center(self, center: V) -> Self {
+        Self::stored(center, self.radius)
+    }
+
+    /// Update an observed plateau with the same scalar order and radius rule.
+    #[cfg(feature = "dynamic-contour-tracking")]
+    pub(crate) fn observed_plateau(self, increment: V, old_own: V, new_own: V, known_increment: bool) -> Self {
+        let sum = V::add(self.center, increment);
+        let radius = <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius::observed_plateau(
+            RadiusPermit(()),
+            self.center,
+            self.radius,
+            increment,
+            sum,
+            (old_own, new_own),
+            known_increment,
+        );
+        Self::stored(sum, radius)
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn stored_for_test(
+        center: V,
+        radius: <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius,
+    ) -> Self {
+        Self::stored(center, radius)
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn with_center_for_test(self, center: V) -> Self {
+        Self::stored(center, self.radius)
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn with_radius_for_test(
+        self,
+        radius: <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius,
+    ) -> Self {
+        Self::stored(self.center, radius)
     }
 
     pub(crate) fn after_absorption(self, old_own: V, child: Self, new_own: V) -> Self {
@@ -947,11 +1098,13 @@ pub fn domain_certified<V: Accumulator>(
     <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::domain_certified(PolicyPermit(()), evidence)
 }
 
+#[cfg(test)]
 pub fn leaf_radius<V: Accumulator>(value: V) -> <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius {
     Tracked::<V>::leaf(value).parts().1
 }
 
 #[cfg(feature = "dynamic-contour-tracking")]
+#[cfg(test)]
 pub fn observed_plateau_radius<V: Accumulator>(
     old_sum: V,
     old_radius: <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius,

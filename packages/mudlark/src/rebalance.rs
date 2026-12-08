@@ -128,9 +128,9 @@ impl<V: Accumulator> fmt::Display for Nd<'_, V> {
         }
         let n = self.0.get(idx);
         match &n.kind {
-            VKind::Entry { .. } => write!(f, "v{idx}(E,{:?})", n.intensity),
+            VKind::Entry { .. } => write!(f, "v{idx}(E,{:?})", n.intensity_value()),
             VKind::Structural { children, .. } => {
-                write!(f, "v{idx}(S{},{:?})", children.len(), n.intensity)
+                write!(f, "v{idx}(S{},{:?})", children.len(), n.intensity_value())
             }
         }
     }
@@ -215,7 +215,7 @@ fn finite_reference_regime<V: Accumulator>() -> bool {
 
 fn all_entries_finite<V: Accumulator>(vnodes: &Arena<VNode<V>>) -> bool {
     vnodes.iter_occupied().all(|(_, node)| {
-        !matches!(node.kind, VKind::Entry { .. }) || crate::traits::consistency::exact_leaf(node.intensity).is_some()
+        !matches!(node.kind, VKind::Entry { .. }) || crate::traits::consistency::exact_leaf(node.intensity_value()).is_some()
     })
 }
 
@@ -237,12 +237,9 @@ fn compare_keys<V: Accumulator>(vnodes: &Arena<VNode<V>>, left: VSlotPointer, ri
     if finite_reference_regime::<V>() {
         let left_node = vnodes.get(left.index());
         let right_node = vnodes.get(right.index());
-        if let Some(order) = crate::traits::consistency::compare_radius(
-            left_node.intensity,
-            left_node.intensity_radius,
-            right_node.intensity,
-            right_node.intensity_radius,
-        ) {
+        let (left_value, left_radius) = left_node.intensity_pair().parts();
+        let (right_value, right_radius) = right_node.intensity_pair().parts();
+        if let Some(order) = crate::traits::consistency::compare_radius(left_value, left_radius, right_value, right_radius) {
             return Some(order);
         }
         match crate::exact_reference::compare_subtrees(vnodes, left, right) {
@@ -253,8 +250,8 @@ fn compare_keys<V: Accumulator>(vnodes: &Arena<VNode<V>>, left: VSlotPointer, ri
     }
     vnodes
         .get(left.index())
-        .intensity
-        .partial_cmp(&vnodes.get(right.index()).intensity)
+        .intensity_value()
+        .partial_cmp(&vnodes.get(right.index()).intensity_value())
 }
 
 fn heaviest_child_index<V: Accumulator>(vnodes: &Arena<VNode<V>>, children: &PackedChildren<V>) -> usize {
@@ -277,7 +274,7 @@ fn heaviest_child_index<V: Accumulator>(vnodes: &Arena<VNode<V>>, children: &Pac
 #[must_use]
 pub fn is_violated<V: Accumulator>(vnodes: &Arena<VNode<V>>, c: VSlotPointer) -> bool {
     if !finite_reference_regime::<V>() {
-        let c_int = vnodes.get(c.index()).intensity;
+        let c_int = vnodes.get(c.index()).intensity_value();
         return max_uncle_intensity(vnodes, c).is_some_and(|max_uncle| c_int > max_uncle);
     }
     let Some(parent) = vnodes.get(c.index()).parent else {
@@ -323,14 +320,14 @@ pub fn check_key_violation<V: Accumulator>(vnodes: &Arena<VNode<V>>, c: VSlotPoi
             crate::exact_reference::compare_subtrees(vnodes, c, uncle)?.or_else(|| {
                 vnodes
                     .get(c.index())
-                    .intensity
-                    .partial_cmp(&vnodes.get(uncle.index()).intensity)
+                    .intensity_value()
+                    .partial_cmp(&vnodes.get(uncle.index()).intensity_value())
             })
         } else {
             vnodes
                 .get(c.index())
-                .intensity
-                .partial_cmp(&vnodes.get(uncle.index()).intensity)
+                .intensity_value()
+                .partial_cmp(&vnodes.get(uncle.index()).intensity_value())
         };
         if order != Some(std::cmp::Ordering::Greater) {
             return Ok(false);
@@ -361,13 +358,10 @@ pub fn may_need_repair<V: Accumulator>(vnodes: &Arena<VNode<V>>, c: VSlotPointer
         }
         has_uncle = true;
         let other = vnodes.get(uncle.index());
+        let (node_value, node_radius) = node.intensity_pair().parts();
+        let (other_value, other_radius) = other.intensity_pair().parts();
         if matches!(
-            crate::traits::consistency::compare_radius(
-                node.intensity,
-                node.intensity_radius,
-                other.intensity,
-                other.intensity_radius,
-            ),
+            crate::traits::consistency::compare_radius(node_value, node_radius, other_value, other_radius),
             Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
         ) {
             return false;
@@ -447,12 +441,17 @@ pub fn contract<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlotPointer) -
 
     // Create the merged structural node.
     let mut merged = VNode {
-        intensity: V::add(a_int, b_int),
-        intensity_radius: crate::traits::consistency::unavailable_radius::<V>(),
+        intensity: vnodes
+            .get(a_id.index())
+            .intensity_pair()
+            .unpublished_sum(vnodes.get(b_id.index()).intensity_pair()),
         parent: Some(p),
         cached_depth: AtomicU32::new(m_depth),
         kind: VKind::Structural {
-            children: PackedChildren::new_2((a_id, a_int), (b_id, b_int)),
+            children: PackedChildren::new_2_pairs(
+                (a_id, vnodes.get(a_id.index()).intensity_pair()),
+                (b_id, vnodes.get(b_id.index()).intensity_pair()),
+            ),
             has_evictable: a_terminal || b_terminal,
         },
     };
@@ -471,10 +470,13 @@ pub fn contract<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlotPointer) -
     let merged_int = V::add(a_int, b_int);
     let iso_terminal = node_has_evictable(vnodes, isolate.0);
     let m_terminal = a_terminal || b_terminal;
+    let isolate_pair = vnodes.get(isolate.0.index()).intensity_pair();
+    let merged_pair = vnodes.get(m_id.index()).intensity_pair();
+    debug_assert_eq!(merged_int, merged_pair.parts().0);
 
     let p_node = vnodes.get_mut(p.index());
     if let VKind::Structural { children, has_evictable } = &mut p_node.kind {
-        *children = PackedChildren::new_2(isolate, (m_id, merged_int));
+        *children = PackedChildren::new_2_pairs((isolate.0, isolate_pair), (m_id, merged_pair));
         *has_evictable = iso_terminal || m_terminal;
     }
 
@@ -513,7 +515,7 @@ pub fn standard_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, c: VSlotPo
     .entered();
 
     // Read c's two children.
-    let (c1_id, c1_int, c2_id, c2_int) = {
+    let (c1_id, _, c2_id, _) = {
         let node = vnodes.get(c.index());
         match &node.kind {
             VKind::Structural { children, .. } => {
@@ -549,10 +551,13 @@ pub fn standard_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, c: VSlotPo
     let sib_terminal = node_has_evictable(vnodes, sibling_id.0);
     let c1_terminal = node_has_evictable(vnodes, c1_id);
     let c2_terminal = node_has_evictable(vnodes, c2_id);
+    let c1_pair = vnodes.get(c1_id.index()).intensity_pair();
+    let c2_pair = vnodes.get(c2_id.index()).intensity_pair();
+    let sibling_pair = vnodes.get(sibling_id.0.index()).intensity_pair();
 
     let p_node = vnodes.get_mut(p.index());
     if let VKind::Structural { children, has_evictable } = &mut p_node.kind {
-        *children = PackedChildren::new_3((c1_id, c1_int), (c2_id, c2_int), sibling_id);
+        *children = PackedChildren::new_3_pairs((c1_id, c1_pair), (c2_id, c2_pair), (sibling_id.0, sibling_pair));
         *has_evictable = c1_terminal || c2_terminal || sib_terminal;
     }
 
@@ -600,7 +605,7 @@ pub fn skip_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, c: VSlotPointe
     .entered();
 
     // Find the sibling of c under p.
-    let (s_id, s_int) = {
+    let (s_id, _) = {
         let p_node = vnodes.get(p.index());
         match &p_node.kind {
             VKind::Structural { children, .. } => {
@@ -618,11 +623,9 @@ pub fn skip_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, c: VSlotPointe
         }
     };
 
-    let c_int = vnodes.get(c.index()).intensity;
-
     // Replace p with c and s in g's children (g becomes 3-node).
     // First find the uncle (sibling of p in g).
-    let (u_id, u_int) = {
+    let (u_id, _) = {
         let g_node = vnodes.get(g.index());
         match &g_node.kind {
             VKind::Structural { children, .. } => {
@@ -644,11 +647,14 @@ pub fn skip_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, c: VSlotPointe
     let c_terminal = node_has_evictable(vnodes, c);
     let s_terminal = node_has_evictable(vnodes, s_id);
     let u_terminal = node_has_evictable(vnodes, u_id);
+    let c_pair = vnodes.get(c.index()).intensity_pair();
+    let s_pair = vnodes.get(s_id.index()).intensity_pair();
+    let u_pair = vnodes.get(u_id.index()).intensity_pair();
 
     // Rewrite g as a 3-node: [c, s, u].
     let g_node = vnodes.get_mut(g.index());
     if let VKind::Structural { children, has_evictable } = &mut g_node.kind {
-        *children = PackedChildren::new_3((c, c_int), (s_id, s_int), (u_id, u_int));
+        *children = PackedChildren::new_3_pairs((c, c_pair), (s_id, s_pair), (u_id, u_pair));
         *has_evictable = c_terminal || s_terminal || u_terminal;
     }
 
@@ -754,9 +760,8 @@ pub fn legacy_promote<C: Coordinate, V: Accumulator>(
     let new_child = GNode {
         lo: new_lo,
         depth: gn.depth + 1,
-        sum: V::zero(),
-        sum_radius: crate::traits::consistency::leaf_radius(V::zero()),
-        own: V::zero(),
+        sum: crate::traits::consistency::Tracked::zero(),
+        own: crate::gnode::OwnSlot::zero(),
         left: None,
         right: None,
         parent: Some(gnode_id),
@@ -779,8 +784,7 @@ pub fn legacy_promote<C: Coordinate, V: Accumulator>(
     // ne takes c's place at the same depth
     let c_depth = vnodes.get(c.index()).cached_depth.load(Ordering::Relaxed);
     let ne = VNode {
-        intensity: V::zero(),
-        intensity_radius: crate::traits::consistency::leaf_radius(V::zero()),
+        intensity: crate::traits::consistency::Tracked::zero(),
         parent: Some(p),
         cached_depth: AtomicU32::new(c_depth), // Same depth as c was
         kind: VKind::Entry {
@@ -793,21 +797,22 @@ pub fn legacy_promote<C: Coordinate, V: Accumulator>(
     gnodes.get_mut(new_child_id.index()).entry = Some(ne_id);
 
     // ── V-Tree: replace c with ne in p's children ───────────────
-    let c_int = vnodes.get(c.index()).intensity;
     replace_child_in_parent(vnodes, p, c, ne_id, V::zero());
 
     // ── V-Tree: lift c to g (g becomes 3-node) ─────────────────
-    let (u_id, u_int) = sibling_of(vnodes, g, p);
+    let (u_id, _) = sibling_of(vnodes, g, p);
 
     // c is about to become frozen (internal, 2 G-children) → not evictable.
     let c_evictable = false;
     let p_evictable = node_has_evictable(vnodes, p);
     let u_evictable = node_has_evictable(vnodes, u_id);
 
-    let p_int = vnodes.get(p.index()).intensity;
+    let c_pair = vnodes.get(c.index()).intensity_pair();
+    let p_pair = vnodes.get(p.index()).intensity_pair();
+    let u_pair = vnodes.get(u_id.index()).intensity_pair();
     let g_node = vnodes.get_mut(g.index());
     if let VKind::Structural { children, has_evictable } = &mut g_node.kind {
-        *children = PackedChildren::new_3((c, c_int), (p, p_int), (u_id, u_int));
+        *children = PackedChildren::new_3_pairs((c, c_pair), (p, p_pair), (u_id, u_pair));
         *has_evictable = c_evictable || p_evictable || u_evictable;
     }
 
@@ -829,7 +834,7 @@ pub fn legacy_promote<C: Coordinate, V: Accumulator>(
 
     // ── Recompute p's intensity ─────────────────────────────────
     recompute_structural_intensity(vnodes, p);
-    let new_p_int = vnodes.get(p.index()).intensity;
+    let new_p_int = vnodes.get(p.index()).intensity_value();
     update_parent_cached_intensity(vnodes, p, new_p_int);
 
     // ── Propagate evictable flags ───────────────────────────────

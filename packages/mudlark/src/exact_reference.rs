@@ -77,13 +77,13 @@ fn subtree_sum<V: Accumulator>(vnodes: &Arena<VNode<V>>, root: VSlotPointer) -> 
         match &node.kind {
             VKind::Entry { .. } => {
                 if node
-                    .intensity
+                    .intensity_value()
                     .partial_cmp(&V::zero())
                     .is_none_or(|order| order == Ordering::Less)
                 {
                     return Err(());
                 }
-                let Some(leaf) = crate::traits::consistency::exact_leaf(node.intensity) else {
+                let Some(leaf) = crate::traits::consistency::exact_leaf(node.intensity_value()) else {
                     return Ok(None);
                 };
                 sum.add_leaf(leaf).ok_or(())?;
@@ -119,8 +119,10 @@ mod tests {
 
     fn entry(vnodes: &mut Arena<VNode<f64>>, intensity: f64) -> VSlotPointer {
         let node = VNode {
-            intensity,
-            intensity_radius: crate::traits::consistency::leaf_radius(intensity),
+            intensity: crate::traits::consistency::Tracked::stored_for_test(
+                intensity,
+                crate::traits::consistency::leaf_radius(intensity),
+            ),
             parent: None,
             cached_depth: AtomicU32::new(DEPTH_STALE),
             kind: VKind::Entry {
@@ -133,11 +135,13 @@ mod tests {
     }
 
     fn pair(vnodes: &mut Arena<VNode<f64>>, left: VSlotPointer, right: VSlotPointer) -> VSlotPointer {
-        let a = vnodes.get(left.index()).intensity;
-        let b = vnodes.get(right.index()).intensity;
+        let a = vnodes.get(left.index()).intensity_value();
+        let b = vnodes.get(right.index()).intensity_value();
         let node = VNode {
-            intensity: a + b,
-            intensity_radius: crate::traits::consistency::unavailable_radius::<f64>(),
+            intensity: crate::traits::consistency::Tracked::stored_for_test(
+                a + b,
+                crate::traits::consistency::unavailable_radius::<f64>(),
+            ),
             parent: None,
             cached_depth: AtomicU32::new(DEPTH_STALE),
             kind: VKind::Structural {
@@ -152,12 +156,14 @@ mod tests {
     }
 
     fn triple(vnodes: &mut Arena<VNode<f64>>, a: VSlotPointer, b: VSlotPointer, c: VSlotPointer) -> VSlotPointer {
-        let av = vnodes.get(a.index()).intensity;
-        let bv = vnodes.get(b.index()).intensity;
-        let cv = vnodes.get(c.index()).intensity;
+        let av = vnodes.get(a.index()).intensity_value();
+        let bv = vnodes.get(b.index()).intensity_value();
+        let cv = vnodes.get(c.index()).intensity_value();
         let node = VNode {
-            intensity: (av + bv) + cv,
-            intensity_radius: crate::traits::consistency::unavailable_radius::<f64>(),
+            intensity: crate::traits::consistency::Tracked::stored_for_test(
+                (av + bv) + cv,
+                crate::traits::consistency::unavailable_radius::<f64>(),
+            ),
             parent: None,
             cached_depth: AtomicU32::new(DEPTH_STALE),
             kind: VKind::Structural {
@@ -177,12 +183,12 @@ mod tests {
         match &node.kind {
             VKind::Entry { .. } => {
                 let unit = 1u128 << 53;
-                let weight = if node.intensity.to_bits() == 1.0f64.to_bits() {
+                let weight = if node.intensity_value().to_bits() == 1.0f64.to_bits() {
                     unit
-                } else if node.intensity.to_bits() == 2f64.powi(-53).to_bits() {
+                } else if node.intensity_value().to_bits() == 2f64.powi(-53).to_bits() {
                     1
                 } else {
-                    assert_eq!(node.intensity, 0.0);
+                    assert_eq!(node.intensity_value(), 0.0);
                     0
                 };
                 (weight, weight * depth)
@@ -263,7 +269,10 @@ mod tests {
             0,
             "native centers tie and choose the first child"
         );
-        assert_eq!(vnodes.get(first.index()).intensity, vnodes.get(target.index()).intensity);
+        assert_eq!(
+            vnodes.get(first.index()).intensity_value(),
+            vnodes.get(target.index()).intensity_value()
+        );
         assert_eq!(super::compare_subtrees(&vnodes, target, first), Ok(Some(Ordering::Greater)));
         assert!(crate::rebalance::is_violated(&vnodes, target));
         let before = binary_expansion_cost(&vnodes, root, 0).1;
@@ -281,13 +290,16 @@ mod tests {
         // The selected exact-key contraction instead isolates the target.
         let merged = pair(&mut vnodes, target, inner_zero);
         vnodes.get_mut(merged.index()).parent = Some(parent);
-        let merged_center = vnodes.get(merged.index()).intensity;
+        let merged_center = vnodes.get(merged.index()).intensity_value();
         vnodes.get_mut(parent.index()).kind = VKind::Structural {
             children: PackedChildren::new_2((first, 1.0), (merged, merged_center)),
             has_evictable: true,
         };
         crate::vtree::refold_to_root(&mut vnodes, parent);
-        assert_eq!(vnodes.get(target.index()).intensity, vnodes.get(first.index()).intensity);
+        assert_eq!(
+            vnodes.get(target.index()).intensity_value(),
+            vnodes.get(first.index()).intensity_value()
+        );
         assert!(
             crate::rebalance::is_violated(&vnodes, target),
             "exact key remains violated after the native return"
@@ -338,12 +350,14 @@ mod tests {
         let _root = pair(&mut vnodes, p, uncle);
 
         assert_eq!(
-            vnodes.get(v.index()).intensity.to_bits(),
-            vnodes.get(uncle.index()).intensity.to_bits()
+            vnodes.get(v.index()).intensity_value().to_bits(),
+            vnodes.get(uncle.index()).intensity_value().to_bits()
         );
         assert_eq!(super::compare_subtrees(&vnodes, v, uncle), Ok(Some(Ordering::Greater)));
         assert!(crate::rebalance::is_violated(&vnodes, v));
-        vnodes.get_mut(v.index()).intensity_radius = crate::traits::consistency::leaf_radius(1.0f64);
+        vnodes
+            .get_mut(v.index())
+            .set_intensity_radius_for_test(crate::traits::consistency::leaf_radius(1.0f64));
         assert!(!crate::rebalance::is_violated(&vnodes, v));
         assert!(
             crate::rebalance::check_key_violation(&vnodes, v).expect("valid represented leaves"),
@@ -362,20 +376,25 @@ mod tests {
         crate::vtree::refold_to_root(&mut vnodes, parent);
         assert!(!crate::rebalance::may_need_repair(&vnodes, candidate));
 
-        vnodes.get_mut(uncle.index()).intensity = 1.0;
-        vnodes.get_mut(uncle.index()).intensity_radius = crate::traits::consistency::leaf_radius(1.0);
+        vnodes.get_mut(uncle.index()).set_intensity_center_for_test(1.0);
+        vnodes
+            .get_mut(uncle.index())
+            .set_intensity_radius_for_test(crate::traits::consistency::leaf_radius(1.0));
         let VKind::Structural { children, .. } = &vnodes.get(root.index()).kind else {
             panic!("grandparent must be structural");
         };
         let uncle_index = children.find_index(uncle).expect("uncle cache exists");
-        assert_eq!(children.intensities[uncle_index], 3.0);
+        assert_eq!(children.intensity_value(uncle_index), 3.0);
         assert!(crate::rebalance::may_need_repair(&vnodes, candidate));
         crate::vtree::update_parent_cached_intensity(&mut vnodes, uncle, 1.0);
         let VKind::Structural { children, .. } = &vnodes.get(root.index()).kind else {
             panic!("grandparent must be structural");
         };
-        assert_eq!(children.intensities[uncle_index], 1.0);
-        assert_eq!(children.radii[uncle_index], vnodes.get(uncle.index()).intensity_radius);
+        assert_eq!(children.intensity_value(uncle_index), 1.0);
+        assert_eq!(
+            children.intensity_pair(uncle_index).parts().1,
+            vnodes.get(uncle.index()).intensity_pair().parts().1
+        );
         assert!(crate::rebalance::is_violated(&vnodes, candidate));
     }
 

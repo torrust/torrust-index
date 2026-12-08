@@ -112,9 +112,9 @@ fn graph_with_nested_split() -> GvGraph<u64, u64, 4> {
     let left = graph.gnodes.get(root.index()).left.expect("root must have a left child");
     let entry = graph.gnodes.get(left.index()).entry.expect("left child must have an entry");
 
-    graph.gnodes.get_mut(left.index()).own = 10;
-    graph.gnodes.get_mut(left.index()).sum = 10;
-    graph.vnodes.get_mut(entry.index()).intensity = 10;
+    graph.gnodes.get_mut(left.index()).set_own_value(10);
+    graph.gnodes.get_mut(left.index()).set_sum_center_for_test(10);
+    graph.vnodes.get_mut(entry.index()).set_intensity_center_for_test(10);
     crate::gtree::recompute_g_sums(&mut graph.gnodes, left);
     crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, entry, 10);
     crate::vtree::propagate_v_sums(&mut graph.vnodes, entry);
@@ -165,17 +165,20 @@ fn zero_child_preserves_parent_scalar_bits() {
     let child = graph.gnodes.get(root.index()).left.expect("split must create a left child");
     let child_entry = graph.gnodes.get(child.index()).entry.expect("child must have an entry");
 
-    graph.gnodes.get_mut(root.index()).own = -0.0;
-    graph.gnodes.get_mut(root.index()).sum = -0.0;
-    graph.vnodes.get_mut(root_entry.index()).intensity = -0.0;
+    graph.gnodes.get_mut(root.index()).set_own_value(-0.0);
+    graph.gnodes.get_mut(root.index()).set_sum_center_for_test(-0.0);
+    graph.vnodes.get_mut(root_entry.index()).set_intensity_center_for_test(-0.0);
     crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, root_entry, -0.0);
     crate::vtree::propagate_v_sums(&mut graph.vnodes, root_entry);
 
     graph.with_test_mutation(|scope| evict_tip(scope, child_entry));
 
-    assert_eq!(graph.gnodes.get(root.index()).own.to_bits(), (-0.0f64).to_bits());
-    assert_eq!(graph.gnodes.get(root.index()).sum.to_bits(), (-0.0f64).to_bits());
-    assert_eq!(graph.vnodes.get(root_entry.index()).intensity.to_bits(), (-0.0f64).to_bits());
+    assert_eq!(graph.gnodes.get(root.index()).own_value().to_bits(), (-0.0f64).to_bits());
+    assert_eq!(graph.gnodes.get(root.index()).sum_value().to_bits(), (-0.0f64).to_bits());
+    assert_eq!(
+        graph.vnodes.get(root_entry.index()).intensity_value().to_bits(),
+        (-0.0f64).to_bits()
+    );
 }
 
 #[test]
@@ -231,7 +234,7 @@ fn assert_evictable(g: &GvGraph<u64, u64, 4>, v_id: VSlotPointer) {
 fn evict_single_left_child() {
     let mut g = graph_with_split();
     let root = g.g_root();
-    let root_sum_before = g.gnodes.get(root.index()).sum;
+    let root_sum_before = g.gnodes.get(root.index()).sum_value();
 
     let entry = left_entry(&g);
     assert_evictable(&g, entry);
@@ -241,7 +244,7 @@ fn evict_single_left_child() {
     assert_eq!(g.node_count(), 2);
     assert!(g.gnodes.get(root.index()).left.is_none());
     assert!(g.gnodes.get(root.index()).right.is_some());
-    assert_eq!(g.gnodes.get(root.index()).sum, root_sum_before, "energy conservation");
+    assert_eq!(g.gnodes.get(root.index()).sum_value(), root_sum_before, "energy conservation");
     assert_invariants(&g);
 }
 
@@ -249,7 +252,7 @@ fn evict_single_left_child() {
 fn evict_single_right_child() {
     let mut g = graph_with_split();
     let root = g.g_root();
-    let root_sum_before = g.gnodes.get(root.index()).sum;
+    let root_sum_before = g.gnodes.get(root.index()).sum_value();
 
     let entry = right_entry(&g);
     assert_evictable(&g, entry);
@@ -259,7 +262,7 @@ fn evict_single_right_child() {
     assert_eq!(g.node_count(), 2);
     assert!(g.gnodes.get(root.index()).right.is_none());
     assert!(g.gnodes.get(root.index()).left.is_some());
-    assert_eq!(g.gnodes.get(root.index()).sum, root_sum_before, "energy conservation");
+    assert_eq!(g.gnodes.get(root.index()).sum_value(), root_sum_before, "energy conservation");
     assert_invariants(&g);
 }
 
@@ -267,7 +270,7 @@ fn evict_single_right_child() {
 fn evict_both_children_makes_parent_terminal() {
     let mut g = graph_with_split();
     let root = g.g_root();
-    let root_sum_before = g.gnodes.get(root.index()).sum;
+    let root_sum_before = g.gnodes.get(root.index()).sum_value();
 
     let le = left_entry(&g);
     let re = right_entry(&g);
@@ -285,7 +288,7 @@ fn evict_both_children_makes_parent_terminal() {
     let root_g = g.gnodes.get(root.index());
     assert!(root_g.left.is_none());
     assert!(root_g.right.is_none());
-    assert_eq!(root_g.sum, root_sum_before, "energy conservation");
+    assert_eq!(root_g.sum_value(), root_sum_before, "energy conservation");
 
     // Root's entry: exposed + evictable.
     let root_entry = root_g.entry.expect("root must have V-entry");
@@ -309,13 +312,17 @@ fn evict_after_observations_conserves_energy() {
     // Small deltas below split threshold (5) keep children terminal.
     g.observe(3u64, 3u64);
     g.observe(12u64, 4u64);
-    let root_sum_before = g.gnodes.get(g.g_root().index()).sum;
+    let root_sum_before = g.gnodes.get(g.g_root().index()).sum_value();
     assert_invariants(&g);
 
     let entry = left_entry(&g);
     evict_and_rebalance(&mut g, entry);
 
-    assert_eq!(g.gnodes.get(g.g_root().index()).sum, root_sum_before, "energy conservation");
+    assert_eq!(
+        g.gnodes.get(g.g_root().index()).sum_value(),
+        root_sum_before,
+        "energy conservation"
+    );
     assert_invariants(&g);
 }
 
@@ -336,12 +343,16 @@ fn evict_grandchild_conserves_energy() {
     let candidates = scan_for_candidates(&g);
     assert!(!candidates.is_empty(), "should find evictable candidates in deep tree");
 
-    let root_sum_before = g.gnodes.get(g.g_root().index()).sum;
+    let root_sum_before = g.gnodes.get(g.g_root().index()).sum_value();
     let target = candidates[0];
 
     evict_and_rebalance(&mut g, target);
 
-    assert_eq!(g.gnodes.get(g.g_root().index()).sum, root_sum_before, "energy conservation");
+    assert_eq!(
+        g.gnodes.get(g.g_root().index()).sum_value(),
+        root_sum_before,
+        "energy conservation"
+    );
     assert_invariants(&g);
 }
 
@@ -358,7 +369,7 @@ fn sequential_evictions_conserve_energy() {
     g.live_depth_evict = 2;
     g.live_depth_create = 2 - g.depth_buffer();
 
-    let root_sum = g.gnodes.get(g.g_root().index()).sum;
+    let root_sum = g.gnodes.get(g.g_root().index()).sum_value();
     let mut evicted = 0u32;
 
     loop {
@@ -370,7 +381,7 @@ fn sequential_evictions_conserve_energy() {
         evicted += 1;
 
         assert_eq!(
-            g.gnodes.get(g.g_root().index()).sum,
+            g.gnodes.get(g.g_root().index()).sum_value(),
             root_sum,
             "energy conservation after eviction #{evicted}"
         );
@@ -440,9 +451,9 @@ fn full_width_u8_missing_half_and_restoration_route_exactly() {
     let parent = graph.gnodes.get(root.index()).left.expect("root must have a left child");
     let parent_entry = graph.gnodes.get(parent.index()).entry.expect("left child must have an entry");
 
-    graph.gnodes.get_mut(parent.index()).own = 10;
-    graph.gnodes.get_mut(parent.index()).sum = 10;
-    graph.vnodes.get_mut(parent_entry.index()).intensity = 10;
+    graph.gnodes.get_mut(parent.index()).set_own_value(10);
+    graph.gnodes.get_mut(parent.index()).set_sum_center_for_test(10);
+    graph.vnodes.get_mut(parent_entry.index()).set_intensity_center_for_test(10);
     crate::gtree::recompute_g_sums(&mut graph.gnodes, parent);
     crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, parent_entry, 10);
     crate::vtree::propagate_v_sums(&mut graph.vnodes, parent_entry);
@@ -606,9 +617,9 @@ fn splits_saturate_at_the_ceiling() {
     let right = graph.gnodes.get(root.index()).right.expect("root must have a right child");
     let entry = graph.gnodes.get(right.index()).entry.expect("right child must have an entry");
 
-    graph.gnodes.get_mut(right.index()).own = 10;
-    graph.gnodes.get_mut(right.index()).sum = 10;
-    graph.vnodes.get_mut(entry.index()).intensity = 10;
+    graph.gnodes.get_mut(right.index()).set_own_value(10);
+    graph.gnodes.get_mut(right.index()).set_sum_center_for_test(10);
+    graph.vnodes.get_mut(entry.index()).set_intensity_center_for_test(10);
     crate::gtree::recompute_g_sums(&mut graph.gnodes, right);
     crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, entry, 10);
     crate::vtree::propagate_v_sums(&mut graph.vnodes, entry);

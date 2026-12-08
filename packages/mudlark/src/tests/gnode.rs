@@ -94,8 +94,8 @@ fn default_fields_are_zeroed() {
     let g: GNode<u64, u64> = GNode::default();
     assert_eq!(g.lo, 0);
     assert_eq!(g.depth, 0);
-    assert_eq!(g.sum, 0);
-    assert_eq!(g.own, 0);
+    assert_eq!(g.sum_value(), 0);
+    assert_eq!(g.own_value(), 0);
     assert!(g.left.is_none());
     assert!(g.right.is_none());
     assert!(g.parent.is_none());

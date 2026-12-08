@@ -128,7 +128,7 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
         let staged: Vec<_> = order
             .iter()
             .map(|&gid| {
-                let own = self.gnodes.get(gid.index()).own.attenuate(att);
+                let own = self.gnodes.get(gid.index()).own_value().attenuate(att);
                 (gid, own)
             })
             .collect();
@@ -143,18 +143,18 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
         let PreparedDecay { order, staged } = prepared;
         for &(gid, own) in &staged {
             let node = self.gnodes.get_mut(gid.index());
-            node.own = own;
+            node.set_own_value(own);
             <V::Consistency as SealedPolicy<V>>::own(policy_permit(), &mut self.consistency_evidence, own);
             if let Some(entry) = node.entry {
-                let old_entry = self.vnodes.get(entry.index()).intensity;
+                let old_entry = self.vnodes.get(entry.index()).intensity_value();
                 <V::Consistency as SealedPolicy<V>>::entry_change(
                     policy_permit(),
                     &mut self.consistency_evidence,
                     Some(old_entry),
                     Some(own),
                 );
-                self.vnodes.get_mut(entry.index()).intensity = own;
-                self.vnodes.get_mut(entry.index()).intensity_radius = crate::traits::consistency::leaf_radius(own);
+                let own_pair = node.own_pair();
+                self.vnodes.get_mut(entry.index()).set_intensity_pair(own_pair);
             }
         }
 
@@ -310,7 +310,7 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
             .map(|&gid| {
                 let d_local = self.gnode_depth(gid) - d_root;
                 let factor = factors[d_local as usize];
-                let new_own = self.gnodes.get(gid.index()).own.attenuate(factor);
+                let new_own = self.gnodes.get(gid.index()).own_value().attenuate(factor);
                 (gid, new_own)
             })
             .collect();
@@ -325,7 +325,7 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
     fn commit_decay_selective(&mut self, root: GSlotPointer, is_global: bool, prepared: PreparedDecay<V>) {
         let PreparedDecay { order, staged } = prepared;
         for &(gid, new_own) in &staged {
-            self.gnodes.get_mut(gid.index()).own = new_own;
+            self.gnodes.get_mut(gid.index()).set_own_value(new_own);
             <V::Consistency as SealedPolicy<V>>::own(policy_permit(), &mut self.consistency_evidence, new_own);
         }
 
@@ -341,16 +341,16 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
         for &gid in &order {
             let g = self.gnodes.get(gid.index());
             if let Some(v_id) = g.entry {
-                let own = g.own;
-                let old_entry = self.vnodes.get(v_id.index()).intensity;
+                let own = g.own_value();
+                let old_entry = self.vnodes.get(v_id.index()).intensity_value();
                 <V::Consistency as SealedPolicy<V>>::entry_change(
                     policy_permit(),
                     &mut self.consistency_evidence,
                     Some(old_entry),
                     Some(own),
                 );
-                self.vnodes.get_mut(v_id.index()).intensity = own;
-                self.vnodes.get_mut(v_id.index()).intensity_radius = crate::traits::consistency::leaf_radius(own);
+                let own_pair = g.own_pair();
+                self.vnodes.get_mut(v_id.index()).set_intensity_pair(own_pair);
             }
         }
 
@@ -457,15 +457,15 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> M
         let own_ok = self
             .gnodes
             .iter_occupied()
-            .all(|(_, node)| node.own.to_f64_approx().is_finite() && node.own >= V::zero());
+            .all(|(_, node)| node.own_value().to_f64_approx().is_finite() && node.own_value() >= V::zero());
         let g_ok = self
             .gnodes
             .iter_occupied()
-            .all(|(_, node)| node.sum.to_f64_approx().is_finite());
+            .all(|(_, node)| node.sum_value().to_f64_approx().is_finite());
         let v_ok = self
             .vnodes
             .iter_occupied()
-            .all(|(_, node)| node.intensity.to_f64_approx().is_finite());
+            .all(|(_, node)| node.intensity_value().to_f64_approx().is_finite());
         #[cfg(feature = "dynamic-contour-tracking")]
         let plateau_ok = self.plateaus.values().all(|plateau| plateau.sum.to_f64_approx().is_finite());
         #[cfg(not(feature = "dynamic-contour-tracking"))]

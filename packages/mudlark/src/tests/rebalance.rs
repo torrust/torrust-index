@@ -225,8 +225,10 @@ impl ViolationSources {
 /// Helper: create a V-entry with given intensity.
 fn make_entry(vnodes: &mut Arena<VNode<u64>>, intensity: u64) -> VSlotPointer {
     let e = VNode {
-        intensity,
-        intensity_radius: crate::traits::consistency::unavailable_radius::<u64>(),
+        intensity: crate::traits::consistency::Tracked::stored_for_test(
+            intensity,
+            crate::traits::consistency::unavailable_radius::<u64>(),
+        ),
         parent: None,
         cached_depth: AtomicU32::new(DEPTH_STALE),
         kind: VKind::Entry {
@@ -250,11 +252,13 @@ fn make_gnodes() -> Arena<GNode<u64, u64>> {
 
 /// Helper: create a structural 2-node with given children.
 fn make_structural_2(vnodes: &mut Arena<VNode<u64>>, a: VSlotPointer, b: VSlotPointer) -> VSlotPointer {
-    let a_int = vnodes.get(a.index()).intensity;
-    let b_int = vnodes.get(b.index()).intensity;
+    let a_int = vnodes.get(a.index()).intensity_value();
+    let b_int = vnodes.get(b.index()).intensity_value();
     let s = VNode {
-        intensity: a_int + b_int,
-        intensity_radius: crate::traits::consistency::unavailable_radius::<u64>(),
+        intensity: crate::traits::consistency::Tracked::stored_for_test(
+            a_int + b_int,
+            crate::traits::consistency::unavailable_radius::<u64>(),
+        ),
         parent: None,
         cached_depth: AtomicU32::new(DEPTH_STALE),
         kind: VKind::Structural {
@@ -270,12 +274,14 @@ fn make_structural_2(vnodes: &mut Arena<VNode<u64>>, a: VSlotPointer, b: VSlotPo
 
 /// Helper: create a structural 3-node with given children.
 fn make_structural_3(vnodes: &mut Arena<VNode<u64>>, a: VSlotPointer, b: VSlotPointer, c: VSlotPointer) -> VSlotPointer {
-    let a_int = vnodes.get(a.index()).intensity;
-    let b_int = vnodes.get(b.index()).intensity;
-    let c_int = vnodes.get(c.index()).intensity;
+    let a_int = vnodes.get(a.index()).intensity_value();
+    let b_int = vnodes.get(b.index()).intensity_value();
+    let c_int = vnodes.get(c.index()).intensity_value();
     let s = VNode {
-        intensity: a_int + b_int + c_int,
-        intensity_radius: crate::traits::consistency::unavailable_radius::<u64>(),
+        intensity: crate::traits::consistency::Tracked::stored_for_test(
+            a_int + b_int + c_int,
+            crate::traits::consistency::unavailable_radius::<u64>(),
+        ),
         parent: None,
         cached_depth: AtomicU32::new(DEPTH_STALE),
         kind: VKind::Structural {
@@ -443,7 +449,7 @@ fn contract_3node_to_2node() {
 
     // Merged node is a 2-node with b and c.
     let m_node = vnodes.get(m.index());
-    assert_eq!(m_node.intensity, 15);
+    assert_eq!(m_node.intensity_value(), 15);
     assert_eq!(m_node.parent, Some(p));
     if let VKind::Structural { children, .. } = &m_node.kind {
         assert_eq!(children.len(), 2);
@@ -1063,10 +1069,10 @@ fn source_8_three_to_two_transition_necessary() {
 
     // Simulate removal: convert p from 3-node to 2-node.
     {
-        let a_int = vnodes.get(a.index()).intensity;
-        let b_int = vnodes.get(b.index()).intensity;
+        let a_int = vnodes.get(a.index()).intensity_value();
+        let b_int = vnodes.get(b.index()).intensity_value();
         let p_node = vnodes.get_mut(p.index());
-        p_node.intensity = a_int + b_int;
+        p_node.set_intensity_center_for_test(a_int + b_int);
         p_node.kind = VKind::Structural {
             children: PackedChildren::new_2((a, a_int), (b, b_int)),
             has_evictable: true,
@@ -1372,17 +1378,17 @@ fn escalation_direct_resulting_structure() {
 
     // c1 must still be live and have its original intensity.
     assert!(vnodes.is_occupied(c1.index()), "c1 entry must still be live after escalation");
-    assert_eq!(vnodes.get(c1.index()).intensity, 20, "c1 intensity must be preserved");
+    assert_eq!(vnodes.get(c1.index()).intensity_value(), 20, "c1 intensity must be preserved");
 
     // c2 must also be live with its intensity.
     assert!(vnodes.is_occupied(c2.index()), "c2 entry must still be live after escalation");
-    assert_eq!(vnodes.get(c2.index()).intensity, 10, "c2 intensity must be preserved");
+    assert_eq!(vnodes.get(c2.index()).intensity_value(), 10, "c2 intensity must be preserved");
 
     // All original entry intensities must be conserved (sum = 20 + 10 + 4 + 8 + 40 = 82).
     let total: u64 = [c1, c2, sib, uncle_g, uncle_gg]
         .iter()
         .filter(|id| vnodes.is_occupied(id.index()))
-        .map(|id| vnodes.get(id.index()).intensity)
+        .map(|id| vnodes.get(id.index()).intensity_value())
         .sum();
     assert_eq!(total, 82, "total entry intensities must be conserved");
 }
@@ -1423,7 +1429,7 @@ fn escalation_structural_heaviest_resulting_structure() {
     for (id, expected) in &entries {
         assert!(vnodes.is_occupied(id.index()), "entry {id:?} must be live after escalation");
         assert_eq!(
-            vnodes.get(id.index()).intensity,
+            vnodes.get(id.index()).intensity_value(),
             *expected,
             "entry {id:?} intensity must be preserved"
         );
@@ -1431,7 +1437,7 @@ fn escalation_structural_heaviest_resulting_structure() {
 
     // Total intensity conserved.
     let total: u64 = entries.iter().map(|(_, v)| v).sum();
-    let actual_total: u64 = entries.iter().map(|(id, _)| vnodes.get(id.index()).intensity).sum();
+    let actual_total: u64 = entries.iter().map(|(id, _)| vnodes.get(id.index()).intensity_value()).sum();
     assert_eq!(actual_total, total, "total entry intensities must be conserved");
 
     // h1 must NOT be a direct child of gg (it was skip-promoted, but not THAT far).

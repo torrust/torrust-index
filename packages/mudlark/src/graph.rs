@@ -639,14 +639,14 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
                 .iter_occupied()
                 .filter(|(_, node)| {
                     matches!(node.kind, crate::vnode::VKind::Entry { .. })
-                        && !<V::Consistency as SealedPolicy<V>>::finite_entry(policy_permit(), node.intensity)
+                        && !<V::Consistency as SealedPolicy<V>>::finite_entry(policy_permit(), node.intensity_value())
                 })
                 .count();
             let count_matches = u64::try_from(actual_nonfinite).ok()
                 == <V::Consistency as SealedPolicy<V>>::nonfinite_entries(policy_permit(), &self.consistency_evidence);
             let copies_match = self.vnodes.iter_occupied().all(|(_, node)| match &node.kind {
                 crate::vnode::VKind::Entry { gnode, .. } => {
-                    self.gnodes.is_occupied(gnode.index()) && self.gnodes.get(gnode.index()).own == node.intensity
+                    self.gnodes.is_occupied(gnode.index()) && self.gnodes.get(gnode.index()).own_value() == node.intensity_value()
                 }
                 crate::vnode::VKind::Structural { .. } => true,
             });
@@ -669,7 +669,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
             <V::Consistency as SealedPolicy<V>>::withdraw_count(policy_permit(), &mut evidence);
         }
         for (_, node) in self.gnodes.iter_occupied() {
-            <V::Consistency as SealedPolicy<V>>::own(policy_permit(), &mut evidence, node.own);
+            <V::Consistency as SealedPolicy<V>>::own(policy_permit(), &mut evidence, node.own_value());
         }
         evidence
     }
@@ -712,24 +712,13 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
         let mut vnodes = Arena::new();
 
         // Create the root G-node covering [0, 2^N).
-        let root_gnode = GNode {
-            lo: C::zero(),
-            depth: 0,
-            sum: V::zero(),
-            sum_radius: crate::traits::consistency::leaf_radius(V::zero()),
-            own: V::zero(),
-            left: None,
-            right: None,
-            parent: None,
-            entry: None,
-        };
+        let root_gnode = GNode::root(C::zero());
         let (idx, _generation) = gnodes.alloc(root_gnode);
         let g_root_slot = GSlotPointer::from_index(idx);
 
         // Create the root V-entry for the G-root.
         let root_entry = VNode {
-            intensity: V::zero(),
-            intensity_radius: crate::traits::consistency::leaf_radius(V::zero()),
+            intensity: crate::traits::consistency::Tracked::zero(),
             parent: None,
             cached_depth: AtomicU32::new(0), // Root entry is at depth 0
             kind: crate::vnode::VKind::Entry {
@@ -788,7 +777,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
             &mut plateau_radii,
             radius_permit(),
             BasisEdge(crate::Endpoint::Value(C::zero())),
-            crate::traits::consistency::leaf_radius(V::zero()),
+            crate::traits::consistency::Tracked::<V>::zero().parts().1,
         );
 
         let mut consistency_evidence = <V::Consistency as SealedPolicy<V>>::new_evidence(policy_permit());
@@ -1127,7 +1116,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     #[must_use]
     #[inline]
     pub fn total_sum(&self) -> V {
-        self.gnodes.get(self.g_root.index()).sum
+        self.gnodes.get(self.g_root.index()).sum_value()
     }
 
     /// Read-only access to the G-node arena.
@@ -1390,8 +1379,8 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
         Some(Node {
             start: g.lo,
             end: g.end(N),
-            own: g.own,
-            sum: g.sum,
+            own: g.own_value(),
+            sum: g.sum_value(),
             depth: g.depth,
             state: g.state(),
             gnode_id: id,

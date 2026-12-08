@@ -140,7 +140,7 @@ fn clean_complex_graph_no_errors() {
 fn catches_g_i1_summation() {
     let mut g = split_graph();
     let root_idx = g.g_root.index();
-    g.gnodes.get_mut(root_idx).sum = 999;
+    g.gnodes.get_mut(root_idx).set_sum_center_for_test(999);
 
     let errors = check_all_invariants(&g);
     assert!(
@@ -154,7 +154,7 @@ fn catches_g_i1_checked_overflow() {
     let mut g = split_graph();
     let root = g.g_root.index();
     let left = g.gnodes.get(root).left.expect("split root has left child");
-    g.gnodes.get_mut(left.index()).sum = u64::MAX;
+    g.gnodes.get_mut(left.index()).set_sum_center_for_test(u64::MAX);
     let report = check_all_invariants(&g);
     assert!(
         report
@@ -178,7 +178,7 @@ fn catches_g_i4_entry_consistency() {
         .find_map(|(idx, gn)| gn.entry.map(|_| idx))
         .expect("graph should have at least one G-node with an entry");
 
-    g.gnodes.get_mut(gnode_idx).own = 777;
+    g.gnodes.get_mut(gnode_idx).set_own_value(777);
 
     let errors = check_all_invariants(&g);
     assert!(
@@ -195,7 +195,7 @@ fn catches_g_i4_entry_consistency() {
 fn catches_v_i1_structural_sum() {
     let mut g = complex_graph();
     let idx = find_structural(&g);
-    g.vnodes.get_mut(idx).intensity = 77777;
+    g.vnodes.get_mut(idx).set_intensity_center_for_test(77777);
 
     let errors = check_all_invariants(&g);
     assert!(
@@ -247,7 +247,7 @@ fn catches_v_i2_branching_factor() {
 fn catches_v_i3_max_uncle() {
     let mut g = complex_graph();
     let idx = find_entry_with_parent(&g);
-    g.vnodes.get_mut(idx).intensity = 99999;
+    g.vnodes.get_mut(idx).set_intensity_center_for_test(99999);
 
     let errors = check_all_invariants(&g);
     assert!(
@@ -349,7 +349,7 @@ fn catches_v_i7_structural_has_evictable() {
 fn catches_clean_accounting_violation() {
     let mut g = split_graph();
     let root_idx = g.g_root.index();
-    g.gnodes.get_mut(root_idx).sum = 9999;
+    g.gnodes.get_mut(root_idx).set_sum_center_for_test(9999);
 
     let errors = check_all_invariants(&g);
     assert!(
@@ -362,7 +362,9 @@ fn catches_clean_accounting_violation() {
 #[test]
 fn catches_plateau_basis_sum_mismatch() {
     let mut g = split_graph();
-    g.plateaus.values_mut().next().expect("at least one plateau").sum += 1;
+    let key = *g.plateaus.keys().next().expect("at least one plateau");
+    let changed = g.plateaus[&key].sum + 1;
+    g.set_plateau_center_for_test(key, changed);
     let report = check_all_invariants(&g);
     assert!(
         report
@@ -397,10 +399,11 @@ fn catches_evict_conservation() {
     let child = [g.gnodes.get(root).left, g.gnodes.get(root).right]
         .into_iter()
         .flatten()
-        .find(|&id| g.gnodes.get(id.index()).sum != 0)
+        .find(|&id| g.gnodes.get(id.index()).sum_value() != 0)
         .expect("split root has a nonzero child");
     let entry = g.gnodes.get(child.index()).entry.expect("child has entry");
-    g.gnodes.get_mut(root).sum += 1;
+    let changed = g.gnodes.get(root).sum_value() + 1;
+    g.gnodes.get_mut(root).set_sum_center_for_test(changed);
     g.with_test_mutation(|scope| crate::evict::evict_tip(scope, entry));
 }
 
@@ -421,7 +424,9 @@ fn catches_normalization_key_sum() {
 #[should_panic(expected = "C10")]
 fn catches_plateau_scan() {
     let mut g = split_graph();
-    g.plateaus.values_mut().next().expect("plateau").sum += 1;
+    let key = *g.plateaus.keys().next().expect("plateau");
+    let changed = g.plateaus[&key].sum + 1;
+    g.set_plateau_center_for_test(key, changed);
     g.debug_check_plateau_sums("mutated plateau");
 }
 
@@ -454,7 +459,9 @@ fn catches_contour_cross_replay() {
 #[should_panic(expected = "C13")]
 fn catches_plateau_mirror_sum() {
     let mut g = split_graph();
-    g.plateaus.values_mut().next().expect("plateau").sum += 1;
+    let key = *g.plateaus.keys().next().expect("plateau");
+    let changed = g.plateaus[&key].sum + 1;
+    g.set_plateau_center_for_test(key, changed);
     g.debug_assert_plateau_mirror_consistency("mutated mirror");
 }
 
@@ -475,7 +482,8 @@ fn catches_post_observe_plateau_sum() {
         .iter()
         .next()
         .expect("plateau basis element");
-    g.plateaus.get_mut(&key).expect("plateau").sum += 1;
+    let changed = g.plateaus[&key].sum + 1;
+    g.set_plateau_center_for_test(key, changed);
     g.plateau_after_observe(basis, 0, 0, 0, true);
 }
 

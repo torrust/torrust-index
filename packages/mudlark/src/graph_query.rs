@@ -15,8 +15,6 @@ use crate::gnode::GNode;
 use crate::graph::GvGraph;
 use crate::handle::{GSlotPointer, VSlotPointer};
 use crate::plateau::BasisEdge;
-#[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
-use crate::traits::consistency::radius_permit;
 use crate::traits::{Accumulator, Coordinate, Inspectable, Proratable, Weighable};
 
 impl<C: Coordinate, V: Accumulator + Weighable, const N: u32> GvGraph<C, V, N> {
@@ -83,7 +81,7 @@ impl<C: Coordinate, V: Accumulator + Weighable, const N: u32> GvGraph<C, V, N> {
 
         let v_root = self.v_root?;
         let root_node = self.vnodes.get(v_root.index());
-        if root_node.intensity == V::zero() {
+        if root_node.intensity_value() == V::zero() {
             return None;
         }
 
@@ -97,7 +95,7 @@ impl<C: Coordinate, V: Accumulator + Weighable, const N: u32> GvGraph<C, V, N> {
                     return Some(crate::view::Cell {
                         start,
                         end,
-                        intensity: g.own,
+                        intensity: g.own_value(),
                         depth: g.depth + u32::from(g.is_semi_internal()),
                     });
                 }
@@ -118,7 +116,7 @@ impl<C: Coordinate, V: Accumulator + Weighable, const N: u32> GvGraph<C, V, N> {
     fn sample_child(children: &crate::vnode::PackedChildren<V>, rng: &mut impl crate::traits::Rng) -> VSlotPointer {
         let weights: [f64; 3] = std::array::from_fn(|index| {
             if index < children.len() {
-                children.intensities[index].weight()
+                children.intensity_value(index).weight()
             } else {
                 0.0
             }
@@ -233,7 +231,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
         crate::view::Cell {
             start,
             end,
-            intensity: g.own,
+            intensity: g.own_value(),
             depth: g.depth + u32::from(g.is_semi_internal()),
         }
     }
@@ -425,12 +423,12 @@ impl<C: Coordinate, V: Accumulator + Proratable, const N: u32> GvGraph<C, V, N> 
 
         // Fully disjoint.
         if Endpoint::Value(query_lo) >= node_hi || query_hi <= Endpoint::Value(node_lo) {
-            return crate::traits::consistency::Tracked::leaf(V::zero());
+            return crate::traits::consistency::Tracked::zero();
         }
 
         // Fully contained.
         if query_lo <= node_lo && query_hi >= node_hi {
-            return crate::traits::consistency::Tracked::stored(g.sum, g.sum_radius);
+            return g.sum_pair();
         }
 
         // ── Partial overlap: pro-rate own, recurse children ─────
@@ -440,24 +438,17 @@ impl<C: Coordinate, V: Accumulator + Proratable, const N: u32> GvGraph<C, V, N> 
         // Pro-rate g.own by overlap/width using f64 ratio arithmetic.
         let node_width = C::width(node_lo, node_hi).to_f64();
         let overlap_width = C::width(overlap_lo, overlap_hi).to_f64();
-        let own_prorated = g.own.scale_by(overlap_width / node_width);
         // A partial overlap cannot contribute more than the cell's own
         // nonnegative value. Wide integers can round upward through f64.
-        let own_prorated = if V::DOMAIN == crate::traits::ValueDomain::NonNegative && own_prorated > g.own {
-            g.own
-        } else {
-            own_prorated
-        };
-        let own_tracked =
-            crate::traits::consistency::Tracked::stored(own_prorated, crate::traits::consistency::unavailable_radius::<V>());
+        let own_tracked = g.own_pair().projected_own(overlap_width / node_width);
 
         // Recurse into children.
         let left_sum = g.left.map_or_else(
-            || crate::traits::consistency::Tracked::leaf(V::zero()),
+            || crate::traits::consistency::Tracked::zero(),
             |left_id| self.range_sum_inner_tracked(left_id, query_lo, query_hi),
         );
         let right_sum = g.right.map_or_else(
-            || crate::traits::consistency::Tracked::leaf(V::zero()),
+            || crate::traits::consistency::Tracked::zero(),
             |right_id| self.range_sum_inner_tracked(right_id, query_lo, query_hi),
         );
 
@@ -524,19 +515,22 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
         // 3. Compute plateau energy.
         let (plateau_energy, plateau_count) = compute_plateau_energy(&plateaus, start, end);
         #[cfg(debug_assertions)]
-        let plateau_energy_tracked = plateaus.range(start..end).fold(
-            crate::traits::consistency::Tracked::leaf(V::zero()),
-            |total, (key, plateau)| {
-                #[cfg(feature = "dynamic-contour-tracking")]
-                let radius = crate::traits::consistency::RadiusMap::get_radius(&self.plateau_radii, radius_permit(), key);
-                #[cfg(not(feature = "dynamic-contour-tracking"))]
-                let radius = {
-                    let _ = key;
-                    crate::traits::consistency::unavailable_radius::<V>()
-                };
-                total.add(crate::traits::consistency::Tracked::stored(plateau.sum, radius))
-            },
-        );
+        let plateau_energy_tracked =
+            plateaus
+                .range(start..end)
+                .fold(crate::traits::consistency::Tracked::zero(), |total, (key, plateau)| {
+                    #[cfg(feature = "dynamic-contour-tracking")]
+                    let value = {
+                        let _ = plateau;
+                        self.plateau_sum_pair(*key)
+                    };
+                    #[cfg(not(feature = "dynamic-contour-tracking"))]
+                    let value = {
+                        let _ = key;
+                        crate::traits::consistency::Tracked::uncertified_plateau(plateau)
+                    };
+                    total.add(value)
+                });
 
         // 4. Collect basis set.
         let mut basis = Vec::new();
@@ -552,12 +546,12 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
             .iter()
             .map(|b| {
                 let g = self.gnodes.get(b.gnode_id.index());
-                crate::traits::consistency::Tracked::stored(b.sum, g.sum_radius)
+                g.sum_pair()
             })
             .collect::<Vec<_>>();
         #[cfg(debug_assertions)]
         let energy_tracked = basis_tracked.iter().copied().fold(
-            crate::traits::consistency::Tracked::leaf(V::zero()),
+            crate::traits::consistency::Tracked::zero(),
             crate::traits::consistency::Tracked::add,
         );
         //
@@ -596,7 +590,7 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
             crate::invariants::assess_tracked(
                 "C12",
                 expected_cross,
-                crate::traits::consistency::Tracked::stored(result.cross_plateau_energy, expected_cross.parts().1),
+                expected_cross.diagnostic_center(result.cross_plateau_energy),
                 &self.consistency_evidence,
                 1,
                 crate::traits::consistency::RelationKind::Replay,
@@ -677,8 +671,8 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
                 gnode_id: self.gnode_id_from_slot(gid),
                 start: g.lo,
                 end: g.end(N),
-                own: g.own,
-                sum: g.sum,
+                own: g.own_value(),
+                sum: g.sum_value(),
                 depth: g.depth,
                 is_boundary_thatch: false,
             });
@@ -719,8 +713,8 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
                     gnode_id: self.gnode_id_from_slot(gid),
                     start: l_lo, // = max(g.lo, query_lo)
                     end: r_hi,   // = min(g.hi, query_hi)
-                    own: g.own,
-                    sum: g.sum,
+                    own: g.own_value(),
+                    sum: g.sum_value(),
                     depth: g.depth,
                     is_boundary_thatch: true,
                 });
@@ -745,8 +739,8 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
                     gnode_id: self.gnode_id_from_slot(gid),
                     start: tile_lo,
                     end: tile_hi,
-                    own: g.own,
-                    sum: g.sum,
+                    own: g.own_value(),
+                    sum: g.sum_value(),
                     depth: g.depth,
                     is_boundary_thatch: true,
                 });
@@ -773,8 +767,8 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
                     gnode_id: self.gnode_id_from_slot(gid),
                     start: tile_lo,
                     end: tile_hi,
-                    own: g.own,
-                    sum: g.sum,
+                    own: g.own_value(),
+                    sum: g.sum_value(),
                     depth: g.depth,
                     is_boundary_thatch: true,
                 });

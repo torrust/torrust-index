@@ -104,8 +104,8 @@ fn observe_accumulates_own() {
     g.observe(5u64, 7u64);
 
     let root = g.gnodes.get(g.g_root.index());
-    assert_eq!(root.own, 7);
-    assert_eq!(root.sum, 7);
+    assert_eq!(root.own_value(), 7);
+    assert_eq!(root.sum_value(), 7);
     crate::invariants::assert_invariants(&g);
 }
 
@@ -116,7 +116,7 @@ fn observe_updates_v_entry_intensity() {
 
     let entry_id = g.gnodes.get(g.g_root.index()).entry.unwrap();
     let v = g.vnodes.get(entry_id.index());
-    assert_eq!(v.intensity, 7);
+    assert_eq!(v.intensity_value(), 7);
     crate::invariants::assert_invariants(&g);
 }
 
@@ -127,11 +127,11 @@ fn observe_accumulates_additively() {
     g.observe(5u64, 4u64);
 
     let root = g.gnodes.get(g.g_root.index());
-    assert_eq!(root.own, 7);
-    assert_eq!(root.sum, 7);
+    assert_eq!(root.own_value(), 7);
+    assert_eq!(root.sum_value(), 7);
 
     let entry_id = root.entry.unwrap();
-    assert_eq!(g.vnodes.get(entry_id.index()).intensity, 7);
+    assert_eq!(g.vnodes.get(entry_id.index()).intensity_value(), 7);
     crate::invariants::assert_invariants(&g);
 }
 
@@ -143,8 +143,8 @@ fn observe_accumulates_distinct_coordinates() {
 
     // Both observations land in the root (no split).
     let root = g.gnodes.get(g.g_root.index());
-    assert_eq!(root.own, 13);
-    assert_eq!(root.sum, 13);
+    assert_eq!(root.own_value(), 13);
+    assert_eq!(root.sum_value(), 13);
     assert_eq!(g.total_sum(), 13);
     assert_eq!(g.node_count(), 1);
     crate::invariants::assert_invariants(&g);
@@ -162,9 +162,9 @@ fn observe_routes_after_split() {
 
     let root = g.gnodes.get(g.g_root.index());
     let left = g.gnodes.get(root.left.unwrap().index());
-    assert_eq!(left.own, 4);
+    assert_eq!(left.own_value(), 4);
     // Root's sum = own(10) + left.sum(4) + right.sum(0) = 14.
-    assert_eq!(root.sum, 14);
+    assert_eq!(root.sum_value(), 14);
     crate::invariants::assert_invariants(&g);
 }
 
@@ -177,16 +177,16 @@ fn observe_propagates_g_sums_correctly() {
 
     let root = g.gnodes.get(g.g_root.index());
     // root.sum = root.own(10) + left.sum(2) + right.sum(3) = 15
-    assert_eq!(root.sum, 15);
-    assert_eq!(root.own, 10);
+    assert_eq!(root.sum_value(), 15);
+    assert_eq!(root.own_value(), 10);
 
     let left = g.gnodes.get(root.left.unwrap().index());
-    assert_eq!(left.own, 2);
-    assert_eq!(left.sum, 2);
+    assert_eq!(left.own_value(), 2);
+    assert_eq!(left.sum_value(), 2);
 
     let right = g.gnodes.get(root.right.unwrap().index());
-    assert_eq!(right.own, 3);
-    assert_eq!(right.sum, 3);
+    assert_eq!(right.own_value(), 3);
+    assert_eq!(right.sum_value(), 3);
 
     assert_eq!(g.total_sum(), 15);
     crate::invariants::assert_invariants(&g);
@@ -386,7 +386,7 @@ fn observe_at_domain_boundary_zero() {
     // Observation at coord 0 lands in the left child.
     let root = g.gnodes.get(g.g_root.index());
     let left = g.gnodes.get(root.left.unwrap().index());
-    assert_eq!(left.own, 5);
+    assert_eq!(left.own_value(), 5);
 }
 
 #[test]
@@ -401,7 +401,7 @@ fn observe_at_domain_boundary_max() {
     // Observation at coord 15 lands in the right child.
     let root = g.gnodes.get(g.g_root.index());
     let right = g.gnodes.get(root.right.unwrap().index());
-    assert_eq!(right.own, 5);
+    assert_eq!(right.own_value(), 5);
 }
 
 // ── Public API consistency ──────────────────────────────────────
@@ -414,7 +414,7 @@ fn observe_total_sum_matches_root_sum() {
     g.observe(10u64, 3u64);
     g.observe(7u64, 1u64);
 
-    let root_sum = g.gnodes.get(g.g_root.index()).sum;
+    let root_sum = g.gnodes.get(g.g_root.index()).sum_value();
     assert_eq!(g.total_sum(), root_sum);
     assert_eq!(g.total_sum(), 16);
     crate::invariants::assert_invariants(&g);

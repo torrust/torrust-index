@@ -217,15 +217,19 @@ fn fresh_local_image_producer_bounds_survive_eviction_and_truncation() {
                 for transition in &layer.transitions {
                     let id = find_local_node(&graph, graph.g_root, transition.start, transition.depth).unwrap();
                     let node = graph.gnodes.get(id.index());
-                    let left = node.left.map_or(0.0, |child| graph.gnodes.get(child.index()).sum);
-                    let right = node.right.map_or(0.0, |child| graph.gnodes.get(child.index()).sum);
-                    assert_eq!(transition.baseline, node.own);
-                    assert_eq!(transition.total, node.sum);
+                    let left = node.left.map_or(0.0, |child| graph.gnodes.get(child.index()).sum_value());
+                    let right = node.right.map_or(0.0, |child| graph.gnodes.get(child.index()).sum_value());
+                    assert_eq!(transition.baseline, node.own_value());
+                    assert_eq!(transition.total, node.sum_value());
                     // This graph refolds after observations and nonzero evictions;
                     // removing a zero child leaves the same scalar fold.
-                    let fresh_total = node.own + (left + right);
-                    assert_eq!(node.sum.to_bits(), fresh_total.to_bits(), "G fold differs at {transition:?}");
-                    let exact = f64::from(node.own) + f64::from(left) + f64::from(right);
+                    let fresh_total = node.own_value() + (left + right);
+                    assert_eq!(
+                        node.sum_value().to_bits(),
+                        fresh_total.to_bits(),
+                        "G fold differs at {transition:?}"
+                    );
+                    let exact = f64::from(node.own_value()) + f64::from(left) + f64::from(right);
                     let unit_roundoff = 2f64.powi(-24);
                     let twice_unit = 2f64.powi(-23);
                     let one_minus_unit = local_lower(1.0 - unit_roundoff);
@@ -309,8 +313,8 @@ fn bounded_image_with_evidence(
     left_visible: bool,
     evidence: crate::traits::consistency::FloatEvidence,
 ) -> BoundSnapshot<u64, f32> {
-    let baseline = Tracked::leaf(2f32.powi(-24));
-    let visible = Tracked::leaf(1.0f32);
+    let baseline = Tracked::leaf_for_test(2f32.powi(-24));
+    let visible = Tracked::leaf_for_test(1.0f32);
     let total = baseline.add(visible);
     assert_eq!(total.parts().0, 1.0);
     BoundSnapshot::new(
@@ -343,8 +347,8 @@ fn rounded_residuals_use_bound_in_both_orientations() {
         // The represented hidden contribution is zero. Only the rounded
         // subtraction and half-background produce the negative scalar.
         assert_eq!(spans.iter().map(|span| span.intensity).sum::<f32>(), 1.0);
-        let baseline = Tracked::leaf(2f32.powi(-24));
-        let visible = Tracked::leaf(1.0f32);
+        let baseline = Tracked::leaf_for_test(2f32.powi(-24));
+        let visible = Tracked::leaf_for_test(1.0f32);
         let total = baseline.add(visible);
         let half_background = baseline.prorate_half();
         let hidden_value = half_background.add(total.checked_sub(baseline).unwrap().checked_sub(visible).unwrap());
@@ -389,17 +393,17 @@ fn scalar_and_corrupt_bounds_refuse() {
 
     let mut corrupted_image = rounded_image(true);
     corrupted_image.layers[0].transitions[0].total = 0.5;
-    let original = Tracked::leaf(2f32.powi(-24)).add(Tracked::leaf(1.0));
+    let original = Tracked::leaf_for_test(2f32.powi(-24)).add(Tracked::leaf_for_test(1.0));
     let corrupted = BoundSnapshot::new(
         corrupted_image,
         vec![
             BoundLayer {
-                transitions: vec![Tracked::stored(0.5, original.parts().1)],
+                transitions: vec![Tracked::stored_for_test(0.5, original.parts().1)],
                 terminals: vec![],
             },
             BoundLayer {
                 transitions: vec![],
-                terminals: vec![Tracked::leaf(1.0)],
+                terminals: vec![Tracked::leaf_for_test(1.0)],
             },
         ],
         Some(crate::traits::consistency::fresh_float_evidence()),
@@ -407,7 +411,7 @@ fn scalar_and_corrupt_bounds_refuse() {
     assert_eq!(corrupted.try_reconstruct(1), Err(ReconstructionError::NegativeBeyondBound));
 
     let mut unavailable = bounded_image(true);
-    unavailable.layers[0].transitions[0] = Tracked::stored(1.0, crate::traits::consistency::unavailable_radius::<f32>());
+    unavailable.layers[0].transitions[0] = Tracked::stored_for_test(1.0, crate::traits::consistency::unavailable_radius::<f32>());
     assert_eq!(
         unavailable.try_reconstruct(1),
         Err(ReconstructionError::NegativeWithoutEvidence)

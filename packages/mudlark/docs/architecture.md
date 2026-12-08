@@ -215,6 +215,8 @@ V-node arena. Internal hot paths use these 4-byte handles; the
 48 bytes for `GNode<u64, u64>`. Dyadic range `[lo, hi)`,
 `sum`/`own` values, G-children (`left`, `right`), `parent`,
 and cross-tree V-entry link (`entry`).
+The derived `sum` is stored with its numerical evidence as one internal
+pair; `own` is the represented scalar leaf read by that pair's producer.
 
 `GState` is derived from child pointers at zero storage cost
 (ADR-M-016): `Terminal` (0 children), `SemiInternal` (1 child),
@@ -230,6 +232,8 @@ For the stable parent pointer, see `Node::parent`.
 
 64 bytes for `VNode<u64>` (one cache line). Single struct with
 `VKind<V>` enum discriminating Entry from Structural.
+Its intensity stores the scalar center with its evidence. Entry creation
+copies the represented own leaf; structural updates replace the derived pair.
 
 The `cached_depth: AtomicU32` field (ADR-M-029) occupies the 4-byte
 padding gap between `parent` and `kind` — zero memory overhead.
@@ -242,6 +246,9 @@ Uses `AtomicU32` for thread safety on the read path.
 sampling: 3 intensities contiguous (24 bytes, hot) + 3 IDs
 (12 bytes, cold) + len byte. The sampling decision reads the hot
 intensities in one scan, then follows a single child ID.
+The private cache owner also copies each child's evidence when it replaces
+an intensity. Plateau scalar and evidence maps are updated by their common
+owner, including normalization and refolding.
 
 ### 3.6 VKind — entry vs. structural
 

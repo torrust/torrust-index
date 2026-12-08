@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::handle::{GSlotPointer, VSlotPointer};
 use crate::traits::Accumulator;
+use crate::traits::consistency::Tracked;
 use crate::traits::consistency::private::SealedPolicy;
 
 /// Sentinel indicating cached depth is stale (needs recompute).
@@ -31,9 +32,7 @@ pub const DEPTH_STALE: u32 = u32::MAX;
 #[derive(Debug)]
 pub struct VNode<V: Accumulator> {
     /// Intensity (sum for structural, own for entry).
-    pub intensity: V,
-    /// Evidence for a structural intensity; entries have exact leaf evidence.
-    pub(crate) intensity_radius: <<V as Accumulator>::Consistency as SealedPolicy<V>>::Radius,
+    pub(crate) intensity: Tracked<V>,
     /// Parent in the V-Tree.
     pub parent: Option<VSlotPointer>,
     /// Cached V-Tree depth. `DEPTH_STALE` indicates needs recompute.
@@ -48,11 +47,42 @@ impl<V: Accumulator> Clone for VNode<V> {
     fn clone(&self) -> Self {
         Self {
             intensity: self.intensity,
-            intensity_radius: self.intensity_radius,
             parent: self.parent,
             cached_depth: AtomicU32::new(self.cached_depth.load(Ordering::Relaxed)),
             kind: self.kind.clone(),
         }
+    }
+}
+
+impl<V: Accumulator> VNode<V> {
+    /// Return the current intensity with its evidence.
+    pub(crate) const fn intensity_pair(&self) -> Tracked<V> {
+        self.intensity
+    }
+
+    /// Return the scalar center of the current intensity.
+    pub(crate) const fn intensity_value(&self) -> V {
+        self.intensity.parts().0
+    }
+
+    /// Replace the intensity and its evidence together.
+    pub(crate) const fn set_intensity_pair(&mut self, intensity: Tracked<V>) {
+        self.intensity = intensity;
+    }
+
+    /// Set only the stored center in a fixture, leaving its evidence unchanged.
+    #[cfg(test)]
+    pub(crate) const fn set_intensity_center_for_test(&mut self, intensity: V) {
+        self.intensity = self.intensity.with_center_for_test(intensity);
+    }
+
+    /// Set only the stored evidence in an independent corruption fixture.
+    #[cfg(test)]
+    pub(crate) const fn set_intensity_radius_for_test(
+        &mut self,
+        radius: <<V as Accumulator>::Consistency as SealedPolicy<V>>::Radius,
+    ) {
+        self.intensity = self.intensity.with_radius_for_test(radius);
     }
 }
 
@@ -105,9 +135,9 @@ pub enum VKind<V: Accumulator> {
 #[derive(Debug, Clone)]
 pub struct PackedChildren<V: Accumulator> {
     /// Cached child intensities (hot data for sampling).
-    pub intensities: [V; 3],
+    intensities: [V; 3],
     /// Evidence copied from each authoritative child.
-    pub(crate) radii: [<<V as Accumulator>::Consistency as SealedPolicy<V>>::Radius; 3],
+    radii: [<<V as Accumulator>::Consistency as SealedPolicy<V>>::Radius; 3],
     /// Child node IDs.
     pub ids: [Option<VSlotPointer>; 3],
     /// Number of children: 2 or 3.
@@ -115,8 +145,64 @@ pub struct PackedChildren<V: Accumulator> {
 }
 
 impl<V: Accumulator> PackedChildren<V> {
+    /// Return one cached center without disturbing the contiguous sampling array.
+    pub(crate) const fn intensity_value(&self, index: usize) -> V {
+        self.intensities[index]
+    }
+
+    /// Return a cached child intensity with its copied evidence.
+    pub(crate) fn intensity_pair(&self, index: usize) -> Tracked<V> {
+        debug_assert!(index < self.len());
+        Tracked::from_cached_child(self, index)
+    }
+
+    /// Return the two stored parts only to the evidence owner.
+    pub(crate) const fn cached_parts(&self, index: usize) -> (V, <<V as Accumulator>::Consistency as SealedPolicy<V>>::Radius) {
+        (self.intensities[index], self.radii[index])
+    }
+
+    /// Replace one cached child intensity and its copied evidence together.
+    pub(crate) fn set_intensity_pair(&mut self, index: usize, intensity: Tracked<V>) {
+        debug_assert!(index < self.len());
+        (self.intensities[index], self.radii[index]) = intensity.parts();
+    }
+
+    /// Alter one cached center without changing its copied evidence in tests.
+    #[cfg(test)]
+    pub(crate) fn set_intensity_center_for_test(&mut self, index: usize, intensity: V) {
+        debug_assert!(index < self.len());
+        self.intensities[index] = intensity;
+    }
+
+    /// Alter one cached radius without changing its copied center in tests.
+    #[cfg(test)]
+    pub(crate) fn set_intensity_radius_for_test(
+        &mut self,
+        index: usize,
+        radius: <<V as Accumulator>::Consistency as SealedPolicy<V>>::Radius,
+    ) {
+        debug_assert!(index < self.len());
+        self.radii[index] = radius;
+    }
+
+    /// Replace a child identity and copy its complete authoritative pair.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the old child is absent or the replacement is already present.
+    pub(crate) fn replace_child_pair(&mut self, old: VSlotPointer, new: VSlotPointer, intensity: Tracked<V>) {
+        let index = self.find_index(old).expect("replace_child_pair: old id not found");
+        debug_assert!(
+            self.find_index(new).is_none(),
+            "replace_child_pair: replacement already present"
+        );
+        self.ids[index] = Some(new);
+        self.set_intensity_pair(index, intensity);
+    }
+
     /// Create a 2-child node.
     #[must_use]
+    #[cfg(test)]
     pub fn new_2(a: (VSlotPointer, V), b: (VSlotPointer, V)) -> Self {
         Self {
             intensities: [a.1, b.1, V::default()],
@@ -128,10 +214,40 @@ impl<V: Accumulator> PackedChildren<V> {
 
     /// Create a 3-child node.
     #[must_use]
+    #[cfg(test)]
     pub fn new_3(a: (VSlotPointer, V), b: (VSlotPointer, V), c: (VSlotPointer, V)) -> Self {
         Self {
             intensities: [a.1, b.1, c.1],
             radii: [crate::traits::consistency::unavailable_radius::<V>(); 3],
+            ids: [Some(a.0), Some(b.0), Some(c.0)],
+            len: 3,
+        }
+    }
+
+    /// Create a 2-child cache by copying both authoritative pairs.
+    pub(crate) fn new_2_pairs(a: (VSlotPointer, Tracked<V>), b: (VSlotPointer, Tracked<V>)) -> Self {
+        let (a_center, a_radius) = a.1.parts();
+        let (b_center, b_radius) = b.1.parts();
+        Self {
+            intensities: [a_center, b_center, V::default()],
+            radii: [a_radius, b_radius, crate::traits::consistency::unavailable_radius::<V>()],
+            ids: [Some(a.0), Some(b.0), None],
+            len: 2,
+        }
+    }
+
+    /// Create a 3-child cache by copying all authoritative pairs.
+    pub(crate) const fn new_3_pairs(
+        a: (VSlotPointer, Tracked<V>),
+        b: (VSlotPointer, Tracked<V>),
+        c: (VSlotPointer, Tracked<V>),
+    ) -> Self {
+        let (a_center, a_radius) = a.1.parts();
+        let (b_center, b_radius) = b.1.parts();
+        let (c_center, c_radius) = c.1.parts();
+        Self {
+            intensities: [a_center, b_center, c_center],
+            radii: [a_radius, b_radius, c_radius],
             ids: [Some(a.0), Some(b.0), Some(c.0)],
             len: 3,
         }
@@ -197,6 +313,7 @@ impl<V: Accumulator> PackedChildren<V> {
     /// # Panics
     ///
     /// Panics if `old` is not found among the children.
+    #[cfg(test)]
     pub fn replace_child(&mut self, old: VSlotPointer, new: VSlotPointer, new_intensity: V) {
         let idx = self.find_index(old).expect("replace_child: old id not found");
         self.ids[idx] = Some(new);
@@ -209,11 +326,22 @@ impl<V: Accumulator> PackedChildren<V> {
     /// # Panics
     ///
     /// Panics if already a 3-node.
+    #[cfg(test)]
     pub fn add_child(&mut self, id: VSlotPointer, intensity: V) {
         assert!(self.len == 2, "add_child: already a 3-node");
         self.ids[2] = Some(id);
         self.intensities[2] = intensity;
         self.radii[2] = crate::traits::consistency::unavailable_radius::<V>();
+        self.len = 3;
+    }
+
+    /// Add a child and copy its complete authoritative intensity.
+    pub(crate) fn add_child_pair(&mut self, id: VSlotPointer, intensity: Tracked<V>) {
+        let (center, radius) = intensity.parts();
+        assert!(self.len == 2, "add_child: already a 3-node");
+        self.ids[2] = Some(id);
+        self.intensities[2] = center;
+        self.radii[2] = radius;
         self.len = 3;
     }
 
@@ -242,6 +370,7 @@ impl<V: Accumulator> PackedChildren<V> {
     }
 
     /// Update the cached intensity at `index`.
+    #[cfg(test)]
     #[inline]
     pub fn update_intensity(&mut self, index: usize, new: V) {
         debug_assert!(index < self.len());
@@ -255,8 +384,7 @@ impl<V: Accumulator> PackedChildren<V> {
 impl<V: Accumulator> Default for VNode<V> {
     fn default() -> Self {
         Self {
-            intensity: V::default(),
-            intensity_radius: crate::traits::consistency::unavailable_radius::<V>(),
+            intensity: Tracked::dead(),
             parent: None,
             cached_depth: AtomicU32::new(DEPTH_STALE),
             kind: VKind::Entry {

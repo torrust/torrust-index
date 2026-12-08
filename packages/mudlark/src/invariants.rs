@@ -145,7 +145,7 @@ pub(crate) fn assess_tracked_fold<V: Accumulator>(
     let values = values.into_iter().collect::<Vec<_>>();
     match checked_fold(values.iter().map(|value| value.parts().0)) {
         Ok((_, stages)) => {
-            let expected = values.into_iter().fold(Tracked::leaf(V::zero()), Tracked::add);
+            let expected = values.into_iter().fold(Tracked::zero(), Tracked::add);
             assess_tracked(site, expected, actual, evidence, stages, kind, report);
         }
         Err(reason) => {
@@ -351,7 +351,7 @@ pub fn dump_gtree<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(gra
 
         writeln!(out,
             "  G({idx:>3}) {state} [{:>6.1}, {:>6.1})  d={depth}  par={parent_str}  L={left_str} R={right_str}  sum={:>8.1} own={:>8.1}  {basis_str}{lineage}",
-            g.lo.to_f64(), g.end(N).to_f64(), g.sum.to_f64_approx(), g.own.to_f64_approx(),
+            g.lo.to_f64(), g.end(N).to_f64(), g.sum_value().to_f64_approx(), g.own_value().to_f64_approx(),
         ).unwrap();
     }
     out
@@ -429,7 +429,7 @@ pub fn dump_plateaus<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
 
             writeln!(out,
                 "    G({:>3}) {state} [{:>6.1}, {:>6.1})  d={g_depth} contour_d={contour_depth}  par={parent_str} L={left_str} R={right_str}  sum={:.1}{lineage}",
-                gid.index(), g.lo.to_f64(), g.end(N).to_f64(), g.sum.to_f64_approx(),
+                gid.index(), g.lo.to_f64(), g.end(N).to_f64(), g.sum_value().to_f64_approx(),
             ).unwrap();
         }
     }
@@ -500,7 +500,9 @@ fn check_invariants<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     let evidence = graph.consistency_snapshot();
 
     for (index, node) in graph.gnodes().iter_occupied() {
-        if node.own.partial_cmp(&node.own).is_none() || (V::DOMAIN == crate::ValueDomain::NonNegative && node.own < V::zero()) {
+        if node.own_value().partial_cmp(&node.own_value()).is_none()
+            || (V::DOMAIN == crate::ValueDomain::NonNegative && node.own_value() < V::zero())
+        {
             errors.push(format!("stored own value at G-node {index} is outside the declared domain"));
         }
     }
@@ -605,25 +607,18 @@ fn check_g_i1_summation<C: Coordinate, V: Accumulator + Inspectable, const N: u3
     report: &mut InvariantReport,
 ) {
     for (idx, g) in graph.gnodes().iter_occupied() {
-        let mut values = vec![Tracked::leaf(g.own)];
+        let mut values = vec![g.own_pair()];
         for child in [g.left, g.right].into_iter().flatten() {
             if graph.gnodes().is_occupied(child.index()) {
                 let child = graph.gnodes().get(child.index());
-                values.push(Tracked::stored(child.sum, child.sum_radius));
+                values.push(child.sum_pair());
             } else {
                 report
                     .violations
                     .push(format!("C01 at G-node {idx}: child {} is unoccupied", child.index()));
             }
         }
-        assess_tracked_fold(
-            "C01",
-            values,
-            Tracked::stored(g.sum, g.sum_radius),
-            evidence,
-            RelationKind::Sum,
-            report,
-        );
+        assess_tracked_fold("C01", values, g.sum_pair(), evidence, RelationKind::Sum, report);
     }
 }
 
@@ -661,14 +656,22 @@ fn check_g_i4_entry_consistency<C: Coordinate, V: Accumulator + Inspectable, con
             let v = graph.vnodes().get(v_id.index());
 
             // Intensity must match own.
-            assess("C02", g.own, v.intensity, evidence, 0, RelationKind::Copy, report);
+            assess(
+                "C02",
+                g.own_value(),
+                v.intensity_value(),
+                evidence,
+                0,
+                RelationKind::Copy,
+                report,
+            );
             if matches!(
                 report.assessments.last().map(|finding| &finding.outcome),
                 Some(ConsistencyOutcome::Mismatch | ConsistencyOutcome::InvalidArithmetic(_))
             ) {
                 errors.push(format!("C02: G-node {idx} entry intensity differs from own"));
             }
-            if crate::traits::consistency::leaf_radius(g.own) != v.intensity_radius {
+            if g.own_pair().parts().1 != v.intensity_pair().parts().1 {
                 let finding = format!("C02: G-node {idx} entry radius differs from own leaf radius");
                 errors.push(finding.clone());
                 report.violations.push(finding);
@@ -717,7 +720,7 @@ fn check_v_i1_structural_sum<C: Coordinate, V: Accumulator + Inspectable, const 
                     continue;
                 }
                 let actual_child = graph.vnodes().get(child_id.index());
-                let actual_int = actual_child.intensity;
+                let actual_int = actual_child.intensity_value();
                 let kind = if V::DOMAIN == crate::traits::ValueDomain::Signed {
                     RelationKind::CachedSumCopy
                 } else {
@@ -730,21 +733,14 @@ fn check_v_i1_structural_sum<C: Coordinate, V: Accumulator + Inspectable, const 
                 ) {
                     errors.push(format!("C03: V-node {idx} child {i} cached intensity differs"));
                 }
-                if children.radii[i] != actual_child.intensity_radius {
+                if children.intensity_pair(i).parts().1 != actual_child.intensity_pair().parts().1 {
                     let finding = format!("C03: V-node {idx} child {i} cached radius differs");
                     errors.push(finding.clone());
                     report.violations.push(finding);
                 }
-                authoritative.push(Tracked::stored(actual_int, actual_child.intensity_radius));
+                authoritative.push(actual_child.intensity_pair());
             }
-            assess_tracked_fold(
-                "C04",
-                authoritative,
-                Tracked::stored(v.intensity, v.intensity_radius),
-                evidence,
-                RelationKind::Sum,
-                report,
-            );
+            assess_tracked_fold("C04", authoritative, v.intensity_pair(), evidence, RelationKind::Sum, report);
         }
     }
 }
@@ -775,7 +771,7 @@ fn check_v_i3_max_uncle<C: Coordinate, V: Accumulator + Inspectable, const N: u3
         let v_id = VSlotPointer::from_index(idx);
         match crate::rebalance::check_key_violation(graph.vnodes(), v_id) {
             Ok(true) => {
-                let center = v.intensity.to_f64_approx();
+                let center = v.intensity_value().to_f64_approx();
                 let cached_uncle =
                     crate::rebalance::max_uncle_intensity(graph.vnodes(), v_id).map_or(f64::NAN, Inspectable::to_f64_approx);
                 errors.push(format!(
@@ -921,18 +917,12 @@ fn check_clean_accounting<C: Coordinate, V: Accumulator + Inspectable, const N: 
     evidence: &Evidence<V>,
     report: &mut InvariantReport,
 ) {
-    let entries = graph.vnodes().iter_occupied().filter_map(|(_, node)| {
-        matches!(node.kind, VKind::Entry { .. }).then_some(Tracked::stored(node.intensity, node.intensity_radius))
-    });
+    let entries = graph
+        .vnodes()
+        .iter_occupied()
+        .filter_map(|(_, node)| matches!(node.kind, VKind::Entry { .. }).then_some(node.intensity_pair()));
     let root = graph.gnodes().get(graph.g_root().index());
-    assess_tracked_fold(
-        "C05",
-        entries,
-        Tracked::stored(root.sum, root.sum_radius),
-        evidence,
-        RelationKind::Sum,
-        report,
-    );
+    assess_tracked_fold("C05", entries, root.sum_pair(), evidence, RelationKind::Sum, report);
 }
 
 // ── Parent link consistency ─────────────────────────────────────────
@@ -1222,12 +1212,12 @@ fn check_plateau_sum_consistency<C: Coordinate, V: Accumulator + Inspectable, co
     report: &mut InvariantReport,
 ) {
     let pb = graph.plateau_basis();
-    for (&key, plateau) in &graph.plateaus {
+    for &key in graph.plateaus.keys() {
         let mut values = Vec::new();
         for &gid in pb.basis_elements(&key) {
             if graph.gnodes().is_occupied(gid.index()) {
                 let g = graph.gnodes().get(gid.index());
-                values.push(Tracked::stored(g.sum, g.sum_radius));
+                values.push(g.sum_pair());
             } else {
                 errors.push(format!("C06: plateau {key:?} has unoccupied basis node {}", gid.index()));
             }
@@ -1235,7 +1225,7 @@ fn check_plateau_sum_consistency<C: Coordinate, V: Accumulator + Inspectable, co
         assess_tracked_fold(
             "C06",
             values,
-            Tracked::stored(plateau.sum, graph.plateau_radii.get_radius(radius_permit(), &key)),
+            graph.plateau_sum_pair(key),
             evidence,
             RelationKind::Plateau,
             report,

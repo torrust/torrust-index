@@ -795,7 +795,11 @@ impl<C: Coordinate, V: Accumulator + Proratable> Pewei<C, V> {
             &context,
             (self.domain_start, self.domain_end),
             0,
-            DetachedValue::leaf(V::zero(), bounds.is_some()),
+            if bounds.is_some() {
+                DetachedValue::represented_leaf(crate::traits::consistency::RepresentedLeaf::zero())
+            } else {
+                DetachedValue::scalar(V::zero())
+            },
             &mut output,
         )?;
         Ok(output)
@@ -924,11 +928,28 @@ struct DetachedValue<V: Accumulator> {
     tracked: Option<Tracked<V>>,
 }
 
+/// A validated detached transition baseline at the reconstruction boundary.
+pub struct DetachedBaseline<V: Accumulator>(V);
+
+impl<V: Accumulator> DetachedBaseline<V> {
+    const fn new(center: V) -> Self {
+        Self(center)
+    }
+
+    pub(crate) const fn center(&self) -> V {
+        self.0
+    }
+}
+
 impl<V: Accumulator> DetachedValue<V> {
-    fn leaf(center: V, tracked: bool) -> Self {
+    const fn scalar(center: V) -> Self {
+        Self { center, tracked: None }
+    }
+
+    fn represented_leaf(leaf: crate::traits::consistency::RepresentedLeaf<V>) -> Self {
         Self {
-            center,
-            tracked: tracked.then(|| Tracked::leaf(center)),
+            center: leaf.center(),
+            tracked: Some(Tracked::from_leaf(leaf)),
         }
     }
 
@@ -1007,14 +1028,14 @@ fn node_total<C: Coordinate, V: Accumulator>(
         NodeRef::Terminal { layer, idx } => {
             let center = layers[layer as usize].terminals[idx as usize].intensity;
             bounds.map_or_else(
-                || DetachedValue::leaf(center, false),
+                || DetachedValue::scalar(center),
                 |(items, _)| DetachedValue::stored(items[layer as usize].terminals[idx as usize]),
             )
         }
         NodeRef::Transition { layer, idx } => {
             let center = layers[layer as usize].transitions[idx as usize].total;
             bounds.map_or_else(
-                || DetachedValue::leaf(center, false),
+                || DetachedValue::scalar(center),
                 |(items, _)| DetachedValue::stored(items[layer as usize].transitions[idx as usize]),
             )
         }
@@ -1061,7 +1082,12 @@ fn descend<C: Coordinate, V: Accumulator + Proratable>(
         }
         Some(NodeRef::Transition { layer, idx }) => {
             let tr = &layers[layer as usize].transitions[idx as usize];
-            let baseline = DetachedValue::leaf(tr.baseline, bounds.is_some());
+            let baseline = if bounds.is_some() {
+                let baseline = DetachedBaseline::new(tr.baseline);
+                DetachedValue::represented_leaf(crate::traits::consistency::RepresentedLeaf::from_detached_baseline(&baseline))
+            } else {
+                DetachedValue::scalar(tr.baseline)
+            };
             let total = node_total(layers, bounds, NodeRef::Transition { layer, idx });
             let mid = C::midpoint(start, tr.depth, domain_bits).expect("transition must have children");
             let half_bg = accumulated.add(baseline).half();

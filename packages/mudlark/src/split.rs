@@ -44,7 +44,7 @@ pub fn attempt_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
         if g.left.is_some() || g.right.is_some() || g.depth == N {
             return;
         }
-        if g.sum.partial_cmp(&graph.config.split_threshold) != Some(std::cmp::Ordering::Greater) {
+        if g.sum_value().partial_cmp(&graph.config.split_threshold) != Some(std::cmp::Ordering::Greater) {
             return;
         }
         let Some(entry_id) = g.entry else {
@@ -152,14 +152,15 @@ fn bootstrap_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(gr
     let cs_id = alloc_v_structural_2(&mut graph.vnodes, le_id, re_id);
 
     // V-Tree: root structural (2-node: old entry + child structural).
-    let entry_int = graph.vnodes.get(entry_id.index()).intensity;
     let mut root_structural = VNode {
-        intensity: entry_int,
-        intensity_radius: crate::traits::consistency::unavailable_radius::<V>(),
+        intensity: graph.vnodes.get(entry_id.index()).intensity_pair().unpublished_copy(),
         parent: None,
         cached_depth: AtomicU32::new(0), // New V-root
         kind: VKind::Structural {
-            children: PackedChildren::new_2((entry_id, entry_int), (cs_id, V::zero())),
+            children: PackedChildren::new_2_pairs(
+                (entry_id, graph.vnodes.get(entry_id.index()).intensity_pair()),
+                (cs_id, graph.vnodes.get(cs_id.index()).intensity_pair()),
+            ),
             has_evictable: true,
         },
     };
@@ -244,12 +245,14 @@ fn catalytic_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(gr
 
     // V-Tree: structural wrapping the entries.
     let mut s = VNode {
-        intensity: V::zero(),
-        intensity_radius: crate::traits::consistency::leaf_radius(V::zero()),
+        intensity: crate::traits::consistency::Tracked::zero(),
         parent: Some(p_id),
         cached_depth: AtomicU32::new(s_depth),
         kind: VKind::Structural {
-            children: PackedChildren::new_2((le_id, V::zero()), (re_id, V::zero())),
+            children: PackedChildren::new_2_pairs(
+                (le_id, graph.vnodes.get(le_id.index()).intensity_pair()),
+                (re_id, graph.vnodes.get(re_id.index()).intensity_pair()),
+            ),
             has_evictable: true,
         },
     };
@@ -270,11 +273,10 @@ fn catalytic_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(gr
         .store(child_depth, Ordering::Relaxed);
 
     // Add s as third child of p (2-node → 3-node).
-    let s_radius = graph.vnodes.get(s_id.index()).intensity_radius;
+    let s_pair = graph.vnodes.get(s_id.index()).intensity_pair();
     let p = graph.vnodes.get_mut(p_id.index());
     if let VKind::Structural { children, .. } = &mut p.kind {
-        children.add_child(s_id, V::zero());
-        children.radii[2] = s_radius;
+        children.add_child_pair(s_id, s_pair);
     }
     crate::vtree::refold_to_root(&mut graph.vnodes, p_id);
 
@@ -319,9 +321,8 @@ fn alloc_g_child<C: Coordinate, V: Accumulator>(
     let g = GNode {
         lo,
         depth,
-        sum: V::zero(),
-        sum_radius: crate::traits::consistency::leaf_radius(V::zero()),
-        own: V::zero(),
+        sum: crate::traits::consistency::Tracked::zero(),
+        own: crate::gnode::OwnSlot::zero(),
         left: None,
         right: None,
         parent: Some(parent),
@@ -337,8 +338,7 @@ fn alloc_v_entry<C: Coordinate, V: Accumulator>(
     gnode: GSlotPointer,
 ) -> VSlotPointer {
     let e = VNode {
-        intensity: V::zero(),
-        intensity_radius: crate::traits::consistency::leaf_radius(V::zero()),
+        intensity: crate::traits::consistency::Tracked::zero(),
         parent: None,
         cached_depth: AtomicU32::new(DEPTH_STALE), // Caller sets depth
         kind: VKind::Entry {
@@ -354,15 +354,18 @@ fn alloc_v_entry<C: Coordinate, V: Accumulator>(
 
 /// Allocate a structural 2-node wrapping two V-children and parent them.
 fn alloc_v_structural_2<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, a: VSlotPointer, b: VSlotPointer) -> VSlotPointer {
-    let a_int = vnodes.get(a.index()).intensity;
-    let b_int = vnodes.get(b.index()).intensity;
     let mut s = VNode {
-        intensity: V::add(a_int, b_int),
-        intensity_radius: crate::traits::consistency::unavailable_radius::<V>(),
+        intensity: vnodes
+            .get(a.index())
+            .intensity_pair()
+            .unpublished_sum(vnodes.get(b.index()).intensity_pair()),
         parent: None,
         cached_depth: AtomicU32::new(DEPTH_STALE), // Caller sets depth
         kind: VKind::Structural {
-            children: PackedChildren::new_2((a, a_int), (b, b_int)),
+            children: PackedChildren::new_2_pairs(
+                (a, vnodes.get(a.index()).intensity_pair()),
+                (b, vnodes.get(b.index()).intensity_pair()),
+            ),
             has_evictable: true, // new entries are always exposed (terminal → evictable)
         },
     };

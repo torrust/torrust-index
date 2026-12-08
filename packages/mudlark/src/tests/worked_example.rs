@@ -118,8 +118,8 @@ fn step1_g_tree_structure() {
     let g = run::<u64, u64, 3>(worked_example_config(), &step1_plan());
 
     let root = g.gnodes().get(g.g_root().index());
-    assert_eq!(root.own, 10, "root.own after observe(3,10)");
-    assert_eq!(root.sum, 10, "root.sum after observe(3,10)");
+    assert_eq!(root.own_value(), 10, "root.own_value() after observe(3,10)");
+    assert_eq!(root.sum_value(), 10, "root.sum_value() after observe(3,10)");
 
     // Two G-children created by bootstrap split.
     let l_id = root.left.expect("root should have left child");
@@ -129,8 +129,8 @@ fn step1_g_tree_structure() {
 
     assert_eq!((l.lo, l.end(3)), (0, crate::Endpoint::Value(4)));
     assert_eq!((r.lo, r.end(3)), (4, crate::Endpoint::Value(8)));
-    assert_eq!((l.own, l.sum), (0, 0));
-    assert_eq!((r.own, r.sum), (0, 0));
+    assert_eq!((l.own_value(), l.sum_value()), (0, 0));
+    assert_eq!((r.own_value(), r.sum_value()), (0, 0));
     assert_invariants(&g);
 }
 
@@ -142,11 +142,11 @@ fn step1_v_tree_structure() {
     // V-root is a structural 2-node (SR).
     let sr = g.v_root().expect("v_root should exist");
     assert_eq!(v_child_count(&g, sr), 2, "SR should be a 2-node");
-    assert_eq!(g.vnodes().get(sr.index()).intensity, 10);
+    assert_eq!(g.vnodes().get(sr.index()).intensity_value(), 10);
 
     // Root entry: intensity 10, frozen (terminal=false).
     let root_entry = g.gnodes().get(g.g_root().index()).entry.unwrap();
-    assert_eq!(g.vnodes().get(root_entry.index()).intensity, 10);
+    assert_eq!(g.vnodes().get(root_entry.index()).intensity_value(), 10);
     assert_terminal(&g, root_entry, false);
 
     // L and R entries: intensity 0, terminal=true.
@@ -154,8 +154,8 @@ fn step1_v_tree_structure() {
     let r_id = g.gnodes().get(g.g_root().index()).right.unwrap();
     let l_entry = g.gnodes().get(l_id.index()).entry.unwrap();
     let r_entry = g.gnodes().get(r_id.index()).entry.unwrap();
-    assert_eq!(g.vnodes().get(l_entry.index()).intensity, 0);
-    assert_eq!(g.vnodes().get(r_entry.index()).intensity, 0);
+    assert_eq!(g.vnodes().get(l_entry.index()).intensity_value(), 0);
+    assert_eq!(g.vnodes().get(r_entry.index()).intensity_value(), 0);
     assert_terminal(&g, l_entry, true);
     assert_terminal(&g, r_entry, true);
     assert_invariants(&g);
@@ -178,25 +178,25 @@ fn step2_g_tree_structure() {
     let g = run::<u64, u64, 3>(worked_example_config(), &step2_plan());
 
     let root = g.gnodes().get(g.g_root().index());
-    assert_eq!(root.own, 10);
-    assert_eq!(root.sum, 25, "10 + 15 + 0");
+    assert_eq!(root.own_value(), 10);
+    assert_eq!(root.sum_value(), 25, "10 + 15 + 0");
 
     let l = g.gnodes().get(root.left.unwrap().index());
-    assert_eq!((l.own, l.sum), (15, 15));
+    assert_eq!((l.own_value(), l.sum_value()), (15, 15));
 
     // L now has children LL=[0,2) and LR=[2,4).
     let ll = g.gnodes().get(l.left.expect("L should have left child").index());
     let lr = g.gnodes().get(l.right.expect("L should have right child").index());
     assert_eq!((ll.lo, ll.end(3)), (0, crate::Endpoint::Value(2)));
     assert_eq!((lr.lo, lr.end(3)), (2, crate::Endpoint::Value(4)));
-    assert_eq!((ll.own, ll.sum), (0, 0));
-    assert_eq!((lr.own, lr.sum), (0, 0));
+    assert_eq!((ll.own_value(), ll.sum_value()), (0, 0));
+    assert_eq!((lr.own_value(), lr.sum_value()), (0, 0));
 
     // R still terminal.
     let r = g.gnodes().get(root.right.unwrap().index());
     assert!(r.left.is_none());
     assert!(r.right.is_none());
-    assert_eq!((r.own, r.sum), (0, 0));
+    assert_eq!((r.own_value(), r.sum_value()), (0, 0));
     assert_invariants(&g);
 }
 
@@ -208,25 +208,25 @@ fn step2_v_tree_after_skip_promote() {
     // SR is now a 3-node (absorbed L and m₁ after skip-promote).
     let sr = g.v_root().unwrap();
     assert_eq!(v_child_count(&g, sr), 3);
-    assert_eq!(g.vnodes().get(sr.index()).intensity, 25);
+    assert_eq!(g.vnodes().get(sr.index()).intensity_value(), 25);
 
     // L.entry: depth 1, intensity 15, frozen.
     let l_id = g.gnodes().get(g.g_root().index()).left.unwrap();
     let l_entry = g.gnodes().get(l_id.index()).entry.unwrap();
-    assert_eq!(g.vnodes().get(l_entry.index()).intensity, 15);
+    assert_eq!(g.vnodes().get(l_entry.index()).intensity_value(), 15);
     assert_eq!(v_depth(g.vnodes(), l_entry), 1, "L promoted to depth 1");
     assert_terminal(&g, l_entry, false);
 
     // root.entry: depth 1, intensity 10, frozen.
     let root_entry = g.gnodes().get(g.g_root().index()).entry.unwrap();
-    assert_eq!(g.vnodes().get(root_entry.index()).intensity, 10);
+    assert_eq!(g.vnodes().get(root_entry.index()).intensity_value(), 10);
     assert_eq!(v_depth(g.vnodes(), root_entry), 1);
     assert_terminal(&g, root_entry, false);
 
     // R.entry: depth 2, intensity 0, terminal.
     let r_id = g.gnodes().get(g.g_root().index()).right.unwrap();
     let r_entry = g.gnodes().get(r_id.index()).entry.unwrap();
-    assert_eq!(g.vnodes().get(r_entry.index()).intensity, 0);
+    assert_eq!(g.vnodes().get(r_entry.index()).intensity_value(), 0);
     assert_eq!(v_depth(g.vnodes(), r_entry), 2);
     assert_terminal(&g, r_entry, true);
 
@@ -258,19 +258,19 @@ fn step3_g_tree_structure() {
     let g = run::<u64, u64, 3>(worked_example_config(), &step3_plan());
 
     let root = g.gnodes().get(g.g_root().index());
-    assert_eq!(root.own, 10);
-    assert_eq!(root.sum, 33, "10 + 15 + 8");
+    assert_eq!(root.own_value(), 10);
+    assert_eq!(root.sum_value(), 33, "10 + 15 + 8");
 
     let r = g.gnodes().get(root.right.unwrap().index());
-    assert_eq!((r.own, r.sum), (8, 8));
+    assert_eq!((r.own_value(), r.sum_value()), (8, 8));
 
     // R now has children RL=[4,6) and RR=[6,8).
     let rl = g.gnodes().get(r.left.expect("R should have children").index());
     let rr = g.gnodes().get(r.right.unwrap().index());
     assert_eq!((rl.lo, rl.end(3)), (4, crate::Endpoint::Value(6)));
     assert_eq!((rr.lo, rr.end(3)), (6, crate::Endpoint::Value(8)));
-    assert_eq!((rl.own, rl.sum), (0, 0));
-    assert_eq!((rr.own, rr.sum), (0, 0));
+    assert_eq!((rl.own_value(), rl.sum_value()), (0, 0));
+    assert_eq!((rr.own_value(), rr.sum_value()), (0, 0));
     assert_invariants(&g);
 }
 
@@ -282,31 +282,31 @@ fn step3_v_tree_uncle_shield() {
     // SR still a 3-node, intensity updated to 33.
     let sr = g.v_root().unwrap();
     assert_eq!(v_child_count(&g, sr), 3);
-    assert_eq!(g.vnodes().get(sr.index()).intensity, 33);
+    assert_eq!(g.vnodes().get(sr.index()).intensity_value(), 33);
 
     // L.entry still at depth 1 — the uncle shield.
     let l_id = g.gnodes().get(g.g_root().index()).left.unwrap();
     let l_entry = g.gnodes().get(l_id.index()).entry.unwrap();
-    assert_eq!(g.vnodes().get(l_entry.index()).intensity, 15);
+    assert_eq!(g.vnodes().get(l_entry.index()).intensity_value(), 15);
     assert_eq!(v_depth(g.vnodes(), l_entry), 1);
 
     // R.entry: intensity 8, frozen after split.
     let r_id = g.gnodes().get(g.g_root().index()).right.unwrap();
     let r_entry = g.gnodes().get(r_id.index()).entry.unwrap();
-    assert_eq!(g.vnodes().get(r_entry.index()).intensity, 8);
+    assert_eq!(g.vnodes().get(r_entry.index()).intensity_value(), 8);
     assert_terminal(&g, r_entry, false);
 
     // R's parent (m₁) is now a 3-node (had R + s₁, added s₂).
     let m1 = g.vnodes().get(r_entry.index()).parent.unwrap();
     assert_eq!(v_child_count(&g, m1), 3);
-    assert_eq!(g.vnodes().get(m1.index()).intensity, 8);
+    assert_eq!(g.vnodes().get(m1.index()).intensity_value(), 8);
 
     // RL, RR entries at depth 3, intensity 0, terminal.
     let right_node = g.gnodes().get(r_id.index());
     let right_left_entry = g.gnodes().get(right_node.left.unwrap().index()).entry.unwrap();
     let right_right_entry = g.gnodes().get(right_node.right.unwrap().index()).entry.unwrap();
-    assert_eq!(g.vnodes().get(right_left_entry.index()).intensity, 0);
-    assert_eq!(g.vnodes().get(right_right_entry.index()).intensity, 0);
+    assert_eq!(g.vnodes().get(right_left_entry.index()).intensity_value(), 0);
+    assert_eq!(g.vnodes().get(right_right_entry.index()).intensity_value(), 0);
     assert_eq!(v_depth(g.vnodes(), right_left_entry), 3);
     assert_eq!(v_depth(g.vnodes(), right_right_entry), 3);
     assert_terminal(&g, right_left_entry, true);
@@ -332,7 +332,7 @@ fn worked_example_full_sequence() {
 
     // Aggregate outcomes (public API + internal cross-check).
     assert_eq!(g.total_sum(), 33);
-    assert_eq!(g.gnodes().get(g.g_root().index()).sum, 33);
+    assert_eq!(g.gnodes().get(g.g_root().index()).sum_value(), 33);
     assert_eq!(g.node_count(), 7);
 
     // L.entry rose to depth 1 (skip-promote resolved violation).
@@ -349,13 +349,13 @@ fn worked_example_full_sequence() {
         .get(g.gnodes().get(g.g_root().index()).right.unwrap().index())
         .entry
         .unwrap();
-    assert_eq!(g.vnodes().get(r_entry.index()).intensity, 8);
+    assert_eq!(g.vnodes().get(r_entry.index()).intensity_value(), 8);
     assert_eq!(v_depth(g.vnodes(), r_entry), 2);
 
     // Final V-root: 3-node with intensity 33.
     let sr = g.v_root().unwrap();
     assert_eq!(v_child_count(&g, sr), 3);
-    assert_eq!(g.vnodes().get(sr.index()).intensity, 33);
+    assert_eq!(g.vnodes().get(sr.index()).intensity_value(), 33);
 
     assert!(!g.has_pending_violations());
     assert_invariants(&g);
@@ -393,8 +393,8 @@ fn step4_routing_into_deep_subtree() {
     let left_id = g.gnodes().get(g.g_root().index()).left.unwrap();
     let left_left_id = g.gnodes().get(left_id.index()).left.unwrap();
     let ll = g.gnodes().get(left_left_id.index());
-    assert_eq!(ll.own, 4);
-    assert_eq!(ll.sum, 4);
+    assert_eq!(ll.own_value(), 4);
+    assert_eq!(ll.sum_value(), 4);
     // No split (4 < θ=5).
     assert!(ll.left.is_none());
 
@@ -423,8 +423,8 @@ fn step4_split_into_atomic_interval() {
     let llr = g.gnodes().get(right_child.index());
     assert_eq!((lll.lo, lll.end(3)), (0, crate::Endpoint::Value(1)));
     assert_eq!((llr.lo, llr.end(3)), (1, crate::Endpoint::Value(2)));
-    assert_eq!((lll.own, lll.sum), (0, 0));
-    assert_eq!((llr.own, llr.sum), (0, 0));
+    assert_eq!((lll.own_value(), lll.sum_value()), (0, 0));
+    assert_eq!((llr.own_value(), llr.sum_value()), (0, 0));
     assert_eq!(g.node_count(), 9, "root + L + R + LL + LR + RL + RR + LLL + LLR");
     assert_invariants(&g);
 }
@@ -439,15 +439,15 @@ fn step4_v_tree_after_atomic_split() {
     let left_id = g.gnodes().get(g.g_root().index()).left.unwrap();
     let left_left_id = g.gnodes().get(left_id.index()).left.unwrap();
     let ll_entry = g.gnodes().get(left_left_id.index()).entry.unwrap();
-    assert_eq!(g.vnodes().get(ll_entry.index()).intensity, 6);
+    assert_eq!(g.vnodes().get(ll_entry.index()).intensity_value(), 6);
     assert_terminal(&g, ll_entry, false);
 
     // LLL and LLR entries: terminal, intensity 0, at maximum depth.
     let ll = g.gnodes().get(left_left_id.index());
     let left_left_left_entry = g.gnodes().get(ll.left.unwrap().index()).entry.unwrap();
     let left_left_right_entry = g.gnodes().get(ll.right.unwrap().index()).entry.unwrap();
-    assert_eq!(g.vnodes().get(left_left_left_entry.index()).intensity, 0);
-    assert_eq!(g.vnodes().get(left_left_right_entry.index()).intensity, 0);
+    assert_eq!(g.vnodes().get(left_left_left_entry.index()).intensity_value(), 0);
+    assert_eq!(g.vnodes().get(left_left_right_entry.index()).intensity_value(), 0);
     assert_terminal(&g, left_left_left_entry, true);
     assert_terminal(&g, left_left_right_entry, true);
 

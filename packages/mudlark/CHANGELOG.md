@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Internal G/V derived values and cached child copies now move with their numerical evidence; plateau normalization and refolding update value and evidence through one owner. Public scalar layouts and count evidence remain unchanged.
 - Graph-backed fallible reconstruction refuses interrupted graphs under every policy. The compatibility error `GraphNeedsRevalidation` no longer implies an available revalidation operation.
 - Remove the redundant normalization-total consistency check C09; retain per-key normalization and independent plateau consistency checks.
 - Bound unsigned scaling by the input for ratios in `[0,1]`, including values near the integer limit.

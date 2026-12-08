@@ -161,7 +161,7 @@ pub fn diagnose_missed_violation<V: Accumulator + Inspectable>(
     context: &EvictionContext,
 ) {
     let v = vnodes.get(violated.index());
-    let v_intensity = v.intensity;
+    let v_intensity = v.intensity_value();
 
     // Get parent and grandparent.
     let Some(parent_id) = v.parent else {
@@ -200,9 +200,9 @@ pub fn diagnose_missed_violation<V: Accumulator + Inspectable>(
         node = violated.index(),
         intensity = v_intensity.to_f64_approx(),
         parent = parent_id.index(),
-        parent_intensity = parent.intensity.to_f64_approx(),
+        parent_intensity = parent.intensity_value().to_f64_approx(),
         grandparent = grandparent_id.index(),
-        grandparent_intensity = grandparent.intensity.to_f64_approx(),
+        grandparent_intensity = grandparent.intensity_value().to_f64_approx(),
         ?uncle_desc,
         max_uncle = max_uncle_intensity,
         is_violation = crate::rebalance::is_violated(vnodes, violated),
@@ -278,7 +278,7 @@ pub fn diagnose_missed_violation<V: Accumulator + Inspectable>(
             depth,
             node = current.index(),
             kind,
-            intensity = n.intensity.to_f64_approx(),
+            intensity = n.intensity_value().to_f64_approx(),
             "ancestry",
         );
         match n.parent {
@@ -326,7 +326,13 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> fmt::Display for
             crate::Endpoint::Value(value) => value.to_f64().to_string(),
             crate::Endpoint::AboveMax => "AboveMax".to_owned(),
         };
-        write!(f, "G{idx}({state},[{},{}),sum={})", g.lo.to_f64(), end, g.sum.to_f64_approx())
+        write!(
+            f,
+            "G{idx}({state},[{},{}),sum={})",
+            g.lo.to_f64(),
+            end,
+            g.sum_value().to_f64_approx()
+        )
     }
 }
 

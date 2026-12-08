@@ -8,7 +8,6 @@
 
 use crate::graph::{Config, GvGraph};
 use crate::handle::VSlotPointer;
-use crate::traits::consistency::Tracked;
 use crate::traits::{Accumulator, Coordinate, Inspectable, Proratable};
 
 #[cfg(test)]
@@ -182,12 +181,12 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
                     match g.state() {
                         GState::Terminal => {
                             if WITH_BOUNDS {
-                                bound_layers[bfs_depth as usize].terminals.push(Tracked::leaf(g.own));
+                                bound_layers[bfs_depth as usize].terminals.push(g.own_pair());
                             }
                             layer.terminals.push(Terminal {
                                 start: g.lo,
                                 end: g.end(N),
-                                intensity: g.own,
+                                intensity: g.own_value(),
                                 depth: g_depth,
                                 v_depth: bfs_depth,
                             });
@@ -195,9 +194,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
                         GState::SemiInternal | GState::Internal => {
                             let transition = transition_from_node::<C, V, N, WITH_BOUNDS>(g, g_depth, bfs_depth)?;
                             if WITH_BOUNDS {
-                                bound_layers[bfs_depth as usize]
-                                    .transitions
-                                    .push(Tracked::stored(g.sum, g.sum_radius));
+                                bound_layers[bfs_depth as usize].transitions.push(g.sum_pair());
                             }
                             layer.transitions.push(transition);
                         }
@@ -367,17 +364,17 @@ fn transition_from_node<C: Coordinate, V: Accumulator, const N: u32, const WITH_
     v_depth: u32,
 ) -> Result<crate::pewei::Transition<C, V>, crate::pewei::ReconstructionError> {
     let refinement = if WITH_BOUNDS {
-        node.sum
-            .checked_sub(node.own)
+        node.sum_value()
+            .checked_sub(node.own_value())
             .ok_or(crate::pewei::ReconstructionError::UnrepresentableSubtraction)?
     } else {
-        V::sub(node.sum, node.own)
+        V::sub(node.sum_value(), node.own_value())
     };
     Ok(crate::pewei::Transition {
         start: node.lo,
         end: node.end(N),
-        baseline: node.own,
-        total: node.sum,
+        baseline: node.own_value(),
+        total: node.sum_value(),
         refinement,
         depth,
         v_depth,
@@ -424,12 +421,12 @@ where
                 scope.observe_inner(coord, delta);
                 #[cfg(test)]
                 if CAPTURE_BULK_ITEM.with(std::cell::Cell::get) {
-                    let g_total = scope.gnodes.get(scope.g_root.index()).sum;
+                    let g_total = scope.gnodes.get(scope.g_root.index()).sum_value();
                     let snapshot = BulkItemSnapshot {
                         state: scope.commit_state,
                         folds_coherent: scope
                             .v_root
-                            .is_some_and(|root| g_total == scope.vnodes.get(root.index()).intensity),
+                            .is_some_and(|root| g_total == scope.vnodes.get(root.index()).intensity_value()),
                         queue_empty: scope.violations.is_empty(),
                     };
                     BULK_ITEM_SNAPSHOT.with(|capture| capture.set(Some(snapshot)));
@@ -479,8 +476,8 @@ impl<C: Coordinate, V: Accumulator, const N: u32> Iterator for Layers<'_, C, V, 
                     let node = crate::view::Node {
                         start: g.lo,
                         end: g.end(N),
-                        own: g.own,
-                        sum: g.sum,
+                        own: g.own_value(),
+                        sum: g.sum_value(),
                         depth: g_depth,
                         state: g.state(),
                         gnode_id: self.graph.gnode_id_from_slot(*gnode),

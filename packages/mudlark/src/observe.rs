@@ -90,7 +90,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
 
     /// Validate and stage both observation results before the first graph write.
     fn prepare_observation<O: Observation<V>>(&self, receiver: GSlotPointer, delta: O) -> PreparedObservation<V> {
-        let old_own = self.gnodes.get(receiver.index()).own;
+        let old_own = self.gnodes.get(receiver.index()).own_value();
         let prospective_own = crate::rounding_count::observation(O::ROUNDING_STAGES, || O::accumulate(old_own, delta));
         crate::graph::validate_prospective_own(prospective_own);
         let value_v = crate::rounding_count::observation(O::ROUNDING_STAGES, || O::accumulate(V::zero(), delta));
@@ -168,7 +168,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
 
         // 2a. Commit the prepared G-node own value.
         self.arm();
-        self.gnodes.get_mut(g_id.index()).own = prospective_own;
+        self.gnodes.get_mut(g_id.index()).set_own_value(prospective_own);
         <V::Consistency as SealedPolicy<V>>::own(policy_permit(), &mut self.consistency_evidence, prospective_own);
         <V::Consistency as SealedPolicy<V>>::observation(
             policy_permit(),
@@ -179,18 +179,18 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
 
         // 2b. Commit the V-entry copy and propagate V-sums.
         if let Some(entry_id) = self.gnodes.get(g_id.index()).entry {
-            let old_entry = self.vnodes.get(entry_id.index()).intensity;
+            let old_entry = self.vnodes.get(entry_id.index()).intensity_value();
             <V::Consistency as SealedPolicy<V>>::entry_change(
                 policy_permit(),
                 &mut self.consistency_evidence,
                 Some(old_entry),
                 Some(prospective_own),
             );
+            let own_pair = self.gnodes.get(g_id.index()).own_pair();
             let v = self.vnodes.get_mut(entry_id.index());
             // The entry is the represented copy of this G-node's own value.
             // Commit the validated result once so both leaves stay identical.
-            v.intensity = prospective_own;
-            v.intensity_radius = crate::traits::consistency::leaf_radius(prospective_own);
+            v.set_intensity_pair(own_pair);
             vtree::update_parent_cached_intensity(&mut self.vnodes, entry_id, prospective_own);
             #[cfg(test)]
             crate::graph_budget::panic_before_v_propagation();

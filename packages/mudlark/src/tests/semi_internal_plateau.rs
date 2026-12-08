@@ -178,9 +178,11 @@ fn alloc_gnode(arena: &mut Arena<GNode<u64, u64>>, lo: u64, hi: u64) -> GSlotPoi
             .alloc(GNode {
                 lo,
                 depth: 8 - (hi - lo).trailing_zeros(),
-                sum: 0,
-                sum_radius: crate::traits::consistency::unavailable_radius::<u64>(),
-                own: 0,
+                sum: crate::traits::consistency::Tracked::stored_for_test(
+                    0,
+                    crate::traits::consistency::unavailable_radius::<u64>(),
+                ),
+                own: crate::gnode::OwnSlot::zero(),
                 left: None,
                 right: None,
                 parent: None,
@@ -222,8 +224,10 @@ fn make_graph_with_topology(build_tree: impl FnOnce(&mut Arena<GNode<u64, u64>>)
     // Build a minimal V-tree: one entry for the root.
     let mut vnodes: Arena<VNode<u64>> = Arena::new();
     let v_entry = VNode {
-        intensity: 0,
-        intensity_radius: crate::traits::consistency::unavailable_radius::<u64>(),
+        intensity: crate::traits::consistency::Tracked::stored_for_test(
+            0,
+            crate::traits::consistency::unavailable_radius::<u64>(),
+        ),
         parent: None,
         cached_depth: AtomicU32::new(0),
         kind: VKind::Entry {

@@ -235,11 +235,11 @@ fn f64_decay_subtree_scoped() {
         .right
         .expect("expected right child after observations");
 
-    let right_before = g.gnodes().get(right_child.index()).sum;
+    let right_before = g.gnodes().get(right_child.index()).sum_value();
 
     g.decay(g.gnode_id_from_slot(left_child), 0.5, 0.0);
 
-    let right_after = g.gnodes().get(right_child.index()).sum;
+    let right_after = g.gnodes().get(right_child.index()).sum_value();
     assert!(
         (right_before - right_after).abs() < f64::EPSILON,
         "right subtree should be unaffected by left-subtree decay"
@@ -257,11 +257,11 @@ fn f64_decay_selective_q1_root_undecayed() {
 
     let mut g = make_f64_graph();
     let root = g.g_root();
-    let root_own_before = g.gnodes().get(root.index()).own;
+    let root_own_before = g.gnodes().get(root.index()).own_value();
 
     g.decay(root, 0.5, 1.0);
 
-    let root_own_after = g.gnodes().get(root.index()).own;
+    let root_own_after = g.gnodes().get(root.index()).own_value();
     assert!(
         (root_own_before - root_own_after).abs() < f64::EPSILON,
         "at q=1.0, subtree root own should be unchanged"

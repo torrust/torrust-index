@@ -15,16 +15,8 @@ use crate::traits::{Accumulator, Coordinate};
 
 fn fresh_sum<C: Coordinate, V: Accumulator>(gnodes: &Arena<GNode<C, V>>, id: GSlotPointer) -> Tracked<V> {
     let node = gnodes.get(id.index());
-    let child = |id: Option<GSlotPointer>| {
-        id.map_or_else(
-            || Tracked::leaf(V::zero()),
-            |id| {
-                let node = gnodes.get(id.index());
-                Tracked::stored(node.sum, node.sum_radius)
-            },
-        )
-    };
-    Tracked::leaf(node.own).add(child(node.left).add(child(node.right)))
+    let child = |id: Option<GSlotPointer>| id.map_or_else(|| Tracked::zero(), |id| gnodes.get(id.index()).sum_pair());
+    node.own_pair().add(child(node.left).add(child(node.right)))
 }
 
 /// Route to the terminal or semi-internal G-node that should receive
@@ -77,10 +69,9 @@ pub fn route_to_receiver<C: Coordinate, V: Accumulator>(
 pub fn recompute_g_sums<C: Coordinate, V: Accumulator>(gnodes: &mut Arena<GNode<C, V>>, start: GSlotPointer) {
     let mut current = Some(start);
     while let Some(id) = current {
-        let (sum, radius) = fresh_sum(gnodes, id).parts();
+        let sum = fresh_sum(gnodes, id);
         let g = gnodes.get_mut(id.index());
-        g.sum = sum;
-        g.sum_radius = radius;
+        g.set_sum_pair(sum);
         current = g.parent;
     }
 }
@@ -96,10 +87,8 @@ pub fn recompute_g_sums<C: Coordinate, V: Accumulator>(gnodes: &mut Arena<GNode<
 /// Used by `decay()` after scaling `g.own` values.
 pub fn recompute_g_sums_subtree<C: Coordinate, V: Accumulator>(gnodes: &mut Arena<GNode<C, V>>, preorder: &[GSlotPointer]) {
     for &gid in preorder.iter().rev() {
-        let (sum, radius) = fresh_sum(gnodes, gid).parts();
-        let g = gnodes.get_mut(gid.index());
-        g.sum = sum;
-        g.sum_radius = radius;
+        let sum = fresh_sum(gnodes, gid);
+        gnodes.get_mut(gid.index()).set_sum_pair(sum);
     }
 }
 

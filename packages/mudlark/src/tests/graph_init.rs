@@ -108,8 +108,8 @@ fn g_root_is_first_arena_slot() {
 fn g_root_fields_are_zeroed() {
     let graph: GvGraph<u64, u64, 32> = GvGraph::new(default_config());
     let g = graph.gnodes().get(graph.g_root().index());
-    assert_eq!(g.sum, 0);
-    assert_eq!(g.own, 0);
+    assert_eq!(g.sum_value(), 0);
+    assert_eq!(g.own_value(), 0);
 }
 
 #[test]
@@ -167,7 +167,7 @@ fn v_root_is_exposed_and_evictable() {
 fn v_root_has_zero_intensity_and_depth() {
     let graph: GvGraph<u64, u64, 32> = GvGraph::new(default_config());
     let v = graph.vnodes().get(graph.v_root().unwrap().index());
-    assert_eq!(v.intensity, 0);
+    assert_eq!(v.intensity_value(), 0);
     assert!(v.parent.is_none());
     assert_eq!(v.cached_depth.load(Ordering::Relaxed), 0);
 }

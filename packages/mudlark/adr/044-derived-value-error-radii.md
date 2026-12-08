@@ -11,7 +11,7 @@
 
 ## Selected ownership and repair amendments
 
-**Spec divergence:** Radius storage, C09 retirement, finite IEEE nonnegative governance and common refusal after an interrupted commit are implemented. Public typed ownership, complete budget maintenance and revised arithmetic producers remain targets.
+**Spec divergence:** Radius storage, coupled private G/V/cache values, plateau value/evidence ownership, C09 retirement, finite IEEE nonnegative governance and common refusal after an interrupted commit are implemented. Public typed ownership, complete budget maintenance and revised arithmetic producers remain targets.
 
 After an interrupted commit, every policy owns degraded state. The count companion is retained as data but cannot certify that state. Ordinary reuse does not recover or revalidate it in 2.0. A future restoration entry point would need structural, copy and fold certification, count withdrawal where pending stages were lost, complete maintenance, and only then ordinary graph access; no restoration entry point is selected for 2.0. Degraded persistence stores radii and count evidence as inert data, and decoding never upgrades their validity.
 

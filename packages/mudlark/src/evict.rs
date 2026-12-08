@@ -15,8 +15,6 @@ use crate::graph::{GvGraph, MutationScope};
 use crate::handle::VSlotPointer;
 use crate::traits::consistency::policy_permit;
 use crate::traits::consistency::private::SealedPolicy;
-#[cfg(feature = "dynamic-contour-tracking")]
-use crate::traits::consistency::radius_permit;
 use crate::traits::{Accumulator, Coordinate, Inspectable};
 use crate::vnode::VKind;
 use crate::{rebalance, vtree};
@@ -72,15 +70,14 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     span.record("parent", parent_id.index());
 
     // ── 1. Absorption: parent.own += child.sum (ADR-M-014) ────────
-    let child_sum = graph.gnodes.get(gnode_id.index()).sum;
-    let child_radius = graph.gnodes.get(gnode_id.index()).sum_radius;
-    let old_parent_own = graph.gnodes.get(parent_id.index()).own;
-    let parent_sum_before = graph.gnodes.get(parent_id.index()).sum;
-    let parent_radius_before = graph.gnodes.get(parent_id.index()).sum_radius;
+    let child_pair = graph.gnodes.get(gnode_id.index()).sum_pair();
+    let child_sum = child_pair.parts().0;
+    let old_parent_own = graph.gnodes.get(parent_id.index()).own_value();
+    let parent_pair_before = graph.gnodes.get(parent_id.index()).sum_pair();
     let child = graph.gnodes.get(gnode_id.index());
     // A terminal zero is a represented leaf identity. Keep unchanged
     // parent values, including their IEEE zero sign.
-    let zero_child = child.is_terminal() && child.own == V::zero() && child_sum == V::zero();
+    let zero_child = child.is_terminal() && child.own_value() == V::zero() && child_sum == V::zero();
     let new_parent_own = if zero_child {
         None
     } else {
@@ -92,7 +89,7 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     let graph = &mut **scope;
 
     if let Some(new_parent_own) = new_parent_own {
-        graph.gnodes.get_mut(parent_id.index()).own = new_parent_own;
+        graph.gnodes.get_mut(parent_id.index()).set_own_value(new_parent_own);
         <V::Consistency as SealedPolicy<V>>::own(policy_permit(), &mut graph.consistency_evidence, new_parent_own);
     }
 
@@ -116,31 +113,20 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     // Recompute to assert: sum = own_new + remaining_child.sum
     if !zero_child {
         let p = graph.gnodes.get(parent_id.index());
-        let left_sum = p.left.map_or_else(V::zero, |l| graph.gnodes.get(l.index()).sum);
-        let right_sum = p.right.map_or_else(V::zero, |r| graph.gnodes.get(r.index()).sum);
-        let recomputed = left_sum
-            .checked_add(right_sum)
-            .and_then(|children| p.own.checked_add(children));
+        let left_sum = p.left.map_or_else(V::zero, |l| graph.gnodes.get(l.index()).sum_value());
+        let right_sum = p.right.map_or_else(V::zero, |r| graph.gnodes.get(r.index()).sum_value());
+        let recomputed = parent_pair_before.checked_absorption_recompute(p.own_value(), left_sum, right_sum);
         if let Some(recomputed) = recomputed {
             crate::rounding_count::stage();
             crate::rounding_count::stage();
             let tracked = |id: Option<crate::handle::GSlotPointer>| {
                 id.map_or_else(
-                    || crate::traits::consistency::Tracked::leaf(V::zero()),
-                    |id| {
-                        let child = graph.gnodes.get(id.index());
-                        crate::traits::consistency::Tracked::stored(child.sum, child.sum_radius)
-                    },
+                    || crate::traits::consistency::Tracked::zero(),
+                    |id| graph.gnodes.get(id.index()).sum_pair(),
                 )
             };
-            let expected = tracked(p.left)
-                .add(tracked(p.right))
-                .add(crate::traits::consistency::Tracked::leaf(p.own));
-            let actual = crate::traits::consistency::Tracked::stored(parent_sum_before, parent_radius_before).after_absorption(
-                old_parent_own,
-                crate::traits::consistency::Tracked::stored(child_sum, child_radius),
-                p.own,
-            );
+            let expected = tracked(p.left).add(tracked(p.right)).add(p.own_pair());
+            let actual = parent_pair_before.after_absorption(old_parent_own, child_pair, p.own_value());
             let mut report = crate::invariants::InvariantReport::default();
             crate::invariants::assess_tracked(
                 "C07",
@@ -158,7 +144,7 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
             {
                 crate::invariants::emit_mutation_report(&report, "evict tip");
             }
-            graph.gnodes.get_mut(parent_id.index()).sum = recomputed;
+            graph.gnodes.get_mut(parent_id.index()).set_sum_pair(recomputed);
         } else {
             let mut report = crate::invariants::InvariantReport::default();
             report
@@ -177,15 +163,17 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
         // parent's copy. For nonnegative values this avoids transient
         // double-counting; signed values can still exceed their range
         // during the intermediate transfer.
-        let old_child_entry = graph.vnodes.get(v_id.index()).intensity;
+        let old_child_entry = graph.vnodes.get(v_id.index()).intensity_value();
         <V::Consistency as SealedPolicy<V>>::entry_change(
             policy_permit(),
             &mut graph.consistency_evidence,
             Some(old_child_entry),
             Some(V::zero()),
         );
-        graph.vnodes.get_mut(v_id.index()).intensity = V::zero();
-        graph.vnodes.get_mut(v_id.index()).intensity_radius = crate::traits::consistency::leaf_radius(V::zero());
+        graph
+            .vnodes
+            .get_mut(v_id.index())
+            .set_intensity_pair(crate::traits::consistency::Tracked::zero());
         vtree::update_parent_cached_intensity(&mut graph.vnodes, v_id, V::zero());
         vtree::propagate_v_sums(&mut graph.vnodes, v_id);
 
@@ -194,16 +182,16 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
             .get(parent_id.index())
             .entry
             .expect("evict_tip: parent must have V-entry (has dependents)");
-        let p_own = graph.gnodes.get(parent_id.index()).own;
-        let old_entry = graph.vnodes.get(p_entry_id.index()).intensity;
+        let p_own = graph.gnodes.get(parent_id.index()).own_value();
+        let old_entry = graph.vnodes.get(p_entry_id.index()).intensity_value();
         <V::Consistency as SealedPolicy<V>>::entry_change(
             policy_permit(),
             &mut graph.consistency_evidence,
             Some(old_entry),
             Some(p_own),
         );
-        graph.vnodes.get_mut(p_entry_id.index()).intensity = p_own;
-        graph.vnodes.get_mut(p_entry_id.index()).intensity_radius = crate::traits::consistency::leaf_radius(p_own);
+        let parent_own_pair = graph.gnodes.get(parent_id.index()).own_pair();
+        graph.vnodes.get_mut(p_entry_id.index()).set_intensity_pair(parent_own_pair);
         vtree::update_parent_cached_intensity(&mut graph.vnodes, p_entry_id, p_own);
         vtree::propagate_v_sums(&mut graph.vnodes, p_entry_id);
 
@@ -268,7 +256,7 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
         }
     });
 
-    let removed_entry = graph.vnodes.get(v_id.index()).intensity;
+    let removed_entry = graph.vnodes.get(v_id.index()).intensity_value();
     <V::Consistency as SealedPolicy<V>>::entry_change(
         policy_permit(),
         &mut graph.consistency_evidence,
@@ -624,8 +612,7 @@ fn plateau_after_evict<C: Coordinate, V: Accumulator + Inspectable, const N: u32
                 for &m in &members {
                     graph.plateau_basis.remove(m);
                 }
-                graph.plateaus.remove(&rk);
-                crate::traits::consistency::RadiusMap::remove_radius(&mut graph.plateau_radii, radius_permit(), &rk);
+                graph.remove_plateau_pair(rk);
                 for &m in &members {
                     graph.collect_subtree_basis_elements(m, &mut displaced_extra);
                 }
@@ -653,8 +640,7 @@ fn plateau_after_evict<C: Coordinate, V: Accumulator + Inspectable, const N: u32
                 for &m in &members {
                     graph.plateau_basis.remove(m);
                 }
-                graph.plateaus.remove(&lk);
-                crate::traits::consistency::RadiusMap::remove_radius(&mut graph.plateau_radii, radius_permit(), &lk);
+                graph.remove_plateau_pair(lk);
                 for &m in &members {
                     graph.collect_subtree_basis_elements(m, &mut displaced_extra);
                 }
