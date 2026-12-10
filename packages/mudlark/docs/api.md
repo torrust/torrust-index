@@ -8,7 +8,7 @@ The target removes public `Config` struct literals and its `budget`, `depth_evic
 
 For the selected plain-node-count policy, a target of $N$ nodes requires $H\geq2N+1$ to reserve room for structural creation and unrestricted restoration outside maintenance. A policy input $Q$ alone derives $H=2Q+1$ and $L=Q$; removing an explicit hard input retains that derived ceiling while $Q$ remains. The readout distinguishes explicit and derived sources even when their numeric ceilings are equal. Runtime hard-limit installation requires a policy input and checks the prospective pair before publication. A lower policy target completes maintenance before the new tuple is published. A refusal before the first write leaves ready ownership; an interruption after commit begins yields degraded ownership, including a reported failure distinct from an unwind. These are selected behavior, not current callable signatures.
 
-`NonnegativeOrder`, `ExactRealisedAddition`, `ExactDifference` and `BoundedShare` are available optional properties refining existing operations without changing their base contracts. Addition and difference properties are derived from required sealed law associations; unsigned built-ins declare both exact laws. Observation plateau maintenance dispatches on the two arithmetic declarations; other graph algorithms do not acquire a property requirement from them. The sealed consistency policy controls numerical evidence, and sampling depends on its weight capability separately. The overlap-provider traits and contour-carrier migration remain selected targets. Integer reconstruction now conserves represented mass for additive-consistent images with representable totals by assigning an odd remainder to the geometric right half. Validation checks both-visible total identity for declared exact addition; other carriers receive no exact-total certificate. The selected contour result embeds ledger energy into a sufficient overlap carrier before accumulating plateau energy or computing cross energy; current fields still use the ledger type.
+`NonnegativeOrder`, `ExactRealisedAddition`, `ExactDifference` and `BoundedShare` are available optional properties refining existing operations without changing their base contracts. Addition and difference properties are derived from required sealed law associations; unsigned built-ins declare both exact laws. Observation plateau maintenance dispatches on the two arithmetic declarations; other graph algorithms do not acquire a property requirement from them. The sealed consistency policy controls numerical evidence, and sampling depends on its weight capability separately. Query-local `ExactOverlapCarrier` and `RoundedOverlapCarrier` providers are available; contour result and consumer migration remains selected. Integer reconstruction now conserves represented mass for additive-consistent images with representable totals by assigning an odd remainder to the geometric right half. Validation checks both-visible total identity for declared exact addition; other carriers receive no exact-total certificate. The selected contour result embeds ledger energy into a sufficient overlap carrier before accumulating plateau energy or computing cross energy; current fields still use the ledger type.
 
 The definitive specification for the public surface of the `torrust-mudlark` crate.
 Everything listed here is intentionally public. Everything else is
@@ -1028,7 +1028,10 @@ Recursive G-Tree descent with pro-rated `g.own` at partial overlaps.
 For nonnegative values, a partial contribution is capped at `g.own`
 when floating conversion would round it above the stored value.
 Accepts `a..b`, `a..=b`, `..b`, `a..`, `..`. Out-of-domain bounds are
-clamped. Empty ranges return `V::zero()`. NaN bounds panic.
+clamped. Empty ranges return `V::zero()`. NaN bounds panic. A required
+partial-range addition that is unavailable panics in every profile with
+`range_sum(): unrepresentable query addition`. This is a read failure and
+does not change graph readiness.
 
 Cost: $O(N)$.
 
@@ -1071,7 +1074,19 @@ fields: contour range energy (§CR.6, `Σ basis.sum`), exact energy
 plateaus, §CR.10.4), and cross-plateau energy (`energy − plateau_energy`,
 §CR.10.4). See the `ContourRange` field table above for full definitions.
 
-Cost: $O(N)$ — segment-tree decomposition plus one `range_sum()` pass.
+The ledger basis fold uses checked addition and panics in every profile
+with `contour_range(): unrepresentable basis addition` if a required
+intermediate is unavailable. The exact-energy `range_sum` pass can also
+panic with `range_sum(): unrepresentable query addition`. Without dynamic
+contour tracking, acquiring plateaus can independently refuse an
+unrepresentable on-demand fold. These are read failures; they do not
+change graph readiness. The current plateau fold and cross subtraction
+retain their ledger arithmetic until the overlap carrier migration. The
+ledger cross subtraction can panic, for example on unsigned underflow.
+
+Cost: $O(N + P)$ for the depth-bounded decomposition and the selected
+plateau range of $P$ entries, plus on-demand plateau rebuild when tracking
+is disabled.
 
 ```rust
 pub fn contour_range_energy(
@@ -1081,12 +1096,12 @@ pub fn contour_range_energy(
 ) -> Option<ContourRangeEnergy<V>>;
 ```
 
-Energy-only variant — same lattice-endpoint requirement, same $O(N)$
-cost. Returns only the scalar energy fields; the basis set is
+Energy-only variant — same lattice-endpoint requirement, same $O(N + P)$
+cost and delegated arithmetic refusal. Returns only the scalar energy fields; the basis set is
 computed but not exposed. (A dedicated fast path that skips the
 allocation is a natural future optimisation.)
 
-Cost: $O(N)$.
+Cost: $O(N + P)$, plus on-demand plateau rebuild when tracking is disabled.
 
 #### Plateau selection
 
@@ -1615,6 +1630,10 @@ pub trait Proratable: Accumulator {
 ```
 
 `checked_partition_half` returns geometric left and right parts. Its provided form computes `left = prorate(1, 2)` and obtains `right` by checked subtraction. Built-in unsigned values therefore preserve odd units on the right; floats and signed float wrappers return two copies of their existing rounded half. Exact custom overrides return a pair whose realised sum equals the input, with nonnegative parts in a nonnegative domain. Rounded overrides document their subdivision. `None` means the selected operation cannot represent both parts, without ruling out another mathematical partition. No optional arithmetic declaration or consistency policy selects this operation; user arithmetic panics are not caught.
+
+#### Overlap providers
+
+`ExactOverlapCarrier<V>` and `RoundedOverlapCarrier<V>` are public query-local capabilities. They supply a carrier, zero, embedding, checked addition and checked subtraction without a graph-wide association on `Accumulator`. The exact provider requires declared exact realised ledger addition and a carrier sufficient for every admitted plateau and cross-plateau energy. `I128Overlap` serves unsigned ledgers through `u64`; `F64Overlap` serves `f32`, `f64`, `SignedF32` and `SignedF64`. A built-in `u128` ledger can use a sufficiently wide provider implemented on a local type. The current contour result fields still use the ledger type until the query surface moves.
 
 #### `Inspectable`
 

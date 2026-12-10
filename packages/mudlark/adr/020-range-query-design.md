@@ -167,4 +167,4 @@ The `prorate` trait method exists for other contexts but is not used by
 
 ## Selected 2.0 amendment
 
-The selected share cap applies to each query component under its premises. It does not establish a whole-query accuracy bound.
+The selected share cap applies to each query component under its premises. It does not establish a whole-query accuracy bound. Partial-range recursion checks both performed additions in the existing `own + (left + right)` grouping and refuses an unavailable required fold in every profile with `range_sum(): unrepresentable query addition`. Contour basis-energy folds likewise check performed ledger additions and refuse with `contour_range(): unrepresentable basis addition`. These query read failures do not change graph readiness or endpoint and share behavior.

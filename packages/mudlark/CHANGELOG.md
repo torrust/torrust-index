@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Integer reconstruction conserves represented mass for additive-consistent images with representable totals; an odd background unit goes to the geometric right half. Both-visible totals are checked under declared exact addition; rounded and undeclared carriers receive no exact-total certificate.
 - Scalar extraction refuses an unrepresentable transition-child fold with its documented arithmetic panic.
+- Partial `range_sum` additions and contour basis-energy additions now refuse unavailable required ledger arithmetic in every profile with distinct query and basis panic messages. The energy-only contour call delegates these failures. Read refusal leaves graph readiness unchanged; contour plateau and cross arithmetic still use the ledger pending the carrier migration.
 
 #### Selected contract pending implementation
 
@@ -35,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Check the performed partial-range and contour basis folds without changing their order, bound handling, or per-share cap. Remove redundant debug companion contour arithmetic; the existing contour replay checks remain.
 - Internal G/V derived values and cached child copies now move with their numerical evidence; plateau normalization and refolding update value and evidence through one owner. Public scalar layouts and count evidence remain unchanged.
 - Graph-extracted refinement is folded from current child sums; rounded bits can differ from detached `sum - own`. Detached reconstruction reports an unrepresentable performed addition instead of an arithmetic panic.
 - Graph-backed fallible reconstruction refuses interrupted graphs under every policy. The compatibility error `GraphNeedsRevalidation` no longer implies an available revalidation operation.
@@ -72,6 +74,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add query-local `ExactOverlapCarrier<V>` and `RoundedOverlapCarrier<V>` contracts, with `I128Overlap` for unsigned ledgers through `u64` and `F64Overlap` for built-in and signed-wrapper floats. Contour result and consumer migration remains pending.
 - Add provided `Proratable::checked_partition_half`, with explicit floating behavior.
 - Add `ReconstructionError::UnrepresentablePartition` for an unavailable selected subdivision.
 - Add `Pewei::try_total_energy()` and `ReconstructionError::UnrepresentableAddition` for checked detached image arithmetic.

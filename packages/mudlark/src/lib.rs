@@ -206,8 +206,9 @@ pub use pewei::{Layer, Pewei, ReconstructionError, Terminal, Transition};
 pub use plateau::{BasisEdge, Plateau};
 pub use traits::{
     Accumulator, AdditionLaw, Attenuatable, BoundedShare, ConsistencyPolicy, Coordinate, DifferenceLaw, Exact,
-    ExactCancellativeAddition, ExactDifference, ExactRealisedAddition, ExactRepresentedDifference, IeeeF32, IeeeF64, Inspectable,
-    NonnegativeOrder, Observation, Opaque, Proratable, Rng, ScalableObservation, SignedF32, SignedF64, SpatialRead, SpatialWrite,
-    TemporalDecay, Unspecified, ValueDomain, Weighable, WeightedSampler,
+    ExactCancellativeAddition, ExactDifference, ExactOverlapCarrier, ExactRealisedAddition, ExactRepresentedDifference,
+    F64Overlap, I128Overlap, IeeeF32, IeeeF64, Inspectable, NonnegativeOrder, Observation, Opaque, Proratable, Rng,
+    RoundedOverlapCarrier, ScalableObservation, SignedF32, SignedF64, SpatialRead, SpatialWrite, TemporalDecay, Unspecified,
+    ValueDomain, Weighable, WeightedSampler,
 };
 pub use view::{Cell, Node, Span};

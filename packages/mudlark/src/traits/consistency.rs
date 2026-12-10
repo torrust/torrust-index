@@ -843,15 +843,9 @@ impl<V: Accumulator> Tracked<V> {
     }
 
     /// Attach an unavailable enclosure to a diagnostic plateau scalar.
-    #[cfg(any(debug_assertions, feature = "dynamic-contour-tracking"))]
+    #[cfg(feature = "dynamic-contour-tracking")]
     pub(crate) fn uncertified_plateau<C: crate::Coordinate>(plateau: &crate::plateau::Plateau<C, V>) -> Self {
         Self::stored(plateau.sum, unavailable_radius::<V>())
-    }
-
-    /// Compare a public scalar result against a derived pair in debug diagnostics.
-    #[cfg(debug_assertions)]
-    pub(crate) const fn diagnostic_center(self, center: V) -> Self {
-        Self::stored(center, self.radius)
     }
 
     /// Keep exact plateau evidence paired with a checked replacement center.
@@ -933,20 +927,6 @@ impl<V: Accumulator> Tracked<V> {
             center,
         );
         Some(Self { center, radius })
-    }
-
-    #[cfg(debug_assertions)]
-    pub(crate) fn sub(self, right: Self) -> Self {
-        let center = V::sub(self.center, right.center);
-        let radius = <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius::sub(
-            RadiusPermit(()),
-            self.center,
-            self.radius,
-            right.center,
-            right.radius,
-            center,
-        );
-        Self { center, radius }
     }
 
     pub(crate) fn checked_sub(self, right: Self) -> Option<Self> {
