@@ -5694,13 +5694,13 @@ Ordinary usable state and degraded retained state are distinct. An interruption 
 
 #### 17.4.3 Usable-Graph Requirements and Certification
 
-The usable-graph requirements $U$:
+The usable-graph requirements $U$ include current aggregates. An enclosing aggregate over unchanged represented parts may retain its current value under declared exact addition; replacing a captured part through stored arithmetic instead requires both exact declarations. A new or changed aggregate requires its designated fold, and retention does not promise that every alternative fold order is executable.
 - **(U1) Topology.** The G-Tree is a G-shape (§7.2) satisfying G-I3. The V-Tree satisfies V-I0, V-I2 and V-I5, with two-way links and every V-node reachable. Entries and G-nodes correspond both ways (V-I4, and G-I4 or copy coherence).
 - **(U2) Flags.** V-I6, V-I6b and V-I7.
 - **(U3) Current aggregates and policy certificates.** A permitted stored-change computation under both exact declarations establishes the mathematical current value without asserting that every realised refold is available. The consistency policy determines whether that value can be certified. A required fold that cannot complete does not publish an aggregate.
   - *Exact:* every stored aggregate is current and, under A-I1's premises, representable.
   - *Rounded:* every stored aggregate is a fresh fold of the stored parts, and each certificate (§6.2.1) is valid or marked unavailable.
-  - *Opaque:* every stored aggregate is a fresh fold of the stored parts, with no numerical certification claimed.
+  - *Opaque:* every stored aggregate is a current fold of the stored parts or is retained under the declared exact-addition premise above, with no numerical certification claimed.
 - **(U4) Governance, by policy.** V-I3 for the exact policy; V-I3-K in its place for finite nonnegative rounded values; the policy's own V-I3 comparison otherwise. Governance is established by a complete scan and a drain that completes. Completion is guaranteed only where §11.13 proves termination.
 - **(U5) Plateaus.** P-I1 to P-I5 hold for the current G-Tree.
 - **(U6) Queue.** The queue is empty, with no candidate in flight.

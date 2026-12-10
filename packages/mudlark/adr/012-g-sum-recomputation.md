@@ -1,7 +1,7 @@
 # ADR-M-012: G-Sum Propagation via Recomputation
 
 **Status:** Decided  
-**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+**Spec divergence:** Earlier sections preserve implementation and decision context. Prospective and required current G folds use checked arithmetic; the selected absorption maintenance remains a target.
 
 **Date:** 2026-02-24  
 **Updated:** 2026-12-06
@@ -216,3 +216,5 @@ arithmetic (`f32`, `f64`), recomputation is strictly more accurate.
 ## Selected 2.0 amendment
 
 Publication computes prospective folds with checked operations where available. Exact difference is an optional property, not a requirement on every accumulator. Absorption can require G propagation and IEEE refolds even when exact-value total conservation holds.
+
+Required current G folds now check each addition in child-before-own order, preserving the coupled value and evidence only after the fold completes. A later unrepresentable intermediate refuses the armed mutation even if its prospective whole total was representable.

@@ -286,7 +286,7 @@ fn catalytic_split_after_bootstrap() {
     graph.vnodes.get_mut(le_entry.index()).set_intensity_center_for_test(15);
 
     // Propagate G-sums and V-sums to maintain invariants.
-    crate::gtree::recompute_g_sums(&mut graph.gnodes, left_id);
+    crate::gtree::recompute_g_sums(&mut graph.gnodes, left_id).unwrap();
     crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, le_entry, 15);
     crate::vtree::propagate_v_sums(&mut graph.vnodes, le_entry);
 
@@ -364,7 +364,7 @@ fn catalytic_split_is_violation_free() {
     graph.gnodes.get_mut(left_id.index()).set_sum_center_for_test(8);
     let le_entry = graph.gnodes.get(left_id.index()).entry.unwrap();
     graph.vnodes.get_mut(le_entry.index()).set_intensity_center_for_test(8);
-    crate::gtree::recompute_g_sums(&mut graph.gnodes, left_id);
+    crate::gtree::recompute_g_sums(&mut graph.gnodes, left_id).unwrap();
     crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, le_entry, 8);
     crate::vtree::propagate_v_sums(&mut graph.vnodes, le_entry);
     graph.with_test_mutation(|scope| {
@@ -418,7 +418,7 @@ fn depth_gate_rejects_deep_split() {
     graph.gnodes.get_mut(left_id.index()).set_sum_center_for_test(100);
     let le_entry = graph.gnodes.get(left_id.index()).entry.unwrap();
     graph.vnodes.get_mut(le_entry.index()).set_intensity_center_for_test(100);
-    crate::gtree::recompute_g_sums(&mut graph.gnodes, left_id);
+    crate::gtree::recompute_g_sums(&mut graph.gnodes, left_id).unwrap();
     crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, le_entry, 100);
     crate::vtree::propagate_v_sums(&mut graph.vnodes, le_entry);
     // Manual sum change → keep plateau consistent.
@@ -480,7 +480,7 @@ fn preprocessing_contraction_before_catalytic_split() {
     graph.gnodes.get_mut(left_id.index()).set_sum_center_for_test(8);
     let le_entry = graph.gnodes.get(left_id.index()).entry.unwrap();
     graph.vnodes.get_mut(le_entry.index()).set_intensity_center_for_test(8);
-    crate::gtree::recompute_g_sums(&mut graph.gnodes, left_id);
+    crate::gtree::recompute_g_sums(&mut graph.gnodes, left_id).unwrap();
     crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, le_entry, 8);
     crate::vtree::propagate_v_sums(&mut graph.vnodes, le_entry);
     graph.with_test_mutation(|scope| {
@@ -498,7 +498,7 @@ fn preprocessing_contraction_before_catalytic_split() {
     graph.gnodes.get_mut(right_id.index()).set_sum_center_for_test(7);
     let re_entry = graph.gnodes.get(right_id.index()).entry.unwrap();
     graph.vnodes.get_mut(re_entry.index()).set_intensity_center_for_test(7);
-    crate::gtree::recompute_g_sums(&mut graph.gnodes, right_id);
+    crate::gtree::recompute_g_sums(&mut graph.gnodes, right_id).unwrap();
     crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, re_entry, 7);
     crate::vtree::propagate_v_sums(&mut graph.vnodes, re_entry);
     graph.with_test_mutation(|scope| {

@@ -10,13 +10,19 @@
 use crate::arena::Arena;
 use crate::gnode::GNode;
 use crate::handle::GSlotPointer;
+use crate::rebalance::RepairFailure;
 use crate::traits::consistency::Tracked;
 use crate::traits::{Accumulator, Coordinate};
 
-fn fresh_sum<C: Coordinate, V: Accumulator>(gnodes: &Arena<GNode<C, V>>, id: GSlotPointer) -> Tracked<V> {
+fn fresh_sum<C: Coordinate, V: Accumulator>(gnodes: &Arena<GNode<C, V>>, id: GSlotPointer) -> Result<Tracked<V>, RepairFailure> {
     let node = gnodes.get(id.index());
     let child = |id: Option<GSlotPointer>| id.map_or_else(|| Tracked::zero(), |id| gnodes.get(id.index()).sum_pair());
-    node.own_pair().add(child(node.left).add(child(node.right)))
+    let children = child(node.left)
+        .checked_production_add(child(node.right))
+        .ok_or(RepairFailure::Arithmetic("required G fold is not representable"))?;
+    node.own_pair()
+        .checked_production_add(children)
+        .ok_or(RepairFailure::Arithmetic("required G fold is not representable"))
 }
 
 /// Check the same child-before-own fold order used by `fresh_sum` without
@@ -99,16 +105,22 @@ pub fn route_to_receiver<C: Coordinate, V: Accumulator>(
 ///
 /// Cost: `O(depth_geo)`, with one extra sibling read per level vs
 /// delta propagation.
-pub fn recompute_g_sums<C: Coordinate, V: Accumulator>(gnodes: &mut Arena<GNode<C, V>>, start: GSlotPointer) {
+/// An unavailable required addition returns a repair failure before that
+/// node's value and evidence are published. Earlier path writes remain.
+pub fn recompute_g_sums<C: Coordinate, V: Accumulator>(
+    gnodes: &mut Arena<GNode<C, V>>,
+    start: GSlotPointer,
+) -> Result<(), RepairFailure> {
     let mut current = Some(start);
     while let Some(id) = current {
         #[cfg(test)]
         REFOLD_VISITS.with(|visits| visits.set(visits.get() + 1));
-        let sum = fresh_sum(gnodes, id);
+        let sum = fresh_sum(gnodes, id)?;
         let g = gnodes.get_mut(id.index());
         g.set_sum_pair(sum);
         current = g.parent;
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -130,11 +142,17 @@ pub fn take_refold_visits() -> usize {
 /// Cost: $O(|\text{preorder}|)$.
 ///
 /// Used by `decay()` after scaling `g.own` values.
-pub fn recompute_g_sums_subtree<C: Coordinate, V: Accumulator>(gnodes: &mut Arena<GNode<C, V>>, preorder: &[GSlotPointer]) {
+/// An unavailable required addition returns a repair failure before that
+/// node's value and evidence are published. Earlier subtree writes remain.
+pub fn recompute_g_sums_subtree<C: Coordinate, V: Accumulator>(
+    gnodes: &mut Arena<GNode<C, V>>,
+    preorder: &[GSlotPointer],
+) -> Result<(), RepairFailure> {
     for &gid in preorder.iter().rev() {
-        let sum = fresh_sum(gnodes, gid);
+        let sum = fresh_sum(gnodes, gid)?;
         gnodes.get_mut(gid.index()).set_sum_pair(sum);
     }
+    Ok(())
 }
 
 #[cfg(test)]

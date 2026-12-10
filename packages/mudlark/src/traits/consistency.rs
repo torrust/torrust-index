@@ -807,11 +807,6 @@ impl<V: Accumulator> Tracked<V> {
         Self::stored(self.center, unavailable_radius::<V>())
     }
 
-    /// Keep a structural placeholder's scalar addition before its paired refold.
-    pub(crate) fn unpublished_sum(self, right: Self) -> Self {
-        Self::stored(V::add(self.center, right.center), unavailable_radius::<V>())
-    }
-
     /// A partial own projection has no certified represented-leaf enclosure.
     pub(crate) fn projected_own(self, ratio: f64) -> Self
     where
@@ -927,6 +922,14 @@ impl<V: Accumulator> Tracked<V> {
             center,
         );
         Some(Self { center, radius })
+    }
+
+    /// Complete a required mutation fold with its matching radius and count.
+    /// Independent reference folds use `checked_add` and do not record history.
+    pub(crate) fn checked_production_add(self, right: Self) -> Option<Self> {
+        let pair = self.checked_add(right)?;
+        <V::Consistency as private::SealedPolicy<V>>::record_production_add(PolicyPermit(()));
+        Some(pair)
     }
 
     pub(crate) fn checked_sub(self, right: Self) -> Option<Self> {
@@ -1274,6 +1277,7 @@ pub mod private {
             String::new()
         }
         fn record(_: super::PolicyPermit, evidence: &mut Self::Evidence, stages: Option<u64>);
+        fn record_production_add(_: super::PolicyPermit) {}
         fn own(_: super::PolicyPermit, evidence: &mut Self::Evidence, value: V);
         fn observation(_: super::PolicyPermit, evidence: &mut Self::Evidence, stages: Option<u32>, increment: V);
         fn restore_plateau(_: super::PolicyPermit, evidence: &mut Self::Evidence, all_finite_nonnegative: bool);
@@ -1448,6 +1452,9 @@ pub mod private {
                         .count
                         .zip(stages)
                         .and_then(|(count, stages)| count.checked_add(stages));
+                }
+                fn record_production_add(_: super::PolicyPermit) {
+                    crate::rounding_count::stage();
                 }
                 fn own(_: super::PolicyPermit, evidence: &mut FloatEvidence, value: $value) {
                     let value = ($scalar)(value);

@@ -150,8 +150,8 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     ///
     /// An interrupted graph refuses this call before candidate scanning.
     /// Arithmetic or structural failures during a committed batch can also panic.
-    /// A required plateau fold with an unrepresentable intermediate panics in every profile
-    /// after an eviction has written; earlier writes remain and the graph stays
+    /// A required G, V or plateau fold with an unrepresentable intermediate panics in every profile
+    /// after the batch is armed; earlier writes, if any, remain and the graph stays
     /// interrupted. A first candidate refused before arming leaves it ready.
     /// An unfinished nonnegative repair at its defensive ceiling or a
     /// structural resolver failure panics with a declared repair message in every build profile;

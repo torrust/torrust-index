@@ -51,7 +51,7 @@ use crate::gnode::GNode;
 use crate::handle::{GSlotPointer, VSlotPointer};
 use crate::traits::consistency::policy_permit;
 use crate::traits::consistency::private::SealedPolicy;
-use crate::traits::{Accumulator, Coordinate, Inspectable, ValueDomain};
+use crate::traits::{Accumulator, Coordinate, Inspectable, ValueDomain, exact_addition_declared};
 use crate::vnode::{DEPTH_STALE, PackedChildren, VKind, VNode};
 use crate::vtree::{
     invalidate_depth_subtree, propagate_evictable_flags, recompute_structural_intensity, refold_to_root, replace_child_in_parent,
@@ -221,6 +221,11 @@ pub fn max_uncle_intensity<V: Accumulator>(vnodes: &Arena<VNode<V>>, c: VSlotPoi
 
 fn finite_reference_regime<V: Accumulator>() -> bool {
     <V::Consistency as SealedPolicy<V>>::needs_restoration_scan(policy_permit()) && V::DOMAIN == ValueDomain::NonNegative
+}
+
+/// General carriers gain current ancestor folds after regrouping; retain their neighboring repair candidates.
+fn general_refold_changes_scalar<V: Accumulator>() -> bool {
+    !exact_addition_declared::<V>() && !<V::Consistency as SealedPolicy<V>>::needs_restoration_scan(policy_permit())
 }
 
 fn all_entries_finite<V: Accumulator>(vnodes: &Arena<VNode<V>>) -> bool {
@@ -438,8 +443,8 @@ pub fn contract<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlotPointer) -
             merge.push(child);
         }
     }
-    let (a_id, a_int) = merge[0];
-    let (b_id, b_int) = merge[1];
+    let (a_id, _) = merge[0];
+    let (b_id, _) = merge[1];
 
     // Compute has_evictable for the merged node.
     let a_terminal = node_has_evictable(vnodes, a_id);
@@ -451,10 +456,7 @@ pub fn contract<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlotPointer) -
 
     // Create the merged structural node.
     let mut merged = VNode {
-        intensity: vnodes
-            .get(a_id.index())
-            .intensity_pair()
-            .unpublished_sum(vnodes.get(b_id.index()).intensity_pair()),
+        intensity: crate::traits::consistency::Tracked::zero(),
         parent: Some(p),
         cached_depth: AtomicU32::new(m_depth),
         kind: VKind::Structural {
@@ -477,16 +479,10 @@ pub fn contract<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlotPointer) -
     invalidate_depth_subtree(vnodes, b_id);
 
     // Rewrite p as a 2-node: [isolate, merged].
-    let merged_int = V::add(a_int, b_int);
     let iso_terminal = node_has_evictable(vnodes, isolate.0);
     let m_terminal = a_terminal || b_terminal;
     let isolate_pair = vnodes.get(isolate.0.index()).intensity_pair();
     let merged_pair = vnodes.get(m_id.index()).intensity_pair();
-    debug_assert!(
-        merged_int == merged_pair.parts().0
-            || (merged_int.partial_cmp(&merged_int).is_none()
-                && merged_pair.parts().0.partial_cmp(&merged_pair.parts().0).is_none())
-    );
 
     let p_node = vnodes.get_mut(p.index());
     if let VKind::Structural { children, has_evictable } = &mut p_node.kind {
@@ -1406,6 +1402,7 @@ fn escalate_after_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlot
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RepairFailure {
     Structural(&'static str),
+    Arithmetic(&'static str),
     IncompleteNonnegative,
 }
 
@@ -1418,6 +1415,7 @@ impl RepairFailure {
     pub(crate) fn panic_legacy(self) -> ! {
         match self {
             Self::Structural(context) => panic!("graph repair refused: structural failure: {context}"),
+            Self::Arithmetic(context) => panic!("graph repair refused: {context}"),
             Self::IncompleteNonnegative => panic!("graph repair refused: incomplete nonnegative repair"),
         }
     }
@@ -1640,7 +1638,7 @@ fn old_repair_candidates<V: Accumulator>(vnodes: &Arena<VNode<V>>, c: VSlotPoint
 }
 
 pub fn snapshot_local_repair_candidates<V: Accumulator>(vnodes: &Arena<VNode<V>>, c: VSlotPointer) -> Option<Vec<VSlotPointer>> {
-    finite_reference_regime::<V>().then(|| old_repair_candidates(vnodes, c))
+    (finite_reference_regime::<V>() || general_refold_changes_scalar::<V>()).then(|| old_repair_candidates(vnodes, c))
 }
 
 pub fn enqueue_local_repair_candidates<V: Accumulator>(
@@ -1651,7 +1649,9 @@ pub fn enqueue_local_repair_candidates<V: Accumulator>(
     let mut candidates = old.to_vec();
     let mut seen = old.iter().copied().collect();
     for id in old {
-        collect_local_candidates(vnodes, *id, &mut candidates, &mut seen);
+        if vnodes.is_occupied(id.index()) {
+            collect_local_candidates(vnodes, *id, &mut candidates, &mut seen);
+        }
     }
     // The drain rechecks each popped identity, so repeated pending work is
     // safe. Avoid scanning the entire queue for every local neighborhood.
@@ -1899,7 +1899,7 @@ fn rebalance_with_state<C: Coordinate, V: Accumulator + Inspectable>(
             node = %Ctx(vnodes, c),
             "resolving violation",
         );
-        let old_candidates = finite_drain.then(|| old_repair_candidates(vnodes, c));
+        let old_candidates = (finite_drain || general_refold_changes_scalar::<V>()).then(|| old_repair_candidates(vnodes, c));
         match resolve(vnodes, gnodes, c, violations, depth_evict, n) {
             Ok(Some(gid)) => new_gnodes.push(gid),
             Ok(None) => {}

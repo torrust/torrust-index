@@ -119,7 +119,7 @@ fn graph_with_nested_split() -> GvGraph<u64, u64, 4> {
     graph.gnodes.get_mut(left.index()).set_own_value(10);
     graph.gnodes.get_mut(left.index()).set_sum_center_for_test(10);
     graph.vnodes.get_mut(entry.index()).set_intensity_center_for_test(10);
-    crate::gtree::recompute_g_sums(&mut graph.gnodes, left);
+    crate::gtree::recompute_g_sums(&mut graph.gnodes, left).unwrap();
     crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, entry, 10);
     crate::vtree::propagate_v_sums(&mut graph.vnodes, entry);
     graph.with_test_mutation(|scope| {
@@ -643,7 +643,7 @@ fn full_width_u8_missing_half_and_restoration_route_exactly() {
     graph.gnodes.get_mut(parent.index()).set_own_value(10);
     graph.gnodes.get_mut(parent.index()).set_sum_center_for_test(10);
     graph.vnodes.get_mut(parent_entry.index()).set_intensity_center_for_test(10);
-    crate::gtree::recompute_g_sums(&mut graph.gnodes, parent);
+    crate::gtree::recompute_g_sums(&mut graph.gnodes, parent).unwrap();
     crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, parent_entry, 10);
     crate::vtree::propagate_v_sums(&mut graph.vnodes, parent_entry);
     graph.with_test_mutation(|scope| {
@@ -809,7 +809,7 @@ fn splits_saturate_at_the_ceiling() {
     graph.gnodes.get_mut(right.index()).set_own_value(10);
     graph.gnodes.get_mut(right.index()).set_sum_center_for_test(10);
     graph.vnodes.get_mut(entry.index()).set_intensity_center_for_test(10);
-    crate::gtree::recompute_g_sums(&mut graph.gnodes, right);
+    crate::gtree::recompute_g_sums(&mut graph.gnodes, right).unwrap();
     crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, entry, 10);
     crate::vtree::propagate_v_sums(&mut graph.vnodes, entry);
     graph.with_test_mutation(|scope| {

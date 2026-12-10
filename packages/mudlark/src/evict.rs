@@ -224,7 +224,7 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
         }
     }
     if !zero_child && <V::Consistency as SealedPolicy<V>>::needs_restoration_scan(policy_permit()) {
-        crate::gtree::recompute_g_sums(&mut graph.gnodes, parent_id);
+        crate::gtree::recompute_g_sums(&mut graph.gnodes, parent_id).unwrap_or_else(|error| error.panic_legacy());
     }
 
     // ── Update the receiving V-entry in the resulting topology ──

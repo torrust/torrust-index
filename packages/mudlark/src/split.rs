@@ -355,10 +355,7 @@ fn alloc_v_entry<C: Coordinate, V: Accumulator>(
 /// Allocate a structural 2-node wrapping two V-children and parent them.
 fn alloc_v_structural_2<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, a: VSlotPointer, b: VSlotPointer) -> VSlotPointer {
     let mut s = VNode {
-        intensity: vnodes
-            .get(a.index())
-            .intensity_pair()
-            .unpublished_sum(vnodes.get(b.index()).intensity_pair()),
+        intensity: crate::traits::consistency::Tracked::zero(),
         parent: None,
         cached_depth: AtomicU32::new(DEPTH_STALE), // Caller sets depth
         kind: VKind::Structural {

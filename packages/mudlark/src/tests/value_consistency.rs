@@ -49,6 +49,12 @@
 //! | [`scalar_reference_unavailability_is_indeterminate`] | The scalar checker also reports an unavailable reference without claiming corruption |
 //! | [`signed_replacement_survives_unavailable_reference_order`] | A valid signed replacement can coexist with an unavailable independent reference order |
 //! | [`unavailable_plateau_refold_interrupts_without_publication`] | A required unrepresentable fold reports its payload and retains an interrupted owner without publishing the key |
+//! | [`unavailable_g_fold_refuses_without_publishing_parent`] | A required G fold refuses with its declared payload and leaves an interrupted graph |
+//! | [`unavailable_v_fold_refuses_without_publishing_parent`] | A required V fold refuses without publishing the parent pair or child cache |
+//! | [`structural_regrouping_uses_addition_declaration`] | Addition alone retains exact enclosing sums; unspecified addition refolds from live children |
+//! | [`opaque_contraction_refolds_current_children`] | A regrouping-sensitive carrier publishes the new child grouping and cache pair |
+//! | [`opaque_regrouping_preserves_new_repair_candidate`] | A changed uncle sum queues a newly violated neighboring entry |
+//! | [`checked_v_production_counts_each_performed_add`] | A required V fold records each IEEE addition once and copies complete child pairs |
 //! | [`plateau_reference_rebuild_reports_unavailable_fold`] | The independent plateau merge refuses an unavailable ordered prefix without calling unchecked addition |
 //! | [`mirror_check_reports_unavailable_reference_without_violation`] | The mirror check reports an unavailable reference as indeterminate without declaring corruption |
 //! | [`decay_plateau_refold_refuses_unavailable_sum`] | A decay fold refuses an unrepresented prefix without publishing its key |
@@ -349,6 +355,262 @@ fn unavailable_plateau_refold_interrupts_without_publication() {
 }
 
 #[test]
+fn unavailable_g_fold_refuses_without_publishing_parent() {
+    use crate::tests::traits::SparseExact;
+
+    let mut graph: GvGraph<u64, SparseExact, 8> = GvGraph::new(Config {
+        split_threshold: SparseExact(2),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    });
+    graph.observe(42, SparseExact(3));
+    let root = graph.g_root;
+    let node = graph.gnodes.get(root.index());
+    let left = node.left.expect("split left child");
+    let right = node.right.expect("split right child");
+    let parent_before = node.sum_pair().parts();
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        graph.with_test_mutation(|scope| {
+            scope.arm();
+            scope.gnodes.get_mut(left.index()).set_sum_center_for_test(SparseExact(2));
+            scope.gnodes.get_mut(right.index()).set_sum_center_for_test(SparseExact(4));
+            crate::gtree::recompute_g_sums(&mut scope.gnodes, root).unwrap_or_else(|error| error.panic_legacy());
+            scope.complete();
+        });
+    }));
+    let payload = result.expect_err("unrepresentable G fold must refuse");
+    assert_eq!(
+        panic_text(&*payload),
+        "graph repair refused: required G fold is not representable"
+    );
+    assert_eq!(graph.gnodes.get(root.index()).sum_pair().parts(), parent_before);
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
+}
+
+#[test]
+fn unavailable_v_fold_refuses_without_publishing_parent() {
+    use crate::tests::traits::SparseExact;
+    use crate::vnode::VKind;
+
+    let mut graph: GvGraph<u64, SparseExact, 8> = GvGraph::new(Config {
+        split_threshold: SparseExact(2),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    });
+    graph.observe(42, SparseExact(3));
+    let root = graph.v_root.expect("split creates a structural root");
+    let VKind::Structural { children, .. } = &graph.vnodes.get(root.index()).kind else {
+        panic!("split root must be structural");
+    };
+    let target = (0..children.len())
+        .map(|index| children.get(index).0)
+        .find(|&id| matches!(graph.vnodes.get(id.index()).kind, VKind::Structural { .. }))
+        .expect("split creates a child structural node");
+    let VKind::Structural { children, .. } = &graph.vnodes.get(target.index()).kind else {
+        unreachable!("selected child is structural");
+    };
+    let left = children.get(0).0;
+    let right = children.get(1).0;
+    let before = graph.vnodes.get(target.index()).intensity_pair().parts();
+    let cached_before = [children.intensity_pair(0).parts(), children.intensity_pair(1).parts()];
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        graph.with_test_mutation(|scope| {
+            scope.arm();
+            scope
+                .vnodes
+                .get_mut(left.index())
+                .set_intensity_pair(crate::traits::consistency::Tracked::leaf_for_test(SparseExact(3)));
+            scope
+                .vnodes
+                .get_mut(right.index())
+                .set_intensity_pair(crate::traits::consistency::Tracked::leaf_for_test(SparseExact(3)));
+            crate::vtree::recompute_structural_intensity(&mut scope.vnodes, target);
+            scope.complete();
+        });
+    }));
+    let payload = result.expect_err("unrepresentable V fold must refuse");
+    assert_eq!(
+        panic_text(&*payload),
+        "graph repair refused: required V fold is not representable"
+    );
+    let node = graph.vnodes.get(target.index());
+    assert_eq!(node.intensity_pair().parts(), before);
+    let VKind::Structural { children, .. } = &node.kind else {
+        unreachable!("target remains structural");
+    };
+    assert_eq!(
+        [children.intensity_pair(0).parts(), children.intensity_pair(1).parts()],
+        cached_before
+    );
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
+}
+
+#[test]
+fn checked_v_production_counts_each_performed_add() {
+    use crate::vnode::VKind;
+
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    graph.observe(42, 10.0);
+    let root = graph.v_root.expect("split creates a structural root");
+    let VKind::Structural { children, .. } = &graph.vnodes.get(root.index()).kind else {
+        panic!("split root must be structural");
+    };
+    let target = (0..children.len())
+        .map(|index| children.get(index).0)
+        .find(|&id| matches!(graph.vnodes.get(id.index()).kind, VKind::Structural { .. }))
+        .expect("split creates a child structural node");
+    let count_scope = crate::rounding_count::Scope::begin();
+    crate::vtree::recompute_structural_intensity(&mut graph.vnodes, target);
+    assert_eq!(count_scope.finish(), Some(2));
+    let VKind::Structural { children, .. } = &graph.vnodes.get(target.index()).kind else {
+        unreachable!("target remains structural");
+    };
+    for index in 0..children.len() {
+        assert_eq!(
+            children.intensity_pair(index).parts(),
+            graph.vnodes.get(children.get(index).0.index()).intensity_pair().parts()
+        );
+    }
+}
+
+thread_local! {
+    static STRUCTURAL_CHECKED_ADDS: Cell<u32> = const { Cell::new(0) };
+}
+
+macro_rules! structural_probe {
+    ($name:ident, $addition:ty, $difference:ty) => {
+        #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+        struct $name(u64);
+
+        impl Accumulator for $name {
+            type Consistency = Opaque;
+            type Addition = $addition;
+            type Difference = $difference;
+            const DOMAIN: ValueDomain = ValueDomain::NonNegative;
+
+            fn zero() -> Self {
+                Self(0)
+            }
+            fn add(self, right: Self) -> Self {
+                Self(self.0.checked_add(right.0).expect("test sum fits"))
+            }
+            fn checked_add(self, right: Self) -> Option<Self> {
+                STRUCTURAL_CHECKED_ADDS.with(|count| count.set(count.get() + 1));
+                self.0.checked_add(right.0).map(Self)
+            }
+            fn sub(self, right: Self) -> Self {
+                Self(self.0.checked_sub(right.0).expect("test difference fits"))
+            }
+            fn checked_sub(self, right: Self) -> Option<Self> {
+                self.0.checked_sub(right.0).map(Self)
+            }
+        }
+    };
+}
+
+structural_probe!(
+    FullyQualifiedStructural,
+    crate::ExactCancellativeAddition,
+    crate::ExactRepresentedDifference
+);
+structural_probe!(AdditionOnlyStructural, crate::ExactCancellativeAddition, crate::Unspecified);
+structural_probe!(
+    DifferenceOnlyStructural,
+    crate::Unspecified,
+    crate::ExactRepresentedDifference
+);
+structural_probe!(UnqualifiedStructural, crate::Unspecified, crate::Unspecified);
+
+fn assert_structural_regrouping<V: Accumulator>(first: V, second: V, total: V, expected_adds: u32) {
+    use std::sync::atomic::AtomicU32;
+
+    use crate::arena::Arena;
+    use crate::handle::{GSlotPointer, VSlotPointer};
+    use crate::traits::consistency::Tracked;
+    use crate::vnode::{PackedChildren, VKind, VNode};
+
+    let mut nodes = Arena::new();
+    let make_entry = |nodes: &mut Arena<VNode<V>>, value: V| {
+        VSlotPointer::from_index(
+            nodes
+                .alloc(VNode {
+                    intensity: Tracked::leaf_for_test(value),
+                    parent: None,
+                    cached_depth: AtomicU32::new(1),
+                    kind: VKind::Entry {
+                        gnode: GSlotPointer::from_index(0),
+                        is_exposed: true,
+                        is_evictable: true,
+                    },
+                })
+                .0,
+        )
+    };
+    let first_id = make_entry(&mut nodes, first);
+    let second_id = make_entry(&mut nodes, second);
+    let root = VSlotPointer::from_index(
+        nodes
+            .alloc(VNode {
+                intensity: Tracked::leaf_for_test(total),
+                parent: None,
+                cached_depth: AtomicU32::new(0),
+                kind: VKind::Structural {
+                    children: PackedChildren::new_2_pairs(
+                        (first_id, nodes.get(first_id.index()).intensity_pair()),
+                        (second_id, nodes.get(second_id.index()).intensity_pair()),
+                    ),
+                    has_evictable: true,
+                },
+            })
+            .0,
+    );
+    nodes.get_mut(first_id.index()).parent = Some(root);
+    nodes.get_mut(second_id.index()).parent = Some(root);
+
+    STRUCTURAL_CHECKED_ADDS.with(|count| count.set(0));
+    crate::vtree::refold_to_root(&mut nodes, root);
+    assert_eq!(nodes.get(root.index()).intensity_value(), total);
+    assert_eq!(STRUCTURAL_CHECKED_ADDS.with(Cell::get), expected_adds);
+}
+
+#[test]
+fn structural_regrouping_uses_addition_declaration() {
+    assert_structural_regrouping(
+        FullyQualifiedStructural(1),
+        FullyQualifiedStructural(2),
+        FullyQualifiedStructural(3),
+        0,
+    );
+    assert_structural_regrouping(
+        AdditionOnlyStructural(1),
+        AdditionOnlyStructural(2),
+        AdditionOnlyStructural(3),
+        0,
+    );
+    assert_structural_regrouping(
+        DifferenceOnlyStructural(1),
+        DifferenceOnlyStructural(2),
+        DifferenceOnlyStructural(3),
+        2,
+    );
+    assert_structural_regrouping(
+        UnqualifiedStructural(1),
+        UnqualifiedStructural(2),
+        UnqualifiedStructural(3),
+        2,
+    );
+}
+
+#[test]
 fn plateau_reference_rebuild_reports_unavailable_fold() {
     use crate::tests::traits::SparseExact;
     use crate::{BasisEdge, Endpoint};
@@ -618,6 +880,161 @@ impl Inspectable for OpaqueFloat {
     fn from_f64(value: f64) -> Self {
         Self(value)
     }
+}
+
+#[test]
+fn opaque_contraction_refolds_current_children() {
+    use std::sync::atomic::AtomicU32;
+
+    use crate::arena::Arena;
+    use crate::handle::{GSlotPointer, VSlotPointer};
+    use crate::traits::consistency::Tracked;
+    use crate::vnode::{PackedChildren, VKind, VNode};
+
+    let mut nodes = Arena::new();
+    let make_entry = |nodes: &mut Arena<VNode<OpaqueFloat>>, value: f64| {
+        VSlotPointer::from_index(
+            nodes
+                .alloc(VNode {
+                    intensity: Tracked::leaf_for_test(OpaqueFloat(value)),
+                    parent: None,
+                    cached_depth: AtomicU32::new(1),
+                    kind: VKind::Entry {
+                        gnode: GSlotPointer::from_index(0),
+                        is_exposed: true,
+                        is_evictable: true,
+                    },
+                })
+                .0,
+        )
+    };
+    let first = make_entry(&mut nodes, 1e16);
+    let second = make_entry(&mut nodes, -1e16);
+    let third = make_entry(&mut nodes, 1.0);
+    let root = VSlotPointer::from_index(
+        nodes
+            .alloc(VNode {
+                intensity: Tracked::leaf_for_test(OpaqueFloat(1.0)),
+                parent: None,
+                cached_depth: AtomicU32::new(0),
+                kind: VKind::Structural {
+                    children: PackedChildren::new_3_pairs(
+                        (first, nodes.get(first.index()).intensity_pair()),
+                        (second, nodes.get(second.index()).intensity_pair()),
+                        (third, nodes.get(third.index()).intensity_pair()),
+                    ),
+                    has_evictable: true,
+                },
+            })
+            .0,
+    );
+    for id in [first, second, third] {
+        nodes.get_mut(id.index()).parent = Some(root);
+    }
+
+    let merged = crate::rebalance::contract(&mut nodes, root);
+    let VKind::Structural { children, .. } = &nodes.get(root.index()).kind else {
+        unreachable!("contraction preserves a structural root");
+    };
+    let merged_index = children.find_index(merged).expect("new structural child is cached");
+    assert_eq!(
+        children.intensity_pair(merged_index).parts(),
+        nodes.get(merged.index()).intensity_pair().parts()
+    );
+    assert_eq!(nodes.get(merged.index()).intensity_value(), OpaqueFloat(-1e16));
+    assert_eq!(nodes.get(root.index()).intensity_value(), OpaqueFloat(0.0));
+}
+
+#[test]
+fn opaque_regrouping_preserves_new_repair_candidate() {
+    use std::sync::atomic::AtomicU32;
+
+    use crate::arena::Arena;
+    use crate::handle::{GSlotPointer, VSlotPointer};
+    use crate::traits::consistency::Tracked;
+    use crate::vnode::{PackedChildren, VKind, VNode};
+
+    let mut nodes = Arena::new();
+    let entry = |nodes: &mut Arena<VNode<OpaqueFloat>>, value: f64| {
+        VSlotPointer::from_index(
+            nodes
+                .alloc(VNode {
+                    intensity: Tracked::leaf_for_test(OpaqueFloat(value)),
+                    parent: None,
+                    cached_depth: AtomicU32::new(2),
+                    kind: VKind::Entry {
+                        gnode: GSlotPointer::from_index(0),
+                        is_exposed: true,
+                        is_evictable: true,
+                    },
+                })
+                .0,
+        )
+    };
+    let threatened = entry(&mut nodes, 0.5);
+    let quiet = entry(&mut nodes, 0.0);
+    let large = entry(&mut nodes, 1e16);
+    let negative = entry(&mut nodes, -1e16);
+    let small = entry(&mut nodes, 1.0);
+
+    let structural = |nodes: &mut Arena<VNode<OpaqueFloat>>, children: PackedChildren<OpaqueFloat>, total: f64| {
+        VSlotPointer::from_index(
+            nodes
+                .alloc(VNode {
+                    intensity: Tracked::leaf_for_test(OpaqueFloat(total)),
+                    parent: None,
+                    cached_depth: AtomicU32::new(1),
+                    kind: VKind::Structural {
+                        children,
+                        has_evictable: true,
+                    },
+                })
+                .0,
+        )
+    };
+    let shielded_children = PackedChildren::new_2_pairs(
+        (threatened, nodes.get(threatened.index()).intensity_pair()),
+        (quiet, nodes.get(quiet.index()).intensity_pair()),
+    );
+    let shielded = structural(&mut nodes, shielded_children, 0.5);
+    let changing_children = PackedChildren::new_3_pairs(
+        (large, nodes.get(large.index()).intensity_pair()),
+        (negative, nodes.get(negative.index()).intensity_pair()),
+        (small, nodes.get(small.index()).intensity_pair()),
+    );
+    let changing = structural(&mut nodes, changing_children, 1.0);
+    let root = VSlotPointer::from_index(
+        nodes
+            .alloc(VNode {
+                intensity: Tracked::leaf_for_test(OpaqueFloat(1.5)),
+                parent: None,
+                cached_depth: AtomicU32::new(0),
+                kind: VKind::Structural {
+                    children: PackedChildren::new_2_pairs(
+                        (shielded, nodes.get(shielded.index()).intensity_pair()),
+                        (changing, nodes.get(changing.index()).intensity_pair()),
+                    ),
+                    has_evictable: true,
+                },
+            })
+            .0,
+    );
+    for id in [threatened, quiet] {
+        nodes.get_mut(id.index()).parent = Some(shielded);
+    }
+    for id in [large, negative, small] {
+        nodes.get_mut(id.index()).parent = Some(changing);
+    }
+    nodes.get_mut(shielded.index()).parent = Some(root);
+    nodes.get_mut(changing.index()).parent = Some(root);
+
+    assert!(!crate::rebalance::is_violated(&nodes, threatened));
+    let before = crate::rebalance::snapshot_local_repair_candidates(&nodes, large).expect("general refold retains its neighbors");
+    crate::rebalance::contract(&mut nodes, changing);
+    assert!(crate::rebalance::is_violated(&nodes, threatened));
+    let mut pending = Vec::new();
+    crate::rebalance::enqueue_local_repair_candidates(&nodes, &before, &mut pending);
+    assert!(pending.contains(&threatened), "newly violated neighbor must be queued");
 }
 
 impl Accumulator for Approx {
@@ -1823,7 +2240,7 @@ fn queue_oracle_covers_clone() {
     graph.vnodes.get_mut(entry.index()).set_intensity_center_for_test(raised);
     crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, entry, raised);
     crate::vtree::propagate_v_sums(&mut graph.vnodes, entry);
-    crate::gtree::recompute_g_sums(&mut graph.gnodes, receiver);
+    crate::gtree::recompute_g_sums(&mut graph.gnodes, receiver).unwrap();
     graph.violations = crate::rebalance::find_violated_nodes(&graph.vnodes);
     assert_ne!(graph.violations, []);
     let mut copy = graph.clone();
@@ -1863,7 +2280,7 @@ fn pending_queue_drains_without_eligible_tip() {
     graph.vnodes.get_mut(entry.index()).set_intensity_center_for_test(raised);
     crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, entry, raised);
     crate::vtree::propagate_v_sums(&mut graph.vnodes, entry);
-    crate::gtree::recompute_g_sums(&mut graph.gnodes, receiver);
+    crate::gtree::recompute_g_sums(&mut graph.gnodes, receiver).unwrap();
     #[cfg(feature = "dynamic-contour-tracking")]
     {
         let keys: Vec<_> = graph.plateaus.keys().copied().collect();
@@ -2156,7 +2573,7 @@ fn queue_oracle_covers_parent_contraction() {
 
             let graph = &mut *scope.graph;
             graph.gnodes.get_mut(right.index()).set_own_value(1000.0);
-            crate::gtree::recompute_g_sums(&mut graph.gnodes, right);
+            crate::gtree::recompute_g_sums(&mut graph.gnodes, right).unwrap();
             graph.vnodes.get_mut(entry.index()).set_intensity_center_for_test(1000.0);
             graph
                 .vnodes
@@ -2217,7 +2634,7 @@ fn queue_oracle_covers_grandparent_contraction() {
 
             let graph = &mut *scope.graph;
             graph.gnodes.get_mut(grandchild.index()).set_own_value(1000.0);
-            crate::gtree::recompute_g_sums(&mut graph.gnodes, grandchild);
+            crate::gtree::recompute_g_sums(&mut graph.gnodes, grandchild).unwrap();
             graph.vnodes.get_mut(entry.index()).set_intensity_center_for_test(1000.0);
             graph
                 .vnodes
@@ -2263,7 +2680,7 @@ fn missing_grandparent_after_contraction_is_structural_failure() {
             expected_entry.set(Some(entry));
             let graph = &mut *scope.graph;
             graph.gnodes.get_mut(grandchild.index()).set_own_value(1000.0);
-            crate::gtree::recompute_g_sums(&mut graph.gnodes, grandchild);
+            crate::gtree::recompute_g_sums(&mut graph.gnodes, grandchild).unwrap();
             graph.vnodes.get_mut(entry.index()).set_intensity_center_for_test(1000.0);
             graph
                 .vnodes
@@ -2430,7 +2847,7 @@ fn queue_oracle_covers_legacy_promotion() {
         graph.with_test_mutation(|scope| {
             scope.arm();
             scope.gnodes.get_mut(parent.index()).set_own_value(10.0);
-            crate::gtree::recompute_g_sums(&mut scope.gnodes, parent);
+            crate::gtree::recompute_g_sums(&mut scope.gnodes, parent).unwrap();
             scope.vnodes.get_mut(parent_entry.index()).set_intensity_center_for_test(10.0);
             scope
                 .vnodes
@@ -2443,7 +2860,7 @@ fn queue_oracle_covers_legacy_promotion() {
             let child_entry = scope.gnodes.get(child.index()).entry.expect("child entry");
             counted_evict_tip(scope, child_entry);
             scope.gnodes.get_mut(parent.index()).set_own_value(1000.0);
-            crate::gtree::recompute_g_sums(&mut scope.gnodes, parent);
+            crate::gtree::recompute_g_sums(&mut scope.gnodes, parent).unwrap();
             scope
                 .vnodes
                 .get_mut(parent_entry.index())
