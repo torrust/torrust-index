@@ -58,6 +58,16 @@ use crate::vtree::{
     update_parent_cached_intensity, v_depth,
 };
 
+#[cfg(test)]
+thread_local! {
+    static LAST_REPAIR_SCAN_VISITS: std::cell::RefCell<Vec<VSlotPointer>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+pub fn take_repair_scan_visits() -> Vec<VSlotPointer> {
+    LAST_REPAIR_SCAN_VISITS.with(|visits| std::mem::take(&mut *visits.borrow_mut()))
+}
+
 // ── Violation Source Configuration ──────────────────────────────────
 //
 // Each violation source can be enabled/disabled for testing purposes.
@@ -1879,7 +1889,16 @@ pub fn find_violated_nodes<V: Accumulator>(vnodes: &Arena<VNode<V>>) -> Vec<VSlo
 
 /// Scan freshly refolded production keys with certified radius separation.
 pub fn find_violated_nodes_for_repair<V: Accumulator>(vnodes: &Arena<VNode<V>>) -> Vec<VSlotPointer> {
-    scan_violated_nodes(vnodes, |id| is_violated(vnodes, id))
+    #[cfg(test)]
+    let mut visited = Vec::new();
+    let violations = scan_violated_nodes(vnodes, |id| {
+        #[cfg(test)]
+        visited.push(id);
+        is_violated(vnodes, id)
+    });
+    #[cfg(test)]
+    LAST_REPAIR_SCAN_VISITS.with(|slot| *slot.borrow_mut() = visited);
+    violations
 }
 
 fn scan_violated_nodes<V: Accumulator>(

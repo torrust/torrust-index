@@ -16,7 +16,7 @@
 //! | [`interrupted_mutation_retains_count_without_certification`] | Retained count is unavailable to checker snapshots |
 //! | [`interrupted_mutation_refuses_reuse_without_refolding`] | Interrupted folds cannot authorize reuse |
 //! | [`eviction_refuses_interrupted_graph_without_eligible_tip`] | Eviction refuses even without an eligible tip |
-//! | [`ineligible_graph_mutations_complete_without_numerical_governance`] | Signed and nonfinite mutations complete under common readiness; zero decay re-establishes finite governance after repair |
+//! | [`ineligible_graph_mutations_complete_without_numerical_governance`] | Signed and nonfinite mutations complete under common readiness; zero decay scans every V node before finite governance |
 //! | [`signed_opposite_infinities_keep_cache_copying`] | NaN sums remain copyable after opposite signed infinities meet |
 //! | [`opaque_signed_nan_sum_keeps_cache_copying`] | An unordered custom scalar does not make cache copying panic |
 //! | [`signed_opposite_infinities_keep_native_residuals_diagnostic`] | Signed native residuals remain diagnostic through observation and eviction |
@@ -59,7 +59,8 @@
 //! | [`bulk_iterator_failures_follow_commit_boundary`] | Iterator and destructor panics depend on whether an inner item committed |
 //! | [`bulk_inner_work_finishes_before_next_item`] | The next iterator request sees completed inner folds and a non-ready outer boundary |
 //! | [`observation_plateaus_dispatch_on_declared_laws`] | Qualified opaque values replace stored parts, including decreases; unspecified, mixed and floating values refold |
-//! | [`observation_reestablishes_after_custom_finite_transition`] | The last infinite entry becoming finite scans and drains before readiness |
+//! | [`qualified_observation_replaces_multi_member_basis`] | A qualified replacement avoids scanning its affected multi-member basis and leaves another key alone |
+//! | [`observation_reestablishes_after_custom_finite_transition`] | A multi-cell finite transition scans every V node, retains pending candidates and establishes governance |
 //! | [`floating_observation_refolds_multi_member_basis`] | A rounded plateau center follows its current multi-member basis rather than the old center plus the increment |
 
 use std::cell::{Cell, RefCell};
@@ -482,6 +483,61 @@ fn observation_plateaus_dispatch_on_declared_laws() {
 
 #[cfg(feature = "dynamic-contour-tracking")]
 #[test]
+fn qualified_observation_replaces_multi_member_basis() {
+    let mut graph: GvGraph<u64, QualifiedOpaque, 16> = GvGraph::new(Config {
+        split_threshold: QualifiedOpaque(25),
+        depth_create: 8,
+        depth_evict: 12,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    });
+    for coord in 0..512_u64 {
+        graph.observe(coord, QualifiedOpaque(30));
+    }
+    for index in 0..128_u64 {
+        graph.observe((index * 3) % 512, QualifiedOpaque(30));
+    }
+
+    let key = crate::plateau::BasisEdge(crate::Endpoint::Value(18));
+    let mut members: Vec<_> = graph.plateau_basis.basis_elements(&key).iter().copied().collect();
+    members.sort_by_key(|id| graph.gnodes.get(id.index()).lo);
+    assert_eq!(members.len(), 3);
+    let unaffected = *graph
+        .plateaus
+        .keys()
+        .find(|key| matches!(key.0, crate::Endpoint::Value(coord) if coord > 256))
+        .expect("distant plateau");
+    let unaffected_before = graph.plateaus[&unaffected].sum;
+    let coord = graph.gnodes.get(members[1].index()).lo;
+    let before_nodes = graph.node_count();
+    graph.config.split_threshold = QualifiedOpaque(u64::MAX);
+
+    for lower in [false, true] {
+        crate::graph_plateau::take_observation_paths();
+        crate::graph_plateau::take_basis_refold_visits();
+        if lower {
+            graph.observe(coord, LowerOpaque(3));
+        } else {
+            graph.observe(coord, QualifiedOpaque(3));
+        }
+        assert_eq!(crate::graph_plateau::take_observation_paths(), (1, 0));
+        assert_eq!(crate::graph_plateau::take_basis_refold_visits(), 0);
+        assert_eq!(graph.node_count(), before_nodes);
+        assert_eq!(graph.plateaus[&unaffected].sum, unaffected_before);
+        let current = graph
+            .plateau_basis
+            .basis_elements(&key)
+            .iter()
+            .fold(QualifiedOpaque::zero(), |sum, &id| {
+                sum.add(graph.gnodes.get(id.index()).sum_value())
+            });
+        assert_eq!(graph.plateaus[&key].sum, current);
+    }
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+#[test]
 fn floating_observation_refolds_multi_member_basis() {
     let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
     graph.observe(42, 10.0);
@@ -559,17 +615,37 @@ impl Observation<f64> for FiniteFromInfinity {
 
 #[test]
 fn observation_reestablishes_after_custom_finite_transition() {
-    let mut config = crate::testing::f64_default_config();
-    config.split_threshold = f64::INFINITY;
+    let config = crate::testing::f64_default_config();
     let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(config);
-    graph.observe(42, f64::INFINITY);
+    for coord in [20, 70, 140, 220] {
+        graph.observe(coord, 10.0);
+    }
+    assert!(graph.vnodes.iter_occupied().count() > 1);
+    graph.config.split_threshold = f64::INFINITY;
+    graph.observe(20, f64::INFINITY);
     assert!(!graph.entries_finite());
+    let expected_scan: Vec<_> = graph
+        .vnodes
+        .iter_occupied()
+        .map(|(index, _)| crate::handle::VSlotPointer::from_index(index))
+        .collect();
+    let retained = graph.v_root().expect("V root");
+    assert!(!graph.violations.contains(&retained));
+    graph.violations.push(retained);
     crate::observe::ESTABLISHMENT_SCANS.with(|count| count.set(0));
-    graph.observe(42, FiniteFromInfinity);
+    graph.observe(20, FiniteFromInfinity);
     assert!(graph.entries_finite());
     assert_eq!(crate::observe::ESTABLISHMENT_SCANS.with(Cell::get), 1);
+    assert_eq!(crate::rebalance::take_repair_scan_visits(), expected_scan);
+    assert!(crate::observe::ESTABLISHMENT_MERGED_QUEUE.with(|queue| queue.borrow().contains(&retained)));
     assert_eq!(graph.violations, Vec::new());
     assert_eq!(crate::rebalance::find_violated_nodes_for_repair(&graph.vnodes), Vec::new());
+    let mut reference: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    reference.observe(42, 1.0);
+    assert_eq!(
+        graph.consistency_evidence.governance.load(Ordering::Relaxed),
+        reference.consistency_evidence.governance.load(Ordering::Relaxed)
+    );
     assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
 }
 
@@ -1206,7 +1282,14 @@ fn ineligible_graph_mutations_complete_without_numerical_governance() {
     assert_eq!(infinite.commit_state, crate::graph::CommitState::Ready);
     let finite_reference: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
     let established_state = finite_reference.consistency_evidence.governance.load(Ordering::Relaxed);
+    let expected_scan: Vec<_> = infinite
+        .vnodes
+        .iter_occupied()
+        .map(|(index, _)| crate::handle::VSlotPointer::from_index(index))
+        .collect();
+    drop(crate::rebalance::take_repair_scan_visits());
     infinite.decay(infinite.g_root(), 0.0, 0.0);
+    assert_eq!(crate::rebalance::take_repair_scan_visits(), expected_scan);
     assert!(infinite.entries_finite());
     assert_eq!(infinite.violations, []);
     assert_eq!(crate::rebalance::find_violated_nodes_for_repair(&infinite.vnodes), []);

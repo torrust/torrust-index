@@ -1489,7 +1489,7 @@ not certify sums. `checked_add` and `checked_sub` must agree with their
 ordinary counterparts whenever they return a value. Cross-type
 arithmetic is handled by `Observation<V>`.
 
-Every carrier must make equality at zero compatible with addition: whenever a represented `x == V::zero()`, adding `x` to a represented `a` gives `a` when that sum is representable. Terminal eviction uses that equality for its zero-child shortcut. A custom equality that groups a non-identity value with zero violates this value-trait contract.
+Every carrier must make equality at zero compatible with addition: whenever a represented `x == V::zero()`, adding `x` to a represented `a` compares equal to `a` when that sum is representable. Terminal eviction uses that equality for its zero-child shortcut. A custom equality that groups a non-identity value with zero violates this value-trait contract.
 
 Every custom accumulator names `Addition` and `Difference` separately. `Unspecified` makes no optional assertion; `ExactCancellativeAddition` asserts the exact-addition law, and `ExactRepresentedDifference` asserts represented difference under that law's premise. `AdditionLaw` and `DifferenceLaw` are sealed library traits; callers choose the provided law types rather than implementing new ones. A carrier may declare exact addition and leave difference unspecified, or make neither declaration. A difference declaration alone does not qualify a stored replacement. Observation plateaus use checked replacement from captured old and current contributions when both laws are declared and all required arithmetic succeeds; otherwise each affected key is freshly folded from its current basis. Numerical consistency policy owns comparison and certificates, not this arithmetic selection.
 
@@ -1646,6 +1646,8 @@ pub trait Observation<V: Accumulator>: Copy + Debug + Send + Sync {
 Blanket impl: every `V: Accumulator` is `Observation<V>` (same-type,
 via `Accumulator::add`). Cross-type impls provided for `f32`/`f64` →
 integer types.
+
+The former `represented_float_increment` hook is removed. Plateau maintenance uses actual stored contributions; rounded or otherwise unqualified observations fold the current basis, so an additive-bridge marker no longer authorizes an incremental radius translation.
 
 For IEEE targets, a declared stage count must cover every additive
 rounding and narrowing stage. Under-declaring it can yield a false

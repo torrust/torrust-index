@@ -19,6 +19,7 @@ thread_local! {
     pub(crate) static PENDING_BEFORE_BUDGET_EVICTION: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
     pub(crate) static SPLIT_HOOK_CAPTURE: std::cell::Cell<Option<(crate::graph::CommitState, u64)>> = const { std::cell::Cell::new(None) };
     pub(crate) static ESTABLISHMENT_SCANS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    pub(crate) static ESTABLISHMENT_MERGED_QUEUE: std::cell::RefCell<Vec<VSlotPointer>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Values and dependency identities staged without changing graph-owned state.
@@ -142,6 +143,19 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
 }
 
 impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_, C, V, N> {
+    /// Merge complete finite-governance coverage with already queued candidates.
+    fn scan_and_merge_finite_candidates(&mut self) {
+        #[cfg(test)]
+        ESTABLISHMENT_SCANS.with(|count| count.set(count.get() + 1));
+        for candidate in rebalance::find_violated_nodes_for_repair(&self.vnodes) {
+            if !self.violations.contains(&candidate) {
+                self.violations.push(candidate);
+            }
+        }
+        #[cfg(test)]
+        ESTABLISHMENT_MERGED_QUEUE.with(|queue| *queue.borrow_mut() = self.violations.clone());
+    }
+
     fn evict_over_soft_limit(&mut self) {
         if let Some(soft_limit) = self.soft_limit
             && self.node_count as usize > soft_limit
@@ -235,9 +249,6 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
 
         // 4. Replace captured plateau contributions or refold current bases.
         // A panic here is armed trailing work and leaves the graph interrupted.
-        // Keep the observation metadata callback at its established point;
-        // the current-basis fold no longer infers a plateau change from it.
-        let _ = O::represented_float_increment();
         self.plateau_after_observe(g_id, prior_plateaus);
 
         // 5. Attempt split.
@@ -255,13 +266,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
         // Establish complete finite-governance coverage before publishing
         // that state; ordinary already-finite observations keep local queues.
         if V::DOMAIN == crate::traits::ValueDomain::NonNegative && !prior_entries_finite && self.entries_finite() {
-            #[cfg(test)]
-            ESTABLISHMENT_SCANS.with(|count| count.set(count.get() + 1));
-            for candidate in rebalance::find_violated_nodes_for_repair(&self.vnodes) {
-                if !self.violations.contains(&candidate) {
-                    self.violations.push(candidate);
-                }
-            }
+            self.scan_and_merge_finite_candidates();
         }
         // Drain violation queue.
         let all_entries_finite = self.entries_finite();

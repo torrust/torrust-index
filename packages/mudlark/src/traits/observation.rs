@@ -104,12 +104,6 @@ pub trait Observation<V: Accumulator>: Copy + Debug + Send + Sync {
     /// Under-declaring stages can falsely report a value within the bound.
     const ROUNDING_STAGES: Option<u32> = None;
 
-    /// Only a library-issued additive bridge can translate plateau evidence.
-    #[must_use]
-    fn represented_float_increment() -> Option<super::consistency::KnownIncrement> {
-        None
-    }
-
     /// Additive update: `current + delta`, in `Self`'s precision,
     /// stored as `V`.
     fn accumulate(current: V, delta: Self) -> V;
@@ -152,10 +146,6 @@ pub trait ScalableObservation<V: Accumulator>: Observation<V> {
 /// directly (ADR-M-024).
 impl<V: Accumulator> Observation<V> for V {
     const ROUNDING_STAGES: Option<u32> = Some(1);
-    fn represented_float_increment() -> Option<super::consistency::KnownIncrement> {
-        Some(super::consistency::known_increment())
-    }
-
     #[inline]
     fn accumulate(current: V, delta: Self) -> V {
         V::add(current, delta)
@@ -189,10 +179,6 @@ impl_observation_f64_to_uint!(u8, u16, u32, u64, u128);
 /// `f64` as observation on `f32` (narrowing).
 impl Observation<f32> for f64 {
     const ROUNDING_STAGES: Option<u32> = Some(2);
-    fn represented_float_increment() -> Option<super::consistency::KnownIncrement> {
-        Some(super::consistency::known_increment())
-    }
-
     #[inline]
     #[allow(clippy::cast_possible_truncation)]
     fn accumulate(current: f32, delta: Self) -> f32 {

@@ -135,15 +135,6 @@ pub struct FloatEvidence {
 /// Internal construction keeps detached evidence out of the public policy bound.
 pub struct PolicyPermit(());
 
-/// A library-issued witness for a recognized additive observation bridge.
-#[doc(hidden)]
-#[derive(Clone, Copy)]
-pub struct KnownIncrement(());
-
-pub const fn known_increment() -> KnownIncrement {
-    KnownIncrement(())
-}
-
 pub const fn policy_permit() -> PolicyPermit {
     PolicyPermit(())
 }
@@ -369,15 +360,6 @@ pub trait RadiusOps<V: Accumulator>: Copy {
     fn unavailable(_: RadiusPermit) -> Self;
     fn add(_: RadiusPermit, left: V, left_radius: Self, right: V, right_radius: Self, result: V) -> Self;
     fn after_absorption(_: RadiusPermit, old_radius: Self, old_own: V, child_sum: V, child_radius: Self, new_own: V) -> Self;
-    fn observed_plateau(
-        _: RadiusPermit,
-        old_sum: V,
-        old_radius: Self,
-        increment: V,
-        new_sum: V,
-        own_values: (V, V),
-        known_increment: bool,
-    ) -> Self;
     fn sub(_: RadiusPermit, left: V, left_radius: Self, right: V, right_radius: Self, result: V) -> Self;
     fn prorate_half(_: RadiusPermit, value: V, radius: Self, result: V) -> Self;
     fn negative_within_bound(_: RadiusPermit, value: V, radius: Self) -> Option<bool>;
@@ -397,9 +379,6 @@ impl<V: Accumulator> RadiusOps<V> for Erased {
         erased()
     }
     fn after_absorption(_: RadiusPermit, _: Self, _: V, _: V, _: Self, _: V) -> Self {
-        erased()
-    }
-    fn observed_plateau(_: RadiusPermit, _: V, _: Self, _: V, _: V, _: (V, V), _: bool) -> Self {
         erased()
     }
     fn sub(_: RadiusPermit, _: V, _: Self, _: V, _: Self, _: V) -> Self {
@@ -505,24 +484,6 @@ mod radius_comparison_tests {
         assert_eq!(
             float_radius_compare(f64::INFINITY, FloatRadius(0.0), 1.0, FloatRadius(0.0)),
             None
-        );
-    }
-
-    #[cfg(feature = "dynamic-contour-tracking")]
-    #[test]
-    fn observation_radius_covers_reference_movement() {
-        // Two represented terminal leaves contribute 1 and 2. Updating
-        // the first by q rounds its new own to q + 2, while the plateau
-        // addition rounds 3 + q back to q + 2. Its reference is q + 4.
-        let q = 2f64.powi(53) + 2.0;
-        let new_own = 1.0 + q;
-        let new_sum = 3.0 + q;
-        let radius = super::observed_plateau_radius(3.0, super::FloatRadius(0.0), q, new_sum, 1.0, new_own, true);
-        assert!(radius.0 >= 2.0, "radius {} misses represented reference movement", radius.0);
-        assert!(
-            super::observed_plateau_radius(3.0, super::FloatRadius(0.0), q, new_sum, 1.0, new_own, false)
-                .0
-                .is_infinite()
         );
     }
 
@@ -632,50 +593,6 @@ fn float_add_radius(
     }
 }
 
-fn float_observed_plateau_radius(
-    old_sum: f64,
-    old_radius: FloatRadius,
-    increment: f64,
-    new_sum: f64,
-    own_values: (f64, f64),
-    known_increment: bool,
-    format: (f64, f64),
-) -> FloatRadius {
-    let (old_own, new_own) = own_values;
-    let (unit, min_normal) = format;
-    if !known_increment
-        || !old_own.is_finite()
-        || !new_own.is_finite()
-        || !increment.is_finite()
-        || !old_radius.0.is_finite()
-        || old_radius.0 < 0.0
-    {
-        return FloatRadius(f64::INFINITY);
-    }
-    // Each subtraction is enclosed before the next one is evaluated.
-    // The widened f32 operands are exact binary64 values.
-    let own_lo = next_down(new_own - old_own);
-    let own_hi = next_up(new_own - old_own);
-    let drift_lo = next_down(increment - own_hi);
-    let drift_hi = next_up(increment - own_lo);
-    let drift = next_up(drift_lo.abs().max(drift_hi.abs()));
-    let local = float_add_radius(
-        old_sum,
-        FloatRadius(0.0),
-        increment,
-        FloatRadius(0.0),
-        new_sum,
-        unit,
-        min_normal,
-    );
-    let radius = next_up(next_up(old_radius.0 + drift) + local.0);
-    if radius.is_finite() {
-        FloatRadius(radius)
-    } else {
-        FloatRadius(f64::INFINITY)
-    }
-}
-
 macro_rules! float_radius_ops {
     ($value:ty, $scalar:expr, $unit:expr, $min_normal:expr, $min_subnormal:expr) => {
         impl RadiusOps<$value> for FloatRadius {
@@ -723,25 +640,6 @@ macro_rules! float_radius_ops {
                 } else {
                     FloatRadius(f64::INFINITY)
                 }
-            }
-            fn observed_plateau(
-                _: RadiusPermit,
-                old_sum: $value,
-                old_radius: Self,
-                increment: $value,
-                new_sum: $value,
-                own_values: ($value, $value),
-                known_increment: bool,
-            ) -> Self {
-                float_observed_plateau_radius(
-                    ($scalar)(old_sum),
-                    old_radius,
-                    ($scalar)(increment),
-                    ($scalar)(new_sum),
-                    (($scalar)(own_values.0), ($scalar)(own_values.1)),
-                    known_increment,
-                    ($unit, $min_normal),
-                )
             }
             fn sub(_: RadiusPermit, left: $value, left_radius: Self, right: $value, right_radius: Self, result: $value) -> Self {
                 float_add_radius(
@@ -960,9 +858,19 @@ impl<V: Accumulator> Tracked<V> {
     ///
     /// The caller obtains the center only through both declared arithmetic
     /// laws. Such carriers have no floating radius to update.
+    ///
+    /// # Panics (debug)
+    ///
+    /// Panics if a radius-bearing carrier declares both exact laws, which the
+    /// sealed IEEE carriers do not do.
     #[cfg(feature = "dynamic-contour-tracking")]
     pub(crate) fn checked_plateau_replacement(self, old: V, new: V) -> Option<Self> {
-        crate::traits::checked_replacement(self.center, old, new).map(|center| Self::stored(center, self.radius))
+        let center = crate::traits::checked_replacement(self.center, old, new)?;
+        debug_assert!(
+            !<V::Consistency as private::SealedPolicy<V>>::needs_restoration_scan(PolicyPermit(())),
+            "checked plateau replacement requires radius-free evidence"
+        );
+        Some(Self::stored(center, self.radius))
     }
 
     #[cfg(test)]
@@ -1098,28 +1006,6 @@ pub fn domain_certified<V: Accumulator>(
 #[cfg(test)]
 pub fn leaf_radius<V: Accumulator>(value: V) -> <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius {
     Tracked::<V>::leaf(value).parts().1
-}
-
-#[cfg(feature = "dynamic-contour-tracking")]
-#[cfg(test)]
-pub fn observed_plateau_radius<V: Accumulator>(
-    old_sum: V,
-    old_radius: <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius,
-    increment: V,
-    new_sum: V,
-    old_own: V,
-    new_own: V,
-    known_increment: bool,
-) -> <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius {
-    <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius::observed_plateau(
-        radius_permit(),
-        old_sum,
-        old_radius,
-        increment,
-        new_sum,
-        (old_own, new_own),
-        known_increment,
-    )
 }
 
 pub fn unavailable_radius<V: Accumulator>() -> <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius {

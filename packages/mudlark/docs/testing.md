@@ -46,7 +46,7 @@ The test suite validates:
   example per the coverage rule in
   [ADR-M-034](../adr/034-doc-comment-and-doctest-policy.md).
 
-- **Arithmetic declarations** — downstream examples compile all-unspecified, qualified Opaque and mixed custom carriers; compile-fail examples reject a missing association and manual implementations of derived properties. Crate tests check the law-selected scalar replacement independently of the pending graph dispatch.
+- **Arithmetic declarations** — downstream examples compile all-unspecified, qualified Opaque and mixed custom carriers; compile-fail examples reject a missing association and manual implementations of derived properties. Crate tests check law-selected scalar replacement independently of the graph dispatch. The pinned compile-fail error codes are checked by the nightly rustdoc run.
 
 ### 1.2 What is not tested here
 

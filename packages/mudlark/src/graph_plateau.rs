@@ -54,6 +54,7 @@ thread_local! {
     static ABSORPTION_TRANSLATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static OBSERVATION_REPLACEMENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static OBSERVATION_REFOLDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static BASIS_REFOLD_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(all(test, feature = "dynamic-contour-tracking"))]
@@ -62,6 +63,11 @@ pub fn take_observation_paths() -> (usize, usize) {
         OBSERVATION_REPLACEMENTS.with(|count| count.replace(0)),
         OBSERVATION_REFOLDS.with(|count| count.replace(0)),
     )
+}
+
+#[cfg(all(test, feature = "dynamic-contour-tracking"))]
+pub fn take_basis_refold_visits() -> usize {
+    BASIS_REFOLD_VISITS.with(|visits| visits.replace(0))
 }
 
 #[cfg(all(test, feature = "dynamic-contour-tracking"))]
@@ -766,6 +772,8 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         let mut depth = 0u32;
 
         for &gid in elements {
+            #[cfg(test)]
+            BASIS_REFOLD_VISITS.with(|visits| visits.set(visits.get() + 1));
             let g = self.gnodes.get(gid.index());
             if g.lo.total_cmp(&min_lo) == std::cmp::Ordering::Less {
                 min_lo = g.lo;
