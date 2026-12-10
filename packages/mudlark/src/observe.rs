@@ -257,7 +257,11 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
         if V::DOMAIN == crate::traits::ValueDomain::NonNegative && !prior_entries_finite && self.entries_finite() {
             #[cfg(test)]
             ESTABLISHMENT_SCANS.with(|count| count.set(count.get() + 1));
-            self.violations = rebalance::find_violated_nodes_for_repair(&self.vnodes);
+            for candidate in rebalance::find_violated_nodes_for_repair(&self.vnodes) {
+                if !self.violations.contains(&candidate) {
+                    self.violations.push(candidate);
+                }
+            }
         }
         // Drain violation queue.
         let all_entries_finite = self.entries_finite();
