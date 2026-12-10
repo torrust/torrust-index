@@ -397,7 +397,7 @@ A *property* is a further assertion over an operation or a carrier. It adds a gu
 - **Exact Overlap Carrier.** Premise: realised ledger addition is exact. A carrier $E$ with exact arithmetic over a commutative group, and an injective $\iota$ that preserves addition. $E$ represents every plateau energy and cross-plateau energy (§9.4) of every coherent state.
 - **Rounded Overlap Carrier.** Premise: the ledger's values are binary floating values. A signed binary floating $E$ that holds each ledger value exactly, with both quantities computed in $E$ by rounded arithmetic. Results may be infinite. An undefined operation leaves the quantity with no numeric value. This is reported either as a not-a-number value, which then marks an undefined derived result and not invalid stored state (§A.8.4), or as an explicit unavailable outcome.
 
-A consistency policy governs comparison and certificates, not arithmetic. A captured stored-change computation may establish a required current-fold value under both Exact Realised Addition and Exact Difference; otherwise current parts are folded. An opaque policy does not exclude a declared property.
+A consistency policy governs comparison and certificates, not arithmetic. A successful captured stored-change computation under both Exact Realised Addition and Exact Difference establishes the mathematical value of the current parts even when another refold order has an unrepresentable intermediate. Otherwise current parts are folded; this fallback can itself refuse. An opaque policy does not exclude a declared property, and an unavailable independent reference leaves the relation indeterminate rather than certifying it.
 
 ---
 
@@ -1504,7 +1504,7 @@ Deletion symmetric with $-1$. Every element shifts in exactly one component. No 
 
 **Lemma A.17.4 (A-O1).** Withdrawing before depositing passes through the pointwise minimum of the two endpoint states. Publishing a fully built state has no intermediate state. $\square$
 
-**Lemma A.17.5 (A-O2).** Under both Exact Realised Addition and Exact Difference, combining a captured prior-state aggregate with $d$, where $o \oplus d = o'$ (or with the inverse change for a decrease), yields a current aggregate. So does recomputation from current operands. An update that is neither leaves an aggregate that Theorem A.17.2 does not bound. $\square$
+**Lemma A.17.5 (A-O2).** Under both Exact Realised Addition and Exact Difference, a successful combination of a captured prior-state aggregate with $d$, where $o \oplus d = o'$ (or with the inverse change for a decrease), yields the mathematical aggregate of the current parts. Cancellation establishes the represented remainder when the required difference succeeds; exact addition then establishes the replacement total. Neither declaration makes every intermediate of a separate refold representable. Successful recomputation from current operands also yields a current aggregate; an unfinished required fold publishes none. An update that is neither leaves an aggregate that Theorem A.17.2 does not bound. $\square$
 
 **Lemma A.17.6 (A-O3).** The share actually used is at most its part, so it is a share in the sense of these definitions. Where the exact share $x p / t$ is defined, it is at most $x$. A capped share therefore lies, in the order, between the type's share and the exact share; for real-valued shares, it is no farther from the exact share. The statement holds share by share. $\square$
 
@@ -1538,7 +1538,7 @@ Everything is stated for the sequential execution model (§A.18). Liveness and c
 - **$U$, the usable-graph requirements.**
   - **(U1) Topology.** The G-Tree is a G-shape (§A.11) satisfying G-I3 (§2.4). The V-Tree satisfies V-I0, V-I2 and V-I5 (§2.4), with two-way links and every V-node reachable. Entries and G-nodes correspond both ways (V-I4, and G-I4 or copy coherence, §2.4).
   - **(U2) Flags.** V-I6, V-I6b and V-I7 (§2.4).
-  - **(U3) Current aggregates and policy certificates (§3.2).**
+  - **(U3) Current aggregates and policy certificates (§3.2).** A permitted stored-change computation under both exact declarations establishes the mathematical current value without asserting that every realised refold is available. The consistency policy determines whether that value can be certified. A required fold that cannot complete does not publish an aggregate.
     - *Exact:* every stored aggregate is current and, under A-I1's premises (§A.17), representable.
     - *Rounded:* every stored aggregate is a fresh fold of the stored parts, and each certificate (§A.8.4) is valid or marked unavailable.
     - *Opaque:* every stored aggregate is a fresh fold of the stored parts, with no numerical certification claimed.

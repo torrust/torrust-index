@@ -64,7 +64,9 @@ pub struct Unspecified;
 /// mathematical values outside the represented set. Checked addition refuses
 /// unrepresentable results rather than rounding, saturating or wrapping them.
 /// Finite folds may be regrouped when every required intermediate is
-/// representable. This declaration says nothing about represented closure,
+/// representable. A successful replacement under both exact laws establishes
+/// the mathematical current sum even when a different refold order cannot
+/// represent an intermediate. This declaration says nothing about represented closure,
 /// sign, order, subtraction, sharing or the currency of stored aggregates.
 ///
 /// # Examples
@@ -80,7 +82,8 @@ pub struct ExactCancellativeAddition;
 /// Represented subtraction satisfies [`ExactDifference`](super::ExactDifference).
 ///
 /// This declaration does not imply exact addition. A checked replacement
-/// requires both law declarations.
+/// requires both law declarations. Its fallback fold may still refuse when an
+/// intermediate is unrepresentable.
 ///
 /// # Examples
 ///

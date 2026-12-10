@@ -36,7 +36,9 @@ pub trait NonnegativeOrder: Accumulator {}
 /// Mathematical addition is associative, commutative and cancellative, and
 /// [`Accumulator::zero`] is its identity. Realised addition gives the exact
 /// mathematical result when representable; checked addition refuses other
-/// results. This does not imply represented closure, nonnegativity, a usable
+/// results. Successful replacement under this and the represented-difference
+/// law establishes the mathematical current sum; another refold order may
+/// still encounter an unrepresentable intermediate. This does not imply represented closure, nonnegativity, a usable
 /// difference, exact sharing or current stored aggregates.
 ///
 /// The trait is derived from [`Accumulator::Addition`]; it cannot be

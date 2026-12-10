@@ -253,7 +253,7 @@ fn declared_arithmetic_laws_select_replacement() {
     assert_eq!(Qualified(3).checked_sub(Qualified(8)), None);
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, PartialOrd)]
 pub(super) struct SparseExact(pub(super) u8);
 
 fn sparse_represented(value: u8) -> bool {
@@ -261,7 +261,7 @@ fn sparse_represented(value: u8) -> bool {
 }
 
 impl Accumulator for SparseExact {
-    type Consistency = Opaque;
+    type Consistency = crate::Exact;
     type Addition = ExactCancellativeAddition;
     type Difference = ExactRepresentedDifference;
     const DOMAIN: ValueDomain = ValueDomain::NonNegative;
@@ -289,6 +289,20 @@ impl Accumulator for SparseExact {
     }
 }
 
+impl Inspectable for SparseExact {
+    fn to_f64_approx(self) -> f64 {
+        f64::from(self.0)
+    }
+
+    fn from_f64(value: f64) -> Self {
+        [0u8, 1, 2, 3, 4, 5, 7, 8, 11]
+            .into_iter()
+            .find(|&candidate| f64::from(candidate).to_bits() == value.to_bits())
+            .map(Self)
+            .expect("test value has a sparse representation")
+    }
+}
+
 #[test]
 fn sparse_exact_remainder_requires_a_current_fold() {
     let old = [SparseExact(1), SparseExact(3), SparseExact(3)]
@@ -300,6 +314,20 @@ fn sparse_exact_remainder_requires_a_current_fold() {
     assert_eq!(old, SparseExact(7));
     assert_eq!(new, SparseExact(11));
     assert_eq!(crate::traits::checked_replacement(old, SparseExact(1), SparseExact(5)), None);
+    assert_eq!(
+        crate::traits::consistency::checked_fold([SparseExact(1), SparseExact(3), SparseExact(3)])
+            .unwrap()
+            .0,
+        old
+    );
+    assert!(crate::traits::consistency::checked_fold([SparseExact(3), SparseExact(3), SparseExact(1)]).is_err());
+    assert_eq!(
+        crate::traits::consistency::checked_fold([SparseExact(5), SparseExact(3), SparseExact(3)])
+            .unwrap()
+            .0,
+        new
+    );
+    assert!(crate::traits::consistency::checked_fold([SparseExact(3), SparseExact(3), SparseExact(5)]).is_err());
 }
 
 // ── Coordinate tests ────────────────────────────────────────

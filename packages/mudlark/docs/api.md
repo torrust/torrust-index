@@ -1491,7 +1491,7 @@ arithmetic is handled by `Observation<V>`.
 
 Every carrier must make equality at zero compatible with addition: whenever a represented `x == V::zero()`, adding `x` to a represented `a` compares equal to `a` when that sum is representable. Terminal eviction uses that equality for its zero-child shortcut. A custom equality that groups a non-identity value with zero violates this value-trait contract.
 
-Every custom accumulator names `Addition` and `Difference` separately. `Unspecified` makes no optional assertion; `ExactCancellativeAddition` asserts the exact-addition law, and `ExactRepresentedDifference` asserts represented difference under that law's premise. `AdditionLaw` and `DifferenceLaw` are sealed library traits; callers choose the provided law types rather than implementing new ones. A carrier may declare exact addition and leave difference unspecified, or make neither declaration. A difference declaration alone does not qualify a stored replacement. Observation plateaus use checked replacement from captured old and current contributions when both laws are declared and all required arithmetic succeeds; otherwise each affected key is freshly folded from its current basis. Numerical consistency policy owns comparison and certificates, not this arithmetic selection.
+Every custom accumulator names `Addition` and `Difference` separately. `Unspecified` makes no optional assertion; `ExactCancellativeAddition` asserts the exact-addition law, and `ExactRepresentedDifference` asserts represented difference under that law's premise. `AdditionLaw` and `DifferenceLaw` are sealed library traits; callers choose the provided law types rather than implementing new ones. A carrier may declare exact addition and leave difference unspecified, or make neither declaration. A difference declaration alone does not qualify a stored replacement. Observation plateaus use checked replacement from captured old and current contributions when both laws are declared and all required arithmetic succeeds; otherwise each affected key is freshly folded from its current basis. A successful replacement establishes the mathematical current aggregate even if a different fold order has an unrepresentable intermediate. A required fallback fold can itself refuse and cannot publish a partial aggregate. Numerical consistency policy owns comparison and certificates, not this arithmetic selection.
 
 | Custom carrier | `Consistency` | `Addition` | `Difference` | Present property bounds |
 |---|---|---|---|---|
@@ -1511,7 +1511,7 @@ The checker returns `InvariantReport { violations: Vec<String>,
 assessments: Vec<ConsistencyFinding> }`. Each finding has a predicate
 `site`, arithmetic `context` and `ConsistencyOutcome`: `Equal`,
 `WithinBound`, `Mismatch`, `InvalidArithmetic(String)` or
-`Indeterminate(String)`. Callers must inspect both fields. The
+`Indeterminate(String)`. An unavailable intermediate in an independent reference fold yields an `Indeterminate` finding with its site and arithmetic reason, without adding a violation solely for that failure; it is not a successful certificate. A completed wrong-total comparison, structural or copy failure, or independent arithmetic invalidity retains its failure assessment. Callers must inspect both fields. The
 signature is:
 
 ```rust
@@ -1620,7 +1620,7 @@ pub trait ExactDifference: Accumulator<Difference = ExactRepresentedDifference> 
 
 #### `ExactRealisedAddition`
 
-The mathematical operation is associative, commutative and cancellative, and `zero()` is its identity even outside the represented set. Realised addition gives the exact mathematical result when representable; checked addition reports other results as unavailable rather than rounding, saturating or wrapping. Regrouped finite folds agree when their required intermediates fit. This property does not assert represented closure, sign, order, a represented difference, exact sharing or current stored aggregates; a fallback fold can still fail. It is derived from `Accumulator::Addition = ExactCancellativeAddition` and cannot be implemented by hand.
+The mathematical operation is associative, commutative and cancellative, and `zero()` is its identity even outside the represented set. Realised addition gives the exact mathematical result when representable; checked addition reports other results as unavailable rather than rounding, saturating or wrapping. Regrouped finite folds agree when their required intermediates fit. This property does not assert represented closure, sign, order, a represented difference, exact sharing or current stored aggregates; a fallback fold can still fail. A successful checked replacement requires the separately declared represented-difference law and does not prove that every refold order executes. It is derived from `Accumulator::Addition = ExactCancellativeAddition` and cannot be implemented by hand.
 
 ```rust
 pub trait ExactRealisedAddition: Accumulator<Addition = ExactCancellativeAddition> {}

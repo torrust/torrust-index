@@ -162,9 +162,11 @@ use super::{
 /// > (§IDEA M-8.8) considers subtraction an independent opt-in
 /// > capability — the core observation/split/rebalance cycle needs
 /// > only `zero` + `add`.  This implementation bundles `sub` into
-/// > `Accumulator` for ergonomics: detached `Node::refinement()`,
-/// > reconstruction with hidden operands, and range queries use subtraction
-/// > pervasively, and every built-in type supports it.  Custom
+/// > `Accumulator` for ergonomics: scalar `Node::refinement()`,
+/// > reconstruction with hidden operands, and range queries use subtraction,
+/// > while graph extraction folds current child sums for refinement.
+/// > The fallible hidden-operand path uses `checked_sub`; every built-in type
+/// > supports both operations. Custom
 /// > types that logically lack subtraction can provide a panicking
 /// > stub.
 ///
@@ -285,11 +287,14 @@ pub trait Accumulator: Copy + PartialOrd + Debug + Default + Send + Sync + 'stat
     type Consistency: ConsistencyPolicy<Self>;
 
     /// Law asserted for represented addition; choose [`Unspecified`] when no
-    /// exact-addition assertion is justified.
+    /// exact-addition assertion is justified. The exact law does not guarantee
+    /// that every intermediate of a fallback fold is representable.
     type Addition: AdditionLaw;
 
     /// Law asserted for represented subtraction; choose [`Unspecified`] when
-    /// no exact-difference assertion is justified.
+    /// no exact-difference assertion is justified. A stored replacement needs
+    /// this law together with exact addition, and a failed replacement may
+    /// require a fresh fold that can itself refuse.
     type Difference: DifferenceLaw;
 
     /// Admissible sign of stored own values.

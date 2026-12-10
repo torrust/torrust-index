@@ -45,6 +45,10 @@
 //! | [`exact_evidence_has_no_layout_cost`] | Evidence and node layouts |
 //! | [`plateau_value_and_evidence_keys_survive_refolds`] | Multi-key normalization restores a missing value and evidence key before refolding |
 //! | [`diagnostic_folds_do_not_advance_mutation_count`] | Check arithmetic is excluded from mutation history |
+//! | [`sparse_reference_unavailability_is_indeterminate`] | Explicit fold orders separate unavailable checking from a completed mismatch |
+//! | [`scalar_reference_unavailability_is_indeterminate`] | The scalar checker also reports an unavailable reference without claiming corruption |
+//! | [`signed_replacement_survives_unavailable_reference_order`] | A valid signed replacement can coexist with an unavailable independent reference order |
+//! | [`unavailable_plateau_refold_interrupts_without_publication`] | A required unrepresentable fold reports its payload and retains an interrupted owner without publishing the key |
 //! | [`nested_observation_preserves_outer_count`] | A callback's second graph keeps its own count frame |
 //! | [`nested_count_scope_restores_after_unwind`] | Unwinding restores an enclosing frame |
 //! | [`nested_count_scope_restores_after_completion`] | Completed inner work stays in its own frame |
@@ -204,6 +208,135 @@ fn diagnostic_folds_do_not_advance_mutation_count() {
     assert_eq!(scope.finish(), Some(0));
 }
 
+#[test]
+fn sparse_reference_unavailability_is_indeterminate() {
+    use crate::tests::traits::SparseExact;
+    use crate::traits::consistency::{Tracked, erased};
+
+    let check = |parts: [SparseExact; 3], actual: SparseExact| {
+        let mut report = InvariantReport::default();
+        crate::invariants::assess_tracked_fold(
+            "sparse reference",
+            parts.map(Tracked::leaf_for_test),
+            Tracked::leaf_for_test(actual),
+            &erased(),
+            RelationKind::Sum,
+            &mut report,
+        );
+        report
+    };
+    let complete = check([SparseExact(1), SparseExact(3), SparseExact(3)], SparseExact(7));
+    assert_eq!(complete.assessments[0].outcome, ConsistencyOutcome::Equal);
+
+    let unavailable = check([SparseExact(3), SparseExact(3), SparseExact(1)], SparseExact(7));
+    assert_eq!(unavailable.violations, Vec::<String>::new());
+    assert!(matches!(
+        &unavailable.assessments[0].outcome,
+        ConsistencyOutcome::Indeterminate(reason) if reason == "checked addition is not representable"
+    ));
+    assert_eq!(unavailable.assessments[0].site, "sparse reference");
+
+    let mismatch = check([SparseExact(1), SparseExact(3), SparseExact(3)], SparseExact(8));
+    assert_eq!(mismatch.assessments[0].outcome, ConsistencyOutcome::Mismatch);
+    assert!(mismatch.violations[0].starts_with("sparse reference:"));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn scalar_reference_unavailability_is_indeterminate() {
+    use crate::tests::traits::SparseExact;
+
+    let mut report = InvariantReport::default();
+    crate::invariants::assess_fold(
+        "scalar sparse reference",
+        [SparseExact(3), SparseExact(3), SparseExact(1)],
+        SparseExact(7),
+        &crate::traits::consistency::erased(),
+        RelationKind::Sum,
+        &mut report,
+    );
+    assert_eq!(report.violations, Vec::<String>::new());
+    assert!(matches!(
+        &report.assessments[0].outcome,
+        ConsistencyOutcome::Indeterminate(reason) if reason == "checked addition is not representable"
+    ));
+}
+
+#[test]
+fn signed_replacement_survives_unavailable_reference_order() {
+    assert_eq!(
+        checked_fold([Thirds(0), Thirds(i64::MAX), Thirds(-i64::MAX)]).unwrap().0,
+        Thirds(0)
+    );
+    let current = crate::traits::checked_replacement(Thirds(0), Thirds(0), Thirds(1));
+    assert_eq!(current, Some(Thirds(1)));
+    assert_eq!(
+        checked_fold([Thirds(1), Thirds(-i64::MAX), Thirds(i64::MAX)]).unwrap().0,
+        current.unwrap()
+    );
+    assert_eq!(
+        checked_fold([Thirds(1), Thirds(i64::MAX), Thirds(-i64::MAX)]),
+        Err("checked addition is not representable".to_string())
+    );
+
+    let mut report = InvariantReport::default();
+    crate::invariants::assess_tracked_fold(
+        "signed reference",
+        [Thirds(1), Thirds(i64::MAX), Thirds(-i64::MAX)].map(crate::traits::consistency::Tracked::leaf_for_test),
+        crate::traits::consistency::Tracked::leaf_for_test(current.unwrap()),
+        &crate::traits::consistency::erased(),
+        RelationKind::Sum,
+        &mut report,
+    );
+    assert_eq!(report.violations, Vec::<String>::new());
+    assert!(matches!(
+        &report.assessments[0].outcome,
+        ConsistencyOutcome::Indeterminate(reason) if reason == "checked addition is not representable"
+    ));
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+#[test]
+fn unavailable_plateau_refold_interrupts_without_publication() {
+    use crate::tests::traits::SparseExact;
+
+    let mut graph: GvGraph<u64, SparseExact, 8> = GvGraph::new(Config {
+        split_threshold: SparseExact(2),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    });
+    graph.observe(42, SparseExact(3));
+    let key = *graph.plateaus.keys().next().expect("plateau key");
+    let before = graph.plateau_sum_pair(key).parts().0;
+    let root = graph.gnodes.get(graph.g_root.index());
+    let left = root.left.expect("split left child");
+    let right = root.right.expect("split right child");
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        graph.with_test_mutation(|scope| {
+            scope.arm();
+            scope.gnodes.get_mut(left.index()).set_sum_center_for_test(SparseExact(3));
+            scope.gnodes.get_mut(right.index()).set_sum_center_for_test(SparseExact(3));
+            scope.plateau_basis = crate::plateau::PlateauBasis::new();
+            scope.plateau_basis.insert(key, left);
+            scope.plateau_basis.insert(key, right);
+            scope.recompute_plateau(&key);
+            scope.complete();
+        });
+    }));
+    let payload = result.expect_err("unrepresentable required fold must refuse");
+    assert_eq!(
+        panic_text(&*payload),
+        "recompute_plateau: required current-basis fold is not representable"
+    );
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
+    assert_eq!(graph.plateau_sum_pair(key).parts().0, before);
+}
+
 // Preserve the exact graph storage fields for the footprint assertion.
 struct ExactGraphStorage<C: crate::Coordinate, V: Accumulator, E> {
     _commit_state: crate::graph::CommitState,
@@ -237,8 +370,8 @@ struct Thirds(i64);
 
 impl Accumulator for Thirds {
     type Consistency = Exact;
-    type Addition = crate::Unspecified;
-    type Difference = crate::Unspecified;
+    type Addition = crate::ExactCancellativeAddition;
+    type Difference = crate::ExactRepresentedDifference;
     const DOMAIN: ValueDomain = ValueDomain::Signed;
     fn zero() -> Self {
         Self(0)

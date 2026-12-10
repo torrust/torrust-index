@@ -28,7 +28,7 @@
 //! | Test | Invariant |
 //! |------|-----------|
 //! | [`catches_g_i1_summation`] | G-I1 (summation) |
-//! | [`catches_g_i1_checked_overflow`] | Unrepresentable unsigned recomputation |
+//! | [`catches_g_i1_checked_overflow`] | Located indeterminacy for unrepresentable unsigned reference |
 //! | [`catches_g_i4_entry_consistency`] | G-I4 (entry consistency) |
 //!
 //! ## V-tree invariants
@@ -160,7 +160,15 @@ fn catches_g_i1_checked_overflow() {
         report
             .assessments
             .iter()
-            .any(|finding| finding.site == "C01" && matches!(finding.outcome, crate::ConsistencyOutcome::InvalidArithmetic(_)))
+            .any(|finding| finding.site == "C01" && matches!(&finding.outcome, crate::ConsistencyOutcome::Indeterminate(reason) if reason.contains("checked addition is not representable")))
+    );
+    // The child's completed replay still detects its corrupt stored sum;
+    // only the parent's unavailable reference is indeterminate.
+    assert!(
+        report
+            .assessments
+            .iter()
+            .any(|finding| { finding.site == "C01" && finding.outcome == crate::ConsistencyOutcome::Mismatch })
     );
 }
 

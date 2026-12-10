@@ -2901,7 +2901,7 @@ Unless the table says otherwise, a property's laws concern the type's realised o
 | **Exact Overlap Carrier** | Contour-range energy (§CR.10.5) | The type names a carrier $E$ with exact realised arithmetic, whose mathematical domain is a commutative group. It also names an injective map $\iota$ from represented ledger values into $E$, with $\iota(a + b) = \iota(a) + \iota(b)$ whenever $a + b$ is represented. $E$ represents every plateau energy and cross-plateau energy of every coherent state the type admits. | Realised ledger addition is exact on represented values |
 | **Rounded Overlap Carrier** | Contour-range energy (§CR.10.5) | The type names a signed binary floating carrier $E$ that holds each represented ledger value exactly. Both quantities are computed in $E$ by rounded arithmetic, and a result may be infinite. Where an operation has no defined result, the quantity has no numeric value. The realisation reports this either as a not-a-number value of $E$ or as an explicit unavailable outcome. A not-a-number value reported this way marks an undefined derived result, not invalid stored state (§6.2.1). | Ledger values are binary floating values |
 
-A consistency policy (§2.9.1) governs comparison and certificates, not arithmetic. It says nothing about which properties a type asserts. A captured stored-change computation may establish the required current-fold value under both Exact Realised Addition and Exact Difference; otherwise current parts are folded. An opaque policy does not exclude a declared property.
+A consistency policy (§2.9.1) governs comparison and certificates, not arithmetic. It says nothing about which properties a type asserts. A successful captured stored-change computation under both Exact Realised Addition and Exact Difference establishes the mathematical value of the current parts even when another refold order has an unrepresentable intermediate. Otherwise current parts are folded; this fallback can itself refuse. An opaque policy does not exclude a declared property, and an unavailable independent reference leaves the relation indeterminate rather than certifying it.
 
 ### 8.9 Propagation Helpers
 
@@ -5697,7 +5697,7 @@ Ordinary usable state and degraded retained state are distinct. An interruption 
 The usable-graph requirements $U$:
 - **(U1) Topology.** The G-Tree is a G-shape (§7.2) satisfying G-I3. The V-Tree satisfies V-I0, V-I2 and V-I5, with two-way links and every V-node reachable. Entries and G-nodes correspond both ways (V-I4, and G-I4 or copy coherence).
 - **(U2) Flags.** V-I6, V-I6b and V-I7.
-- **(U3) Current aggregates and policy certificates.**
+- **(U3) Current aggregates and policy certificates.** A permitted stored-change computation under both exact declarations establishes the mathematical current value without asserting that every realised refold is available. The consistency policy determines whether that value can be certified. A required fold that cannot complete does not publish an aggregate.
   - *Exact:* every stored aggregate is current and, under A-I1's premises, representable.
   - *Rounded:* every stored aggregate is a fresh fold of the stored parts, and each certificate (§6.2.1) is valid or marked unavailable.
   - *Opaque:* every stored aggregate is a fresh fold of the stored parts, with no numerical certification claimed.

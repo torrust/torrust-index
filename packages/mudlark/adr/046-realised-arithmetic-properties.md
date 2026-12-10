@@ -39,6 +39,8 @@ Consistency-policy selection does not automatically implement a property. A type
 
 For a captured prior aggregate, let `a` be the replaced old part, `F` the fold of the other current parts and `d` the checked difference between the prior aggregate and `a`. Then `a+d=a+F`; mathematical cancellation under Exact Realised Addition gives `d=F`. A missing represented remainder cannot justify replacement; the current parts must be folded instead.
 
+A fallback attempts to evaluate the authoritative current parts; it does not guarantee that each intermediate is represented. Under both exact declarations, a successful captured-part replacement establishes the mathematical current aggregate even if a different fold order is unavailable. If a required fallback cannot complete, the operation reports failure and follows the mutation boundary's defined aftermath. It neither publishes a partial aggregate nor substitutes a different arithmetic meaning. Cancellation establishes a represented remainder when subtraction succeeds, and exact addition then establishes the replacement total; neither law establishes represented closure. A-I1 supplies separate sufficient premises for designated-fold representability. A partial published fallback, an assumption that successful replacement makes every fold order executable, or readiness restored after an armed unfinished fallback would falsify this rule.
+
 **DC-046-6 — Law declarations and derived properties.** Every accumulator selects sealed library-owned `Addition` and `Difference` laws. `Unspecified` asserts no optional arithmetic law; `ExactCancellativeAddition` asserts Exact Realised Addition; `ExactRepresentedDifference` asserts Exact Difference. The property traits are derived from those associations and cannot be implemented independently. Exact addition may be declared without represented difference, and a difference declaration alone does not authorize stored replacement. Both qualifying declarations select a checked replacement from captured old and new parts, with an authoritative fresh fold if a required check refuses; all other combinations use the general fold. A numerical consistency policy does not supply an arithmetic declaration. The declarations name mathematical assertions rather than algorithms, and no existing operation acquires a required property bound.
 
 **DC-046-2 — General paths remain available.**
@@ -47,6 +49,7 @@ For a captured prior aggregate, let `a` be the replaced old part, `F` the fold o
 - Current, disjoint sibling sums may be reused.
 - Exact Realised Addition together with Exact Difference permits updates from captured prior values and actual stored changes.
 - If a required difference is unavailable, recompute from authoritative current parts.
+- A required fresh fold can itself refuse when an intermediate is unrepresentable; such a failure follows the mutation boundary and publishes no partial aggregate.
 - Extraction of refinement folds the children’s sums rather than subtracting own value from total.
 - Truncated detached reconstruction retains its separate subtraction requirement: absent hidden operands cannot be recovered by refolding.
 

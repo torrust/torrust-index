@@ -758,6 +758,12 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     ///
     /// No-op if the plateau has no basis elements (caller should
     /// remove the `BTreeMap` entry instead).
+    ///
+    /// # Panics
+    ///
+    /// Panics if a required current-basis fold has an unrepresentable
+    /// intermediate. No value or evidence for this key is published on that
+    /// path; an armed mutation retains its interrupted state.
     #[cfg(feature = "dynamic-contour-tracking")]
     pub(crate) fn recompute_plateau(&mut self, key: &BasisEdge<C>) {
         let elements = self.plateau_basis.basis_elements(key);
@@ -768,7 +774,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         let first = *elements.iter().next().unwrap();
         let mut min_lo = self.gnodes.get(first.index()).lo;
         let mut max_hi = self.gnodes.get(first.index()).end(N);
-        let mut tracked = crate::traits::consistency::Tracked::zero();
+        let mut tracked: crate::traits::consistency::Tracked<V> = crate::traits::consistency::Tracked::zero();
         let mut depth = 0u32;
 
         for &gid in elements {
@@ -781,7 +787,14 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
             if g.end(N).total_cmp(&max_hi) == std::cmp::Ordering::Greater {
                 max_hi = g.end(N);
             }
-            tracked = tracked.add(g.sum_pair());
+            let contribution = g.sum_pair();
+            assert!(
+                tracked.parts().0.checked_add(contribution.parts().0).is_some(),
+                "recompute_plateau: required current-basis fold is not representable"
+            );
+            // Retain the tracked operation after the representability check:
+            // it records the rounding stage and carries both input radii.
+            tracked = tracked.add(contribution);
 
             // Depth: contour depth contributed by this basis element.
             // Terminal / Semi-internal: own depth.

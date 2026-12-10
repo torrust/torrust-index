@@ -38,9 +38,11 @@ pub enum ConsistencyOutcome {
     WithinBound,
     /// Certified values disagree.
     Mismatch,
-    /// Checked arithmetic could not represent a result.
+    /// Independently established arithmetic invalidity, beyond an unavailable
+    /// reference fold.
     InvalidArithmetic(String),
-    /// The available evidence cannot establish the relation.
+    /// The available evidence cannot establish the relation, including when
+    /// an independent reference fold has an unrepresentable intermediate.
     Indeterminate(String),
 }
 
@@ -61,7 +63,8 @@ pub struct ConsistencyFinding {
 pub struct InvariantReport {
     /// Diagnostic structural or numerical failures. Text may change and is not a format to parse.
     pub violations: Vec<String>,
-    /// Every numerical assessment, including indeterminate ones.
+    /// Every numerical assessment, including indeterminate ones. An empty
+    /// violation list alone does not certify every assessed relation.
     pub assessments: Vec<ConsistencyFinding>,
 }
 
@@ -149,11 +152,10 @@ pub(crate) fn assess_tracked_fold<V: Accumulator>(
             assess_tracked(site, expected, actual, evidence, stages, kind, report);
         }
         Err(reason) => {
-            report.violations.push(format!("{site}: {reason}"));
             report.assessments.push(ConsistencyFinding {
                 site,
                 context: format!("actual={:?}, evidence={evidence:?}", actual.parts().0),
-                outcome: ConsistencyOutcome::InvalidArithmetic(reason),
+                outcome: ConsistencyOutcome::Indeterminate(reason),
             });
         }
     }
@@ -171,11 +173,10 @@ pub(crate) fn assess_fold<V: Accumulator>(
     match checked_fold(values) {
         Ok((expected, stages)) => assess(site, expected, actual, evidence, stages, kind, report),
         Err(reason) => {
-            report.violations.push(format!("{site}: {reason}"));
             report.assessments.push(ConsistencyFinding {
                 site,
                 context: format!("actual={actual:?}, evidence={evidence:?}"),
-                outcome: ConsistencyOutcome::InvalidArithmetic(reason),
+                outcome: ConsistencyOutcome::Indeterminate(reason),
             });
         }
     }
