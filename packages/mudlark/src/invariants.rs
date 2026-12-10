@@ -499,7 +499,6 @@ fn check_invariants<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
 ) -> (InvariantReport, Vec<String>) {
     let mut report = InvariantReport::default();
     let mut errors: Vec<String> = Vec::new();
-    let evidence = graph.consistency_snapshot();
 
     for (index, node) in graph.gnodes().iter_occupied() {
         if node.own_value().partial_cmp(&node.own_value()).is_none()
@@ -509,7 +508,11 @@ fn check_invariants<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
         }
     }
 
-    check_g_geometry(graph, &mut errors);
+    if !check_g_geometry(graph, &mut errors) {
+        errors.push("Checker scope: later structural and numerical checks withheld after invalid G geometry".to_owned());
+        return (report, errors);
+    }
+    let evidence = graph.consistency_snapshot();
     check_g_i1_summation(graph, &evidence, &mut report);
     check_g_i2_variable_fanout(graph, &mut errors);
     check_g_i4_entry_consistency(graph, &evidence, &mut errors, &mut report);
@@ -552,55 +555,59 @@ fn check_invariants<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
 fn check_g_geometry<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     graph: &GvGraph<C, V, N>,
     errors: &mut Vec<String>,
-) {
-    let root = graph.gnodes().get(graph.g_root().index());
-    if root.lo != C::zero() || root.depth != 0 || root.parent.is_some() {
-        errors.push(format!(
-            "G geometry: root has start {:?}, depth {}, parent {:?}",
-            root.lo, root.depth, root.parent
-        ));
-    }
-    for (index, parent) in graph.gnodes().iter_occupied() {
-        if parent.depth > N {
-            errors.push(format!("G geometry: node {index} has depth {} above {N}", parent.depth));
+) -> bool {
+    use std::collections::HashSet;
+
+    let initial_errors = errors.len();
+    let gnodes = graph.gnodes();
+    let mut visited = HashSet::new();
+    let mut stack = vec![(graph.g_root, C::zero(), 0, None)];
+
+    while let Some((pointer, expected_start, expected_depth, expected_parent)) = stack.pop() {
+        let index = pointer.index();
+        if !gnodes.is_occupied(index) {
+            errors.push(format!("G geometry: node {index} is unoccupied"));
             continue;
         }
-        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| C::cell_end(parent.lo, parent.depth, N))).is_err() {
+        if !visited.insert(index) {
+            errors.push(format!("G geometry: repeated visit to node {index}"));
+            continue;
+        }
+        let node = gnodes.get(index);
+        if node.lo.total_cmp(&expected_start).is_ne() || node.depth != expected_depth || node.parent != expected_parent {
             errors.push(format!(
-                "G geometry: node {index} has misaligned or invalid start {:?}",
-                parent.lo
+                "G geometry: node {index} has start {:?}, depth {}, parent {:?}; expected {:?}, {}, {:?}",
+                node.lo, node.depth, node.parent, expected_start, expected_depth, expected_parent
             ));
             continue;
         }
-        let Some(midpoint) = C::midpoint(parent.lo, parent.depth, N) else {
-            if parent.left.is_some() || parent.right.is_some() {
+        if node.depth == N {
+            if node.left.is_some() || node.right.is_some() {
                 errors.push(format!("G geometry: final node {index} has children"));
             }
             continue;
+        }
+        let Some(midpoint) = C::midpoint(expected_start, expected_depth, N) else {
+            errors.push(format!("G geometry: node {index} has no midpoint before final depth"));
+            continue;
         };
-        for (side, child_id, expected_start) in [("left", parent.left, parent.lo), ("right", parent.right, midpoint)] {
-            if let Some(child_id) = child_id {
-                if !graph.gnodes().is_occupied(child_id.index()) {
-                    errors.push(format!(
-                        "G geometry: {side} child {} of {index} is unoccupied",
-                        child_id.index()
-                    ));
-                    continue;
-                }
-                let child = graph.gnodes().get(child_id.index());
-                if child.depth != parent.depth + 1 || child.lo != expected_start {
-                    errors.push(format!(
-                        "G geometry: {side} child {} of {index} has start {:?}, depth {}; expected {:?}, {}",
-                        child_id.index(),
-                        child.lo,
-                        child.depth,
-                        expected_start,
-                        parent.depth + 1
-                    ));
+        for (side, child, child_start) in [("left", node.left, expected_start), ("right", node.right, midpoint)] {
+            if let Some(child) = child {
+                if gnodes.is_occupied(child.index()) {
+                    stack.push((child, child_start, expected_depth + 1, Some(pointer)));
+                } else {
+                    errors.push(format!("G geometry: {side} child {} of {index} is unoccupied", child.index()));
                 }
             }
         }
     }
+
+    for (index, _) in gnodes.iter_occupied() {
+        if !visited.contains(&index) {
+            errors.push(format!("G geometry: occupied node {index} is unreachable from the root"));
+        }
+    }
+    errors.len() == initial_errors
 }
 
 fn check_g_i1_summation<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(

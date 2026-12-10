@@ -71,6 +71,10 @@ macro_rules! signed_float {
         }
 
         impl Proratable for $wrapper {
+            fn checked_partition_half(self) -> Option<(Self, Self)> {
+                let (left, right) = <$inner as Proratable>::checked_partition_half(self.0)?;
+                Some((Self(left), Self(right)))
+            }
             fn prorate(self, portion: u64, total: u64) -> Self {
                 Self(<$inner as Proratable>::prorate(self.0, portion, total))
             }

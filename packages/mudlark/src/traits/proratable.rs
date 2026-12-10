@@ -97,6 +97,40 @@ pub trait Proratable: Accumulator {
     #[must_use]
     fn prorate(self, portion: u64, total: u64) -> Self;
 
+    /// Partition a background into geometric left and right contributions.
+    ///
+    /// The provided implementation takes the existing half-share and obtains
+    /// the right contribution by checked subtraction. Built-in unsigned
+    /// values therefore place an odd unit on the right. Built-in floats
+    /// override this method to return two copies of their rounded half,
+    /// including for infinite values.
+    ///
+    /// `None` means this chosen operation cannot represent both parts; it
+    /// does not establish that no other mathematical partition exists.
+    /// Exact custom implementations returning a pair must realise
+    /// `left + right = self`, with nonnegative parts in a nonnegative domain.
+    /// Rounded implementations document their subdivision. An overriding
+    /// implementation returns the geometric left part first. A custom rounded
+    /// carrier retaining this default can obtain an undefined right part for
+    /// an infinite input and should override it if its prior halving needs
+    /// preservation. This operation adds no optional arithmetic-property
+    /// requirement and does not infer a property from consistency policy.
+    /// User arithmetic panics are not caught.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use torrust_mudlark::Proratable;
+    /// assert_eq!(11u64.checked_partition_half(), Some((5, 6)));
+    /// assert_eq!(f64::INFINITY.checked_partition_half(), Some((f64::INFINITY, f64::INFINITY)));
+    /// ```
+    #[must_use]
+    fn checked_partition_half(self) -> Option<(Self, Self)> {
+        let left = self.prorate(1, 2);
+        let right = self.checked_sub(left)?;
+        Some((left, right))
+    }
+
     /// Scale by a floating-point ratio.
     ///
     /// Used by range-query overlap calculation where the overlap
@@ -146,6 +180,12 @@ impl_proratable_uint!(u8, u16, u32, u64, u128);
 
 impl Proratable for f32 {
     #[inline]
+    fn checked_partition_half(self) -> Option<(Self, Self)> {
+        let half = self.prorate(1, 2);
+        Some((half, half))
+    }
+
+    #[inline]
     #[allow(clippy::cast_precision_loss)]
     fn prorate(self, portion: u64, total: u64) -> Self {
         if total == 0 {
@@ -162,6 +202,12 @@ impl Proratable for f32 {
 }
 
 impl Proratable for f64 {
+    #[inline]
+    fn checked_partition_half(self) -> Option<(Self, Self)> {
+        let half = self.prorate(1, 2);
+        Some((half, half))
+    }
+
     #[inline]
     #[allow(clippy::cast_precision_loss)]
     fn prorate(self, portion: u64, total: u64) -> Self {

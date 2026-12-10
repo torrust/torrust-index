@@ -8,7 +8,7 @@ The target removes public `Config` struct literals and its `budget`, `depth_evic
 
 For the selected plain-node-count policy, a target of $N$ nodes requires $H\geq2N+1$ to reserve room for structural creation and unrestricted restoration outside maintenance. A policy input $Q$ alone derives $H=2Q+1$ and $L=Q$; removing an explicit hard input retains that derived ceiling while $Q$ remains. The readout distinguishes explicit and derived sources even when their numeric ceilings are equal. Runtime hard-limit installation requires a policy input and checks the prospective pair before publication. A lower policy target completes maintenance before the new tuple is published. A refusal before the first write leaves ready ownership; an interruption after commit begins yields degraded ownership, including a reported failure distinct from an unwind. These are selected behavior, not current callable signatures.
 
-`NonnegativeOrder`, `ExactRealisedAddition`, `ExactDifference` and `BoundedShare` are available optional properties refining existing operations without changing their base contracts. Addition and difference properties are derived from required sealed law associations; unsigned built-ins declare both exact laws. Observation plateau maintenance dispatches on the two arithmetic declarations; other graph algorithms do not acquire a property requirement from them. The sealed consistency policy controls numerical evidence, and sampling depends on its weight capability separately. The overlap-provider traits and contour-carrier migration remain selected targets. The selected integer reconstruction partition conserves representable mass by assigning an odd remainder to a fixed geometric side. The selected contour result embeds ledger energy into a sufficient overlap carrier before accumulating plateau energy or computing cross energy; current fields still use the ledger type.
+`NonnegativeOrder`, `ExactRealisedAddition`, `ExactDifference` and `BoundedShare` are available optional properties refining existing operations without changing their base contracts. Addition and difference properties are derived from required sealed law associations; unsigned built-ins declare both exact laws. Observation plateau maintenance dispatches on the two arithmetic declarations; other graph algorithms do not acquire a property requirement from them. The sealed consistency policy controls numerical evidence, and sampling depends on its weight capability separately. The overlap-provider traits and contour-carrier migration remain selected targets. Integer reconstruction now conserves represented mass for additive-consistent images with representable totals by assigning an odd remainder to the geometric right half. Validation checks both-visible total identity for declared exact addition; other carriers receive no exact-total certificate. The selected contour result embeds ledger energy into a sufficient overlap carrier before accumulating plateau energy or computing cross energy; current fields still use the ledger type.
 
 The definitive specification for the public surface of the `torrust-mudlark` crate.
 Everything listed here is intentionally public. Everything else is
@@ -412,16 +412,32 @@ Graph-backed reconstruction returns `GraphNeedsRevalidation` for an interrupted 
 It silently clamps a negative residual only within its certified bound
 and refuses one beyond that bound; exact nonnegative values are never
 clamped. Signed residuals remain computed, including negative values,
-even without numerical evidence. Integer
-pro-rating truncates, and floating arithmetic may round at each step.
+even without numerical evidence. Integer subdivision uses complementary
+geometric halves; floating subdivision retains rounded halves and private
+evidence. A failed selected partition reports `UnrepresentablePartition`.
+Performed image totals, reconstruction additions and extraction child folds
+use checked arithmetic. Floating arithmetic may round at each step.
 Reconstruction partitions the domain; cost: $O(n \log n + K)$ where
 $n$ = visible PEWEI nodes at layers $\leq$ `max_layer` and
-$K$ = output span count). A successful geometry validation establishes
-cell identities, not arithmetic history. A serde round trip preserves
+$K$ = output span count). Validation independently checks subtraction of
+each visible child from the post-baseline remainder, as well as both
+children together. An unavailable step refuses the image through
+`GeometryError`. For declared exact addition, validation also compares
+checked baseline and child contributions with each both-visible stored
+total; an unavailable fold refuses validation. Other carriers receive no
+exact-total certificate. Validation does not certify arithmetic history.
+A serde round trip preserves
 the scalar fields but cannot recreate the graph's private certificate.
 Hosts storing positional payloads dispatch on an outer format version
 before decoding `Pewei`; `geometry_version = 2` is required within the
 new payload. There is no exact graph continuation image API.
+Graph geometry checking confirms root and child occupancy and canonical
+start, depth, and parent identity before deriving midpoints or traversing
+descendants. Rejected geometry returns findings plus an explicit
+withheld-check marker. All later structural and numerical checks are skipped;
+absent assessments do not certify sums. Float `Coordinate::midpoint` and `cell_end` reject
+negative-zero cell starts in every profile, including final cells, while
+generated starts use canonical positive zero.
 
 > **Reconstruction is additive, not replacement.** Each output
 > `Span` carries the **fully-summed** intensity at that region:
@@ -793,7 +809,8 @@ reconstruction. `GraphNeedsRevalidation` refuses graph-backed reconstruction for
 `InvalidGeometry(GeometryError)` carries image validation
 failure or an internal reconstructed span depth that cannot fit `u32`;
 `UnrepresentableSubtraction` denotes a checked subtraction that
-cannot be represented; `UnrepresentableAddition` denotes a performed
+cannot be represented; `UnrepresentablePartition` denotes an unavailable
+selected half-partition; `UnrepresentableAddition` denotes a performed
 detached addition that cannot be represented. `NegativeExact`, `NegativeBeyondBound` and
 `NegativeWithoutEvidence` distinguish the three nonnegative-domain
 refusals; `InvalidEvidenceBinding` guards the private graph-backed image
@@ -1139,7 +1156,9 @@ emitted.
 `extract_to(K)` limits the BFS to V-Tree depths `0..=K` — layers
 beyond `K` are absent. The resulting `Pewei` carries
 `v_depth_limit: Some(K)` when truncation occurred, `None` otherwise.
-(ADR-M-041, DC-041-1/DC-041-2.)
+(ADR-M-041, DC-041-1/DC-041-2.) An unavailable transition-child fold
+panics with `GvGraph::extract_to(): unrepresentable detached addition`
+through either scalar extraction method.
 
 Cost: $O(L_K + S_K)$ where $L_K$ and $S_K$ are V-entries and
 V-structural nodes at depths $\leq K$. For `extract()`,
@@ -1587,9 +1606,12 @@ Fractional subdivision — required by `range_sum()`,
 ```rust
 pub trait Proratable: Accumulator {
     fn prorate(self, portion: u64, total: u64) -> Self;
+    fn checked_partition_half(self) -> Option<(Self, Self)>; // provided
     fn scale_by(self, ratio: f64) -> Self;
 }
 ```
+
+`checked_partition_half` returns geometric left and right parts. Its provided form computes `left = prorate(1, 2)` and obtains `right` by checked subtraction. Built-in unsigned values therefore preserve odd units on the right; floats and signed float wrappers return two copies of their existing rounded half. Exact custom overrides return a pair whose realised sum equals the input, with nonnegative parts in a nonnegative domain. Rounded overrides document their subdivision. `None` means the selected operation cannot represent both parts, without ruling out another mathematical partition. No optional arithmetic declaration or consistency policy selects this operation; user arithmetic panics are not caught.
 
 #### `Inspectable`
 

@@ -962,18 +962,29 @@ impl<V: Accumulator> Tracked<V> {
         Some(Self { center, radius })
     }
 
-    pub(crate) fn prorate_half(self) -> Self
+    pub(crate) fn checked_partition_half(self) -> Option<(Self, Self)>
     where
         V: crate::traits::Proratable,
     {
-        let center = self.center.prorate(1, 2);
-        let radius = <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius::prorate_half(
-            RadiusPermit(()),
-            self.center,
-            self.radius,
-            center,
-        );
-        Self { center, radius }
+        let (left, right) = self.center.checked_partition_half()?;
+        let radius_for = |center| {
+            <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius::prorate_half(
+                RadiusPermit(()),
+                self.center,
+                self.radius,
+                center,
+            )
+        };
+        Some((
+            Self {
+                center: left,
+                radius: radius_for(left),
+            },
+            Self {
+                center: right,
+                radius: radius_for(right),
+            },
+        ))
     }
 
     pub(crate) fn negative_within_bound(self) -> Option<bool> {

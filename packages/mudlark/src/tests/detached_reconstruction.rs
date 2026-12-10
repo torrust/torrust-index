@@ -15,6 +15,8 @@
 //!   method delegates refusal to a documented panic.
 //! - `fresh_local_image_producer_bounds_survive_eviction_and_truncation`:
 //!   extracted transitions match fresh G folds and satisfy the reserved local producer bound.
+//! - `checked_extraction_refuses_unavailable_child_sum`:
+//!   scalar extraction declares the checked child-fold refusal.
 //! - `graph_extraction_refolds_refinement_without_subtraction`:
 //!   bounded and scalar graph extraction use current child sums when subtraction refuses.
 //! - `bounded_reconstruction_extracts_only_requested_layers`:
@@ -28,6 +30,7 @@ use crate::{Endpoint, SignedF32};
 
 thread_local! {
     static REFUSE_REFINEMENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static REFUSE_CHILD_SUM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn panic_text(payload: &(dyn std::any::Any + Send)) -> &str {
@@ -79,7 +82,11 @@ impl crate::Accumulator for RefusingValue {
         Self(self.0 + right.0)
     }
     fn checked_add(self, right: Self) -> Option<Self> {
-        self.0.checked_add(right.0).map(Self)
+        if REFUSE_CHILD_SUM.with(std::cell::Cell::get) {
+            None
+        } else {
+            self.0.checked_add(right.0).map(Self)
+        }
     }
     fn sub(self, right: Self) -> Self {
         self.checked_sub(right).unwrap()
@@ -142,6 +149,30 @@ fn graph_extraction_refolds_refinement_without_subtraction() {
     let bounded = bounded.expect("child refinement does not require subtraction");
     assert_eq!(bounded.image.layers, plain.layers);
     assert!(transition_layer < bounded.image.layers.len());
+}
+
+#[test]
+fn checked_extraction_refuses_unavailable_child_sum() {
+    let mut graph: crate::GvGraph<u64, RefusingValue, 8> = crate::GvGraph::new(crate::Config {
+        split_threshold: RefusingValue(5),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    });
+    graph.observe(42, RefusingValue(10));
+    graph.observe(200, RefusingValue(10));
+    assert!(graph.extract().layers.iter().any(|layer| !layer.transitions.is_empty()));
+    REFUSE_CHILD_SUM.with(|flag| flag.set(true));
+    let error = graph.extract_internal::<false>(u32::MAX).err();
+    assert_eq!(error, Some(ReconstructionError::UnrepresentableAddition));
+    let panic = std::panic::catch_unwind(|| graph.extract()).expect_err("scalar extraction refuses unavailable child sum");
+    REFUSE_CHILD_SUM.with(|flag| flag.set(false));
+    assert_eq!(
+        panic_text(&*panic),
+        "GvGraph::extract_to(): unrepresentable detached addition"
+    );
 }
 
 #[test]
@@ -345,6 +376,15 @@ fn bounded_image(left_visible: bool) -> BoundSnapshot<u64, f32> {
 
 #[test]
 fn rounded_residuals_use_bound_in_both_orientations() {
+    let smallest = f32::from_bits(1);
+    let (_, right) = Tracked::leaf_for_test(smallest).checked_partition_half().unwrap();
+    let (center, radius) = right.parts();
+    assert_eq!(center, 0.0);
+    assert!(crate::traits::consistency::radius_covers_reference(
+        center,
+        radius,
+        f64::from(smallest) / 2.0,
+    ));
     for left_visible in [true, false] {
         let spans = bounded_image(left_visible).try_reconstruct(1).unwrap();
         assert_eq!(spans.len(), 2);
@@ -356,8 +396,13 @@ fn rounded_residuals_use_bound_in_both_orientations() {
         let baseline = Tracked::leaf_for_test(2f32.powi(-24));
         let visible = Tracked::leaf_for_test(1.0f32);
         let total = baseline.add(visible);
-        let half_background = baseline.prorate_half();
-        let hidden_value = half_background.add(total.checked_sub(baseline).unwrap().checked_sub(visible).unwrap());
+        let (left_half, right_half) = baseline.checked_partition_half().unwrap();
+        let (visible_background, hidden_background) = if left_visible {
+            (left_half, right_half)
+        } else {
+            (right_half, left_half)
+        };
+        let hidden_value = hidden_background.add(total.checked_sub(baseline).unwrap().checked_sub(visible).unwrap());
         let (hidden_center, hidden_radius) = hidden_value.parts();
         assert!(crate::traits::consistency::radius_covers_reference(
             hidden_center,
@@ -370,7 +415,7 @@ fn rounded_residuals_use_bound_in_both_orientations() {
             hidden_radius,
             0.0
         ));
-        let visible_value = half_background.add(visible);
+        let visible_value = visible_background.add(visible);
         let (visible_center, visible_radius) = visible_value.parts();
         assert!(crate::traits::consistency::radius_covers_reference(
             visible_center,

@@ -345,4 +345,4 @@ never worse than the full BFS.
 
 ## Selected 2.0 amendment
 
-Geometry and full/truncated extraction equivalence remain. Both reconstruction paths use the conserving integer partition, and extraction requiring graph access is ready-owner only.
+Geometry and full/truncated extraction equivalence remain. Both reconstruction paths now use the conserving integer partition. Ready-owner-only extraction remains a separate ownership target.

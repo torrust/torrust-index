@@ -9,6 +9,8 @@ mod private {
     use super::Accumulator;
 
     pub trait AdditionReplacement {
+        const EXACT: bool;
+
         fn checked_replacement<V: Accumulator<Addition = Self>>(prior: V, old: V, new: V) -> Option<V>
         where
             Self: Sized;
@@ -142,12 +144,16 @@ pub trait AdditionLaw: private::AdditionReplacement {}
 pub trait DifferenceLaw: private::DifferenceReplacement {}
 
 impl private::AdditionReplacement for Unspecified {
+    const EXACT: bool = false;
+
     fn checked_replacement<V: Accumulator<Addition = Self>>(_: V, _: V, _: V) -> Option<V> {
         None
     }
 }
 
 impl private::AdditionReplacement for ExactCancellativeAddition {
+    const EXACT: bool = true;
+
     fn checked_replacement<V: Accumulator<Addition = Self>>(prior: V, old: V, new: V) -> Option<V> {
         <V::Difference as private::DifferenceReplacement>::checked_replacement(prior, old, new)
     }
@@ -169,6 +175,12 @@ impl AdditionLaw for Unspecified {}
 impl AdditionLaw for ExactCancellativeAddition {}
 impl DifferenceLaw for Unspecified {}
 impl DifferenceLaw for ExactRepresentedDifference {}
+
+/// Whether the carrier declares exact realised addition. Numerical consistency
+/// policy does not supply this arithmetic premise.
+pub const fn exact_addition_declared<V: Accumulator>() -> bool {
+    <V::Addition as private::AdditionReplacement>::EXACT
+}
 
 /// Attempt an exact stored replacement when both laws are declared.
 ///

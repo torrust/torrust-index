@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Torrust project contributors
 
-//! Integer reconstruction loss is bounded per expanded two-child cell.
+//! Integer reconstruction conserves represented mass at every valid truncation.
 //!
 //! | Test | Focus |
 //! | --- | --- |
-//! | `rounding_loss_counts_expansions_not_depth` | loss stays within the number of expanded two-child cells |
+//! | `odd_background_conserves_at_every_truncation` | exact conservation across expanded and truncated images |
 
 use torrust_mudlark::{Config, GvGraph};
 
 #[test]
-fn rounding_loss_counts_expansions_not_depth() {
+fn odd_background_conserves_at_every_truncation() {
     let mut graph = GvGraph::<u8, u64, 2>::new(Config {
         split_threshold: 1,
         depth_create: 3,
@@ -23,11 +23,19 @@ fn rounding_loss_counts_expansions_not_depth() {
         graph.observe(coordinate, weight);
     }
     let image = graph.extract();
-    let spans = image.reconstruct(image.layer_count().saturating_sub(1));
-    let reconstructed: u64 = spans.iter().map(|span| span.intensity).sum();
     assert_eq!(image.total_energy(), 11);
-    // Each two-child expansion increases the final span count by one.
-    let expansions = u64::try_from(spans.len().saturating_sub(1)).expect("span count fits u64");
-    let loss = image.total_energy().abs_diff(reconstructed);
-    assert!(loss <= expansions, "loss {loss} exceeds {expansions} expansions");
+    let first_root_layer = image
+        .layers
+        .iter()
+        .position(|layer| {
+            layer.transitions.iter().any(|entry| entry.depth == 0 && entry.start == 0)
+                || layer.terminals.iter().any(|entry| entry.depth == 0 && entry.start == 0)
+        })
+        .expect("root entry is present");
+    for max_layer in first_root_layer..image.layer_count() {
+        let spans = image.reconstruct(max_layer);
+        let reconstructed: u64 = spans.iter().map(|span| span.intensity).sum();
+        assert_eq!(reconstructed, image.total_energy(), "layer {max_layer}");
+        assert_eq!(graph.try_reconstruct(max_layer).unwrap(), spans);
+    }
 }

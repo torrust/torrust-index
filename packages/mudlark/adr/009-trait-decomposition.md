@@ -437,6 +437,11 @@ pub trait Weighable: Accumulator {
 /// Spatial pro-rating: fractional subdivision for range queries.
 pub trait Proratable: Accumulator {
     fn prorate(self, portion: u64, total: u64) -> Self;
+    fn checked_partition_half(self) -> Option<(Self, Self)> {
+        let left = self.prorate(1, 2);
+        let right = self.checked_sub(left)?;
+        Some((left, right))
+    }
     fn scale_by(self, ratio: f64) -> Self;
 }
 
@@ -446,13 +451,35 @@ pub trait Inspectable: Accumulator {
 }
 ```
 
+Checked half-partition returns the spatial left and right contributions
+used when reconstruction expands a cell. Its provided implementation takes
+the existing half-share and obtains the complementary right contribution by
+checked subtraction. Built-in unsigned implementations return `floor(b/2)`
+and `b-floor(b/2)`. Floating implementations retain two independently
+represented copies of their existing rounded half, including for infinity;
+signed floating wrappers delegate to them. An overriding implementation
+returns the geometric left part first. A returned exact pair realises
+`left + right = self`, with both parts nonnegative in a nonnegative domain;
+a rounded carrier documents its subdivision. A custom rounded carrier whose
+infinite inputs need the earlier rounded behavior overrides the provided
+method rather than relying on a checked complement.
+
+`None` reports that the chosen subdivision cannot supply its required
+represented parts. It does not prove that no alternative mathematical
+partition exists. No search for another partition or arithmetic ordering is
+required. The operation adds no optional-property requirement and does not
+infer arithmetic from consistency policy. Exact integer conservation has
+RC-I1's premises; rounded subdivision does not promise exact scalar
+conservation. Existing operation contracts govern custom implementations,
+and this operation does not catch arbitrary user arithmetic panics.
+
 ### Trait-to-capability mapping
 
 | Sub-trait      | Required by                            | Gated behind                                          |
 | -------------- | -------------------------------------- | ----------------------------------------------------- |
 | `Attenuatable` | `decay()`                              | `TemporalDecay` capability trait                      |
 | `Weighable`    | `sample()`, PEWEI extraction           | `WeightedSampler` capability trait, `extract()`       |
-| `Proratable`   | `range_sum()`                          | `range_sum()` impl block                              |
+| `Proratable`   | `range_sum()`, reconstruction        | `range_sum()` impl block, `Pewei::reconstruct()`       |
 | `Inspectable`  | invariant checking, diagnostic display | `#[cfg(debug_assertions)]` paths, `invariants` module |
 
 ### Trait hierarchy

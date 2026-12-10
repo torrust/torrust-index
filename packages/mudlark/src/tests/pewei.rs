@@ -39,6 +39,10 @@
 //! | [`image_validation_rejects_misaligned_start_and_end`] | exact cell identity |
 //! | [`image_validation_rejects_entry_inside_terminal`] | terminal descendants refused |
 //! | [`image_validation_rejects_underfunded_visible_child`] | inconsistent transition energy refused |
+//! | [`image_validation_checks_each_visible_child_from_remainder`] | asymmetric subtraction availability refuses both one-child orientations |
+//! | [`inconsistent_exact_image_total_is_refused`] | exact declared addition rejects a mismatched both-visible total |
+//! | [`rounded_image_total_has_no_exact_certificate`] | rounded and undeclared carriers retain subtraction checks without an exact-total certificate |
+//! | [`image_validation_checks_layer_cutoff_orientation`] | asymmetric subtraction is checked when one sibling lies beyond the requested layer |
 //! | [`non_dyadic_float_energy_validates_and_reconstructs`] | rounded float energy remains valid |
 //! | [`image_deserialization_refuses_missing_and_old_geometry_version`] | checked image import |
 //! | [`image_validation_rejects_malformed_cell_combinations`] | specific start, depth and end errors, including a hidden layer |
@@ -91,7 +95,7 @@
 //! | [`reconstruct_right_visible_left_invisible`] | mirrored: invisible left sibling synthesised |
 //! | [`reconstruct_both_children_visible`] | symmetric case with both children visible |
 //! | [`reconstruct_no_gaps_no_overlaps`] | spans partition domain at every truncation level |
-//! | [`reconstruct_integer_rounding`] | odd baseline loses 1 unit to integer truncation |
+//! | [`reconstruct_integer_rounding`] | odd baseline conserves mass with geometric remainder in every visibility case |
 //! | [`reconstruct_f64_coordinates`] | pro-rated baseline correct for `f64` domain |
 //! | [`reconstruct_max_layer_clamped`] | `max_layer` beyond depth behaves like full depth |
 //! | [`reconstruct_output_sorted_by_start`] | output spans sorted by `start` coordinate |
@@ -122,6 +126,7 @@
 //! | [`extract_to_equals_extract_at_max`] | `extract_to(u32::MAX)` == `extract()` |
 //! | [`extract_to_energy_subset`] | depth-limited energy ≤ full energy |
 //! | [`extract_to_reconstruct_matches_full_reconstruct_k`] | `reconstruct(all)` on limited == `reconstruct(K)` on full |
+//! | [`opaque_integer_partition_and_refusal`] | undeclared arithmetic conserves odd mass or reports unavailable selected partition |
 //! | [`extract_to_metadata_none_for_full`] | `v_depth_limit` is `None` for full extraction |
 //! | [`extract_to_metadata_some_for_limited`] | `v_depth_limit` is `Some(K)` when truncated |
 //! | [`layers_to_matches_extract_to`] | `layers_to(K)` count matches `extract_to(K)` node count |
@@ -1041,8 +1046,7 @@ fn reconstruct_no_gaps_no_overlaps() {
 
 #[test]
 fn reconstruct_integer_rounding() {
-    // Odd baseline: 11.prorate(1, 2) = 5 (truncation).
-    // Each half gets 5 of background, losing 1 unit total.
+    // Odd baseline: geometric halves receive 5 and 6.
     let p = Pewei::<u64, u64> {
         domain_start: 0,
         domain_end: crate::Endpoint::Value(256),
@@ -1083,12 +1087,387 @@ fn reconstruct_integer_rounding() {
             },
         ],
     };
-    let spans = p.reconstruct(1);
-    // half_bg = 11.prorate(1, 2) = 5
-    assert_eq!(spans[0].intensity, 30); // 5 + 25
-    assert_eq!(spans[1].intensity, 20); // 5 + 15
-    // Total = 50, original was 51. Lost 1 unit to rounding.
-    assert_eq!(span_total(&spans), 50);
+    for visible in ["both", "left", "right"] {
+        let mut image = p.clone();
+        match visible {
+            "left" => image.layers[1].terminals.retain(|terminal| terminal.start == 0),
+            "right" => image.layers[1].terminals.retain(|terminal| terminal.start == 128),
+            _ => {}
+        }
+        let spans = image.reconstruct(1);
+        assert_eq!(spans.len(), 2, "{visible}");
+        assert_eq!(spans[0].intensity, 30, "{visible}");
+        assert_eq!(spans[1].intensity, 21, "{visible}");
+        assert_eq!(span_total(&spans), 51, "{visible}");
+        let truncated = image.reconstruct(0);
+        assert_eq!(truncated.len(), 1, "{visible}");
+        assert_eq!(span_total(&truncated), 51, "{visible}");
+    }
+}
+
+thread_local! {
+    static REFUSE_PARTITION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static REFUSE_IMAGE_SUB: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct OpaqueInteger(u64);
+
+impl crate::Accumulator for OpaqueInteger {
+    type Addition = crate::Unspecified;
+    type Difference = crate::Unspecified;
+    type Consistency = crate::Opaque;
+    const DOMAIN: crate::ValueDomain = crate::ValueDomain::NonNegative;
+
+    fn zero() -> Self {
+        Self(0)
+    }
+    fn add(self, right: Self) -> Self {
+        Self(self.0 + right.0)
+    }
+    fn checked_add(self, right: Self) -> Option<Self> {
+        self.0.checked_add(right.0).map(Self)
+    }
+    fn sub(self, right: Self) -> Self {
+        Self(self.0 - right.0)
+    }
+    fn checked_sub(self, right: Self) -> Option<Self> {
+        if (REFUSE_PARTITION.with(std::cell::Cell::get) && (self.0, right.0) == (11, 5))
+            || (self.0 == 50 && REFUSE_IMAGE_SUB.with(std::cell::Cell::get) == Some(right.0))
+        {
+            None
+        } else {
+            self.0.checked_sub(right.0).map(Self)
+        }
+    }
+}
+
+impl crate::Proratable for OpaqueInteger {
+    fn prorate(self, portion: u64, total: u64) -> Self {
+        Self(<u64 as crate::Proratable>::prorate(self.0, portion, total))
+    }
+    fn scale_by(self, ratio: f64) -> Self {
+        Self(<u64 as crate::Proratable>::scale_by(self.0, ratio))
+    }
+}
+
+#[test]
+fn opaque_integer_partition_and_refusal() {
+    let image = Pewei::<u64, OpaqueInteger> {
+        domain_start: 0,
+        domain_end: crate::Endpoint::Value(256),
+        domain_bits: 8,
+        geometry_version: 2,
+        v_depth_limit: None,
+        layers: vec![
+            Layer {
+                transitions: vec![Transition {
+                    start: 0,
+                    end: crate::Endpoint::Value(256),
+                    baseline: OpaqueInteger(11),
+                    total: OpaqueInteger(51),
+                    refinement: OpaqueInteger(40),
+                    depth: 0,
+                    v_depth: 0,
+                }],
+                terminals: vec![],
+            },
+            Layer {
+                transitions: vec![],
+                terminals: vec![
+                    Terminal {
+                        start: 0,
+                        end: crate::Endpoint::Value(128),
+                        intensity: OpaqueInteger(25),
+                        depth: 1,
+                        v_depth: 1,
+                    },
+                    Terminal {
+                        start: 128,
+                        end: crate::Endpoint::Value(256),
+                        intensity: OpaqueInteger(15),
+                        depth: 1,
+                        v_depth: 1,
+                    },
+                ],
+            },
+        ],
+    };
+    assert_eq!(
+        image
+            .try_reconstruct(1)
+            .unwrap()
+            .iter()
+            .map(|span| span.intensity.0)
+            .collect::<Vec<_>>(),
+        vec![30, 21]
+    );
+    REFUSE_PARTITION.with(|flag| flag.set(true));
+    assert!(image.validate().is_ok());
+    assert_eq!(
+        image.try_reconstruct(1),
+        Err(crate::ReconstructionError::UnrepresentablePartition)
+    );
+    assert_eq!(image.try_reconstruct(0).unwrap()[0].intensity, OpaqueInteger(51));
+    let panic = std::panic::catch_unwind(|| image.reconstruct(1)).expect_err("partition refusal");
+    REFUSE_PARTITION.with(|flag| flag.set(false));
+    assert_eq!(
+        panic_text(&*panic),
+        Some("PEWEI reconstruction refused an invalid or uncertified span: UnrepresentablePartition")
+    );
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct DeclaredExactInteger(u64);
+
+impl crate::Accumulator for DeclaredExactInteger {
+    type Addition = crate::ExactCancellativeAddition;
+    type Difference = crate::Unspecified;
+    type Consistency = crate::Opaque;
+    const DOMAIN: crate::ValueDomain = crate::ValueDomain::NonNegative;
+
+    fn zero() -> Self {
+        Self(0)
+    }
+    fn add(self, right: Self) -> Self {
+        Self(self.0 + right.0)
+    }
+    fn checked_add(self, right: Self) -> Option<Self> {
+        self.0.checked_add(right.0).map(Self)
+    }
+    fn sub(self, right: Self) -> Self {
+        Self(self.0 - right.0)
+    }
+    fn checked_sub(self, right: Self) -> Option<Self> {
+        self.0.checked_sub(right.0).map(Self)
+    }
+}
+
+fn both_visible_image<V: crate::Accumulator>(baseline: V, total: V, left: V, right: V) -> Pewei<u64, V> {
+    Pewei {
+        domain_start: 0,
+        domain_end: crate::Endpoint::Value(256),
+        domain_bits: 8,
+        geometry_version: 2,
+        v_depth_limit: None,
+        layers: vec![
+            Layer {
+                transitions: vec![Transition {
+                    start: 0,
+                    end: crate::Endpoint::Value(256),
+                    baseline,
+                    total,
+                    refinement: total.checked_sub(baseline).expect("test total exceeds baseline"),
+                    depth: 0,
+                    v_depth: 0,
+                }],
+                terminals: vec![],
+            },
+            Layer {
+                transitions: vec![],
+                terminals: vec![
+                    Terminal {
+                        start: 0,
+                        end: crate::Endpoint::Value(128),
+                        intensity: left,
+                        depth: 1,
+                        v_depth: 1,
+                    },
+                    Terminal {
+                        start: 128,
+                        end: crate::Endpoint::Value(256),
+                        intensity: right,
+                        depth: 1,
+                        v_depth: 1,
+                    },
+                ],
+            },
+        ],
+    }
+}
+
+#[test]
+fn inconsistent_exact_image_total_is_refused() {
+    let image = both_visible_image(11u64, 60, 25, 15);
+    assert!(image.validate().is_err(), "exact contributions must match their total");
+    let error = image.validate().unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "transition total differs from baseline plus child energies"
+    );
+    for layer in [0, 1] {
+        assert!(
+            matches!(image.try_reconstruct(layer), Err(crate::ReconstructionError::InvalidGeometry(ref geometry))
+            if geometry.to_string() == error.to_string())
+        );
+    }
+
+    let opaque_policy = both_visible_image(
+        DeclaredExactInteger(11),
+        DeclaredExactInteger(60),
+        DeclaredExactInteger(25),
+        DeclaredExactInteger(15),
+    );
+    assert!(
+        opaque_policy.validate().is_err(),
+        "declared addition must select validation under an opaque numerical policy"
+    );
+    assert_eq!(opaque_policy.validate().unwrap_err().to_string(), error.to_string());
+
+    let consistent = both_visible_image(11u64, 51, 25, 15);
+    assert!(consistent.validate().is_ok());
+    for layer in [0, 1] {
+        assert_eq!(
+            consistent
+                .try_reconstruct(layer)
+                .unwrap()
+                .iter()
+                .map(|span| span.intensity)
+                .sum::<u64>(),
+            51
+        );
+    }
+}
+
+#[test]
+fn rounded_image_total_has_no_exact_certificate() {
+    let rounded = both_visible_image(0.125f64, 0.75, 0.25, 0.125);
+    assert!(
+        rounded.validate().is_ok(),
+        "rounded carriers retain checked subtraction without exact-total validation"
+    );
+    let full: f64 = rounded.try_reconstruct(1).unwrap().iter().map(|span| span.intensity).sum();
+    let truncated: f64 = rounded.try_reconstruct(0).unwrap().iter().map(|span| span.intensity).sum();
+    assert_eq!((full, truncated), (0.5, 0.75));
+
+    let undeclared = both_visible_image(OpaqueInteger(11), OpaqueInteger(60), OpaqueInteger(25), OpaqueInteger(15));
+    assert!(
+        undeclared.validate().is_ok(),
+        "an undeclared law cannot certify an exact contribution identity"
+    );
+}
+
+#[test]
+fn image_validation_checks_layer_cutoff_orientation() {
+    let mut right_first = both_visible_image(OpaqueInteger(10), OpaqueInteger(60), OpaqueInteger(30), OpaqueInteger(20));
+    let mut delayed_left = right_first.layers[1].terminals.remove(0);
+    delayed_left.v_depth = 2;
+    right_first.layers.push(Layer {
+        transitions: vec![],
+        terminals: vec![delayed_left],
+    });
+    assert!(right_first.validate().is_ok());
+
+    let mut left_first = both_visible_image(OpaqueInteger(10), OpaqueInteger(60), OpaqueInteger(30), OpaqueInteger(20));
+    let mut delayed_right = left_first.layers[1].terminals.remove(1);
+    delayed_right.v_depth = 2;
+    left_first.layers.push(Layer {
+        transitions: vec![],
+        terminals: vec![delayed_right],
+    });
+    assert!(left_first.validate().is_ok());
+
+    REFUSE_IMAGE_SUB.with(|flag| flag.set(Some(20)));
+    let right_error = right_first.validate();
+    let right_reconstruction = right_first.try_reconstruct(1);
+    REFUSE_IMAGE_SUB.with(|flag| flag.set(Some(30)));
+    let left_error = left_first.validate();
+    REFUSE_IMAGE_SUB.with(|flag| flag.set(None));
+
+    assert!(right_error.is_err(), "right-only layer cutoff must be validated");
+    assert_eq!(
+        right_error.unwrap_err().to_string(),
+        "transition total cannot subtract right visible child energy"
+    );
+    assert!(matches!(
+        right_reconstruction,
+        Err(crate::ReconstructionError::InvalidGeometry(_))
+    ));
+    assert!(left_error.is_err(), "left-only layer cutoff must be validated");
+    assert_eq!(
+        left_error.unwrap_err().to_string(),
+        "transition total cannot subtract left visible child energy"
+    );
+}
+
+#[test]
+fn image_validation_checks_each_visible_child_from_remainder() {
+    let full = Pewei::<u64, OpaqueInteger> {
+        domain_start: 0,
+        domain_end: crate::Endpoint::Value(256),
+        domain_bits: 8,
+        geometry_version: 2,
+        v_depth_limit: None,
+        layers: vec![
+            Layer {
+                transitions: vec![Transition {
+                    start: 0,
+                    end: crate::Endpoint::Value(256),
+                    baseline: OpaqueInteger(10),
+                    total: OpaqueInteger(60),
+                    refinement: OpaqueInteger(50),
+                    depth: 0,
+                    v_depth: 0,
+                }],
+                terminals: vec![],
+            },
+            Layer {
+                transitions: vec![],
+                terminals: vec![
+                    Terminal {
+                        start: 0,
+                        end: crate::Endpoint::Value(128),
+                        intensity: OpaqueInteger(30),
+                        depth: 1,
+                        v_depth: 1,
+                    },
+                    Terminal {
+                        start: 128,
+                        end: crate::Endpoint::Value(256),
+                        intensity: OpaqueInteger(20),
+                        depth: 1,
+                        v_depth: 1,
+                    },
+                ],
+            },
+        ],
+    };
+    assert!(full.validate().is_ok());
+    let mut left_only = full.clone();
+    left_only.layers[1].terminals.retain(|terminal| terminal.start == 0);
+    let mut right_only = full.clone();
+    right_only.layers[1].terminals.retain(|terminal| terminal.start == 128);
+
+    REFUSE_IMAGE_SUB.with(|flag| flag.set(Some(20)));
+    assert!(
+        full.validate().is_err(),
+        "right child subtraction must be checked from the remainder"
+    );
+    let full_error = full.validate().unwrap_err();
+    let reconstruction_error = full.try_reconstruct(1).unwrap_err();
+    let truncated_error = full.try_reconstruct(0).unwrap_err();
+    let right_error = right_only.validate().unwrap_err();
+    REFUSE_IMAGE_SUB.with(|flag| flag.set(Some(30)));
+    assert!(
+        left_only.validate().is_err(),
+        "left child subtraction must be checked from the remainder"
+    );
+    let left_error = left_only.validate().unwrap_err();
+    REFUSE_IMAGE_SUB.with(|flag| flag.set(None));
+
+    assert_eq!(
+        full_error.to_string(),
+        "transition total cannot subtract right visible child energy"
+    );
+    assert_eq!(right_error.to_string(), full_error.to_string());
+    assert_eq!(
+        left_error.to_string(),
+        "transition total cannot subtract left visible child energy"
+    );
+    for error in [reconstruction_error, truncated_error] {
+        assert!(matches!(error, crate::ReconstructionError::InvalidGeometry(ref geometry)
+            if geometry.to_string() == full_error.to_string()));
+    }
 }
 
 #[test]
@@ -1206,13 +1585,8 @@ fn reconstruct_from_graph_energy_conservation() {
 
     assert_partitions_domain(&spans, 0, 256);
 
-    // Energy conservation: span sum should equal total_sum within
-    // integer rounding tolerance (at most N=8 units).
     let span_sum: u64 = spans.iter().map(|s| s.intensity).sum();
-    assert!(
-        total.abs_diff(span_sum) <= 8,
-        "energy conservation: total_sum={total}, span_sum={span_sum}",
-    );
+    assert_eq!(span_sum, total);
 }
 
 /// After many observations at a single point, the reconstruction's
@@ -1231,10 +1605,7 @@ fn reconstruct_concentrated_observation() {
     let spans = pewei.reconstruct(pewei.layer_count().saturating_sub(1));
 
     let span_sum: u64 = spans.iter().map(|s| s.intensity).sum();
-    assert!(
-        total.abs_diff(span_sum) <= 8,
-        "energy conservation: total={total}, span_sum={span_sum}",
-    );
+    assert_eq!(span_sum, total);
 
     assert_partitions_domain(&spans, 0, 256);
 
@@ -1264,10 +1635,7 @@ fn reconstruct_from_graph_full_depth_conserves_energy() {
 
     // Full-depth reconstruction should conserve energy.
     let span_sum: u64 = spans.iter().map(|s| s.intensity).sum();
-    assert!(
-        total.abs_diff(span_sum) <= 8,
-        "full depth: total_sum={total}, span_sum={span_sum}",
-    );
+    assert_eq!(span_sum, total);
 
     assert_partitions_domain(&spans, 0, 256);
 }
@@ -1286,16 +1654,11 @@ fn reconstruct_cross_check_against_range_sum() {
     let pewei = g.extract();
     let spans = pewei.reconstruct(pewei.layer_count().saturating_sub(1));
 
-    // For each span, the live graph's range_sum over that interval
-    // should be close to the span's intensity. They won't be exactly
-    // equal because reconstruct pro-rates ancestral baselines while
-    // range_sum pro-rates g.own, but global sums must agree.
+    // The full-domain range sum and represented reconstruction total agree.
+    // Per-region estimates use distinct spatial expressions.
     let span_sum: u64 = spans.iter().map(|s| s.intensity).sum();
     let range_sum: u64 = g.range_sum(..);
-    assert!(
-        range_sum.abs_diff(span_sum) <= 8,
-        "global cross-check: range_sum={range_sum}, span_sum={span_sum}",
-    );
+    assert_eq!(span_sum, range_sum);
 }
 
 /// Extract from a graph built with `GraphCreator::spread` and verify
@@ -1309,10 +1672,7 @@ fn extract_via_graph_creator_conserves_energy() {
     let spans = pewei.reconstruct(pewei.layer_count().saturating_sub(1));
     let span_sum: u64 = spans.iter().map(|s| s.intensity).sum();
 
-    assert!(
-        total.abs_diff(span_sum) <= 8,
-        "spread graph: total_sum={total}, span_sum={span_sum}",
-    );
+    assert_eq!(span_sum, total);
     assert_partitions_domain(&spans, 0, 256);
 }
 

@@ -30,6 +30,8 @@
 //! | [`catches_g_i1_summation`] | G-I1 (summation) |
 //! | [`catches_g_i1_checked_overflow`] | Located indeterminacy for unrepresentable unsigned reference |
 //! | [`catches_g_i4_entry_consistency`] | G-I4 (entry consistency) |
+//! | [`invalid_g_occupancy_returns_findings`] | root and child occupancy precede access and stop dependent checks |
+//! | [`invalid_g_identity_and_reachability_return_findings`] | expected identity, signed zero, repeated links and unreachable nodes |
 //!
 //! ## V-tree invariants
 //!
@@ -57,7 +59,7 @@
 //! | [`catches_plateau_mirror_sum`] | C13 detects a tracked sum mismatch |
 //! | [`catches_post_observe_plateau_sum`] | C14 detects mutation after update |
 //! | [`catches_post_decay_plateau_replay`] | C15 detects mutation after rebuild |
-//! | [`catches_g_parent_link_violation`] | G-tree parent link consistency |
+//! | [`catches_g_parent_link_violation`] | G geometry owns the parent-link finding |
 //! | [`catches_v_parent_link_violation`] | V-tree parent link consistency |
 //! | [`catches_v_root_consistency_violation`] | V-root must have no parent |
 //! | [`catches_node_count_mismatch`] | cached node count |
@@ -505,6 +507,107 @@ fn catches_post_decay_plateau_replay() {
     g.plateau_recompute_sums("mutated replay");
 }
 
+// ── G geometry traversal ──────────────────────────────────────
+
+#[test]
+fn invalid_g_occupancy_returns_findings() {
+    let mut missing_root = split_graph();
+    let root = missing_root.g_root.index();
+    missing_root.gnodes.dealloc(root);
+    let report = check_all_invariants(&missing_root);
+    assert!(
+        report
+            .violations
+            .iter()
+            .any(|finding| finding.contains(&format!("node {root} is unoccupied")))
+    );
+    assert!(report.assessments.is_empty(), "rejected geometry cannot certify sums");
+    assert!(
+        report
+            .violations
+            .iter()
+            .any(|finding| finding.starts_with("Checker scope: later structural and numerical checks withheld"))
+    );
+
+    let mut missing_child = split_graph();
+    let root = missing_child.g_root.index();
+    let child = missing_child.gnodes.get(root).left.expect("split root has a left child");
+    missing_child.gnodes.dealloc(child.index());
+    let report = check_all_invariants(&missing_child);
+    assert!(
+        report
+            .violations
+            .iter()
+            .any(|finding| finding.contains("left child") && finding.contains("unoccupied"))
+    );
+    assert!(
+        report.assessments.is_empty(),
+        "dependent checks must not traverse the missing child"
+    );
+    assert!(
+        report
+            .violations
+            .iter()
+            .any(|finding| finding.starts_with("Checker scope: later structural and numerical checks withheld"))
+    );
+}
+
+#[test]
+fn invalid_g_identity_and_reachability_return_findings() {
+    let mut invalid_start = split_graph();
+    let root = invalid_start.g_root.index();
+    let child = invalid_start.gnodes.get(root).left.expect("split root has a left child");
+    invalid_start.gnodes.get_mut(child.index()).lo = u64::MAX;
+    let report = check_all_invariants(&invalid_start);
+    assert!(
+        report
+            .violations
+            .iter()
+            .any(|finding| finding.contains(&format!("node {} has start", child.index())))
+    );
+    assert!(
+        report.assessments.is_empty(),
+        "invalid child identity must stop numerical checks"
+    );
+
+    let mut repeated = split_graph();
+    let root = repeated.g_root;
+    repeated.gnodes.get_mut(root.index()).left = Some(root);
+    let report = check_all_invariants(&repeated);
+    assert!(report.violations.iter().any(|finding| finding.contains("repeated visit")));
+    assert!(report.assessments.is_empty(), "repeated links must stop numerical checks");
+
+    let mut unreachable = split_graph();
+    let root = unreachable.g_root.index();
+    let child = unreachable.gnodes.get(root).left.expect("split root has a left child");
+    unreachable.gnodes.get_mut(root).left = None;
+    let report = check_all_invariants(&unreachable);
+    assert!(
+        report
+            .violations
+            .iter()
+            .any(|finding| finding.contains(&format!("occupied node {} is unreachable", child.index())))
+    );
+    assert!(report.assessments.is_empty(), "unreachable nodes must stop numerical checks");
+
+    let mut signed_zero: GvGraph<f64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    signed_zero.observe(42.0, 10.0);
+    let root = signed_zero.g_root.index();
+    let child = signed_zero.gnodes.get(root).left.expect("split root has a left child");
+    signed_zero.gnodes.get_mut(child.index()).lo = -0.0;
+    let report = check_all_invariants(&signed_zero);
+    assert!(
+        report
+            .violations
+            .iter()
+            .any(|finding| finding.contains(&format!("node {} has start", child.index())))
+    );
+    assert!(
+        report.assessments.is_empty(),
+        "signed-zero identity must stop numerical checks"
+    );
+}
+
 // ── Parent link consistency (G-tree) ────────────────────────────
 
 /// Null-out a child G-node's parent pointer and verify the checker
@@ -524,8 +627,11 @@ fn catches_g_parent_link_violation() {
 
     let errors = check_all_invariants(&g);
     assert!(
-        errors.violations.iter().any(|e| e.contains("G-parent link")),
-        "expected G-parent link violation, got: {errors:?}",
+        errors
+            .violations
+            .iter()
+            .any(|e| e.contains("G geometry") && e.contains("parent None")),
+        "expected G geometry parent violation, got: {errors:?}",
     );
 }
 

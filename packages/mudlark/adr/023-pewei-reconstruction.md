@@ -5,7 +5,7 @@
 **Date:** 2026-02-26
 **Updated:** 2026-12-06
 
-**Spec divergence:** The shipped integer reconstruction still duplicates a rounded half in some branches. The conserving partition below is selected for both reconstruction paths. Checked image-total arithmetic and performed detached additions now refuse unrepresentable results. The original algorithm listing predates tagged endpoints and describes reconstruction steps, not the current public field types.
+**Spec divergence:** None for the integer partition; expanded integer backgrounds use complementary geometric parts in both reconstruction paths. Checked image totals, performed reconstruction additions and extraction child folds refuse unrepresentable arithmetic. Floating subdivision retains rounded halves. The scalar image layout is unchanged. The original algorithm listing predates tagged endpoints and describes reconstruction steps, not the current public field types.
 
 **Phase:** 4 (Output)
 
@@ -365,13 +365,15 @@ without needing the original `GvGraph` or its `N` const generic.
 
 ### Integer rounding note
 
+The historical algorithm above describes subdivision steps, not a prescription to replace floating subdivision by subtraction.
+
 For integer `Accumulator` types, `prorate(1, 2)` performs truncating division: `11.prorate(1, 2) = 5`. The other half receives the exact remainder, 6. The odd unit always goes to the geometric right half, in both full and limited paths; this introduces fixed spatial asymmetry but loses no represented integer mass. Float types retain rounded pro-ration and evidence-aware residual handling.
 
 ### DC-023-5 — Conserving integer partition
 
-RC-I1 requires each expanded inherited nonnegative integer background $b$ to be divided into $l$ and $r$ with $l+r=b$. Use $l=\lfloor b/2\rfloor$ and $r=b-l$. A one-visible branch uses the part corresponding to its visible geometric half and a checked hidden-child remainder; a both-visible branch passes each part to its own child. An invisible half receives its corresponding part, never an independently rounded duplicate. Conservation holds for valid images with representable totals, including truncation; no unbiasedness is claimed.
+RC-I1 requires each expanded inherited nonnegative integer background $b$ to be divided into $l$ and $r$ with $l+r=b$. Use $l=\lfloor b/2\rfloor$ and $r=b-l$. A one-visible branch uses the part corresponding to its visible geometric half and a checked hidden-child remainder; a both-visible branch passes each part to its own child. For built-in nonnegative integers, an invisible half receives its corresponding part, never an independently rounded duplicate. Floating implementations retain two rounded halves. A cell that is not expanded is neither partitioned nor refused for its partition. Conservation holds for additive-consistent images with representable totals, including truncation; no unbiasedness is claimed. For a both-visible transition, validation compares the stored total with a checked fold of baseline and both child totals when the carrier declares Exact Realised Addition. An unavailable fold refuses validation as unavailable arithmetic; a differing represented result refuses an inconsistent total. Rounded and undeclared carriers retain independent checked subtraction requirements but receive no exact additive-identity certificate. The selection follows the declared addition law, not numerical consistency policy.
 
-The fallible reconstruction and image-total paths use checked arithmetic for derived differences and refuse unrepresentable operations. The scalar image layout and private evidence companion remain unchanged. Exact Difference is not required of rounded reconstruction. These checked image-total operations are selected targets where the current code still uses plain addition.
+The fallible image-total, reconstruction and extraction paths check performed additions. Reconstruction distinguishes an unavailable subdivision from a failed hidden-child subtraction and from a failed addition. The scalar image layout and private evidence companion remain unchanged. Exact Difference is not required of rounded reconstruction.
 
 ## Consequences
 

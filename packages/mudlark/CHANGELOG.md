@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Custom `Accumulator` implementations must now declare `Addition` and `Difference` using the sealed library law types. `ExactDifference` is derived from the difference declaration and cannot be implemented by hand; `ExactRealisedAddition` is derived from the addition declaration. Choose `Unspecified` for either law when its assertion is not justified. `NonnegativeOrder` and `BoundedShare` remain direct implementations.
 - Remove `Observation::represented_float_increment` and its `KnownIncrement` marker. Plateau updates use actual stored contributions; rounded observations no longer translate an incremental radius through this hook.
 
+- Integer reconstruction conserves represented mass for additive-consistent images with representable totals; an odd background unit goes to the geometric right half. Both-visible totals are checked under declared exact addition; rounded and undeclared carriers receive no exact-total certificate.
+- Scalar extraction refuses an unrepresentable transition-child fold with its documented arithmetic panic.
+
 #### Selected contract pending implementation
 
 - Configuration literals migrate to checked `SplitThreshold<V>`, `NodeBudget` and `PolicyLimit` values. Public `Config` fields `budget`, `depth_evict`, `alpha_relax` and `bounded_eviction` are removed in the selected contract; `depth_create` becomes an independent validated creation-policy input. Checked runtime hard/policy-limit setters replace direct field changes, and accessors expose the effective ceiling, its source and the derived operating target. These APIs are selected targets and are not callable yet.
@@ -27,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A hot terminal can be removed when required maintenance reaches it; the former protected-depth behavior is withdrawn. This selected maintenance contract awaits implementation.
 - Direct `&mut GvGraph` mutation, `Extend` and mutation-trait calls migrate to an owning ready/degraded handle with typed success, pre-write refusal and interrupted outcomes. All numerical policies lose ordinary graph capability after an interrupted commit; there is no recovery or graph-read API for degraded state in 2.0. A ready graph may be deliberately degraded by consuming it. A true unwind after commit begins transfers degraded ownership; an ordinary returned refusal or failure follows its typed result and does not by itself mean unwinding. The current mutable graph remains until the owning implementation lands.
 - A degraded-only archive is selected for retained records, with fallible canonical encoding and bounded decoding into degraded state. It is separate from the existing feature-gated Serde snapshots and does not provide ready-graph deserialization or exact continuation. It is not implemented yet.
-- Integer reconstruction will partition each inherited background exactly, placing an odd remainder on the geometric right. Contour `plateau_energy` and `cross_plateau_energy` will move to a distinct sufficient overlap carrier in both full and energy-only results; `energy` and eligible `exact_energy` keep their ledger meanings. These result and arithmetic migrations are targets, not current output contracts.
+- Contour `plateau_energy` and `cross_plateau_energy` will move to a distinct sufficient overlap carrier in both full and energy-only results; `energy` and eligible `exact_energy` keep their ledger meanings. These result migrations are targets, not current output contracts.
 
 ### Changed
 
@@ -45,7 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An independent invariant reference fold whose intermediate cannot be represented now reports a located `Indeterminate` assessment with the arithmetic reason, without declaring the stored sum corrupt solely on that failure. A completed mismatch remains a violation; the current checker does not emit the retained public `InvalidArithmetic` outcome. Required plateau folds in observation, decay and normalization panic in every profile when an intermediate cannot be represented, publishing no partial value or evidence for the failing key. Earlier writes are not rolled back; after commit begins, the graph remains interrupted. An on-demand plateau rebuild also panics with its declared payload when its required fold cannot complete.
 - Current implementation only: the stored soft limit describes the live depth gates after an observation changes them, matching its documented budget formula at the end of the call. Eviction in that same call uses the recomputed limit: tightening can reduce eviction, while relaxation near the hysteresis threshold can trigger eviction immediately. The selected contract replaces this gate feedback with a derived target.
 - Hidden workload builders form dyadic midpoints in wide arithmetic and clip neighborhood endpoints, so valid top-of-domain coordinates do not overflow intermediate products or sums.
-- Reconstruction's integer truncation loss is documented per odd-background two-child expansion; the earlier depth-only bound is withdrawn because multiple cells can lose a unit at the same depth.
+- Reconstruction partitions expanded nonnegative integer backgrounds into complementary geometric parts. Floating subdivision retains rounded halves and private evidence.
 - Built-in floats use per-derived-value error radii and companion count evidence; exact values use checked native equality. Each externally invoked mutation counts in its own frame, including a mutation invoked by a callback on the same thread; budget eviction inside `observe` shares that observation's frame, while a public eviction call owns its batch frame. Checker reports retain indeterminate assessments beside established violations. Unknown history and signed cancellation do not become numerical successes.
 - Refuse negative or unordered prospective own values in nonnegative graphs before writes in every profile. Signed float wrappers admit negative values while retaining the existing signed governance limitations. Decay validates all prospective own values before committing them.
 - Preserve admitted infinite decay and report infinity-dependent consistency relations as indeterminate. Unknown observation work prevents plateau certification until a completed decay rebuild restores its history.
@@ -58,12 +61,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reject a both-visible detached transition whose stored total differs from its checked contributions when addition is declared exact. An unavailable required fold refuses validation without claiming corruption.
+- Mark all later structural and numerical checks as withheld when G geometry is rejected.
+- Validate subtraction of either visible child from the post-baseline remainder independently, as well as the combined children.
+- Report invalid G geometry after checking occupancy and identity, without panic-catching traversal; stop dependent checks on rejected links.
 - Keep native-order residual audits diagnostic for every signed graph in both profiles. Release emits them only with DEBUG tracing; `check_all_invariants` reports them explicitly without tracing.
 - Refuse corrupt eviction membership before removing either represented source. A first-candidate refusal in `check_evictions` leaves the graph ready and unchanged; a later refusal after an earlier eviction interrupts the batch.
 - Prevent coordinate overflow in workload endpoint, clipping and progression calculations.
 
 ### Added
 
+- Add provided `Proratable::checked_partition_half`, with explicit floating behavior.
+- Add `ReconstructionError::UnrepresentablePartition` for an unavailable selected subdivision.
 - Add `Pewei::try_total_energy()` and `ReconstructionError::UnrepresentableAddition` for checked detached image arithmetic.
 - Add optional `NonnegativeOrder`, `ExactDifference` and `BoundedShare` contracts, independent of consistency policy; unsigned built-ins implement them. Property assertions refine existing operations; numerical consistency policy and sampling capabilities remain separate.
 - Add sealed `AdditionLaw` and `DifferenceLaw` selections (`Unspecified`, `ExactCancellativeAddition`, `ExactRepresentedDifference`) and the derived-only `ExactRealisedAddition` assertion. Unsigned built-ins declare both exact laws; floats and signed wrappers leave both unspecified. Numerical policy does not infer a law.
@@ -84,7 +93,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 #### Added
 
-- Add `Accumulator::checked_sub` so custom accumulator implementations can report unrepresentable subtraction without panicking; float implementations preserve IEEE infinity and NaN results.
+- Add required `Accumulator::checked_sub` so custom accumulator implementations can report unrepresentable subtraction without panicking; float implementations preserve IEEE infinity and NaN results.
 
 #### Removed
 
@@ -92,7 +101,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Withdrawn or narrowed 1.x promises
 
-- Current reconstruction does not promise exact scalar total-energy conservation at every truncation: it duplicates a truncated integer half in some branches, and IEEE subtraction, pro-rating and folding round. The selected conserving integer partition removes that integer loss for valid images with representable totals; IEEE scalar centers retain their rounding qualification. Reconstruction still tiles the valid domain and retains ancestral baselines.
+- Integer reconstruction conserves represented mass for additive-consistent images with representable totals, correcting the earlier odd-half loss. IEEE subtraction, subdivision and folding can still round scalar centers. Reconstruction tiles the valid domain and retains ancestral baselines.
 - `energy = plateau_energy + cross_plateau_energy` is no longer promised as native scalar equality for all values: subtraction followed by addition can round or become nonfinite. `exact_energy` names the requested spatial interval, not exact numerical arithmetic.
 - The Fibonacci depth and entropy-ordering claims require the exact nonnegative Standard premises. Signed values lack the nonnegative premise; IEEE addition lacks exact associativity, and rounded scalar sampling probabilities do not inherit an exact bound. Finite nonnegative IEEE governance instead orders exact represented-leaf keys.
 - The earlier README's complexity classes and relative timings are not general 2.0 latency guarantees: G/V refolding, evidence maintenance, actual repair and near-tie exact fallback add work. There is no height-only repair bound.
@@ -100,6 +109,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Migration from 1.x
 
+- Revalidate stored `Pewei` images before reuse. `Pewei::validate` and Serde decoding now refuse both-visible totals that differ from their checked contributions under declared exact addition, and unavailable independent single-child subtractions for custom carriers. Detached `Pewei::try_reconstruct` validates the full image and reports `InvalidGeometry`; `Pewei::reconstruct` panics on that refusal. Graph-backed `GvGraph::try_reconstruct` validates its requested extracted prefix and refuses interrupted graph state before extraction. Images extracted from a ready graph satisfy the new checks; hand-built or edited images, and scalar images taken from interrupted graph state, may now be refused. Rebuild affected images from original observations or a ready graph where possible.
+- Float cell starts of negative zero are rejected by `Coordinate::midpoint` and `cell_end` in every profile, including final cells; generated starts remain positive zero.
+- Expect changed results for odd-integer reconstruction: the extra unit now goes to the geometric right half. `Proratable::checked_partition_half` is provided; custom exact carriers may override it for their realised arithmetic, and rounded carriers may override it to preserve their halving behavior for nonfinite values. Scalar images remain distinct from graph-backed numerical evidence.
 - Add `type Addition = Unspecified; type Difference = Unspecified;` to a custom `Accumulator` when no optional arithmetic law is established, or choose the matching exact law types where their full contracts hold. Remove manual `ExactDifference` implementations and express that assertion through the associated type. Ensure every value comparing equal to `zero()` acts as an additive identity for every represented sum; eviction applies the zero shortcut to all carriers.
 - Remove custom `Observation::represented_float_increment` overrides. `accumulate` and any justified `ROUNDING_STAGES` declaration remain; the graph no longer consults an additive-bridge marker.
 - Do not catch a committed mutation panic and continue using the same graph. Discard it; an independent clone or detached image created before the interruption remains independent. A demonstrated pre-commit validation refusal permits continued use. Public owning outcomes and degraded persistence remain unavailable until their implementations land.

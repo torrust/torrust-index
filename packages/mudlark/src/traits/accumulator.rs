@@ -339,9 +339,9 @@ pub trait Accumulator: Copy + PartialOrd + Debug + Default + Send + Sync + 'stat
     ///
     /// ```
     /// use torrust_mudlark::Accumulator;
-    /// assert_eq!(10u64.checked_sub(3), Some(7));
-    /// assert_eq!(3u64.checked_sub(10), None);
-    /// assert!(f64::INFINITY.checked_sub(f64::INFINITY).unwrap().is_nan());
+    /// assert_eq!(<u64 as Accumulator>::checked_sub(10, 3), Some(7));
+    /// assert_eq!(<u64 as Accumulator>::checked_sub(3, 10), None);
+    /// assert!(<f64 as Accumulator>::checked_sub(f64::INFINITY, f64::INFINITY).unwrap().is_nan());
     /// ```
     #[must_use]
     fn checked_sub(self, other: Self) -> Option<Self>;

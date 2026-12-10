@@ -141,6 +141,8 @@ pub enum ReconstructionError {
     /// normally catches this first; this remains a defensive error for
     /// inconsistent custom arithmetic.
     UnrepresentableSubtraction,
+    /// The selected spatial subdivision could not represent both parts.
+    UnrepresentablePartition,
     /// An addition performed while reconstructing or totaling a detached
     /// image was not representable.
     UnrepresentableAddition,
@@ -162,6 +164,7 @@ impl std::fmt::Display for ReconstructionError {
             Self::InvalidGeometry(error) => write!(f, "invalid PEWEI geometry: {error}"),
             Self::UnrepresentableSubtraction => f.write_str("unrepresentable detached subtraction"),
             Self::UnrepresentableAddition => f.write_str("unrepresentable detached addition"),
+            Self::UnrepresentablePartition => f.write_str("unrepresentable detached partition"),
             Self::NegativeExact => f.write_str("negative exact intensity in a nonnegative domain"),
             Self::NegativeBeyondBound => f.write_str("negative intensity beyond its certified bound"),
             Self::NegativeWithoutEvidence => f.write_str("negative intensity without a usable certificate"),
@@ -464,9 +467,12 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
     /// # Errors
     ///
     /// Returns an error for unsupported metadata, inconsistent cell identities,
-    /// terminal descendants, or transition subtraction that would fail during
-    /// reconstruction. IEEE float subtraction, including infinity and NaN
-    /// results, is representable and does not cause a validation error.
+    /// terminal descendants, or an unavailable required transition subtraction.
+    /// For carriers declaring exact realised addition, a transition with both
+    /// children present must also have a representable contribution sum equal
+    /// to its stored total. Other carriers receive no exact-total certificate.
+    /// IEEE float subtraction, including infinity and NaN results, remains
+    /// representable and does not cause a validation error.
     /// Validation takes O(E log E) for E entries at the supported fixed
     /// coordinate widths.
     ///
@@ -545,16 +551,38 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
                 }
             }
             if let Some(baseline) = entry.baseline {
-                let mut remaining = entry
+                let remainder = entry
                     .total
                     .checked_sub(baseline)
                     .ok_or_else(|| GeometryError::new("transition total cannot subtract baseline"))?;
                 let midpoint = C::midpoint(entry.start, entry.depth, self.domain_bits).expect("transition has children");
-                for child_start in [entry.start, midpoint] {
-                    if let Some(child) = find_image_entry(&seen, entry.depth + 1, child_start) {
-                        remaining = remaining
-                            .checked_sub(child.total)
-                            .ok_or_else(|| GeometryError::new("transition total cannot subtract visible child energy"))?;
+                let left = find_image_entry(&seen, entry.depth + 1, entry.start);
+                let right = find_image_entry(&seen, entry.depth + 1, midpoint);
+                for (side, child) in [("left", left), ("right", right)] {
+                    if let Some(child) = child {
+                        remainder.checked_sub(child.total).ok_or_else(|| {
+                            GeometryError::new(format!("transition total cannot subtract {side} visible child energy"))
+                        })?;
+                    }
+                }
+                let mut remaining = remainder;
+                for child in [left, right].into_iter().flatten() {
+                    remaining = remaining
+                        .checked_sub(child.total)
+                        .ok_or_else(|| GeometryError::new("transition total cannot subtract visible child energy"))?;
+                }
+                if let (Some(left), Some(right)) = (left, right)
+                    && crate::traits::exact_addition_declared::<V>()
+                {
+                    let contributions = left
+                        .total
+                        .checked_add(right.total)
+                        .and_then(|children| baseline.checked_add(children))
+                        .ok_or_else(|| GeometryError::new("transition contributions cannot be added for validation"))?;
+                    if contributions != entry.total {
+                        return Err(GeometryError::new(
+                            "transition total differs from baseline plus child energies",
+                        ));
                     }
                 }
             }
@@ -714,8 +742,10 @@ impl<C: Coordinate, V: Accumulator + Proratable> Pewei<C, V> {
     ///
     /// # Energy conservation
     ///
-    /// For exact additive values, span intensities follow the visible
-    /// reconstruction identity, apart from integer pro-rating truncation.
+    /// For additive-consistent nonnegative integer images with representable
+    /// totals, successful reconstruction conserves represented mass. Validation
+    /// checks both-visible totals for declared exact addition; rounded and
+    /// undeclared carriers receive no exact-total certificate.
     /// Floating operations can round at each addition, subtraction and
     /// pro-rating step. A certified clamp increases represented output
     /// energy by only the magnitude replaced by zero; other roundoff is
@@ -723,23 +753,21 @@ impl<C: Coordinate, V: Accumulator + Proratable> Pewei<C, V> {
     ///
     /// # Integer rounding
     ///
-    /// For integer `Accumulator` types, `prorate(1, 2)` truncates:
-    /// `11.prorate(1, 2) = 5`. Each expanded two-child step with an
-    /// odd background can lose one unit. Total loss grows with the
-    /// number of those steps, rather than with depth alone
-    /// (current behavior; ADR-M-023 DC-023-5 selects a conserving
-    /// partition for the later implementation).
+    /// Built-in unsigned values partition an expanded background into
+    /// complementary left and right contributions: 11 becomes 5 and 6.
+    /// The odd unit belongs to the geometric right half regardless of
+    /// which child is visible. A cell not expanded is not partitioned.
     ///
     /// # Panics
     ///
-    /// Panics with a reconstruction error if geometry is invalid, addition or subtraction is
-    /// unrepresentable, or a nonnegative span has a negative intensity that
-    /// cannot be certified as rounding noise. A scalar image carries no
+    /// Panics with a reconstruction error if geometry is invalid, a performed
+    /// addition, subtraction or partition is unrepresentable, or a
+    /// nonnegative span has a negative intensity that cannot be certified as rounding noise. A scalar image carries no
     /// certificate: a nonnegative float span that rounds negative can panic
     /// here even on an untouched in-memory extraction. Use
     /// [`try_reconstruct`](Self::try_reconstruct) to handle refusal or
     /// [`GvGraph::try_reconstruct`](crate::GvGraph::try_reconstruct) to retain
-    /// the graph's private bound. Integer pro-rating truncates and floating
+    /// the graph's private bound. Integer halves are complementary and floating
     /// arithmetic can round independently of any certified clamp.
     ///
     /// # Examples
@@ -769,8 +797,7 @@ impl<C: Coordinate, V: Accumulator + Proratable> Pewei<C, V> {
     ///
     /// // Energy conservation: span intensities sum to total energy.
     /// let sum: u64 = spans.iter().map(|s| s.intensity).sum();
-    /// // Integer prorate truncation can lose energy at expanded cells.
-    /// assert!(sum <= pewei.total_energy());
+    /// assert_eq!(sum, pewei.total_energy());
     /// ```
     #[must_use]
     pub fn reconstruct(&self, max_layer: usize) -> Vec<Span<C, V>> {
@@ -786,7 +813,7 @@ impl<C: Coordinate, V: Accumulator + Proratable> Pewei<C, V> {
     /// # Errors
     ///
     /// Returns [`ReconstructionError`] for malformed geometry, unrepresentable
-    /// addition or subtraction, or a negative nonnegative-domain span without a usable
+    /// addition, subtraction or partition, or a negative nonnegative-domain span without a usable
     /// certificate (or beyond that certificate).
     pub fn try_reconstruct(&self, max_layer: usize) -> Result<Vec<Span<C, V>>, ReconstructionError> {
         self.reconstruct_internal(max_layer, None)
@@ -1038,14 +1065,21 @@ impl<V: Accumulator> DetachedValue<V> {
 }
 
 impl<V: Accumulator + Proratable> DetachedValue<V> {
-    fn half(self) -> Self {
-        self.tracked.map_or_else(
-            || Self {
-                center: self.center.prorate(1, 2),
-                tracked: None,
-            },
-            |value| Self::stored(value.prorate_half()),
-        )
+    fn checked_partition_half(self) -> Result<(Self, Self), ReconstructionError> {
+        self.tracked
+            .map_or_else(
+                || {
+                    self.center
+                        .checked_partition_half()
+                        .map(|(left, right)| (Self::scalar(left), Self::scalar(right)))
+                },
+                |value| {
+                    value
+                        .checked_partition_half()
+                        .map(|(left, right)| (Self::stored(left), Self::stored(right)))
+                },
+            )
+            .ok_or(ReconstructionError::UnrepresentablePartition)
     }
 }
 
@@ -1118,36 +1152,40 @@ fn descend<C: Coordinate, V: Accumulator + Proratable>(
             } else {
                 DetachedValue::scalar(tr.baseline)
             };
+            // Validation covers both single-child subtractions and the
+            // combined path. Descent still checks each performed operation.
             let total = node_total(layers, bounds, NodeRef::Transition { layer, idx });
             let mid = C::midpoint(start, tr.depth, domain_bits).expect("transition must have children");
-            let half_bg = accumulated.add(baseline)?.half();
             let child_depth = g_depth + 1;
             let left_ref = lookup.get(start, child_depth);
             let right_ref = lookup.get(mid, child_depth);
             match (left_ref, right_ref) {
                 (Some(_), Some(_)) => {
-                    descend(context, (start, Endpoint::Value(mid)), child_depth, half_bg, output)?;
-                    descend(context, (mid, end), child_depth, half_bg, output)?;
+                    let (left_bg, right_bg) = accumulated.add(baseline)?.checked_partition_half()?;
+                    descend(context, (start, Endpoint::Value(mid)), child_depth, left_bg, output)?;
+                    descend(context, (mid, end), child_depth, right_bg, output)?;
                 }
                 (Some(left_nr), None) => {
-                    descend(context, (start, Endpoint::Value(mid)), child_depth, half_bg, output)?;
+                    let (left_bg, right_bg) = accumulated.add(baseline)?.checked_partition_half()?;
+                    descend(context, (start, Endpoint::Value(mid)), child_depth, left_bg, output)?;
                     let remainder = total.sub(baseline)?.sub(node_total(layers, bounds, left_nr))?;
                     output.push(Span {
                         start: mid,
                         end,
-                        intensity: half_bg.add(remainder)?.emit(certified)?,
+                        intensity: right_bg.add(remainder)?.emit(certified)?,
                         depth: tr.depth + 1,
                     });
                 }
                 (None, Some(right_nr)) => {
+                    let (left_bg, right_bg) = accumulated.add(baseline)?.checked_partition_half()?;
                     let remainder = total.sub(baseline)?.sub(node_total(layers, bounds, right_nr))?;
                     output.push(Span {
                         start,
                         end: Endpoint::Value(mid),
-                        intensity: half_bg.add(remainder)?.emit(certified)?,
+                        intensity: left_bg.add(remainder)?.emit(certified)?,
                         depth: tr.depth + 1,
                     });
-                    descend(context, (mid, end), child_depth, half_bg, output)?;
+                    descend(context, (mid, end), child_depth, right_bg, output)?;
                 }
                 (None, None) => output.push(Span {
                     start,

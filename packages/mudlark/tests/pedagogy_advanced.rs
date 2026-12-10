@@ -174,7 +174,7 @@
 //! | Step | Function                             | What it teaches                                                   |
 //! |------|--------------------------------------|-------------------------------------------------------------------|
 //! | 14   | [`step_14_reconstruct_partitions`]   | Spans tile `[0, 8)` with no gaps or overlaps                     |
-//! | 15   | [`step_15_reconstruct_energy`]       | Span sum ≈ `total_energy()` (integer prorate tolerance)           |
+//! | 15   | [`step_15_reconstruct_energy`]       | Span sum equals `total_energy()` for represented integers           |
 //! | 16   | [`step_16_reconstruct_truncation`]   | Fewer layers → fewer spans, energy still conserved                |
 //!
 //! ## Budget-Limited Operation (§IDEA M-12, §IDEA M-7.4)
@@ -1109,10 +1109,8 @@ fn step_14_reconstruct_partitions(g: &GvGraph<u64, u64, 3>) {
 /// The sum of reconstruction span intensities must equal the PEWEI's
 /// `total_energy()` — energy conservation (§PEWEI M-12.1).
 ///
-/// For integer types, the reconstruction algorithm pro-rates baselines
-/// via integer division, which introduces truncation error.  The
-/// tolerance is bounded by the number of pro-ration sites times the
-/// maximum rounding error per site (at most 1 per division).
+/// Integer baselines are divided into complementary geometric parts,
+/// preserving represented mass when totals are representable.
 fn step_15_reconstruct_energy(g: &GvGraph<u64, u64, 3>) {
     heading("Step 15: PEWEI Reconstruct — Energy Conservation");
     println!("  (§PEWEI M-12.1 — total energy conservation)");
@@ -1124,23 +1122,15 @@ fn step_15_reconstruct_energy(g: &GvGraph<u64, u64, 3>) {
     let span_sum: u64 = spans.iter().map(|s| s.intensity).sum();
     let total = pewei.total_energy();
 
-    // Integer pro-ration tolerance: at most one rounding error per
-    // pro-ration site, and there are at most 2^N = 8 sites in this
-    // small graph.
-    let tolerance = 8u64;
-    assert!(
-        total.abs_diff(span_sum) <= tolerance,
-        "reconstruction energy {span_sum} differs from total {total} by more than {tolerance}",
-    );
+    assert_eq!(span_sum, total);
 
     println!();
     println!("Energy conservation:");
     println!("  total_energy() = {total}");
     println!("  Σ span intensities = {span_sum}");
-    println!("  difference = {} ≤ tolerance {tolerance}  ✓", total.abs_diff(span_sum));
+    println!("  difference = {}  ✓", total.abs_diff(span_sum));
     println!();
-    println!("  (Integer pro-ration truncation accounts for the gap;");
-    println!("  f64 accumulators would give exact conservation.)");
+    println!("  (Floating arithmetic can round independently.)");
 }
 
 /// Truncating the PEWEI to fewer layers produces fewer or equal spans
@@ -1184,14 +1174,10 @@ fn step_16_reconstruct_truncation(g: &GvGraph<u64, u64, 3>) {
         );
     }
 
-    // Energy conserved within tolerance.
+    // Truncation preserves represented integer energy.
     let trunc_sum: u64 = trunc_spans.iter().map(|s| s.intensity).sum();
     let total = pewei.total_energy();
-    let tolerance = 8u64;
-    assert!(
-        total.abs_diff(trunc_sum) <= tolerance,
-        "truncated energy {trunc_sum} differs from total {total} by more than {tolerance}",
-    );
+    assert_eq!(trunc_sum, total);
 
     println!();
     println!("Truncated reconstruction (max_layer=2, only 3 layers visible):");
@@ -1205,7 +1191,7 @@ fn step_16_reconstruct_truncation(g: &GvGraph<u64, u64, 3>) {
         full_spans.len()
     );
     println!("  Still tiles [0, 8) — no gaps  ✓");
-    println!("  Energy ≈ {total} (within tolerance {tolerance})  ✓");
+    println!("  Energy = {total}  ✓");
     println!();
     println!("  §PEWEI M-4: each layer adds the next-most-significant detail.");
     println!("  Truncating drops fine structure but preserves total magnitude.");
@@ -1367,7 +1353,7 @@ fn main() {
     println!();
     println!("  PEWEI reconstruction (§§PEWEI M-10–11, ADR-M-023):");
     println!("    ✓ Spans tile the domain with no gaps or overlaps");
-    println!("    ✓ Energy conserved within integer prorate tolerance");
+    println!("    ✓ Represented integer energy conserved exactly");
     println!("    ✓ Truncation: fewer layers → coarser resolution, same energy");
     println!();
     println!("  Budget-limited operation (§IDEA M-12, §IDEA M-7.4):");

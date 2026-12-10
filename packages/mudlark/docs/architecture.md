@@ -4,7 +4,7 @@
 
 The selected plain-count relation needs $H\geq2N+1$ for an operating target $N$; admission checks the effective ceiling at creation, while maintenance restores the derived target before ready publication. A policy input alone derives $H=2Q+1$; an explicit input overrides its numeric ceiling but does not erase the policy. Limit publication records the source, binding status and current tuple separately from initial configuration. These budget and maintenance responsibilities are targets, not descriptions of the current gate fields below. The current bulk insertion path completes each inner observation's existing work before requesting the next item and publishes common readiness only after the whole iterator succeeds.
 
-Explicit hard-limit construction reports a visible addressability clamp before installation. The selected reconstruction path partitions nonnegative integer background into complementary halves to conserve represented mass, and contour plateau and cross energy use a sufficient overlap carrier distinct from the ledger. The code map below still shows the current arithmetic and result fields until those target paths are implemented.
+Explicit hard-limit construction reports a visible addressability clamp before installation. Reconstruction partitions nonnegative integer background into complementary geometric halves to conserve represented mass for additive-consistent images with representable totals, while floating subdivision retains rounded halves and private evidence. Image validation checks both-visible totals under declared exact addition; rounded and undeclared carriers receive no exact-total certificate. Checked image totals, reconstruction additions and extraction child folds refuse unrepresentable performed arithmetic through their documented interfaces. The selected contour plateau and cross energy use a sufficient overlap carrier distinct from the ledger. The code map below still shows the current contour result fields until their target paths are implemented.
 
 How the formal specification (`idea.md`) maps to Rust modules,
 types, and operations.
@@ -572,9 +572,8 @@ truncation occurred). `layers_to(K)` is the streaming counterpart.
 
 Top-down recursive descent producing `Vec<Span<C, V>>` from a
 truncated `Pewei`. Visible layers contribute spans; invisible
-remainder energy is pro-rated into the parent transition's span.
-Uses a bandwidth-optimised `RegionLookup` with SoA depth-bucketed
-layout.
+remainder energy is assigned to the corresponding hidden span.
+Expanded nonnegative integer background is divided into complementary left and right parts, assigning an odd remainder to the geometric right. Floating halves remain rounded. A nonexpanded cell is not partitioned. The implementation uses a bandwidth-optimised `RegionLookup` with SoA depth-bucketed layout.
 
 ### 11.3 Convenience construction — `GvGraph::from_observations`
 

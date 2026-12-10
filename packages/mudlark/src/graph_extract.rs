@@ -45,6 +45,11 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     ///
     /// Cost: $O(L + S)$ — every V-node visited once.
     ///
+    /// # Panics
+    ///
+    /// Panics with `GvGraph::extract_to(): unrepresentable detached addition`
+    /// when a transition's current child sum is unavailable.
+    ///
     /// # Examples
     ///
     /// ```
@@ -109,12 +114,12 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     ///
     /// # Panics
     ///
-    /// Panics if the accumulator's ordinary addition panics while
-    /// folding a transition's current child sums.
+    /// Panics with `GvGraph::extract_to(): unrepresentable detached addition`
+    /// when a transition's current child sum is unavailable.
     #[must_use]
     pub fn extract_to(&self, v_depth_limit: u32) -> crate::pewei::Pewei<C, V> {
         self.extract_internal::<false>(v_depth_limit)
-            .unwrap_or_else(|_| unreachable!("unchecked extraction cannot return an arithmetic error"))
+            .unwrap_or_else(|_| panic!("GvGraph::extract_to(): unrepresentable detached addition"))
             .into_image()
     }
 
@@ -377,7 +382,7 @@ fn transition_from_node<C: Coordinate, V: Accumulator, const N: u32, const WITH_
             .0
     } else {
         let child = |id: Option<GSlotPointer>| id.map_or_else(V::zero, |id| gnodes.get(id.index()).sum_value());
-        V::add(child(node.left), child(node.right))
+        V::checked_add(child(node.left), child(node.right)).ok_or(crate::pewei::ReconstructionError::UnrepresentableAddition)?
     };
     Ok(crate::pewei::Transition {
         start: node.lo,

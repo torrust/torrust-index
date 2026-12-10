@@ -78,6 +78,7 @@
 //! |------|-------|
 //! | [`u64_prorate`] | proportional split including zero-portion and zero-total edges |
 //! | [`f64_prorate`] | floating-point proportional split |
+//! | [`checked_partition_half_preserves_integer_mass_and_float_halves`] | exact odd shares and rounded IEEE halves, including infinities |
 //! | [`u64_scale_by`] | `scale_by` with factors 0.0, 0.25, and 1.0 |
 //! | [`f64_scale_by`] | `f64::scale_by` identity and quarter |
 //!
@@ -618,6 +619,58 @@ fn f64_prorate() {
     assert!((p - 75.0).abs() < 1e-10);
     assert!((f64::prorate(100.0, 0, 4)).abs() < f64::EPSILON);
     assert!((f64::prorate(100.0, 5, 0)).abs() < f64::EPSILON);
+}
+
+#[test]
+fn checked_partition_half_preserves_integer_mass_and_float_halves() {
+    assert_eq!(11u64.checked_partition_half(), Some((5, 6)));
+    let wide = u128::MAX;
+    let (left, right) = wide.checked_partition_half().unwrap();
+    assert_eq!((left, right), (wide / 2, wide - wide / 2));
+    assert_eq!(left + right, wide);
+    for value in [11.0f32, f32::INFINITY] {
+        let (left, right) = value.checked_partition_half().unwrap();
+        assert_eq!(left, value.prorate(1, 2));
+        assert_eq!(right, left);
+        let (signed_left, signed_right) = SignedF32(value).checked_partition_half().unwrap();
+        assert_eq!((signed_left.0, signed_right.0), (left, right));
+    }
+    for value in [f32::NEG_INFINITY, -0.0f32] {
+        let expected = value.prorate(1, 2).to_bits();
+        let (left, right) = value.checked_partition_half().unwrap();
+        assert_eq!((left.to_bits(), right.to_bits()), (expected, expected));
+        let (signed_left, signed_right) = SignedF32(value).checked_partition_half().unwrap();
+        assert_eq!((signed_left.0.to_bits(), signed_right.0.to_bits()), (expected, expected));
+    }
+    let (left, right) = f32::NAN.checked_partition_half().unwrap();
+    assert!(left.is_nan() && right.is_nan(), "binary32 NaN remains a rounded half");
+    let (signed_left, signed_right) = SignedF32(f32::NAN).checked_partition_half().unwrap();
+    assert!(
+        signed_left.0.is_nan() && signed_right.0.is_nan(),
+        "signed binary32 NaN remains a rounded half"
+    );
+
+    for value in [11.0f64, f64::INFINITY] {
+        let (left, right) = value.checked_partition_half().unwrap();
+        assert_eq!(left, value.prorate(1, 2));
+        assert_eq!(right, left);
+        let (signed_left, signed_right) = SignedF64(value).checked_partition_half().unwrap();
+        assert_eq!((signed_left.0, signed_right.0), (left, right));
+    }
+    for value in [f64::NEG_INFINITY, -0.0f64] {
+        let expected = value.prorate(1, 2).to_bits();
+        let (left, right) = value.checked_partition_half().unwrap();
+        assert_eq!((left.to_bits(), right.to_bits()), (expected, expected));
+        let (signed_left, signed_right) = SignedF64(value).checked_partition_half().unwrap();
+        assert_eq!((signed_left.0.to_bits(), signed_right.0.to_bits()), (expected, expected));
+    }
+    let (left, right) = f64::NAN.checked_partition_half().unwrap();
+    assert!(left.is_nan() && right.is_nan(), "binary64 NaN remains a rounded half");
+    let (signed_left, signed_right) = SignedF64(f64::NAN).checked_partition_half().unwrap();
+    assert!(
+        signed_left.0.is_nan() && signed_right.0.is_nan(),
+        "signed binary64 NaN remains a rounded half"
+    );
 }
 
 #[test]

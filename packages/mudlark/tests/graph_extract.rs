@@ -291,12 +291,7 @@ fn extract_reconstruct_energy_conserved() {
     let spans = p.reconstruct(p.layer_count().saturating_sub(1));
 
     let span_sum: u64 = spans.iter().map(|s| s.intensity).sum();
-    // Integer prorate truncation may lose at most N units.
-    assert!(
-        p.total_energy().abs_diff(span_sum) <= 8,
-        "reconstruction energy {span_sum} differs from total_energy {} by more than N=8",
-        p.total_energy()
-    );
+    assert_eq!(span_sum, p.total_energy());
 }
 
 // ── Invariant preservation ──────────────────────────────────────

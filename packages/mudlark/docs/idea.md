@@ -7552,32 +7552,32 @@ function descend(lookup, region, accumulated, spans):
         left_region ← [region.l, mid)
         right_region ← [mid, region.r)
 
-        // This node's baseline joins the ancestral background,
-        // pro-rated equally to each half.
-        total_bg ← accumulated + node.baseline
-        half_bg ← total_bg / 2
-
         left_visible  ← lookup.contains(left_region)
         right_visible ← lookup.contains(right_region)
 
+        if left_visible or right_visible:
+            // Partition the inherited background by geometry.
+            total_bg ← accumulated + node.baseline
+            (left_bg, right_bg) ← partition_half(total_bg)
+
         if left_visible and right_visible:
             // Both children available — descend into each.
-            descend(lookup, left_region,  half_bg, spans)
-            descend(lookup, right_region, half_bg, spans)
+            descend(lookup, left_region,  left_bg, spans)
+            descend(lookup, right_region, right_bg, spans)
 
         else if left_visible and not right_visible:
             // Left child known, right child truncated.
             // Right gets the remainder: total − baseline − left.total,
             // plus its share of ancestral background.
-            descend(lookup, left_region, half_bg, spans)
+            descend(lookup, left_region, left_bg, spans)
             right_energy ← node.total − node.baseline − lookup.total(left_region)
-            spans.append(right_region, half_bg + right_energy)
+            spans.append(right_region, right_bg + right_energy)
 
         else if right_visible and not left_visible:
             // Symmetric to above.
             left_energy ← node.total − node.baseline − lookup.total(right_region)
-            spans.append(left_region, half_bg + left_energy)
-            descend(lookup, right_region, half_bg, spans)
+            spans.append(left_region, left_bg + left_energy)
+            descend(lookup, right_region, right_bg, spans)
 
         else:
             // Fully truncated: no children visible at max_layer.
@@ -7597,11 +7597,11 @@ $$
 l+r=b.
 $$
 
-For a valid nonnegative integer image with representable totals, successful reconstruction conserves represented mass through expansion and truncation.
+An image is additive-consistent when each both-visible transition's stored total equals its baseline plus both child totals in realised addition. For an additive-consistent nonnegative integer image with representable totals, successful reconstruction conserves represented mass through expansion and truncation. Validation checks the both-visible additive identity for carriers declaring exact realised addition; for rounded or undeclared carriers it checks subtraction availability without certifying that identity.
 
 **Argument.** Both-visible expansion partitions the background and adds the children’s contributions. One-visible expansion uses the corresponding background part and the checked hidden-child remainder. Neither-visible expansion emits the accumulated background and stored total. Induction over the reconstruction tree gives conservation.
 
-**Falsifiers.** Duplicating `floor(b/2)` for odd `b`; using the wrong geometric half in a one-visible branch; unchecked overflow; or accepting inconsistent image totals as valid.
+**Falsifiers.** Duplicating `floor(b/2)` for odd `b`; using the wrong geometric half in a one-visible branch; unchecked overflow; or accepting inconsistent image totals as valid for a carrier declaring exact realised addition.
 
 A caller-built image lies outside A-I1: it has no stored-part history that proves bounded folds. Its own geometry and arithmetic must report unrepresentable results. Partition halving is likewise outside A-I1.
 
