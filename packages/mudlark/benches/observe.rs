@@ -17,6 +17,8 @@ use std::time::Duration;
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use torrust_mudlark::GvGraph;
 use torrust_mudlark::testing::{Plan, budget_config, deep_config, default_config, f64_default_config, run};
+#[cfg(feature = "dynamic-contour-tracking")]
+use torrust_mudlark::{BasisEdge, Endpoint};
 
 const SWEEP: [usize; 4] = [100, 1_000, 10_000, 100_000];
 
@@ -148,6 +150,66 @@ fn bench_observe_spread_f64(c: &mut Criterion) {
     group.finish();
 }
 
+// Compare the cost of value-changing observations on one- and three-member
+// plateau bases. Setup, basis inspection and consistency checks stay outside
+// the measured batch. The same fixture runs against either observation producer.
+#[cfg(feature = "dynamic-contour-tracking")]
+fn bench_observe_plateau_f64(c: &mut Criterion) {
+    const BATCH: usize = 64;
+    let mut config = f64_default_config();
+    config.depth_create = 8;
+    config.depth_evict = 12;
+    let mut prepared: GvGraph<u64, f64, 16> = GvGraph::new(config);
+    let plan = Plan::<u64, f64>::new().spread(65_536, 6.0, 512);
+    for &(coord, delta) in &plan.observations {
+        prepared.observe(coord, delta);
+    }
+    prepared.decay(prepared.g_root(), 0.0, 0.0);
+
+    let mut group = c.benchmark_group("observe/plateau_f64");
+    group.throughput(Throughput::Elements(BATCH as u64));
+    for (label, coord, expected_basis) in [("single", 0_u64, 1_usize), ("three", 488, 3)] {
+        let key = BasisEdge(Endpoint::Value(coord));
+        let plateau = *prepared.plateaus().get(&key).expect("prepared plateau");
+        let end = BasisEdge(plateau.end);
+        let basis = prepared.contour_range(key, end).expect("prepared contour range").basis.len();
+        assert_eq!(basis, expected_basis);
+
+        let mut checked = prepared.clone();
+        for _ in 0..BATCH {
+            checked.observe(coord, 0.01);
+        }
+        assert_eq!(checked.node_count(), prepared.node_count());
+        let current = *checked.plateaus().get(&key).expect("retained plateau");
+        let current_range = checked
+            .contour_range(key, BasisEdge(current.end))
+            .expect("current contour range");
+        assert_eq!(current_range.basis.len(), expected_basis);
+        assert_eq!(current.sum.to_bits(), current_range.energy.to_bits());
+        assert_eq!(
+            torrust_mudlark::invariants::check_all_invariants(&checked).violations,
+            Vec::<String>::new()
+        );
+
+        group.bench_with_input(BenchmarkId::new(label, expected_basis), &coord, |b, &coordinate| {
+            b.iter_batched(
+                || prepared.clone(),
+                |mut graph| {
+                    for _ in 0..BATCH {
+                        graph.observe(coordinate, 0.01);
+                    }
+                    std::hint::black_box(graph)
+                },
+                criterion::BatchSize::LargeInput,
+            );
+        });
+    }
+    group.finish();
+}
+
+#[cfg(not(feature = "dynamic-contour-tracking"))]
+fn bench_observe_plateau_f64(_: &mut Criterion) {}
+
 // ── observe/zigzag ──────────────────────────────────────────────
 //
 // Alternating extremes: exercises repeated deep refinement on
@@ -225,6 +287,7 @@ criterion_group! {
     bench_observe_skewed,
     bench_observe_deep,
     bench_observe_spread_f64,
+    bench_observe_plateau_f64,
     bench_observe_zigzag,
     bench_observe_diamond,
     bench_observe_golden_spiral,

@@ -81,4 +81,6 @@ The justification is per share. It supplies no general improvement theorem for t
 
 Recomputation avoids making optional traits mandatory, at a possible cost on large plateau bases. Property-qualified updates add paths and proof obligations.
 
+A focused cost comparison uses fixed batches of value-changing floating observations on verified small and larger affected bases, with construction and checks outside the timed interval. The same workload on the incremental and fresh-fold producers distinguishes their observed costs; elapsed times are observations of a build and host, not a release threshold.
+
 Wider intermediates do not repair stale accounting or double storage. Errors detected after writing do not replace prospective validation.

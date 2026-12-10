@@ -1,6 +1,6 @@
 # ADR-M-044: Error Radii for Derived Values
 
-**Status:** Decided for 2.0: radii, G/V refolding, finite NonNegative governance comparison with its state/scheduling protocol, and companion count retention selected; layout and count-only performance measurements remain open; public bound reading and image extensions unimplemented
+**Status:** Decided for 2.0: radii, G/V refolding, finite NonNegative governance comparison with its state/scheduling protocol, and companion count retention selected; the focused float plateau comparison is reproducible, while layout, broad throughput and count-only comparisons remain open; public bound reading and image extensions unimplemented
 
 **Updated:** 2026-12-06
 
@@ -11,7 +11,7 @@
 
 ## Selected ownership and repair amendments
 
-**Spec divergence:** Radius storage, coupled private G/V/cache values, plateau value/evidence ownership, observation plateaus selected by declared arithmetic laws, C09 retirement, finite IEEE nonnegative governance, common refusal after an interrupted commit, and prospective whole-total checks for observation and decay are implemented. Public typed ownership, complete budget maintenance and the remaining revised arithmetic producers remain targets.
+**Spec divergence:** Radius storage, coupled private G/V/cache values, plateau value/evidence ownership, observation plateaus selected by declared arithmetic laws, C09 retirement, finite IEEE nonnegative governance, common refusal after an interrupted commit, and prospective whole-total checks for observation and decay are implemented. A focused floating observation harness compares one-member and three-member affected plateau bases without storing host timings in the record. Public typed ownership, complete budget maintenance, the remaining revised arithmetic producers and broader layout and performance comparisons remain targets.
 
 After an interrupted commit, every policy owns degraded state. The count companion is retained as data but cannot certify that state. Ordinary reuse does not recover or revalidate it in 2.0. A future restoration entry point would need structural, copy and fold certification, count withdrawal where pending stages were lost, complete maintenance, and only then ordinary graph access; no restoration entry point is selected for 2.0. Degraded persistence stores radii and count evidence as inert data, and decoding never upgrades their validity.
 
