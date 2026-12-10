@@ -297,19 +297,13 @@ The guard checks handle three cases:
 - Violation was resolved as a side effect of another resolution.
 - Duplicate entries in the queue (harmless, skipped).
 
-A `debug_assert!` full-tree audit runs after the loop in debug
-builds, confirming no residual violations were missed by the
-queue-based approach. A pre-resolve and post-resolve audit
-(`debug_audit_violation_queue`) also runs at each iteration in debug
-builds to catch push-site omissions early.
+A full-tree audit runs after the loop in debug
+builds, asserting no residual violations in the nonnegative domain and
+reporting signed residuals diagnostically. Pre-rebalance and post-resolve audits also run when debug tracing is enabled to expose push-site omissions early.
 
-The implementation includes a safety-net iteration limit proportional
-to arena size (`20 × node_count`, floor 10 000). In debug builds
-the limit panics; in release builds it breaks out with an error log.
+The implementation has a defensive iteration ceiling proportional to arena size (`20 × node_count`, floor 10 000). Under exact nonnegative and finite nonnegative IEEE stopping premises it reports the ceiling once and continues required repair. Other nonnegative drains refuse completion with pending work retained; signed drains stop diagnostically with pending work retained. The ceiling is not a bound on the number of repairs.
 
-`rebalance()` returns `Vec<GSlotPointer>` — the G-nodes created by
-legacy promotions (§IDEA M-11.6) during the drain, so the caller can handle
-plateau and depth-control bookkeeping.
+The production drain returns its private outcome with the G-nodes created by legacy promotions (§IDEA M-11.6), so the caller can complete plateau and depth-control bookkeeping after a successful or signed-diagnostic drain. The direct test adapter returns that node list and converts unsuccessful repair to the legacy panic surface.
 
 ### Decay uses full-tree scan
 

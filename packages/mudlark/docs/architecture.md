@@ -354,6 +354,8 @@ child. Handles 3→2 node contraction and root-entry removal.
 
 Eager violation tracking uses a `Vec<VSlotPointer>` work queue and the producer sites in §IDEA M-11.12. Successful drains on valid trees exhaust it under the applicable exact or selected finite NonNegative IEEE premises in §§THEORY M-A.8–M-A.8.6. Structural failure does not certify an empty boundary; Q-I1 and recovery requirements are specified in §IDEA M-11.1.3 and V-K4.
 
+The private drain distinguishes complete repair, a signed diagnostic stop with pending candidates, and unsuccessful nonnegative or structural repair. It keeps the next candidate in the queue until resolution begins and requeues a live residual after a normal resolver return. The defensive ceiling is diagnostic under the exact nonnegative and finite nonnegative IEEE stopping premises; without either premise, nonnegative repair refuses completion at the ceiling. The current mutable caller converts that failure to a declared panic, leaving an armed graph interrupted. Signed repair retains its diagnostic ceiling and completes unrelated finishing work.
+
 Operations:
 
 - `contract` — 3→2 node, isolate heaviest child.

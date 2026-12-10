@@ -78,9 +78,9 @@ Concrete tests compare totals to constants, saved values or other totals through
 | `tests/graph_range.rs` | `range_sum_f64_prorate`, `range_sum_f64_range_from`, `range_sum_f64_unbounded`: numerical range totals, with pro-rating distinct from sum consistency. |
 | `tests/depth_geometry.rs` | `wide_graph_publishes_top_boundary_and_queries_top_unit`: binary64 epsilon for concrete range-total comparisons. |
 | `tests/negative_f64.rs` | `debug_exact_cancellation_to_zero_does_not_panic`, `release_exact_cancellation_to_zero`, `release_observe_negative_delta_goes_below_zero`, `release_total_sum_is_algebraic_sum_of_deltas`: signed-history/total behavior. These prevent claiming that nonnegative stored values certify nonnegative deltas. |
-| `tests/pedagogy_advanced.rs` | `step_15_reconstruct_energy`, `step_16_reconstruct_truncation`: reconstruction energy and truncation allowances. |
+| `tests/pedagogy_advanced.rs` | `step_15_reconstruct_energy`, `step_16_reconstruct_truncation`: exact native-unsigned energy conservation across reconstruction and truncation. |
 | `src/tests/decompose_basis.rs` | `assert_basis_properties`: native unsigned contour energy and cross-energy identities; use its operation targets, but a separate crate-internal mutation witness is needed for C11/C12. |
-| `src/pewei.rs`, `Pewei::reconstruct` doctest | Native unsigned reconstructed total versus image energy with `abs_diff <= 8`, a pro-rating allowance, not a generic consistency tolerance. |
+| `src/pewei.rs`, `Pewei::reconstruct` doctest | Native unsigned reconstructed total equals image energy under complementary integer partition. |
 
 Sentinel enables `dynamic-contour-tracking` explicitly in its dependency declaration, and the feature is also in Mudlark's defaults. C10 is therefore reachable in Sentinel release builds with a DEBUG subscriber; it is not merely a hypothetical optional configuration. The source of arithmetic counts and the handling of mixed-precision input are specified in the decision record rather than inferred from these concrete test tolerances.
 

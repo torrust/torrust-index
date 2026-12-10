@@ -38,7 +38,7 @@
 //! | `DEBUG` | Tree operations (contract, promote, resolve)          |
 //! | `TRACE` | Guard skips, violation-queue bookkeeping              |
 //! | `WARN`  | Unexpected tree states (defensive checks)             |
-//! | `ERROR` | Infinite-loop safety net (should never fire)          |
+//! | `ERROR` | Repair ceiling and residual failure diagnostics       |
 //!
 //! See ADR-M-003 for the eager violation tracking strategy.
 
@@ -1402,6 +1402,41 @@ fn escalate_after_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlot
 
 // ── Resolve (§IDEA M-11.9) ─────────────────────────────────────────
 
+/// A drain that cannot publish successful nonnegative repair.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RepairFailure {
+    Structural(&'static str),
+    IncompleteNonnegative,
+}
+
+impl RepairFailure {
+    /// Convert a private repair refusal at the legacy mutable boundary.
+    ///
+    /// # Panics
+    ///
+    /// Always panics with the declared repair prefix and a distinguishing reason.
+    pub(crate) fn panic_legacy(self) -> ! {
+        match self {
+            Self::Structural(context) => panic!("graph repair refused: structural failure: {context}"),
+            Self::IncompleteNonnegative => panic!("graph repair refused: incomplete nonnegative repair"),
+        }
+    }
+}
+
+/// A completed drain or a diagnostic signed stop that retains pending work.
+pub enum DrainOutcome {
+    Complete(Vec<GSlotPointer>),
+    SignedDiagnostic(Vec<GSlotPointer>),
+}
+
+impl DrainOutcome {
+    pub(crate) fn into_new_gnodes(self) -> Vec<GSlotPointer> {
+        match self {
+            Self::Complete(nodes) | Self::SignedDiagnostic(nodes) => nodes,
+        }
+    }
+}
+
 /// Resolve a single violation at node `c`.
 ///
 /// Implements §IDEA M-11.9:
@@ -1411,8 +1446,9 @@ fn escalate_after_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlot
 ///
 /// Side-effect violations are pushed onto `violations`.
 ///
-/// Returns `Some(GSlotPointer)` if a legacy promotion created a new G-node,
-/// `None` otherwise.
+/// Returns `Ok(Some(GSlotPointer))` if a legacy promotion created a new G-node,
+/// `Ok(None)` otherwise. A broken post-contraction parent link returns a
+/// structural failure instead of treating the violation as resolved.
 ///
 /// `depth_evict` is the current live $D_{\text{evict}}$ gate.  When a
 /// semi-internal entry would qualify for legacy promotion but
@@ -1426,14 +1462,13 @@ pub fn resolve<C: Coordinate, V: Accumulator>(
     violations: &mut Vec<VSlotPointer>,
     depth_evict: u32,
     n: u32,
-    finite_drain: bool,
-) -> Option<GSlotPointer> {
+) -> Result<Option<GSlotPointer>, RepairFailure> {
     let _span = tracing::debug_span!("resolve", node = c.index()).entered();
     tracing::debug!(ctx = %Ctx(vnodes, c), "begin");
 
     let Some(p) = vnodes.get(c.index()).parent else {
         tracing::trace!("no parent — nothing to resolve");
-        return None;
+        return Ok(None);
     };
 
     // ── Phase 1: ensure p is a 2-node ───────────────────────────
@@ -1449,7 +1484,7 @@ pub fn resolve<C: Coordinate, V: Accumulator>(
         note_queue_event("parent contraction");
         if !is_violated(vnodes, c) {
             tracing::debug!("phase 1: resolved by contraction");
-            return None;
+            return Ok(None);
         }
     }
 
@@ -1475,7 +1510,7 @@ pub fn resolve<C: Coordinate, V: Accumulator>(
         tracing::debug!("phase 2: skip promote path");
         let Some(g) = vnodes.get(p.index()).parent else {
             tracing::trace!("no grandparent — cannot skip-promote");
-            return None;
+            return Ok(None);
         };
 
         // Ensure g is a 2-node.
@@ -1490,12 +1525,17 @@ pub fn resolve<C: Coordinate, V: Accumulator>(
             note_queue_event("grandparent contraction");
             if !is_violated(vnodes, c) {
                 tracing::debug!("phase 2: resolved by g-contraction");
-                return None;
+                return Ok(None);
             }
             Some(merged)
         } else {
             None
         };
+
+        #[cfg(test)]
+        if g_merged.is_some() && FORCE_MISSING_GRANDPARENT.with(|forced| forced.replace(false)) {
+            vnodes.get_mut(p.index()).parent = None;
+        }
 
         // Re-read grandparent after possible contraction.
         if let Some(g_id) = vnodes.get(p.index()).parent {
@@ -1538,10 +1578,8 @@ pub fn resolve<C: Coordinate, V: Accumulator>(
             }
             #[cfg(test)]
             assert_queue_coverage(vnodes, violations, Some(c));
-        } else if finite_drain {
-            panic!("skip-promote path: no grandparent after g-contraction — resolve incomplete");
         } else {
-            tracing::warn!("skip-promote path: no grandparent after g-contraction — resolve incomplete");
+            return Err(RepairFailure::Structural("no grandparent after g-contraction"));
         }
     }
 
@@ -1553,7 +1591,7 @@ pub fn resolve<C: Coordinate, V: Accumulator>(
         );
     }
 
-    result
+    Ok(result)
 }
 
 // ── Rebalance loop (§IDEA M-11.8) ──────────────────────────────────
@@ -1624,7 +1662,12 @@ pub fn enqueue_local_repair_candidates<V: Accumulator>(
     }
 }
 
-fn requeue_residual<V: Accumulator>(vnodes: &Arena<VNode<V>>, c: VSlotPointer, violations: &mut Vec<VSlotPointer>, iter: u32) {
+pub fn requeue_residual<V: Accumulator>(
+    vnodes: &Arena<VNode<V>>,
+    c: VSlotPointer,
+    violations: &mut Vec<VSlotPointer>,
+    iter: u64,
+) {
     if vnodes.is_occupied(c.index()) && is_violated(vnodes, c) {
         tracing::warn!(iter, node = %Ctx(vnodes, c), "node STILL violated after resolve");
         // A live residual remains pending even if another producer already
@@ -1638,6 +1681,26 @@ thread_local! {
     static QUEUE_ORACLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static QUEUE_EVENTS: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
     static QUEUE_ORACLE_SAW_VIOLATIONS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static FORCED_MAX_ITERATIONS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    static FORCE_MISSING_GRANDPARENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub fn with_repair_ceiling<R>(limit: u64, f: impl FnOnce() -> R) -> R {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            FORCED_MAX_ITERATIONS.with(|forced| forced.set(None));
+        }
+    }
+    FORCED_MAX_ITERATIONS.with(|forced| assert!(forced.replace(Some(limit)).is_none(), "repair ceiling already set"));
+    let _reset = Reset;
+    f()
+}
+
+#[cfg(test)]
+pub fn force_missing_grandparent_after_contraction() {
+    FORCE_MISSING_GRANDPARENT.with(|forced| forced.set(true));
 }
 
 #[cfg(test)]
@@ -1693,19 +1756,46 @@ pub fn assert_producer_queue_coverage<V: Accumulator>(vnodes: &Arena<VNode<V>>, 
     assert_queue_coverage(vnodes, violations, None);
 }
 
+fn report_repair_ceiling<V: Accumulator>(
+    vnodes: &Arena<VNode<V>>,
+    violations: &[VSlotPointer],
+    current: VSlotPointer,
+    iterations: u64,
+    max_iterations: u64,
+    resolved: u64,
+) {
+    tracing::error!(
+        iterations,
+        max_iterations,
+        resolved,
+        queue = violations.len(),
+        current = current.index(),
+        "rebalance safety-net exceeded — dumping queue tail",
+    );
+    let tail = violations.len().saturating_sub(20);
+    for (i, v) in violations[tail..].iter().enumerate() {
+        if vnodes.is_occupied(v.index()) {
+            tracing::error!(idx = tail + i, entry = %Ctx(vnodes, *v));
+        } else {
+            tracing::error!(idx = tail + i, node = v.index(), "DEAD");
+        }
+    }
+}
+
 /// Drain the violations queue, resolving each violation.
 ///
 /// Guards against stale/destroyed nodes and already-resolved
-/// violations.  The queue is empty when this function returns.
+/// violations. A successful nonnegative return has drained its queue;
+/// a signed diagnostic stop can retain candidates.
 ///
 /// See §IDEA M-11.8 and ADR-M-003.
 ///
 /// # Panics
 ///
-/// Outside finite nonnegative IEEE governance, panics in debug builds if
-/// the loop exceeds a safety-net iteration limit proportional to the arena
-/// size (`20 × node_count`, floor 10 000). Finite IEEE repair logs that
-/// diagnostic threshold and continues draining its exact-key queue.
+/// A nonnegative drain without a stopping theorem panics with the declared
+/// repair refusal if it reaches its defensive iteration ceiling. Proven
+/// nonnegative repair continues after reporting the ceiling; signed repair
+/// stops diagnostically with pending candidates retained.
 /// `depth_evict` is the current live $D_{\text{evict}}$, forwarded to
 /// [`resolve`] for the legacy-promotion depth gate (§IDEA M-11.9).
 #[cfg(test)]
@@ -1717,6 +1807,8 @@ pub fn rebalance<C: Coordinate, V: Accumulator + Inspectable>(
     n: u32,
 ) -> Vec<GSlotPointer> {
     rebalance_with_state(vnodes, gnodes, violations, depth_evict, n, None)
+        .unwrap_or_else(|error| error.panic_legacy())
+        .into_new_gnodes()
 }
 
 /// Drain with the entry-finiteness fact maintained by a graph mutation.
@@ -1727,7 +1819,7 @@ pub fn rebalance_with_entry_state<C: Coordinate, V: Accumulator + Inspectable>(
     depth_evict: u32,
     n: u32,
     all_entries_finite: bool,
-) -> Vec<GSlotPointer> {
+) -> Result<DrainOutcome, RepairFailure> {
     rebalance_with_state(vnodes, gnodes, violations, depth_evict, n, Some(all_entries_finite))
 }
 
@@ -1738,18 +1830,21 @@ fn rebalance_with_state<C: Coordinate, V: Accumulator + Inspectable>(
     depth_evict: u32,
     n: u32,
     finite_hint: Option<bool>,
-) -> Vec<GSlotPointer> {
+) -> Result<DrainOutcome, RepairFailure> {
     let mut new_gnodes = Vec::new();
-    // Safety-net ceiling — proportional to tree size so that large
-    // but valid workloads are never rejected.  Each resolve() pushes
-    // O(1) side-effect entries, so total iterations are bounded by a
-    // constant factor of the arena population.  The 10 000 floor
-    // keeps small trees protected.
-    let max_iterations: u32 = vnodes.count().saturating_mul(20).max(10_000);
-    let mut iterations: u32 = 0;
-    let mut resolved: u32 = 0;
+    // The limit is diagnostic where a stopping theorem applies and a
+    // defensive refusal boundary otherwise. Keep the counter wider than
+    // the arena-derived limit so saturation cannot hide that boundary.
+    let max_iterations = u64::from(vnodes.count()).saturating_mul(20).max(10_000);
+    #[cfg(test)]
+    let max_iterations = FORCED_MAX_ITERATIONS.with(|forced| forced.get().unwrap_or(max_iterations));
+    let mut iterations: u64 = 0;
+    let mut resolved: u64 = 0;
     let finite_drain = finite_drain(vnodes, finite_hint);
+    let stopping_proven =
+        V::DOMAIN == ValueDomain::NonNegative && (crate::traits::exact_addition_declared::<V>() || finite_drain);
     let mut ceiling_reported = false;
+    let mut signed_stopped = false;
 
     if finite_drain {
         #[cfg(test)]
@@ -1763,53 +1858,40 @@ fn rebalance_with_state<C: Coordinate, V: Accumulator + Inspectable>(
         crate::diagnostic::audit_violations(vnodes, violations, "PRE-REBALANCE");
     }
 
-    while let Some(c) = violations.pop() {
-        iterations = iterations.saturating_add(1);
-        if iterations > max_iterations && !ceiling_reported {
-            tracing::error!(
-                iterations,
-                max_iterations,
-                resolved,
-                queue = violations.len(),
-                current = c.index(),
-                "rebalance safety-net exceeded — dumping queue tail",
-            );
-            let tail = violations.len().saturating_sub(20);
-            for (i, v) in violations[tail..].iter().enumerate() {
-                if vnodes.is_occupied(v.index()) {
-                    tracing::error!(idx = tail + i, entry = %Ctx(vnodes, *v));
-                } else {
-                    tracing::error!(idx = tail + i, node = v.index(), "DEAD");
-                }
-            }
-            ceiling_reported = true;
-            #[cfg(debug_assertions)]
-            assert!(
-                finite_drain,
-                "rebalance: exceeded {max_iterations} iterations \
-                 (queue={}, node=v{}, resolved={resolved})",
-                violations.len(),
-                c.index(),
-            );
-            #[cfg(not(debug_assertions))]
-            if !finite_drain {
-                tracing::error!("breaking out of rebalance loop — possible bug in violation resolution");
-                break;
-            }
-        }
-
-        // Guard: node may have been destroyed by a prior resolution.
+    // The queue owns the next candidate until the drain has accepted it.
+    // Refusal and diagnostic stops therefore leave that candidate pending.
+    while let Some(&c) = violations.last() {
+        // A dead or already satisfied slot is ordinary stale queue work,
+        // not an unfinished live repair at the defensive ceiling.
         if !vnodes.is_occupied(c.index()) {
+            violations.pop();
             tracing::trace!(node = c.index(), "skip destroyed");
             continue;
         }
-        // Guard: violation may have been resolved as a side effect.
         if !is_violated(vnodes, c) {
+            violations.pop();
             tracing::trace!(node = c.index(), "skip already resolved");
             continue;
         }
 
-        resolved += 1;
+        iterations = iterations.saturating_add(1);
+        if iterations > max_iterations && !ceiling_reported {
+            report_repair_ceiling(vnodes, violations, c, iterations, max_iterations, resolved);
+            ceiling_reported = true;
+            if !stopping_proven {
+                if V::DOMAIN == ValueDomain::Signed {
+                    signed_stopped = true;
+                    tracing::warn!("signed repair stopped at its diagnostic ceiling");
+                    break;
+                }
+                tracing::error!("nonnegative repair refused at its defensive ceiling");
+                return Err(RepairFailure::IncompleteNonnegative);
+            }
+        }
+
+        violations.pop();
+
+        resolved = resolved.saturating_add(1);
         tracing::debug!(
             iter = iterations,
             resolved,
@@ -1818,18 +1900,22 @@ fn rebalance_with_state<C: Coordinate, V: Accumulator + Inspectable>(
             "resolving violation",
         );
         let old_candidates = finite_drain.then(|| old_repair_candidates(vnodes, c));
-        if let Some(gid) = resolve(vnodes, gnodes, c, violations, depth_evict, n, finite_drain) {
-            new_gnodes.push(gid);
+        match resolve(vnodes, gnodes, c, violations, depth_evict, n) {
+            Ok(Some(gid)) => new_gnodes.push(gid),
+            Ok(None) => {}
+            Err(error) => {
+                violations.push(c);
+                return Err(error);
+            }
         }
 
         if let Some(old) = &old_candidates {
             enqueue_local_repair_candidates(vnodes, old, violations);
         }
 
-        // A live candidate remains in flight until its uncle context changes.
-        if finite_drain {
-            requeue_residual(vnodes, c, violations, iterations);
-        }
+        // A live candidate remains in flight until it is satisfied or
+        // explicitly returned to the queue, in every comparison regime.
+        requeue_residual(vnodes, c, violations, iterations);
 
         if finite_drain {
             #[cfg(test)]
@@ -1843,7 +1929,11 @@ fn rebalance_with_state<C: Coordinate, V: Accumulator + Inspectable>(
         }
     }
 
-    tracing::debug!(iterations, resolved, "rebalance complete");
+    if signed_stopped {
+        tracing::debug!(iterations, resolved, "rebalance diagnostic stop");
+    } else {
+        tracing::debug!(iterations, resolved, "rebalance complete");
+    }
 
     // Full-tree audit: verify the queue-based loop left no violations
     // behind.  O(n) scan — guarded by tracing level.
@@ -1866,7 +1956,11 @@ fn rebalance_with_state<C: Coordinate, V: Accumulator + Inspectable>(
         }
     }
 
-    new_gnodes
+    Ok(if signed_stopped {
+        DrainOutcome::SignedDiagnostic(new_gnodes)
+    } else {
+        DrainOutcome::Complete(new_gnodes)
+    })
 }
 
 // ── Full-tree violation audit (§IDEA M-11.8) ───────────────────────

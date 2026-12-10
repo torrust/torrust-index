@@ -65,7 +65,9 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// is unrepresentable; earlier writes remain and the graph stays interrupted.
     /// A finite represented-leaf comparison can panic if its tree is
     /// incoherent or scratch allocation fails; an incomplete finite repair
-    /// also panics. Numerical diagnostic
+    /// also panics. An unfinished nonnegative drain at its defensive ceiling
+    /// or a structural resolver failure panics with a declared repair message
+    /// in every build profile after arming and leaves the graph interrupted. Numerical diagnostic
     /// findings panic in debug builds and are logged in release builds.
     ///
     /// # Examples
@@ -280,7 +282,9 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
             graph.live_depth_evict,
             N,
             all_entries_finite,
-        );
+        )
+        .unwrap_or_else(|error| error.panic_legacy())
+        .into_new_gnodes();
         if !new_gnodes.is_empty() {
             self.handle_legacy_promotes(&new_gnodes);
             self.repair_p_i4();

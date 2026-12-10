@@ -142,7 +142,7 @@ A call on an owner already containing a degraded object refuses without graph ac
 
 This applies to observation, decay, bulk insertion, standalone maintenance and runtime limit setting. Iterator or callback panics remain possible during ready mutation; they do not weaken the degraded object’s own no-panic contract.
 
-An unchanged `&mut GvGraph` API that leaves an interrupted value publicly typed as an ordinary graph does not implement this ownership contract. Existing mutation traits migrate to the owner.
+An unchanged `&mut GvGraph` API that leaves an interrupted value publicly typed as an ordinary graph does not implement this ownership contract. The current mutable implementation converts private unsuccessful repair outcomes to declared panics and leaves an armed graph interrupted; this adapter does not provide typed public ownership. Existing mutation traits migrate to the owner.
 
 ## Ownership alternative considered: consuming mutations
 

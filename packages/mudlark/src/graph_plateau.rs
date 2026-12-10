@@ -61,6 +61,18 @@ thread_local! {
     static BASIS_REFOLD_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+#[cfg(all(test, debug_assertions, feature = "dynamic-contour-tracking"))]
+enum MirrorCapture {
+    Idle,
+    Armed,
+    Captured(crate::invariants::InvariantReport),
+}
+
+#[cfg(all(test, debug_assertions, feature = "dynamic-contour-tracking"))]
+thread_local! {
+    static MIRROR_REPORT_CAPTURE: std::cell::RefCell<MirrorCapture> = const { std::cell::RefCell::new(MirrorCapture::Idle) };
+}
+
 #[cfg(all(test, feature = "dynamic-contour-tracking"))]
 pub fn take_observation_paths() -> (usize, usize) {
     (
@@ -476,7 +488,27 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         if !report.violations.is_empty() {
             self.log_plateau_divergence(label, &rebuilt);
         }
+        #[cfg(all(test, debug_assertions))]
+        MIRROR_REPORT_CAPTURE.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            if matches!(*slot, MirrorCapture::Armed) {
+                *slot = MirrorCapture::Captured(report.clone());
+            }
+        });
         crate::invariants::emit_mutation_report(&report, label);
+    }
+
+    #[cfg(all(test, debug_assertions, feature = "dynamic-contour-tracking"))]
+    pub(crate) fn inspect_plateau_mirror_for_test(&self) -> crate::invariants::InvariantReport {
+        MIRROR_REPORT_CAPTURE.with(|slot| *slot.borrow_mut() = MirrorCapture::Armed);
+        self.debug_assert_plateau_mirror_consistency("inspected mirror");
+        MIRROR_REPORT_CAPTURE.with(|slot| {
+            let captured = std::mem::replace(&mut *slot.borrow_mut(), MirrorCapture::Idle);
+            match captured {
+                MirrorCapture::Captured(report) => report,
+                MirrorCapture::Idle | MirrorCapture::Armed => panic!("mirror report was not captured"),
+            }
+        })
     }
 
     #[cfg(feature = "dynamic-contour-tracking")]

@@ -50,6 +50,7 @@
 //! | [`signed_replacement_survives_unavailable_reference_order`] | A valid signed replacement can coexist with an unavailable independent reference order |
 //! | [`unavailable_plateau_refold_interrupts_without_publication`] | A required unrepresentable fold reports its payload and retains an interrupted owner without publishing the key |
 //! | [`plateau_reference_rebuild_reports_unavailable_fold`] | The independent plateau merge refuses an unavailable ordered prefix without calling unchecked addition |
+//! | [`mirror_check_reports_unavailable_reference_without_violation`] | The mirror check reports an unavailable reference as indeterminate without declaring corruption |
 //! | [`decay_plateau_refold_refuses_unavailable_sum`] | A decay fold refuses an unrepresented prefix without publishing its key |
 //! | [`normalization_refuses_unavailable_sweep`] | A temporary normalization sweep refuses before replacing the maintained maps |
 //! | [`nested_observation_preserves_outer_count`] | A callback's second graph keeps its own count frame |
@@ -69,6 +70,11 @@
 //! | [`qualified_observation_replaces_multi_member_basis`] | A qualified replacement avoids scanning its affected multi-member basis and leaves another key alone |
 //! | [`observation_reestablishes_after_custom_finite_transition`] | A multi-cell finite transition scans every V node, retains pending candidates and establishes governance |
 //! | [`floating_observation_refolds_multi_member_basis`] | A rounded plateau center follows its current multi-member basis rather than the old center plus the increment |
+//! | [`repair_ceiling_preserves_unfinished_work_by_regime`] | Defensive nonnegative refusal, signed diagnostic stop and theorem-backed completion keep candidate ownership |
+//! | [`repair_ceiling_refusal_keeps_common_owner_interrupted`] | A failed drain cannot publish a ready graph |
+//! | [`stale_repair_candidates_do_not_refuse_at_ceiling`] | Dead and satisfied queue hints are discarded before a defensive refusal |
+//! | [`missing_grandparent_after_contraction_is_structural_failure`] | A broken resolver link has a distinct failure outcome |
+//! | [`resolver_return_requeues_live_residual`] | A still-violated candidate is returned to its queue after a resolver return |
 
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -358,6 +364,81 @@ fn plateau_reference_rebuild_reports_unavailable_fold() {
     let plateau = rebuilt.get(&key).expect("reference geometry survives an unavailable sum");
     assert_eq!(plateau.start, 0);
     assert_eq!(plateau.end, Endpoint::Value(3));
+}
+
+#[cfg(all(debug_assertions, feature = "dynamic-contour-tracking"))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+struct HoleExactOpaque(u64);
+
+#[cfg(all(debug_assertions, feature = "dynamic-contour-tracking"))]
+impl Accumulator for HoleExactOpaque {
+    type Consistency = Opaque;
+    type Addition = crate::ExactCancellativeAddition;
+    type Difference = crate::ExactRepresentedDifference;
+    const DOMAIN: ValueDomain = ValueDomain::NonNegative;
+
+    fn zero() -> Self {
+        Self(0)
+    }
+    fn add(self, other: Self) -> Self {
+        self.checked_add(other).expect("test sum is represented")
+    }
+    fn checked_add(self, other: Self) -> Option<Self> {
+        self.0.checked_add(other.0).filter(|&value| value != 6).map(Self)
+    }
+    fn sub(self, other: Self) -> Self {
+        self.checked_sub(other).expect("test difference is represented")
+    }
+    fn checked_sub(self, other: Self) -> Option<Self> {
+        self.0.checked_sub(other.0).filter(|&value| value != 6).map(Self)
+    }
+}
+
+#[cfg(all(debug_assertions, feature = "dynamic-contour-tracking"))]
+impl Inspectable for HoleExactOpaque {
+    fn to_f64_approx(self) -> f64 {
+        <u64 as Inspectable>::to_f64_approx(self.0)
+    }
+    fn from_f64(value: f64) -> Self {
+        Self(<u64 as Inspectable>::from_f64(value))
+    }
+}
+
+#[cfg(all(debug_assertions, feature = "dynamic-contour-tracking"))]
+#[test]
+fn mirror_check_reports_unavailable_reference_without_violation() {
+    let mut graph: GvGraph<u64, HoleExactOpaque, 16> = GvGraph::new(Config {
+        split_threshold: HoleExactOpaque(25),
+        depth_create: 8,
+        depth_evict: 12,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    });
+    for coord in 0..512_u64 {
+        graph.observe(coord, HoleExactOpaque(30));
+    }
+    for index in 0..128_u64 {
+        graph.observe((index * 3) % 512, HoleExactOpaque(30));
+    }
+    let key = crate::plateau::BasisEdge(crate::Endpoint::Value(18));
+    let mut members: Vec<_> = graph.plateau_basis.basis_elements(&key).iter().copied().collect();
+    members.sort_by_key(|id| graph.gnodes.get(id.index()).lo);
+    assert_eq!(members.len(), 3);
+    for (&id, sum) in members.iter().zip([3, 3, 1]) {
+        graph.gnodes.get_mut(id.index()).set_sum_center_for_test(HoleExactOpaque(sum));
+    }
+
+    let report = graph.inspect_plateau_mirror_for_test();
+    assert!(report.violations.is_empty(), "{report:?}");
+    assert!(report.assessments.iter().any(|finding| {
+        finding.site == "C13"
+            && finding.context.contains("Value(18)")
+            && matches!(
+                &finding.outcome,
+                ConsistencyOutcome::Indeterminate(reason) if reason == "checked addition is not representable"
+            )
+    }));
 }
 
 #[cfg(feature = "dynamic-contour-tracking")]
@@ -1917,6 +1998,114 @@ fn queue_oracle_covers_repair_regrouping() {
     assert_eq!(crate::rebalance::find_violated_nodes(&vnodes), Vec::new());
 }
 
+fn drain_spike_at_ceiling<V: Accumulator + Inspectable>() -> (
+    Result<crate::rebalance::DrainOutcome, crate::rebalance::RepairFailure>,
+    usize,
+    usize,
+) {
+    let (mut vnodes, _, mut violations) = crate::tests::spiked_vtree::SpikedVTree::<V>::balanced(4)
+        .base(V::from_f64(1.0))
+        .spike(V::from_f64(100.0), 4, 1)
+        .build();
+    assert!(!violations.is_empty(), "spike must queue repair");
+    let mut gnodes = crate::arena::Arena::new();
+    gnodes.alloc(crate::gnode::GNode::<u64, V>::default());
+    let result = crate::rebalance::with_repair_ceiling(0, || {
+        crate::rebalance::rebalance_with_entry_state(&mut vnodes, &mut gnodes, &mut violations, u32::MAX, 8, true)
+    });
+    (result, violations.len(), crate::rebalance::find_violated_nodes(&vnodes).len())
+}
+
+#[test]
+fn repair_ceiling_preserves_unfinished_work_by_regime() {
+    let (opaque, pending, violated) = drain_spike_at_ceiling::<Approx>();
+    assert!(matches!(opaque, Err(crate::rebalance::RepairFailure::IncompleteNonnegative)));
+    assert!(pending > 0);
+    assert!(violated > 0);
+
+    let (signed, pending, violated) = drain_spike_at_ceiling::<OpaqueFloat>();
+    assert!(matches!(signed, Ok(crate::rebalance::DrainOutcome::SignedDiagnostic(_))));
+    assert!(pending > 0);
+    assert!(violated > 0);
+
+    let (exact, pending, violated) = drain_spike_at_ceiling::<u64>();
+    assert!(matches!(exact, Ok(crate::rebalance::DrainOutcome::Complete(_))));
+    assert_eq!(pending, 0);
+    assert_eq!(violated, 0);
+
+    #[cfg(feature = "dynamic-contour-tracking")]
+    {
+        let (qualified, pending, violated) = drain_spike_at_ceiling::<QualifiedOpaque>();
+        assert!(matches!(qualified, Ok(crate::rebalance::DrainOutcome::Complete(_))));
+        assert_eq!(pending, 0);
+        assert_eq!(violated, 0);
+    }
+
+    let (finite, pending, violated) = drain_spike_at_ceiling::<f64>();
+    assert!(matches!(finite, Ok(crate::rebalance::DrainOutcome::Complete(_))));
+    assert_eq!(pending, 0);
+    assert_eq!(violated, 0);
+}
+
+#[test]
+fn repair_ceiling_refusal_keeps_common_owner_interrupted() {
+    let mut graph: GvGraph<u64, Approx, 8> = GvGraph::new(Config {
+        split_threshold: Approx(100),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    });
+    let (vnodes, root, violations) = crate::tests::spiked_vtree::SpikedVTree::<Approx>::balanced(4)
+        .base(Approx(1))
+        .spike(Approx(100), 4, 1)
+        .build();
+    let pending = *violations.last().expect("spike must queue a live candidate");
+    graph.vnodes = vnodes;
+    graph.v_root = Some(root);
+    graph.violations = violations;
+    graph.live_depth_evict = u32::MAX;
+    let refusal = crate::rebalance::with_repair_ceiling(0, || {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.check_evictions()))
+    });
+    let payload = refusal.expect_err("public eviction check must refuse unfinished repair");
+    assert_eq!(panic_text(&*payload), "graph repair refused: incomplete nonnegative repair");
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
+    assert_eq!(graph.violations.last(), Some(&pending));
+}
+
+#[test]
+fn stale_repair_candidates_do_not_refuse_at_ceiling() {
+    let (mut vnodes, root, mut violations) = crate::tests::spiked_vtree::SpikedVTree::<Approx>::balanced(2)
+        .spike(Approx(1), 4, 0)
+        .build();
+    assert_eq!(violations, Vec::new());
+    let dead = crate::handle::VSlotPointer::from_index(999);
+    assert!(!vnodes.is_occupied(dead.index()));
+    violations.push(dead);
+    violations.push(root);
+    let mut gnodes = crate::arena::Arena::new();
+    gnodes.alloc(crate::gnode::GNode::<u64, Approx>::default());
+    let result = crate::rebalance::with_repair_ceiling(0, || {
+        crate::rebalance::rebalance_with_entry_state(&mut vnodes, &mut gnodes, &mut violations, u32::MAX, 8, true)
+    });
+    assert!(matches!(result, Ok(crate::rebalance::DrainOutcome::Complete(_))));
+    assert_eq!(violations, Vec::new());
+}
+
+#[test]
+fn resolver_return_requeues_live_residual() {
+    let (vnodes, _, mut violations) = crate::tests::spiked_vtree::SpikedVTree::<u64>::balanced(4)
+        .base(1)
+        .spike(100, 4, 1)
+        .build();
+    let candidate = violations.pop().expect("spike must queue repair");
+    assert!(crate::rebalance::is_violated(&vnodes, candidate));
+    crate::rebalance::requeue_residual(&vnodes, candidate, &mut violations, 1);
+    assert_eq!(violations.last(), Some(&candidate));
+}
+
 #[test]
 fn queue_oracle_covers_spike_variants() {
     let mut exercised = 0;
@@ -2055,6 +2244,54 @@ fn queue_oracle_covers_grandparent_contraction() {
         events.contains(&"grandparent contraction"),
         "missing grandparent contraction: {events:?}"
     );
+}
+
+#[test]
+fn missing_grandparent_after_contraction_is_structural_failure() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    graph.observe(42, 10.0);
+    graph.config.split_threshold = 100.0;
+    graph.observe(42, 10.0);
+    graph.config.split_threshold = 5.0;
+    let left = graph.gnodes.get(graph.g_root.index()).left.expect("bootstrap left child");
+    let expected_entry = Cell::new(None);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        graph.with_test_mutation(|scope| {
+            crate::split::attempt_split(scope, left);
+            let grandchild = scope.gnodes.get(left.index()).left.expect("catalytic left child");
+            let entry = scope.gnodes.get(grandchild.index()).entry.expect("grandchild entry");
+            expected_entry.set(Some(entry));
+            let graph = &mut *scope.graph;
+            graph.gnodes.get_mut(grandchild.index()).set_own_value(1000.0);
+            crate::gtree::recompute_g_sums(&mut graph.gnodes, grandchild);
+            graph.vnodes.get_mut(entry.index()).set_intensity_center_for_test(1000.0);
+            graph
+                .vnodes
+                .get_mut(entry.index())
+                .set_intensity_radius_for_test(crate::traits::consistency::leaf_radius(1000.0));
+            crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, entry, 1000.0);
+            crate::vtree::propagate_v_sums(&mut graph.vnodes, entry);
+            graph.violations = crate::rebalance::find_violated_nodes(&graph.vnodes);
+            assert!(crate::rebalance::is_violated(&graph.vnodes, entry));
+            graph.violations.retain(|candidate| *candidate != entry);
+            graph.violations.push(entry);
+            crate::rebalance::force_missing_grandparent_after_contraction();
+            crate::rebalance::rebalance(
+                &mut graph.vnodes,
+                &mut graph.gnodes,
+                &mut graph.violations,
+                graph.live_depth_evict,
+                8,
+            )
+        })
+    }));
+    let payload = result.expect_err("broken contraction ancestry must refuse repair");
+    assert_eq!(
+        panic_text(&*payload),
+        "graph repair refused: structural failure: no grandparent after g-contraction"
+    );
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
+    assert_eq!(graph.violations.last().copied(), expected_entry.get());
 }
 
 #[test]
