@@ -6,7 +6,7 @@
 
 **Spec:** §IDEA M-17.4 and §THEORY M-A.18 for degraded-state semantics
 
-**Spec divergence:** Yes — no raw graph-state persistence exists at the baseline.
+**Spec divergence:** Yes — degraded ownership retains live graph storage, but no raw graph-state persistence or inert imported representation exists yet.
 
 **API:** Fallible degraded serialization and deserialization
 

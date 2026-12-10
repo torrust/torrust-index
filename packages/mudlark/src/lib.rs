@@ -112,7 +112,9 @@ pub(crate) mod plateau;
 pub(crate) mod view;
 
 // ── Surface 2 — Film (opaque operational types) ─────────────────
+pub(crate) mod degraded;
 pub(crate) mod graph;
+pub(crate) mod graph_owner;
 pub(crate) mod traits;
 
 // ── Surface 3 — Emulsion (internal machinery) ───────────────────
@@ -185,7 +187,9 @@ mod _readme {}
 //   pewei:    ReconstructionError (fallible reconstruction error)
 //
 // Surface 2 — Film (ADR-M-032 §S2, operational types):
+//   degraded: DegradationCause, DegradedGraph
 //   graph:    Config, GvGraph, StructuralMutationCounts
+//   graph_owner: GraphOwner, GraphOwnership
 //   traits:   Accumulator, AdditionLaw, Attenuatable, BoundedShare, Coordinate,
 //             DifferenceLaw, ExactDifference, ExactRealisedAddition,
 //             ExactCancellativeAddition, ExactRepresentedDifference,
@@ -194,6 +198,7 @@ mod _readme {}
 //             SpatialWrite, TemporalDecay, Weighable,
 //             WeightedSampler
 pub use contour_range::{BasisElement, ContourRange, ContourRangeEnergy};
+pub use degraded::{DegradationCause, DegradedGraph};
 pub use endpoint::Endpoint;
 pub use extent::Extent;
 pub use geometry_error::GeometryError;
@@ -201,6 +206,7 @@ pub use gnode::GState;
 #[doc(hidden)]
 pub use graph::GNodeChildren;
 pub use graph::{Config, GvGraph, StructuralMutationCounts};
+pub use graph_owner::{GraphOwner, GraphOwnership};
 pub use handle::GNodeId;
 pub use pewei::{Layer, Pewei, ReconstructionError, Terminal, Transition};
 pub use plateau::{BasisEdge, Plateau};
