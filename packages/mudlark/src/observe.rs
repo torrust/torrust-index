@@ -60,7 +60,9 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// An interrupted commit permanently refuses later mutation under every
     /// value policy. Validation or arithmetic failure before the first graph
     /// write leaves the graph usable. Signed IEEE graphs carry no numerical
-    /// governance guard and use native comparison.
+    /// governance guard and use native comparison. A required plateau fold
+    /// can panic in every build profile after the first write if an intermediate
+    /// is unrepresentable; earlier writes remain and the graph stays interrupted.
     /// A finite represented-leaf comparison can panic if its tree is
     /// incoherent or scratch allocation fails; an incomplete finite repair
     /// also panics. Numerical diagnostic

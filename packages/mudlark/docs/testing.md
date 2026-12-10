@@ -46,7 +46,7 @@ The test suite validates:
   example per the coverage rule in
   [ADR-M-034](../adr/034-doc-comment-and-doctest-policy.md).
 
-- **Arithmetic declarations** — downstream examples compile all-unspecified, qualified Opaque and mixed custom carriers; compile-fail examples reject a missing association and manual implementations of derived properties. Crate tests check law-selected scalar replacement independently of the graph dispatch. The pinned compile-fail error codes are checked by the nightly rustdoc run.
+- **Arithmetic declarations** — downstream examples compile all-unspecified, qualified Opaque and mixed custom carriers; compile-fail examples reject a missing association and manual implementations of derived properties. Crate tests check law-selected scalar replacement independently of the graph dispatch. The compile-fail examples state the expected nightly error codes for manual inspection; the repository's doctest run checks that compilation fails, without matching those codes.
 
 ### 1.2 What is not tested here
 
@@ -344,7 +344,7 @@ mode ([ADR-M-035](../adr/035-benchmarking-framework.md)):
 `extract.rs`, `lifecycle.rs`, `observe.rs`, `pathological.rs`,
 `query.rs`, `spray.rs`.
 
-The focused floating plateau comparison runs `cargo bench --locked -p torrust-mudlark --bench observe --all-features -- observe/plateau_f64` with `dynamic-contour-tracking` enabled. Its prepared graph uses the same spread and zeroing operations for one-member and three-member affected bases. Each timed sample performs a fixed batch of value-changing observations on a clone; construction, basis inspection and invariant checks stay outside that batch. The untimed check confirms retained node count and basis size, equality of the stored plateau with a current contour fold, and no invariant violations. Compare the same harness on the earlier incremental producer and the fresh-fold producer, reporting time per observation, basis sizes, graph shape, repair differences and node load with each run. These figures describe the measured host and build profile, not a performance threshold.
+The focused floating plateau comparison runs `cargo bench --locked -p torrust-mudlark --bench observe --all-features -- observe/plateau_f64` with `dynamic-contour-tracking` enabled. Its prepared spread graph supplies the earlier one- and three-member comparisons; a separate deterministic random-spray graph supplies one-, three- and five-member affected bases within the same graph shape. Both graphs are zeroed before timed observations. Each timed sample performs a fixed batch of value-changing observations on a clone; construction, basis inspection and invariant checks stay outside that batch. The untimed check confirms retained node count and basis size, equality of the stored plateau with a current contour fold, and no invariant violations. Compare the same harness on the earlier incremental producer and the fresh-fold producer, reporting time per observation, basis sizes, graph shape, repair differences and node load with each run. These figures describe the measured host and build profile, not a performance threshold.
 
 ---
 

@@ -56,6 +56,8 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
     /// - `attenuation < 0.0` or `attenuation.is_nan()`.
     /// - `q < 0.0`, `q > 1.0`, or `q.is_nan()`.
     /// - The staged own values produce an unrepresentable whole G total.
+    /// - A required plateau fold after the first write has an unrepresentable
+    ///   intermediate. Earlier writes remain and the graph stays interrupted.
     /// - An interrupted commit permanently refuses later mutation under every
     ///   value policy, including a factor-one call. Invalid parameters or
     ///   staged own values refuse before the first graph write. Signed IEEE

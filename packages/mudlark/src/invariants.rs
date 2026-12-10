@@ -38,8 +38,9 @@ pub enum ConsistencyOutcome {
     WithinBound,
     /// Certified values disagree.
     Mismatch,
-    /// Independently established arithmetic invalidity, beyond an unavailable
-    /// reference fold.
+    /// Reserved for independently established arithmetic invalidity. The
+    /// current checker does not construct this variant: unavailable reference
+    /// arithmetic yields `Indeterminate` instead.
     InvalidArithmetic(String),
     /// The available evidence cannot establish the relation, including when
     /// an independent reference fold has an unrepresentable intermediate.

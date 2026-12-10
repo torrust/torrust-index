@@ -2,6 +2,8 @@
 
 **Current surface and selected target.** The signatures and compiling examples below describe the current code. A common first-commit guard refuses later mutation after an interrupted commit under every value policy. Observation and decay check prospective whole totals before their first writes, and observation plateaus use law-selected replacement or fresh current-basis folds. ADR-M-045 through ADR-M-050 also select checked configuration and limits, an independently controlled creation depth, complete value-ordered budget maintenance, an owning ready/degraded mutation surface, a distinct contour overlap carrier, and a degraded-only archive. Those further APIs are not implemented yet; a target statement in the records is not a callable method in this reference until its implementation arrives.
 
+A required plateau fold in the current mutable surface can panic in every build profile after the first write when an intermediate cannot be represented. This applies to observation, decay and eviction maintenance; earlier writes remain, and the graph is interrupted. Without live contour tracking, an on-demand `plateaus()` rebuild can panic on the same arithmetic refusal without mutating the graph.
+
 The target removes public `Config` struct literals and its `budget`, `depth_evict`, `alpha_relax` and `bounded_eviction` fields; removes `GvGraph::check_evictions`, `depth_evict` and `depth_buffer`; and replaces direct mutable `GvGraph` mutation and mutation-trait calls with an owning handle that reports ready, refused or degraded outcomes. `depth_create` becomes an independent validated creation-policy input. Checked `SplitThreshold<V>`, `NodeBudget` and `PolicyLimit` values, runtime hard/policy-limit setters, effective-ceiling/source accessors and a consuming `degrade` operation are selected targets. Explicit hard-limit construction reports the requested and effective values and whether addressability clamped the request before installation. Ready graph reads remain ready-only; degraded state has persistence but no graph inspection or restoration API in 2.0.
 
 For the selected plain-node-count policy, a target of $N$ nodes requires $H\geq2N+1$ to reserve room for structural creation and unrestricted restoration outside maintenance. A policy input $Q$ alone derives $H=2Q+1$ and $L=Q$; removing an explicit hard input retains that derived ceiling while $Q$ remains. The readout distinguishes explicit and derived sources even when their numeric ceilings are equal. Runtime hard-limit installation requires a policy input and checks the prospective pair before publication. A lower policy target completes maintenance before the new tuple is published. A refusal before the first write leaves ready ownership; an interruption after commit begins yields degraded ownership, including a reported failure distinct from an unwind. These are selected behavior, not current callable signatures.
@@ -1325,7 +1327,10 @@ Rebuilds the full plateau map from scratch via a DFS walk of the
 G-Tree. Returns an owned `BTreeMap`. This is the fallback used by
 `plateaus()` when `dynamic-contour-tracking` is disabled, and is
 also useful for diagnostics and invariant checking against the live
-mirror.
+mirror. An unrepresentable required fold panics with the plateau-build
+payload; the on-demand read does not change graph state. With live
+tracking, an unavailable independent mirror sum is indeterminate;
+independently detected key and geometry mismatches remain violations.
 
 Cost: $O(G + B \log B)$ where $G$ = total G-nodes, $B$ = basis size.
 
@@ -1511,7 +1516,7 @@ The checker returns `InvariantReport { violations: Vec<String>,
 assessments: Vec<ConsistencyFinding> }`. Each finding has a predicate
 `site`, arithmetic `context` and `ConsistencyOutcome`: `Equal`,
 `WithinBound`, `Mismatch`, `InvalidArithmetic(String)` or
-`Indeterminate(String)`. An unavailable intermediate in an independent reference fold yields an `Indeterminate` finding with its site and arithmetic reason, without adding a violation solely for that failure; it is not a successful certificate. A completed wrong-total comparison, structural or copy failure, or independent arithmetic invalidity retains its failure assessment. Callers must inspect both fields. The
+`Indeterminate(String)`. The current checker does not construct `InvalidArithmetic`; the public variant remains spellable. An unavailable intermediate in an independent reference fold yields an `Indeterminate` finding with its site and arithmetic reason, without adding a violation solely for that failure; it is not a successful certificate. A completed wrong-total comparison or structural or copy failure retains its failure assessment. C12 separately reports an unrepresentable cross-energy difference as a violation. Callers must inspect both fields. The
 signature is:
 
 ```rust

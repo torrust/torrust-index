@@ -49,6 +49,9 @@
 //! | [`scalar_reference_unavailability_is_indeterminate`] | The scalar checker also reports an unavailable reference without claiming corruption |
 //! | [`signed_replacement_survives_unavailable_reference_order`] | A valid signed replacement can coexist with an unavailable independent reference order |
 //! | [`unavailable_plateau_refold_interrupts_without_publication`] | A required unrepresentable fold reports its payload and retains an interrupted owner without publishing the key |
+//! | [`plateau_reference_rebuild_reports_unavailable_fold`] | The independent plateau merge refuses an unavailable ordered prefix without calling unchecked addition |
+//! | [`decay_plateau_refold_refuses_unavailable_sum`] | A decay fold refuses an unrepresented prefix without publishing its key |
+//! | [`normalization_refuses_unavailable_sweep`] | A temporary normalization sweep refuses before replacing the maintained maps |
 //! | [`nested_observation_preserves_outer_count`] | A callback's second graph keeps its own count frame |
 //! | [`nested_count_scope_restores_after_unwind`] | Unwinding restores an enclosing frame |
 //! | [`nested_count_scope_restores_after_completion`] | Completed inner work stays in its own frame |
@@ -310,7 +313,8 @@ fn unavailable_plateau_refold_interrupts_without_publication() {
     });
     graph.observe(42, SparseExact(3));
     let key = *graph.plateaus.keys().next().expect("plateau key");
-    let before = graph.plateau_sum_pair(key).parts().0;
+    let before = graph.plateau_sum_pair(key).parts();
+    let before_geometry = *graph.plateaus.get(&key).expect("plateau");
     let root = graph.gnodes.get(graph.g_root.index());
     let left = root.left.expect("split left child");
     let right = root.right.expect("split right child");
@@ -319,8 +323,8 @@ fn unavailable_plateau_refold_interrupts_without_publication() {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         graph.with_test_mutation(|scope| {
             scope.arm();
-            scope.gnodes.get_mut(left.index()).set_sum_center_for_test(SparseExact(3));
-            scope.gnodes.get_mut(right.index()).set_sum_center_for_test(SparseExact(3));
+            scope.gnodes.get_mut(left.index()).set_sum_center_for_test(SparseExact(2));
+            scope.gnodes.get_mut(right.index()).set_sum_center_for_test(SparseExact(4));
             scope.plateau_basis = crate::plateau::PlateauBasis::new();
             scope.plateau_basis.insert(key, left);
             scope.plateau_basis.insert(key, right);
@@ -334,7 +338,109 @@ fn unavailable_plateau_refold_interrupts_without_publication() {
         "recompute_plateau: required current-basis fold is not representable"
     );
     assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
-    assert_eq!(graph.plateau_sum_pair(key).parts().0, before);
+    assert_eq!(graph.plateau_sum_pair(key).parts(), before);
+    assert_eq!(*graph.plateaus.get(&key).expect("plateau"), before_geometry);
+}
+
+#[test]
+fn plateau_reference_rebuild_reports_unavailable_fold() {
+    use crate::tests::traits::SparseExact;
+    use crate::{BasisEdge, Endpoint};
+
+    let entries = [
+        (BasisEdge(Endpoint::Value(0_u64)), 1, 0, Endpoint::Value(1), SparseExact(3)),
+        (BasisEdge(Endpoint::Value(1_u64)), 1, 1, Endpoint::Value(2), SparseExact(3)),
+        (BasisEdge(Endpoint::Value(2_u64)), 1, 2, Endpoint::Value(3), SparseExact(1)),
+    ];
+    let (rebuilt, unavailable) = GvGraph::<u64, SparseExact, 8>::merge_plateau_entries(entries.to_vec());
+    let key = BasisEdge(Endpoint::Value(0));
+    assert_eq!(unavailable.into_iter().collect::<Vec<_>>(), vec![key]);
+    let plateau = rebuilt.get(&key).expect("reference geometry survives an unavailable sum");
+    assert_eq!(plateau.start, 0);
+    assert_eq!(plateau.end, Endpoint::Value(3));
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+#[test]
+fn decay_plateau_refold_refuses_unavailable_sum() {
+    use crate::tests::traits::SparseExact;
+
+    let mut graph: GvGraph<u64, SparseExact, 8> = GvGraph::new(Config {
+        split_threshold: SparseExact(2),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    });
+    graph.observe(42, SparseExact(3));
+    let key = *graph.plateaus.keys().next().expect("plateau key");
+    let before = graph.plateau_sum_pair(key).parts();
+    let root = graph.gnodes.get(graph.g_root.index());
+    let left = root.left.expect("split left child");
+    let right = root.right.expect("split right child");
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        graph.with_test_mutation(|scope| {
+            scope.arm();
+            scope.gnodes.get_mut(left.index()).set_sum_center_for_test(SparseExact(2));
+            scope.gnodes.get_mut(right.index()).set_sum_center_for_test(SparseExact(4));
+            scope.plateau_basis = crate::plateau::PlateauBasis::new();
+            scope.plateau_basis.insert(key, left);
+            scope.plateau_basis.insert(key, right);
+            scope.plateau_recompute_sums("sparse decay fold");
+            scope.complete();
+        });
+    }));
+    let payload = result.expect_err("unrepresentable decay fold must refuse");
+    assert_eq!(
+        panic_text(&*payload),
+        "plateau_recompute_sums: required plateau fold is not representable"
+    );
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
+    assert_eq!(graph.plateau_sum_pair(key).parts(), before);
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+#[test]
+fn normalization_refuses_unavailable_sweep() {
+    use crate::tests::traits::SparseExact;
+
+    let mut graph: GvGraph<u64, SparseExact, 8> = GvGraph::new(Config {
+        split_threshold: SparseExact(2),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    });
+    graph.observe(42, SparseExact(3));
+    let key = *graph.plateaus.keys().next().expect("plateau key");
+    let before = graph.plateau_sum_pair(key).parts();
+    let root = graph.gnodes.get(graph.g_root.index());
+    let left = root.left.expect("split left child");
+    let right = root.right.expect("split right child");
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        graph.with_test_mutation(|scope| {
+            scope.arm();
+            scope.gnodes.get_mut(left.index()).set_sum_center_for_test(SparseExact(2));
+            scope.gnodes.get_mut(right.index()).set_sum_center_for_test(SparseExact(4));
+            scope.plateau_basis = crate::plateau::PlateauBasis::new();
+            scope.plateau_basis.insert(key, left);
+            scope.plateau_basis.insert(key, right);
+            scope.plateaus_dirty = true;
+            scope.normalize_plateaus();
+            scope.complete();
+        });
+    }));
+    let payload = result.expect_err("unrepresentable normalization must refuse");
+    assert_eq!(
+        panic_text(&*payload),
+        "normalize_plateaus: required plateau fold is not representable"
+    );
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
+    assert_eq!(graph.plateau_sum_pair(key).parts(), before);
 }
 
 // Preserve the exact graph storage fields for the footprint assertion.
