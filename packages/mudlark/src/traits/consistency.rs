@@ -956,20 +956,13 @@ impl<V: Accumulator> Tracked<V> {
         Self::stored(center, self.radius)
     }
 
-    /// Update an observed plateau with the same scalar order and radius rule.
+    /// Keep exact plateau evidence paired with a checked replacement center.
+    ///
+    /// The caller obtains the center only through both declared arithmetic
+    /// laws. Such carriers have no floating radius to update.
     #[cfg(feature = "dynamic-contour-tracking")]
-    pub(crate) fn observed_plateau(self, increment: V, old_own: V, new_own: V, known_increment: bool) -> Self {
-        let sum = V::add(self.center, increment);
-        let radius = <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius::observed_plateau(
-            RadiusPermit(()),
-            self.center,
-            self.radius,
-            increment,
-            sum,
-            (old_own, new_own),
-            known_increment,
-        );
-        Self::stored(sum, radius)
+    pub(crate) fn checked_plateau_replacement(self, old: V, new: V) -> Option<Self> {
+        crate::traits::checked_replacement(self.center, old, new).map(|center| Self::stored(center, self.radius))
     }
 
     #[cfg(test)]

@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Torrust project contributors
 
-//! Value-limit cases awaiting separate behavior decisions.
+//! Value-limit cases for budget and actual stored-value maintenance.
 //!
 //! | Test | Focus |
 //! | --- | --- |
 //! | `dominant_path_stays_within_budget` | repeated hot splits at the hard budget |
-//! | `saturating_cross_type_observation_leaves_no_partial_write` | plateau bookkeeping after a saturated own value |
-
-use std::panic::{AssertUnwindSafe, catch_unwind};
+//! | `saturating_cross_type_observation_uses_stored_plateau_value` | plateau bookkeeping follows a saturated own value |
 
 use torrust_mudlark::invariants::check_all_invariants;
 use torrust_mudlark::{Config, GvGraph};
@@ -34,8 +32,7 @@ fn dominant_path_stays_within_budget() {
 }
 
 #[test]
-#[ignore = "ADR-M-043 retains the cross-type plateau identity limit; saturated observation behavior needs a separate decision"]
-fn saturating_cross_type_observation_leaves_no_partial_write() {
+fn saturating_cross_type_observation_uses_stored_plateau_value() {
     let mut graph = GvGraph::<u8, u8, 0>::new(Config {
         split_threshold: 255,
         depth_create: 1,
@@ -45,9 +42,9 @@ fn saturating_cross_type_observation_leaves_no_partial_write() {
         bounded_eviction: true,
     });
     graph.observe(0, 250u8);
-    let outcome = catch_unwind(AssertUnwindSafe(|| graph.observe(0, 10.0f64)));
-    let expected_total = if outcome.is_ok() { 255 } else { 250 };
-    assert_eq!(graph.total_sum(), expected_total);
+    graph.observe(0, 10.0f64);
+    assert_eq!(graph.total_sum(), 255);
+    assert_eq!(graph.plateaus().values().next().expect("plateau").sum, 255);
     let report = check_all_invariants(&graph);
     assert!(report.violations.is_empty(), "{:?}", report.violations);
 }

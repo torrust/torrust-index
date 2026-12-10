@@ -24,6 +24,14 @@ pub struct AbsorptionPlateauSnapshot<C: Coordinate> {
     finite: bool,
 }
 
+/// Prior plateau expressions captured before an observation changes a G value.
+#[cfg(feature = "dynamic-contour-tracking")]
+type PriorObservationBasis<V> = (crate::traits::consistency::Tracked<V>, Vec<(GSlotPointer, V)>);
+#[cfg(feature = "dynamic-contour-tracking")]
+pub struct ObservationPlateauSnapshot<C: Coordinate, V: Accumulator> {
+    prior: BTreeMap<BasisEdge<C>, PriorObservationBasis<V>>,
+}
+
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
@@ -44,6 +52,16 @@ thread_local! {
     static CONSISTENCY_FAULT: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
     static AFFECTED_PATH_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static ABSORPTION_TRANSLATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static OBSERVATION_REPLACEMENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static OBSERVATION_REFOLDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(all(test, feature = "dynamic-contour-tracking"))]
+pub fn take_observation_paths() -> (usize, usize) {
+    (
+        OBSERVATION_REPLACEMENTS.with(|count| count.replace(0)),
+        OBSERVATION_REFOLDS.with(|count| count.replace(0)),
+    )
 }
 
 #[cfg(all(test, feature = "dynamic-contour-tracking"))]
@@ -1762,38 +1780,80 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         report
     }
 
-    /// Post-observe: delta-propagate plateau sums along the
-    /// receiver → root path.
+    /// Capture each old path contribution and its identified plateau before
+    /// the first observation write changes the G sums.
     #[cfg(feature = "dynamic-contour-tracking")]
-    pub(crate) fn plateau_after_observe(
-        &mut self,
-        g_id: GSlotPointer,
-        value_v: V,
-        old_own: V,
-        new_own: V,
-        known_increment: bool,
-    ) {
+    pub(crate) fn snapshot_observation_plateaus(&self, g_id: GSlotPointer) -> ObservationPlateauSnapshot<C, V> {
+        let mut prior = BTreeMap::new();
         let mut cur = Some(g_id);
         while let Some(id) = cur {
             if let Some(key) = self.plateau_basis.plateau_key(id) {
-                self.update_plateau_sum_pair(key, |_, old_pair| {
-                    old_pair.observed_plateau(value_v, old_own, new_own, known_increment)
-                });
+                prior
+                    .entry(key)
+                    .or_insert_with(|| (self.plateau_sum_pair(key), Vec::new()))
+                    .1
+                    .push((id, self.gnodes.get(id.index()).sum_value()));
             }
             cur = self.gnodes.get(id.index()).parent;
+        }
+        ObservationPlateauSnapshot { prior }
+    }
+
+    /// No plateau state is needed when active contour tracking is disabled.
+    #[cfg(not(feature = "dynamic-contour-tracking"))]
+    pub(crate) const fn snapshot_observation_plateaus(&self, _g_id: GSlotPointer) {}
+
+    /// Replace the changed parts of each affected plateau from captured old
+    /// values and current G pairs. Both exact laws permit checked replacement;
+    /// every other declaration and unavailable replacement refolds the final
+    /// basis, producing fresh value and evidence together. A key is visited
+    /// once even if several path contributions belong to it.
+    #[cfg(feature = "dynamic-contour-tracking")]
+    pub(crate) fn plateau_after_observe(&mut self, g_id: GSlotPointer, mut snapshot: ObservationPlateauSnapshot<C, V>) {
+        let mut keys = self.affected_plateau_keys_on_path(g_id);
+        keys.extend(snapshot.prior.keys().copied());
+        for key in &keys {
+            if !self.plateaus.contains_key(key) {
+                continue;
+            }
+            let replacement = snapshot.prior.remove(key).and_then(|(mut pair, members)| {
+                for (id, old) in members {
+                    if self.plateau_basis.plateau_key(id) != Some(*key) {
+                        return None;
+                    }
+                    let new = self.gnodes.get(id.index()).sum_value();
+                    pair = pair.checked_plateau_replacement(old, new)?;
+                }
+                Some(pair)
+            });
+            if let Some(pair) = replacement {
+                #[cfg(test)]
+                OBSERVATION_REPLACEMENTS.with(|count| count.set(count.get() + 1));
+                self.update_plateau_sum_pair(*key, |_, _| pair);
+            } else {
+                #[cfg(test)]
+                OBSERVATION_REFOLDS.with(|count| count.set(count.get() + 1));
+                self.recompute_plateau(key);
+            }
         }
 
         #[cfg(debug_assertions)]
         {
+            #[cfg(test)]
+            if take_consistency_fault(14)
+                && let Some(key) = keys
+                    .iter()
+                    .find(|key| self.plateaus.get(*key).is_some_and(|plateau| plateau.sum != V::zero()))
+            {
+                self.set_plateau_center_for_test(*key, V::zero());
+            }
             let mut report = crate::invariants::InvariantReport::default();
-            let mut cur = Some(g_id);
-            while let Some(id) = cur {
-                if let Some(key) = self.plateau_basis.plateau_key(id) {
+            for key in keys {
+                if self.plateaus.contains_key(&key) {
                     let result = self.plateau_value_report("C14", key, crate::traits::consistency::RelationKind::Plateau);
                     report.violations.extend(result.violations);
                     report.assessments.extend(result.assessments);
                 }
-                cur = self.gnodes.get(id.index()).parent;
             }
             crate::invariants::emit_mutation_report(&report, "POST-OBSERVE");
         }
@@ -1803,15 +1863,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     #[cfg(not(feature = "dynamic-contour-tracking"))]
     #[inline(always)]
     #[allow(clippy::unused_self, clippy::needless_pass_by_ref_mut)]
-    pub(crate) const fn plateau_after_observe(
-        &mut self,
-        _g_id: GSlotPointer,
-        _value_v: V,
-        _old_own: V,
-        _new_own: V,
-        _known_increment: bool,
-    ) {
-    }
+    pub(crate) const fn plateau_after_observe(&mut self, _g_id: GSlotPointer, (): ()) {}
 
     /// Post-bootstrap-split: parent was terminal → now balanced
     /// internal. Remove old basis element and re-place at child depth.

@@ -18,12 +18,12 @@ use crate::{gtree, rebalance, split, vtree};
 thread_local! {
     pub(crate) static PENDING_BEFORE_BUDGET_EVICTION: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
     pub(crate) static SPLIT_HOOK_CAPTURE: std::cell::Cell<Option<(crate::graph::CommitState, u64)>> = const { std::cell::Cell::new(None) };
+    pub(crate) static ESTABLISHMENT_SCANS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// Values and dependency identities staged without changing graph-owned state.
 struct PreparedObservation<V> {
     receiver: GSlotPointer,
-    old_own: V,
     prospective_own: V,
     value_v: V,
     old_repair_candidates: Option<Vec<VSlotPointer>>,
@@ -108,7 +108,6 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
             .and_then(|entry| rebalance::snapshot_local_repair_candidates(&self.vnodes, entry));
         PreparedObservation {
             receiver,
-            old_own,
             prospective_own,
             value_v,
             old_repair_candidates,
@@ -169,11 +168,12 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
         let count_scope = crate::rounding_count::Scope::begin();
         let PreparedObservation {
             receiver: g_id,
-            old_own,
             prospective_own,
             value_v,
             old_repair_candidates,
         } = self.prepare_observation(g_id, delta);
+        let prior_plateaus = self.snapshot_observation_plateaus(g_id);
+        let prior_entries_finite = self.entries_finite();
 
         // 2a. Commit the prepared G-node own value.
         self.arm();
@@ -233,16 +233,12 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
         // 3. Recompute G-sums from receiver to root (ADR-M-012).
         gtree::recompute_g_sums(&mut self.gnodes, g_id);
 
-        // 4. Plateau sum maintenance (no-op without `plateau` feature).
-        // The metadata callback retains its order after aggregate propagation.
+        // 4. Replace captured plateau contributions or refold current bases.
         // A panic here is armed trailing work and leaves the graph interrupted.
-        self.plateau_after_observe(
-            g_id,
-            value_v,
-            old_own,
-            prospective_own,
-            O::represented_float_increment().is_some(),
-        );
+        // Keep the observation metadata callback at its established point;
+        // the current-basis fold no longer infers a plateau change from it.
+        let _ = O::represented_float_increment();
+        self.plateau_after_observe(g_id, prior_plateaus);
 
         // 5. Attempt split.
         split::attempt_split(self, g_id);
@@ -255,7 +251,15 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
             panic!("interrupted before rebalance");
         }
 
-        // 6. Drain violation queue.
+        // 6. A custom observation can turn the last infinite entry finite.
+        // Establish complete finite-governance coverage before publishing
+        // that state; ordinary already-finite observations keep local queues.
+        if V::DOMAIN == crate::traits::ValueDomain::NonNegative && !prior_entries_finite && self.entries_finite() {
+            #[cfg(test)]
+            ESTABLISHMENT_SCANS.with(|count| count.set(count.get() + 1));
+            self.violations = rebalance::find_violated_nodes_for_repair(&self.vnodes);
+        }
+        // Drain violation queue.
         let all_entries_finite = self.entries_finite();
         let graph = &mut *self.graph;
         let new_gnodes = rebalance::rebalance_with_entry_state(

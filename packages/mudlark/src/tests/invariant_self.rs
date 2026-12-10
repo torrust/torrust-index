@@ -482,9 +482,9 @@ fn catches_post_observe_plateau_sum() {
         .iter()
         .next()
         .expect("plateau basis element");
-    let changed = g.plateaus[&key].sum + 1;
-    g.set_plateau_center_for_test(key, changed);
-    g.plateau_after_observe(basis, 0, 0, 0, true);
+    let prior = g.snapshot_observation_plateaus(basis);
+    crate::graph_plateau::inject_consistency_fault(14);
+    g.plateau_after_observe(basis, prior);
 }
 
 #[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]

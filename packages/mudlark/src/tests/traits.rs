@@ -60,6 +60,7 @@
 //! | [`u64_add_overflow_panics`] | overflow panics in debug builds |
 //! | [`unsigned_arithmetic_properties`] | optional property bounds and checked difference on unsigned types |
 //! | [`declared_arithmetic_laws_select_replacement`] | Qualified, addition-only, difference-only and unspecified declarations select checked replacement or fresh folding under ADR-M-046 DC-046-6 |
+//! | [`sparse_exact_remainder_requires_a_current_fold`] | A qualified sparse carrier can refuse a missing intermediate while the ordered new fold succeeds |
 //!
 //! ## Inspectable
 //!
@@ -250,6 +251,55 @@ fn declared_arithmetic_laws_select_replacement() {
     );
     assert_eq!(Qualified(8).checked_sub(Qualified(3)), Some(Qualified(5)));
     assert_eq!(Qualified(3).checked_sub(Qualified(8)), None);
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+pub(super) struct SparseExact(pub(super) u8);
+
+fn sparse_represented(value: u8) -> bool {
+    matches!(value, 0 | 1 | 2 | 3 | 4 | 5 | 7 | 8 | 11)
+}
+
+impl Accumulator for SparseExact {
+    type Consistency = Opaque;
+    type Addition = ExactCancellativeAddition;
+    type Difference = ExactRepresentedDifference;
+    const DOMAIN: ValueDomain = ValueDomain::NonNegative;
+
+    fn zero() -> Self {
+        Self(0)
+    }
+    fn add(self, other: Self) -> Self {
+        self.checked_add(other).expect("test sum is represented")
+    }
+    fn checked_add(self, other: Self) -> Option<Self> {
+        self.0
+            .checked_add(other.0)
+            .filter(|&value| sparse_represented(value))
+            .map(Self)
+    }
+    fn sub(self, other: Self) -> Self {
+        self.checked_sub(other).expect("test difference is represented")
+    }
+    fn checked_sub(self, other: Self) -> Option<Self> {
+        self.0
+            .checked_sub(other.0)
+            .filter(|&value| sparse_represented(value))
+            .map(Self)
+    }
+}
+
+#[test]
+fn sparse_exact_remainder_requires_a_current_fold() {
+    let old = [SparseExact(1), SparseExact(3), SparseExact(3)]
+        .into_iter()
+        .fold(SparseExact::zero(), Accumulator::add);
+    let new = [SparseExact(5), SparseExact(3), SparseExact(3)]
+        .into_iter()
+        .fold(SparseExact::zero(), Accumulator::add);
+    assert_eq!(old, SparseExact(7));
+    assert_eq!(new, SparseExact(11));
+    assert_eq!(crate::traits::checked_replacement(old, SparseExact(1), SparseExact(5)), None);
 }
 
 // ── Coordinate tests ────────────────────────────────────────

@@ -33,9 +33,11 @@
 //! | [`opaque_copy_and_sum`] | Copy mismatch without sum certification |
 //! | [`nan_copy_is_mismatch`] | NaN cannot establish copy coherence |
 //! | [`signed_indeterminacy_does_not_panic`] | Assertions print uncertainty without panic |
-//! | [`unknown_observation_keeps_g_v_checks`] | Unknown work invalidates plateau history only |
+//! | [`unknown_observation_keeps_g_v_checks`] | Unknown count history does not erase a fresh plateau radius |
+//! | [`cross_type_large_integer_uses_stored_change`] | A rounded large integer replacement follows the stored own value |
+//! | [`cross_type_negative_fraction_uses_stored_change`] | Fractional decrease follows the stored integer own value |
 //! | [`negative_increment_and_decay_restoration`] | No-op preserves and rebuild restores plateau evidence |
-//! | [`negative_plateau_rounding_uses_radius_after_count_history_expires`] | Cancellation retains a local plateau certificate after count history expires |
+//! | [`cancellation_refold_keeps_radius_after_count_history_expires`] | Cancellation refolds current bases while count history remains unavailable |
 //! | [`opaque_graph_reports_copy_and_unknown_sums`] | Graph copy mismatch with opaque sums |
 //! | [`observation_commits_own_to_entry`] | Validated own/entry copy coherence |
 //! | [`count_is_monotonic_and_clone_preserves_it`] | Lifetime count and no-op decay |
@@ -56,6 +58,9 @@
 //! | [`bulk_later_refusal_retains_interruption`] | A committed prefix leaves bulk ownership interrupted after later refusal |
 //! | [`bulk_iterator_failures_follow_commit_boundary`] | Iterator and destructor panics depend on whether an inner item committed |
 //! | [`bulk_inner_work_finishes_before_next_item`] | The next iterator request sees completed inner folds and a non-ready outer boundary |
+//! | [`observation_plateaus_dispatch_on_declared_laws`] | Qualified opaque values replace stored parts, including decreases; unspecified, mixed and floating values refold |
+//! | [`observation_reestablishes_after_custom_finite_transition`] | The last infinite entry becoming finite scans and drains before readiness |
+//! | [`floating_observation_refolds_multi_member_basis`] | A rounded plateau center follows its current multi-member basis rather than the old center plus the increment |
 
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -325,6 +330,215 @@ impl Inspectable for Approx {
     }
 }
 
+#[cfg(feature = "dynamic-contour-tracking")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+struct QualifiedOpaque(u64);
+
+#[cfg(feature = "dynamic-contour-tracking")]
+impl Accumulator for QualifiedOpaque {
+    type Consistency = Opaque;
+    type Addition = crate::ExactCancellativeAddition;
+    type Difference = crate::ExactRepresentedDifference;
+    const DOMAIN: ValueDomain = ValueDomain::NonNegative;
+
+    fn zero() -> Self {
+        Self(0)
+    }
+    fn add(self, other: Self) -> Self {
+        Self(self.0.checked_add(other.0).expect("test sum fits"))
+    }
+    fn checked_add(self, other: Self) -> Option<Self> {
+        self.0.checked_add(other.0).map(Self)
+    }
+    fn sub(self, other: Self) -> Self {
+        Self(self.0.checked_sub(other.0).expect("test difference fits"))
+    }
+    fn checked_sub(self, other: Self) -> Option<Self> {
+        self.0.checked_sub(other.0).map(Self)
+    }
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+impl Inspectable for QualifiedOpaque {
+    fn to_f64_approx(self) -> f64 {
+        <u64 as Inspectable>::to_f64_approx(self.0)
+    }
+    fn from_f64(value: f64) -> Self {
+        Self(<u64 as Inspectable>::from_f64(value))
+    }
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+struct AdditionOnlyOpaque(QualifiedOpaque);
+
+#[cfg(feature = "dynamic-contour-tracking")]
+impl Accumulator for AdditionOnlyOpaque {
+    type Consistency = Opaque;
+    type Addition = crate::ExactCancellativeAddition;
+    type Difference = crate::Unspecified;
+    const DOMAIN: ValueDomain = ValueDomain::NonNegative;
+
+    fn zero() -> Self {
+        Self(QualifiedOpaque::zero())
+    }
+    fn add(self, other: Self) -> Self {
+        Self(self.0.add(other.0))
+    }
+    fn checked_add(self, other: Self) -> Option<Self> {
+        self.0.checked_add(other.0).map(Self)
+    }
+    fn sub(self, other: Self) -> Self {
+        Self(self.0.sub(other.0))
+    }
+    fn checked_sub(self, other: Self) -> Option<Self> {
+        self.0.checked_sub(other.0).map(Self)
+    }
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+impl Inspectable for AdditionOnlyOpaque {
+    fn to_f64_approx(self) -> f64 {
+        self.0.to_f64_approx()
+    }
+    fn from_f64(value: f64) -> Self {
+        Self(QualifiedOpaque::from_f64(value))
+    }
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+#[derive(Clone, Copy, Debug)]
+struct LowerOpaque(u64);
+
+#[cfg(feature = "dynamic-contour-tracking")]
+impl Observation<QualifiedOpaque> for LowerOpaque {
+    fn accumulate(current: QualifiedOpaque, delta: Self) -> QualifiedOpaque {
+        if current.0 == 0 {
+            QualifiedOpaque(0)
+        } else {
+            QualifiedOpaque(current.0.checked_sub(delta.0).expect("test difference fits"))
+        }
+    }
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+#[test]
+fn observation_plateaus_dispatch_on_declared_laws() {
+    let mut exact: GvGraph<u64, QualifiedOpaque, 8> = GvGraph::new(Config {
+        split_threshold: QualifiedOpaque(100),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    });
+    exact.observe(42, QualifiedOpaque(5));
+    crate::graph_plateau::take_observation_paths();
+    exact.observe(42, QualifiedOpaque(3));
+    assert_eq!(crate::graph_plateau::take_observation_paths(), (1, 0));
+    assert_eq!(exact.plateaus().values().next().expect("plateau").sum, QualifiedOpaque(8));
+    exact.observe(42, LowerOpaque(3));
+    assert_eq!(crate::graph_plateau::take_observation_paths(), (1, 0));
+    assert_eq!(exact.plateaus().values().next().expect("plateau").sum, QualifiedOpaque(5));
+
+    let mut general: GvGraph<u64, Approx, 8> = GvGraph::new(Config {
+        split_threshold: Approx(100),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    });
+    general.observe(42, Approx(5));
+    crate::graph_plateau::take_observation_paths();
+    general.observe(42, Approx(3));
+    assert_eq!(crate::graph_plateau::take_observation_paths(), (0, 1));
+    assert_eq!(general.plateaus().values().next().expect("plateau").sum, Approx(8));
+
+    let mut mixed: GvGraph<u64, AdditionOnlyOpaque, 8> = GvGraph::new(Config {
+        split_threshold: AdditionOnlyOpaque(QualifiedOpaque(100)),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    });
+    mixed.observe(42, AdditionOnlyOpaque(QualifiedOpaque(5)));
+    crate::graph_plateau::take_observation_paths();
+    mixed.observe(42, AdditionOnlyOpaque(QualifiedOpaque(3)));
+    assert_eq!(crate::graph_plateau::take_observation_paths(), (0, 1));
+    assert_eq!(
+        mixed.plateaus().values().next().expect("plateau").sum,
+        AdditionOnlyOpaque(QualifiedOpaque(8))
+    );
+
+    let mut rounded: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    rounded.observe(42, 2.0);
+    crate::graph_plateau::take_observation_paths();
+    rounded.observe(42, 1.0);
+    assert_eq!(crate::graph_plateau::take_observation_paths(), (0, 1));
+    assert_eq!(rounded.plateaus().values().next().expect("plateau").sum, 3.0);
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+#[test]
+fn floating_observation_refolds_multi_member_basis() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    graph.observe(42, 10.0);
+    graph.decay(graph.g_root(), 0.0, 0.0);
+    graph.config.split_threshold = f64::INFINITY;
+    let root = graph.gnodes.get(graph.g_root.index());
+    let left = root.left.expect("split left child");
+    let right = root.right.expect("split right child");
+    let key = *graph.plateaus.keys().next().expect("plateau");
+    // Expand the zero-own root's equivalent single basis expression into
+    // both child contributions. This exercises an ordered multi-member fold;
+    // the expansion is intentionally not the canonical minimal basis.
+    graph.plateau_basis = crate::plateau::PlateauBasis::new();
+    graph.plateau_basis.insert(key, left);
+    graph.plateau_basis.insert(key, right);
+    graph.recompute_plateau(&key);
+    let members: Vec<_> = graph.plateau_basis.basis_elements(&key).iter().copied().collect();
+    assert_eq!(members.len(), 2);
+    assert!(
+        members
+            .iter()
+            .all(|&id| graph.gnodes.get(id.index()).state() == crate::gnode::GState::Terminal)
+    );
+    let coords: Vec<_> = members.iter().take(2).map(|&id| graph.gnodes.get(id.index()).lo).collect();
+    for (&id, &coord) in members.iter().zip(&coords).take(2) {
+        assert_eq!(crate::gtree::route_to_receiver(&graph.gnodes, graph.g_root, coord, 8), id);
+    }
+    graph.observe(coords[0], 2f64.powi(53));
+    graph.observe(coords[1], 1.0);
+    let prior = graph.plateaus[&key].sum;
+    assert_eq!(prior.to_bits(), 2f64.powi(53).to_bits());
+    crate::graph_plateau::take_observation_paths();
+    graph.observe(coords[1], 2.0);
+    assert!(crate::graph_plateau::take_observation_paths().1 > 0);
+    let expected = graph
+        .plateau_basis
+        .basis_elements(&key)
+        .iter()
+        .fold(0.0, |sum, id| sum + graph.gnodes.get(id.index()).sum_value());
+    assert_eq!(graph.plateaus[&key].sum.to_bits(), expected.to_bits());
+    assert_eq!(expected.to_bits(), (2f64.powi(53) + 4.0).to_bits());
+    assert_ne!(expected.to_bits(), (prior + 2.0).to_bits());
+    graph.consistency_evidence.count = None;
+    let report = crate::invariants::check_all_invariants(&graph);
+    assert!(
+        !report.violations.iter().any(|violation| violation.contains("C14")),
+        "{report:?}"
+    );
+    assert!(report.assessments.iter().any(|assessment| {
+        assessment.site == "C06"
+            && matches!(
+                assessment.outcome,
+                ConsistencyOutcome::Equal | ConsistencyOutcome::WithinBound
+            )
+    }));
+}
+
 #[derive(Clone, Copy, Debug)]
 struct UnknownDelta(f64);
 
@@ -332,6 +546,31 @@ impl Observation<f64> for UnknownDelta {
     fn accumulate(current: f64, delta: Self) -> f64 {
         current + delta.0
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct FiniteFromInfinity;
+
+impl Observation<f64> for FiniteFromInfinity {
+    fn accumulate(current: f64, _: Self) -> f64 {
+        if current.is_infinite() { 5.0 } else { current }
+    }
+}
+
+#[test]
+fn observation_reestablishes_after_custom_finite_transition() {
+    let mut config = crate::testing::f64_default_config();
+    config.split_threshold = f64::INFINITY;
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(config);
+    graph.observe(42, f64::INFINITY);
+    assert!(!graph.entries_finite());
+    crate::observe::ESTABLISHMENT_SCANS.with(|count| count.set(0));
+    graph.observe(42, FiniteFromInfinity);
+    assert!(graph.entries_finite());
+    assert_eq!(crate::observe::ESTABLISHMENT_SCANS.with(Cell::get), 1);
+    assert_eq!(graph.violations, Vec::new());
+    assert_eq!(crate::rebalance::find_violated_nodes_for_repair(&graph.vnodes), Vec::new());
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
 }
 
 static ATTENUATION_CALLS: AtomicUsize = AtomicUsize::new(0);
@@ -962,6 +1201,7 @@ fn ineligible_graph_mutations_complete_without_numerical_governance() {
     infinite.observe(42, f64::INFINITY);
     infinite.observe(200, 1.0);
     infinite.observe(220, 1.0);
+    assert!(infinite.node_count() > 1, "zero attenuation needs several cells");
     infinite.decay(infinite.g_root(), 0.9, 0.0);
     assert_eq!(infinite.commit_state, crate::graph::CommitState::Ready);
     let finite_reference: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
@@ -970,6 +1210,15 @@ fn ineligible_graph_mutations_complete_without_numerical_governance() {
     assert!(infinite.entries_finite());
     assert_eq!(infinite.violations, []);
     assert_eq!(crate::rebalance::find_violated_nodes_for_repair(&infinite.vnodes), []);
+    #[cfg(feature = "dynamic-contour-tracking")]
+    {
+        assert!(infinite.plateaus.values().all(|plateau| plateau.sum == 0.0));
+        let report = crate::invariants::check_all_invariants(&infinite);
+        assert!(
+            !report.violations.iter().any(|violation| violation.contains("C06")),
+            "{report:?}"
+        );
+    }
     assert_eq!(
         infinite.consistency_evidence.governance.load(Ordering::Relaxed),
         established_state
@@ -1995,11 +2244,9 @@ fn float_c14_detects_one_corrupted_post_observe_plateau() {
     let mut graph = float_consumer_graph();
     let key = *graph.plateaus.keys().next().expect("plateau");
     let basis = *graph.plateau_basis.basis_elements(&key).iter().next().expect("basis element");
-    let before = graph.plateaus[&key].sum;
-    let after = before + 1e-14;
-    graph.set_plateau_center_for_test(key, after);
-    assert_count_covers_small_change(&graph, before, after, RelationKind::Plateau);
-    graph.plateau_after_observe(basis, 0.0, 0.0, 0.0, true);
+    let prior = graph.snapshot_observation_plateaus(basis);
+    crate::graph_plateau::inject_consistency_fault(14);
+    graph.plateau_after_observe(basis, prior);
 }
 
 #[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
@@ -2045,8 +2292,7 @@ fn nonnegative_negative_sum_and_nan_own_are_violations() {
 
 #[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
 #[test]
-#[should_panic(expected = "C14")]
-fn cross_type_large_integer_loss_is_reported() {
+fn cross_type_large_integer_uses_stored_change() {
     let config = Config {
         split_threshold: u64::MAX,
         depth_create: 3,
@@ -2058,12 +2304,17 @@ fn cross_type_large_integer_loss_is_reported() {
     let mut graph: GvGraph<u64, u64, 8> = GvGraph::new(config);
     graph.observe(42, (1u64 << 53) + 1);
     graph.observe(42, 1.0_f64);
+    assert_eq!(graph.total_sum(), 1u64 << 53);
+    assert_eq!(graph.plateaus.values().next().expect("plateau").sum, graph.total_sum());
+    assert_eq!(
+        crate::invariants::check_all_invariants(&graph).violations,
+        Vec::<String>::new()
+    );
 }
 
 #[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
 #[test]
-#[should_panic(expected = "C14")]
-fn cross_type_negative_fraction_loss_is_reported() {
+fn cross_type_negative_fraction_uses_stored_change() {
     let config = Config {
         split_threshold: u64::MAX,
         depth_create: 3,
@@ -2075,6 +2326,12 @@ fn cross_type_negative_fraction_loss_is_reported() {
     let mut graph: GvGraph<u64, u64, 8> = GvGraph::new(config);
     graph.observe(42, 10u64);
     graph.observe(42, -2.7_f64);
+    assert_eq!(graph.total_sum(), 7);
+    assert_eq!(graph.plateaus.values().next().expect("plateau").sum, 7);
+    assert_eq!(
+        crate::invariants::check_all_invariants(&graph).violations,
+        Vec::<String>::new()
+    );
 }
 
 #[test]
@@ -2196,12 +2453,16 @@ fn unknown_observation_keeps_g_v_checks() {
             .all(|finding| matches!(finding.outcome, ConsistencyOutcome::Equal | ConsistencyOutcome::WithinBound))
     );
     #[cfg(feature = "dynamic-contour-tracking")]
-    assert!(
-        report
-            .assessments
-            .iter()
-            .any(|finding| finding.site == "C06" && matches!(finding.outcome, ConsistencyOutcome::Indeterminate(_)))
-    );
+    {
+        assert!(!graph.consistency_evidence.plateau_history_ok);
+        assert!(report.assessments.iter().any(|assessment| {
+            assessment.site == "C06"
+                && matches!(
+                    assessment.outcome,
+                    ConsistencyOutcome::Equal | ConsistencyOutcome::WithinBound
+                )
+        }));
+    }
 }
 
 #[test]
@@ -2253,7 +2514,7 @@ fn negative_increment_and_decay_restoration() {
 
 #[cfg(feature = "dynamic-contour-tracking")]
 #[test]
-fn negative_plateau_rounding_uses_radius_after_count_history_expires() {
+fn cancellation_refold_keeps_radius_after_count_history_expires() {
     let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
     graph.observe(10, 10.0);
     graph.decay(graph.g_root(), 0.0, 0.0);
@@ -2280,10 +2541,15 @@ fn negative_plateau_rounding_uses_radius_after_count_history_expires() {
             .iter()
             .any(|violation| violation.contains("C06") || violation.contains("C10"))
     );
-    assert!(
-        graph.plateaus.values().any(|plateau| plateau.sum < 0.0),
-        "expected a rounded negative plateau sum"
-    );
+    assert!(!graph.consistency_evidence.plateau_history_ok);
+    for (key, plateau) in &graph.plateaus {
+        let folded = graph
+            .plateau_basis
+            .basis_elements(key)
+            .iter()
+            .fold(0.0, |sum, id| sum + graph.gnodes.get(id.index()).sum_value());
+        assert_eq!(plateau.sum.to_bits(), folded.to_bits());
+    }
 }
 
 #[test]

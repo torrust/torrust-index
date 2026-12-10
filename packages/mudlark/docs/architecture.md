@@ -409,13 +409,13 @@ repair):
 ```text
 observe(coord, delta):
   1.  Validate and route             — non-writing preparation
-      Stage own and value copy; check the prospective whole G fold and capture repair dependencies
+      Stage own and value copy; check the prospective whole G fold; capture repair dependencies and prior plateau contributions
       Arm common interruption state  — immediately before the first graph write
   2a. Commit prepared g.own          — GNode direct mutation
   2b. Update V-entry intensity       — VNode + vtree::propagate_v_sums
       Violation check                — ancestor walk, push queue
   3.  Recompute G-sums upward        — gtree::recompute_g_sums (ADR-M-012)
-  4.  Plateau sum maintenance        — plateau_after_observe (no-op without feature)
+  4.  Plateau sum maintenance        — checked replacement or current-basis refold (no-op without feature)
   5.  Attempt contour refinement     — split::attempt_split
       Post-split audit               — diagnostic::audit_violations (debug)
   6.  Drain violation queue          — rebalance::rebalance
@@ -481,7 +481,7 @@ methods for incremental plateau maintenance across every mutation path:
 
 **Mutation hooks** (called from `observe.rs`, `split.rs`, `evict.rs`, `decay.rs`):
 
-- `plateau_after_observe` — sum update on the receiving plateau
+- `plateau_after_observe` — deduplicated path-key replacement from captured old contributions and current G values when both exact arithmetic laws hold; otherwise current-basis refold
 - `plateau_after_bootstrap_split` — contour refinement for first split
 - `plateau_after_catalytic_split` — contour refinement for general split
 - `handle_legacy_promotes` — contour restoration after rebalance (via `graph_budget.rs`)
@@ -500,13 +500,7 @@ keeping the conditional pairs co-located within this one file.
 
 ### 8.4 Sorted placement optimization (ADR-M-031)
 
-The spec's incremental maintenance contract (§IDEA M-5.6.7) expects
-$O(\text{depth})$ plateau maintenance per observation. The
-`normalize_plateaus` pass is $O(B \log B)$. ADR-M-031 introduces
-sorted placement order so that basis elements are inserted
-left-to-right, reducing the frequency of full normalizations. A
-`plateaus_dirty` flag gates the normalize call — simple observations
-that don't trigger structural changes skip it entirely.
+Checked replacement keeps plateau numerical maintenance path-sized when both exact arithmetic laws are declared and every required intermediate is represented. Other observations refold the complete current basis of each affected key, so their additional numerical work is the sum of those basis sizes and can be linear in the live basis population. The `normalize_plateaus` pass is $O(B \log B)$. Sorted placement reduces full normalizations by inserting basis elements left-to-right, and `plateaus_dirty` gates that pass when an observation causes no structural change.
 
 ### 8.5 Dynamic-contour-tracking vs. on-demand build
 

@@ -171,7 +171,7 @@ impl DifferenceLaw for ExactRepresentedDifference {}
 ///
 /// `None` also covers unrepresentable intermediate arithmetic; callers then
 /// fold authoritative current parts instead of inferring a scalar change.
-#[cfg(test)]
+#[cfg(any(test, feature = "dynamic-contour-tracking"))]
 pub fn checked_replacement<V: Accumulator>(prior: V, old: V, new: V) -> Option<V> {
     <V::Addition as private::AdditionReplacement>::checked_replacement(prior, old, new)
 }

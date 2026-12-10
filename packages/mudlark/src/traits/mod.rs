@@ -191,7 +191,7 @@ mod accumulator;
 pub use accumulator::Accumulator;
 
 mod laws;
-#[cfg(test)]
+#[cfg(any(test, feature = "dynamic-contour-tracking"))]
 pub use laws::checked_replacement;
 pub use laws::{AdditionLaw, DifferenceLaw, ExactCancellativeAddition, ExactRepresentedDifference, Unspecified};
 

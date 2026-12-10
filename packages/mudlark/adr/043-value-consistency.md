@@ -11,7 +11,7 @@
 
 ## Selected maintenance and ownership amendments
 
-**Spec divergence:** C09 retirement, common commit guarding without automatic reuse recovery, and prospective whole-total publication for observation and decay are implemented. Actual-stored-change plateau maintenance, public typed ownership, value-ordered maintenance and distinct overlap carriers remain targets.
+**Spec divergence:** C09 retirement, common commit guarding without automatic reuse recovery, prospective whole-total publication for observation and decay, and observation plateau maintenance from actual stored contributions are implemented. Public typed ownership, value-ordered maintenance and distinct overlap carriers remain targets.
 
 C09 is retired without renumbering: both operands rebuild unchanged G values. C08, C10 and C13–C15 remain. C11/C12 move with the distinct overlap-carrier and result forms in ADR-M-037. Exact cross-type observations maintain plateaus from actual stored own changes and recomputation, rather than reporting an admitted stored change as an unrepairable bridge mismatch. Prospective own and whole-total arithmetic are validated before the outer commit boundary, including the qualifying nonnegative total; a detectable refusal before arming leaves the ready graph unchanged.
 
@@ -118,7 +118,7 @@ Eviction changes parent own by absorption, writes a regrouped parent sum, and do
 
 Observed: unsigned cross-type accumulation is `(current as f64 + delta) as V`, while plateau maintenance separately adds `O::accumulate(V::zero(), delta)`. Derived, not executed: for `u64` own `2^53+1` and delta `1.0`, binary64 rounding makes new own `2^53` (a decrease of one), while plateau sum rises by one. For own `10` and delta `-2.7`, new own is `7` while the negative-to-unsigned cast gives a zero plateau increment. These are genuine identity discrepancies of two and three respectively, with nonnegative own passing P2. Today's C14 native assertion already detects them; C10 also detects the second case, and its projected operands in the first case remain separated beyond its tolerance (projection can change the displayed discrepancy). Exact checking does not create this maintenance limitation.
 
-The current implementation reports these as genuine findings under its lossy cross-type observation semantics. The selected 2.0 mutation path instead derives plateau changes from actual stored own replacements, including narrowing or saturation, and recomputes affected aggregates with checked differences in both directions. The operation must refuse an unrepresentable prospective total before committing a detectable change. Sign-domain declaration alone does not repair either example: both resulting unsigned own values remain nonnegative. Native identity checks remain independent of the mutation's maintenance obligation.
+Those examples describe the earlier lossy cross-type maintenance. Observation now derives plateau changes from actual stored own replacements, including narrowing or saturation: both exact arithmetic declarations permit checked replacement from captured old and current contributions, while unavailable arithmetic or any other declaration refolds affected current bases. An unrepresentable prospective total is refused before the first graph write. Sign-domain declaration alone would not have repaired either earlier example, since both resulting unsigned own values were nonnegative. Native identity checks remain independent of the mutation's maintenance obligation.
 
 ### Release behavior
 
