@@ -44,11 +44,19 @@ thread_local! {
 ///   first write. A prior write in an outer batch still leaves it interrupted.
 /// - If a required current G, V or plateau fold cannot be represented after
 ///   the transfer begins; the graph remains interrupted.
-#[allow(clippy::too_many_lines)] // Plateau maintenance adds ~40 lines.
+#[cfg(test)]
 pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     scope: &mut MutationScope<'_, C, V, N>,
     v_id: VSlotPointer,
 ) {
+    try_evict_tip(scope, v_id).unwrap_or_else(|failure| scope.panic_legacy_failure(failure));
+}
+
+#[allow(clippy::too_many_lines)] // Plateau maintenance adds ~40 lines.
+pub fn try_evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
+    scope: &mut MutationScope<'_, C, V, N>,
+    v_id: VSlotPointer,
+) -> Result<(), rebalance::RepairFailure> {
     let span = tracing::debug_span!(
         "evict_tip",
         v_id = v_id.index(),
@@ -118,8 +126,9 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     } else {
         let value = old_parent_own
             .checked_add(child_sum)
-            .unwrap_or_else(|| rebalance::RepairFailure::Arithmetic("absorption deposit is not representable").panic_legacy());
-        crate::graph::validate_prospective_own(value);
+            .ok_or(rebalance::RepairFailure::Arithmetic(
+                "absorption deposit is not representable",
+            ))?;
         Some(value)
     };
     // Capture the removal neighborhood while every old V identity is live.
@@ -145,6 +154,9 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
             _ => (count, None, None),
         }
     });
+    if let Some(value) = new_parent_own {
+        scope.validate_prospective_own(value)?;
+    }
     scope.arm();
     let graph = &mut **scope;
 
@@ -158,7 +170,7 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
         Some(removed_entry),
         None,
     );
-    graph.v_root = vtree::vtree_remove_leaf(&mut graph.vnodes, &mut graph.gnodes, v_id, graph.v_root);
+    graph.v_root = vtree::try_vtree_remove_leaf(&mut graph.vnodes, &mut graph.gnodes, v_id, graph.v_root)?;
     #[cfg(test)]
     PANIC_AFTER_V_REMOVAL.with(|flag| {
         if flag.replace(false) {
@@ -208,16 +220,17 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
             crate::traits::consistency::RelationKind::Absorption,
             &mut report,
         );
-        if !matches!(
-            report.assessments.last().map(|finding| &finding.outcome),
-            Some(crate::invariants::ConsistencyOutcome::Equal | crate::invariants::ConsistencyOutcome::WithinBound)
-        ) || tracing::enabled!(tracing::Level::DEBUG)
-        {
+        let emit = match report.assessments.last().map(|finding| &finding.outcome) {
+            Some(crate::invariants::ConsistencyOutcome::Equal | crate::invariants::ConsistencyOutcome::WithinBound) => false,
+            Some(crate::invariants::ConsistencyOutcome::Mismatch | crate::invariants::ConsistencyOutcome::Indeterminate(_))
+            | None => true,
+        };
+        if emit || tracing::enabled!(tracing::Level::DEBUG) {
             crate::invariants::emit_mutation_report(&report, "evict tip");
         }
     }
     if !zero_child && !exact_addition_declared::<V>() {
-        crate::gtree::recompute_g_sums(&mut graph.gnodes, parent_id).unwrap_or_else(|error| error.panic_legacy());
+        crate::gtree::recompute_g_sums(&mut graph.gnodes, parent_id)?;
     }
 
     // ── Update the receiving V-entry in the resulting topology ──
@@ -353,7 +366,7 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
         (pg.state(), pg.lo, pg.end(N))
     };
 
-    graph.gnodes.dealloc(gnode_id.index());
+    graph.gnodes.try_dealloc(gnode_id.index())?;
     graph.node_count -= 1;
     graph.structural_mutation_counts.evictions = graph.structural_mutation_counts.evictions.saturating_add(1);
     // The evicted node was a terminal: −1.
@@ -403,6 +416,7 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
             "two-child collapse"
         });
     }
+    Ok(())
 }
 
 /// Plateau maintenance after evicting a terminal G-node.

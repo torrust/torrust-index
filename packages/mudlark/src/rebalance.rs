@@ -409,7 +409,13 @@ pub fn push_changed_path_violations<V: Accumulator>(
 /// # Panics
 ///
 /// Panics if `p` is not a structural 3-node.
+#[cfg(test)]
 pub fn contract<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlotPointer) -> VSlotPointer {
+    try_contract(vnodes, p).unwrap_or_else(|failure| failure.panic_legacy())
+}
+
+/// Contract a structural node while retaining an allocation refusal.
+pub fn try_contract<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlotPointer) -> Result<VSlotPointer, RepairFailure> {
     let _span = tracing::debug_span!(
         "contract",
         p = %Nd(vnodes, p),
@@ -463,7 +469,7 @@ pub fn contract<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlotPointer) -
         },
     };
     crate::vtree::initialize_structural_radius(vnodes, &mut merged);
-    let m_id = VSlotPointer::from_index(vnodes.alloc(merged).0);
+    let m_id = VSlotPointer::from_index(vnodes.try_alloc(merged)?.0);
 
     // Re-parent a and b.
     vnodes.get_mut(a_id.index()).parent = Some(m_id);
@@ -494,7 +500,7 @@ pub fn contract<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlotPointer) -
         result = %Ch(vnodes, p),
         "complete",
     );
-    m_id
+    Ok(m_id)
 }
 
 // ── Standard Promote (§IDEA M-11.4) ─────────────────────────────────
@@ -510,7 +516,13 @@ pub fn contract<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlotPointer) -
 /// # Panics
 ///
 /// Panics if `c` is not a structural 2-node, or if `c` has no parent.
+#[cfg(test)]
 pub fn standard_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, c: VSlotPointer) {
+    try_standard_promote(vnodes, c).unwrap_or_else(|failure| failure.panic_legacy());
+}
+
+/// Promote a structural node while retaining a deallocation refusal.
+pub fn try_standard_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, c: VSlotPointer) -> Result<(), RepairFailure> {
     let p = vnodes.get(c.index()).parent.expect("standard_promote: c must have a parent");
     let _span = tracing::debug_span!(
         "standard_promote",
@@ -575,13 +587,14 @@ pub fn standard_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, c: VSlotPo
     invalidate_depth_subtree(vnodes, c2_id);
 
     // Destroy c.
-    vnodes.dealloc(c.index());
+    vnodes.try_dealloc(c.index())?;
 
     // Propagate terminal flags upward from p.
     propagate_evictable_flags(vnodes, p);
     refold_to_root(vnodes, p);
 
     tracing::debug!(result = %Ch(vnodes, p), "c destroyed, p is 3-node");
+    Ok(())
 }
 
 // ── Skip Promote (§IDEA M-11.5) ─────────────────────────────────────
@@ -598,7 +611,16 @@ pub fn standard_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, c: VSlotPo
 /// # Panics
 ///
 /// Panics if `c` has no parent, or if `p` has no parent (grandparent).
+#[cfg(test)]
 pub fn skip_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, c: VSlotPointer) -> Option<VSlotPointer> {
+    try_skip_promote(vnodes, c).unwrap_or_else(|failure| failure.panic_legacy())
+}
+
+/// Skip a structural level while retaining a deallocation refusal.
+pub fn try_skip_promote<V: Accumulator>(
+    vnodes: &mut Arena<VNode<V>>,
+    c: VSlotPointer,
+) -> Result<Option<VSlotPointer>, RepairFailure> {
     let p = vnodes.get(c.index()).parent.expect("skip_promote: c must have a parent");
     let g = vnodes.get(p.index()).parent.expect("skip_promote: p must have a grandparent");
     let _span = tracing::debug_span!(
@@ -672,7 +694,7 @@ pub fn skip_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, c: VSlotPointe
     invalidate_depth_subtree(vnodes, s_id);
 
     // Destroy p.
-    vnodes.dealloc(p.index());
+    vnodes.try_dealloc(p.index())?;
 
     // Propagate terminal flags upward from g.
     propagate_evictable_flags(vnodes, g);
@@ -681,7 +703,7 @@ pub fn skip_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, c: VSlotPointe
     tracing::debug!(result = %Ch(vnodes, g), "p destroyed, g is 3-node");
 
     // p can't be root (it has a parent g).  No root change.
-    None
+    Ok(None)
 }
 
 // ── Sibling helper ──────────────────────────────────────────────────
@@ -726,12 +748,23 @@ fn sibling_of<V: Accumulator>(vnodes: &Arena<VNode<V>>, parent: VSlotPointer, ch
 ///
 /// Panics if `c` is not an entry, if its G-node is not semi-internal,
 /// or if `c` has no parent or grandparent.
+#[cfg(test)]
 pub fn legacy_promote<C: Coordinate, V: Accumulator>(
     vnodes: &mut Arena<VNode<V>>,
     gnodes: &mut Arena<GNode<C, V>>,
     c: VSlotPointer,
     n: u32,
 ) -> GSlotPointer {
+    try_legacy_promote(vnodes, gnodes, c, n).unwrap_or_else(|failure| failure.panic_legacy())
+}
+
+/// Restore the uncovered child while retaining capacity refusal.
+pub fn try_legacy_promote<C: Coordinate, V: Accumulator>(
+    vnodes: &mut Arena<VNode<V>>,
+    gnodes: &mut Arena<GNode<C, V>>,
+    c: VSlotPointer,
+    n: u32,
+) -> Result<GSlotPointer, RepairFailure> {
     let p = vnodes.get(c.index()).parent.expect("legacy_promote: c must have a parent");
     let g = vnodes
         .get(p.index())
@@ -772,7 +805,7 @@ pub fn legacy_promote<C: Coordinate, V: Accumulator>(
         parent: Some(gnode_id),
         entry: None,
     };
-    let new_child_id = GSlotPointer::from_index(gnodes.alloc(new_child).0);
+    let new_child_id = GSlotPointer::from_index(gnodes.try_alloc(new_child)?.0);
 
     // Link into parent's empty slot.
     {
@@ -798,7 +831,7 @@ pub fn legacy_promote<C: Coordinate, V: Accumulator>(
             is_evictable: true, // new terminal: no dependents
         },
     };
-    let ne_id = VSlotPointer::from_index(vnodes.alloc(ne).0);
+    let ne_id = VSlotPointer::from_index(vnodes.try_alloc(ne)?.0);
     gnodes.get_mut(new_child_id.index()).entry = Some(ne_id);
 
     // ── V-Tree: replace c with ne in p's children ───────────────
@@ -853,7 +886,7 @@ pub fn legacy_promote<C: Coordinate, V: Accumulator>(
         "legacy_promote complete: c lifted to g, new child created",
     );
 
-    new_child_id
+    Ok(new_child_id)
 }
 
 // ── Violation queue helpers (§IDEA M-11.11) ────────────────────────
@@ -1323,20 +1356,24 @@ fn any_child_violated<V: Accumulator>(vnodes: &Arena<VNode<V>>, node: VSlotPoint
 ///
 /// **Action:** contract `p` (isolating `h`), optionally contract `g`,
 /// then skip-promote `h` up to `g`.
-fn escalate_after_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlotPointer, violations: &mut Vec<VSlotPointer>) {
+fn escalate_after_promote<V: Accumulator>(
+    vnodes: &mut Arena<VNode<V>>,
+    p: VSlotPointer,
+    violations: &mut Vec<VSlotPointer>,
+) -> Result<(), RepairFailure> {
     let heaviest = match &vnodes.get(p.index()).kind {
         VKind::Structural { children, .. } if children.len() == 3 => children.get(heaviest_child_index(vnodes, children)).0,
-        _ => return,
+        _ => return Ok(()),
     };
 
     let h_direct = is_violated(vnodes, heaviest);
     let h_indirect = !h_direct && any_child_violated(vnodes, heaviest);
     if !h_direct && !h_indirect {
-        return;
+        return Ok(());
     }
 
     let Some(g) = vnodes.get(p.index()).parent else {
-        return;
+        return Ok(());
     };
     let _span = tracing::debug_span!(
         "escalate",
@@ -1346,7 +1383,7 @@ fn escalate_after_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlot
     .entered();
 
     // Contract p: isolate h, merge the other two.
-    let merged = contract(vnodes, p);
+    let merged = try_contract(vnodes, p)?;
     push_side_effect_violations(vnodes, p, violations);
     push_side_effect_violations(vnodes, merged, violations);
     push_contraction_child_violations(vnodes, p, heaviest, violations);
@@ -1359,19 +1396,19 @@ fn escalate_after_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlot
     };
     if !needs_skip {
         tracing::debug!("resolved by contraction");
-        return;
+        return Ok(());
     }
 
     // Ensure g is a 2-node before skip-promoting.
     let g_merged = if structural_child_count(vnodes, g) == 3 {
-        let g_merged = contract(vnodes, g);
+        let g_merged = try_contract(vnodes, g)?;
         push_side_effect_violations(vnodes, g, violations);
         push_side_effect_violations(vnodes, g_merged, violations);
         push_promoted_violations(vnodes, g, violations);
         let resolved = !is_violated(vnodes, heaviest) && (h_direct || !is_violated(vnodes, merged));
         if resolved {
             tracing::debug!("resolved by g-contraction");
-            return;
+            return Ok(());
         }
         Some(g_merged)
     } else {
@@ -1380,7 +1417,7 @@ fn escalate_after_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlot
 
     // Skip-promote h past p up to g.
     if let Some(g_id) = vnodes.get(p.index()).parent {
-        skip_promote(vnodes, heaviest);
+        try_skip_promote(vnodes, heaviest)?;
         push_side_effect_violations(vnodes, g_id, violations);
         push_promoted_violations(vnodes, g_id, violations);
 
@@ -1389,16 +1426,22 @@ fn escalate_after_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlot
             push_source_10_violations(vnodes, gm, violations);
         }
     }
+    Ok(())
 }
 
 // ── Resolve (§IDEA M-11.9) ─────────────────────────────────────────
 
-/// A drain that cannot publish successful nonnegative repair.
+/// A normal mutation refusal with a package-defined reason.
+/// The enclosing scope determines whether it is pre-write or interrupted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RepairFailure {
+    Validation { operation: &'static str, reason: &'static str },
+    InvalidOwn,
     Structural(&'static str),
     Arithmetic(&'static str),
     IncompleteNonnegative,
+    Allocation(&'static str),
+    AlreadyDegraded,
 }
 
 impl RepairFailure {
@@ -1406,12 +1449,16 @@ impl RepairFailure {
     ///
     /// # Panics
     ///
-    /// Always panics with the declared repair prefix and a distinguishing reason.
+    /// Always panics with the declared legacy payload for the failure.
     pub(crate) fn panic_legacy(self) -> ! {
         match self {
+            Self::Validation { operation, reason } => panic!("{operation}: {reason}"),
+            Self::InvalidOwn => panic!("stored own value is outside the declared domain"),
             Self::Structural(context) => panic!("graph repair refused: structural failure: {context}"),
             Self::Arithmetic(context) => panic!("graph repair refused: {context}"),
             Self::IncompleteNonnegative => panic!("graph repair refused: incomplete nonnegative repair"),
+            Self::Allocation(reason) => panic!("graph allocation refused: {reason}"),
+            Self::AlreadyDegraded => panic!("graph mutation refused: interrupted commit"),
         }
     }
 }
@@ -1467,7 +1514,7 @@ pub fn resolve<C: Coordinate, V: Accumulator>(
     // ── Phase 1: ensure p is a 2-node ───────────────────────────
     if structural_child_count(vnodes, p) == 3 {
         tracing::debug!(p = %Nd(vnodes, p), "phase 1: contracting 3-node parent");
-        let merged = contract(vnodes, p);
+        let merged = try_contract(vnodes, p)?;
         push_side_effect_violations(vnodes, p, violations);
         push_side_effect_violations(vnodes, merged, violations);
         push_contraction_child_violations(vnodes, p, c, violations);
@@ -1491,10 +1538,10 @@ pub fn resolve<C: Coordinate, V: Accumulator>(
     // ── Phase 2: promote c ──────────────────────────────────────
     if is_c_structural_2 {
         tracing::debug!("phase 2: standard promote");
-        standard_promote(vnodes, c);
+        try_standard_promote(vnodes, c)?;
         push_side_effect_violations(vnodes, p, violations);
         push_promoted_violations(vnodes, p, violations);
-        escalate_after_promote(vnodes, p, violations);
+        escalate_after_promote(vnodes, p, violations)?;
         #[cfg(test)]
         assert_queue_coverage(vnodes, violations, Some(c));
         #[cfg(test)]
@@ -1508,7 +1555,7 @@ pub fn resolve<C: Coordinate, V: Accumulator>(
 
         // Ensure g is a 2-node.
         let g_merged = if structural_child_count(vnodes, g) == 3 {
-            let merged = contract(vnodes, g);
+            let merged = try_contract(vnodes, g)?;
             push_side_effect_violations(vnodes, g, violations);
             push_side_effect_violations(vnodes, merged, violations);
             push_promoted_violations(vnodes, g, violations);
@@ -1541,7 +1588,7 @@ pub fn resolve<C: Coordinate, V: Accumulator>(
 
             if is_semi && v_depth(vnodes, c) <= depth_evict {
                 tracing::debug!("phase 2: legacy promote (semi-internal entry)");
-                let new_g = legacy_promote(vnodes, gnodes, c, n);
+                let new_g = try_legacy_promote(vnodes, gnodes, c, n)?;
                 result = Some(new_g);
                 // Legacy promote replaces c (high intensity) with ne
                 // (zero intensity) inside p. This collapses the uncle
@@ -1554,7 +1601,7 @@ pub fn resolve<C: Coordinate, V: Accumulator>(
                 #[cfg(test)]
                 note_queue_event("legacy promotion");
             } else {
-                skip_promote(vnodes, c);
+                try_skip_promote(vnodes, c)?;
                 #[cfg(test)]
                 note_queue_event("skip promotion");
             }

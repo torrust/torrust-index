@@ -40,6 +40,7 @@
 //! | [`observe_routes_after_split`] | second observation routes to correct child |
 //! | [`observe_propagates_g_sums_correctly`] | g-sums propagate up through left and right children |
 //! | [`observe_refuses_unrepresentable_whole_total_before_write`] | a fitting receiver cannot overflow an unaffected sibling's fold |
+//! | [`observe_domain_refusal_is_value_free_until_legacy_adaptation`] | staged own value stays out of the typed refusal while the public payload keeps it |
 //! | [`bulk_total_refusal_interrupts_after_committed_prefix`] | a later preflight refusal preserves the outer interruption boundary |
 //!
 //! ## Split triggers
@@ -409,6 +410,33 @@ fn observe_at_domain_boundary_max() {
 // ── Public API consistency ──────────────────────────────────────
 
 #[test]
+fn observe_domain_refusal_is_value_free_until_legacy_adaptation() {
+    let mut g = GvGraph::<u8, f64, 8>::new(crate::Config {
+        split_threshold: 1.0,
+        depth_create: 1,
+        depth_evict: 2,
+        budget: None,
+        alpha_relax: 0.5,
+        bounded_eviction: true,
+    });
+    assert_eq!(
+        g.with_test_mutation(|scope| scope.try_observe_inner(4, -1.0f64)),
+        Err(crate::rebalance::RepairFailure::InvalidOwn)
+    );
+    assert_eq!(g.commit_state, crate::graph::CommitState::Ready);
+    assert_eq!(g.total_sum(), 0.0);
+
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| g.observe(4, -1.0f64)));
+    let payload = refused.expect_err("invalid own value must refuse");
+    let message = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied());
+    assert_eq!(message, Some("stored own value is outside the declared domain: -1.0"));
+    assert_eq!(g.commit_state, crate::graph::CommitState::Ready);
+}
+
+#[test]
 fn observe_total_sum_matches_root_sum() {
     let mut g: GvGraph<u64, u64, 4> = GvGraph::new(default_config());
     g.observe(3u64, 10u64); // bootstrap split
@@ -438,6 +466,21 @@ fn observe_refuses_unrepresentable_whole_total_before_write() {
     let receiver = crate::gtree::route_to_receiver(&g.gnodes, g.g_root, 128, 8);
     let before_own = g.gnodes.get(receiver.index()).own_value();
     let before_queue = g.violations.clone();
+
+    let typed = g.with_test_mutation(|scope| scope.try_observe_inner(128, 60u8));
+    assert_eq!(
+        typed,
+        Err(crate::rebalance::RepairFailure::Validation {
+            operation: "observe()",
+            reason: "prospective total is not representable",
+        })
+    );
+    assert_eq!(
+        g.commit_state,
+        crate::graph::CommitState::Ready,
+        "typed refusal wrote before arming"
+    );
+    assert_eq!(g.gnodes.get(receiver.index()).own_value(), before_own);
 
     let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| g.observe(128, 60u8)));
     let payload = refused.expect_err("whole-total refusal");
@@ -477,6 +520,9 @@ fn bulk_total_refusal_interrupts_after_committed_prefix() {
         .or_else(|| payload.downcast_ref::<&str>().copied());
     assert_eq!(message, Some("observe(): prospective total is not representable"));
     assert_eq!(g.commit_state, crate::graph::CommitState::Interrupted);
+
+    let refused_scope = crate::graph::MutationScope::try_new(&mut g).err();
+    assert_eq!(refused_scope, Some(crate::rebalance::RepairFailure::AlreadyDegraded));
 
     let later_mutation = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| g.observe(0, 0u8)));
     let payload = later_mutation.expect_err("interrupted graph refuses mutation");

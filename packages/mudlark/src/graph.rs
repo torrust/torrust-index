@@ -25,11 +25,8 @@ use crate::view::Node;
 use crate::vnode::VNode;
 use crate::{required_headroom, structural_headroom};
 
-pub fn validate_prospective_own<V: Accumulator>(value: V) {
-    assert!(
-        value.partial_cmp(&value).is_some() && (V::DOMAIN == ValueDomain::Signed || value >= V::zero()),
-        "stored own value is outside the declared domain: {value:?}",
-    );
+fn prospective_own_is_valid<V: Accumulator>(value: V) -> bool {
+    value.partial_cmp(&value).is_some() && (V::DOMAIN == ValueDomain::Signed || value >= V::zero())
 }
 
 // ── Surface 1 view type (ADR-M-036 D2) ────────────────────────────
@@ -546,21 +543,51 @@ pub struct MutationScope<'a, C: Coordinate, V: Accumulator + crate::traits::Insp
     armed: bool,
     completed: bool,
     governance_guard: Option<crate::traits::consistency::GovernanceGuard>,
+    legacy_invalid_own: Option<V>,
 }
 
 impl<'a, C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u32> MutationScope<'a, C, V, N> {
     /// Refuse an interrupted owner before preparation can publish a write.
     pub(crate) fn new(graph: &'a mut GvGraph<C, V, N>) -> Self {
-        assert!(
-            graph.commit_state == CommitState::Ready,
-            "graph mutation refused: interrupted commit"
-        );
-        Self {
+        Self::try_new(graph).unwrap_or_else(|failure| failure.panic_legacy())
+    }
+
+    /// Retain the pre-write ownership refusal for the owning mutation surface.
+    pub(crate) fn try_new(graph: &'a mut GvGraph<C, V, N>) -> Result<Self, crate::rebalance::RepairFailure> {
+        if graph.commit_state != CommitState::Ready {
+            return Err(crate::rebalance::RepairFailure::AlreadyDegraded);
+        }
+        Ok(Self {
             graph,
             armed: false,
             completed: false,
             governance_guard: None,
+            legacy_invalid_own: None,
+        })
+    }
+
+    /// Validate a staged own value without placing it in a typed refusal.
+    pub(crate) fn validate_prospective_own(&mut self, value: V) -> Result<(), crate::rebalance::RepairFailure> {
+        if prospective_own_is_valid(value) {
+            Ok(())
+        } else {
+            self.legacy_invalid_own = Some(value);
+            Err(crate::rebalance::RepairFailure::InvalidOwn)
         }
+    }
+
+    /// Adapt the value-free refusal at the legacy boundary using the staged value.
+    ///
+    /// # Panics
+    ///
+    /// Always panics with the declared legacy payload for the failure.
+    pub(crate) fn panic_legacy_failure(&self, failure: crate::rebalance::RepairFailure) -> ! {
+        if failure == crate::rebalance::RepairFailure::InvalidOwn
+            && let Some(value) = self.legacy_invalid_own
+        {
+            panic!("stored own value is outside the declared domain: {value:?}");
+        }
+        failure.panic_legacy()
     }
 
     /// Publish interruption before the first graph write; nested work shares this scope.

@@ -78,12 +78,31 @@ pub fn refold_to_root<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, start: VSlot
 /// - 2-node parent → structural collapse.
 ///
 /// Returns the new V-root (None if tree is now empty).
+///
+/// # Panics
+///
+/// Panics if the V topology is incoherent or a required V fold cannot be represented.
+#[cfg(test)]
 pub fn vtree_remove_leaf<C: Coordinate, V: Accumulator>(
     vnodes: &mut Arena<VNode<V>>,
     gnodes: &mut Arena<GNode<C, V>>,
     v_id: VSlotPointer,
     v_root: Option<VSlotPointer>,
 ) -> Option<VSlotPointer> {
+    try_vtree_remove_leaf(vnodes, gnodes, v_id, v_root).unwrap_or_else(|failure| failure.panic_legacy())
+}
+
+/// Remove a V leaf while retaining allocation refusal for the enclosing mutation.
+///
+/// # Panics
+///
+/// Panics if the V topology is incoherent or a required V fold cannot be represented.
+pub fn try_vtree_remove_leaf<C: Coordinate, V: Accumulator>(
+    vnodes: &mut Arena<VNode<V>>,
+    gnodes: &mut Arena<GNode<C, V>>,
+    v_id: VSlotPointer,
+    v_root: Option<VSlotPointer>,
+) -> Result<Option<VSlotPointer>, RepairFailure> {
     let span = tracing::debug_span!("vtree_remove_leaf", v_id = v_id.index(), case = tracing::field::Empty,).entered();
 
     // Clear the G-node's entry link.
@@ -96,8 +115,8 @@ pub fn vtree_remove_leaf<C: Coordinate, V: Accumulator>(
     // Case: root entry (no parent).
     let Some(p_id) = parent else {
         span.record("case", "root");
-        vnodes.dealloc(v_id.index());
-        return None;
+        vnodes.try_dealloc(v_id.index())?;
+        return Ok(None);
     };
 
     let p = vnodes.get(p_id.index());
@@ -112,8 +131,8 @@ pub fn vtree_remove_leaf<C: Coordinate, V: Accumulator>(
         remove_child_from_structural(vnodes, p_id, v_id);
         propagate_v_sums_from(vnodes, p_id);
         propagate_evictable_flags(vnodes, p_id);
-        vnodes.dealloc(v_id.index());
-        return v_root;
+        vnodes.try_dealloc(v_id.index())?;
+        return Ok(v_root);
     }
 
     // 2-node parent → collapse: sole surviving child replaces parent.
@@ -134,9 +153,9 @@ pub fn vtree_remove_leaf<C: Coordinate, V: Accumulator>(
         v_root
     });
 
-    vnodes.dealloc(p_id.index());
-    vnodes.dealloc(v_id.index());
-    new_root
+    vnodes.try_dealloc(p_id.index())?;
+    vnodes.try_dealloc(v_id.index())?;
+    Ok(new_root)
 }
 
 /// Propagate V-Tree sum intensities upward from `start`.

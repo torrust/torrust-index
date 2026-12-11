@@ -187,7 +187,9 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         let mut scope = MutationScope::new(self);
         let evicted = {
             let _span = tracing::debug_span!("check_evictions", d_evict = scope.live_depth_evict).entered();
-            scope.evict_candidates(None, true)
+            scope
+                .try_evict_candidates(None, true)
+                .unwrap_or_else(|failure| scope.panic_legacy_failure(failure))
         };
         scope.complete();
         evicted
@@ -199,7 +201,9 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     #[cfg(test)]
     pub(crate) fn check_evictions_bounded(&mut self, stop_at: usize) -> u32 {
         let mut scope = MutationScope::new(self);
-        let evicted = scope.evict_candidates(Some(stop_at), true);
+        let evicted = scope
+            .try_evict_candidates(Some(stop_at), true)
+            .unwrap_or_else(|failure| scope.panic_legacy_failure(failure));
         scope.complete();
         evicted
     }
@@ -207,11 +211,18 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
 
 impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_, C, V, N> {
     /// Run budget eviction inside the caller's mutation count frame.
+    #[cfg(test)]
     pub(crate) fn check_evictions_within_observe(&mut self, stop_at: Option<usize>) -> u32 {
+        self.try_check_evictions_within_observe(stop_at)
+            .unwrap_or_else(|failure| self.panic_legacy_failure(failure))
+    }
+
+    /// Keep a failed repair typed for an enclosing observation boundary.
+    pub(crate) fn try_check_evictions_within_observe(&mut self, stop_at: Option<usize>) -> Result<u32, rebalance::RepairFailure> {
         let _span = stop_at
             .is_none()
             .then(|| tracing::debug_span!("check_evictions", d_evict = self.live_depth_evict).entered());
-        self.evict_candidates(stop_at, false)
+        self.try_evict_candidates(stop_at, false)
     }
 
     /// Shared implementation for bounded and unbounded eviction.
@@ -223,7 +234,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
     ///    then call `evict_tip()`.
     /// 3. Trailing `rebalance()` if any evictions occurred.
     #[allow(clippy::too_many_lines)]
-    fn evict_candidates(&mut self, stop_at: Option<usize>, own_count: bool) -> u32 {
+    fn try_evict_candidates(&mut self, stop_at: Option<usize>, own_count: bool) -> Result<u32, rebalance::RepairFailure> {
         let count_scope = own_count.then(crate::rounding_count::Scope::begin);
         let candidates = evict::scan_for_candidates(self);
         let _span = tracing::debug_span!("evict_batch", candidate_count = candidates.len(),).entered();
@@ -256,7 +267,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
                 continue;
             }
 
-            evict::evict_tip(self, v_id);
+            evict::try_evict_tip(self, v_id)?;
             evicted += 1;
 
             #[cfg(test)]
@@ -292,8 +303,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
                 graph.live_depth_evict,
                 N,
                 all_entries_finite,
-            )
-            .unwrap_or_else(|error| error.panic_legacy())
+            )?
             .into_new_gnodes();
             if !new_gnodes.is_empty() {
                 self.handle_legacy_promotes(&new_gnodes);
@@ -329,6 +339,6 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
             !PANIC_DURING_EVICTION_COMPLETION.with(|flag| flag.replace(false)),
             "interrupted during eviction completion"
         );
-        evicted
+        Ok(evicted)
     }
 }
