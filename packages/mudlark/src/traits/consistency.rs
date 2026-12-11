@@ -132,6 +132,10 @@ pub struct FloatEvidence {
     pub(crate) governance: std::sync::Arc<std::sync::atomic::AtomicU8>,
 }
 
+/// Stored floating fields without the shared atomic owner.
+#[cfg(test)]
+pub type PhysicalEvidence = (Option<u64>, bool, bool, Option<u64>, u8);
+
 /// Internal construction keeps detached evidence out of the public policy bound.
 pub struct PolicyPermit(());
 
@@ -185,6 +189,35 @@ impl Drop for GovernanceGuard {
 }
 
 impl FloatEvidence {
+    #[cfg(test)]
+    pub(crate) fn from_physical_for_test(
+        count: Option<u64>,
+        domain_ok: bool,
+        plateau_history_ok: bool,
+        nonfinite_entries: Option<u64>,
+        governance: u8,
+    ) -> Self {
+        Self {
+            count,
+            domain_ok,
+            plateau_history_ok,
+            nonfinite_entries,
+            governance: std::sync::Arc::new(std::sync::atomic::AtomicU8::new(governance)),
+        }
+    }
+
+    /// Read stored evidence without cloning its atomic owner or assessing it.
+    #[cfg(test)]
+    pub(crate) fn physical_fields(&self) -> PhysicalEvidence {
+        (
+            self.count,
+            self.domain_ok,
+            self.plateau_history_ok,
+            self.nonfinite_entries,
+            self.governance.load(std::sync::atomic::Ordering::Relaxed),
+        )
+    }
+
     fn new() -> Self {
         Self {
             count: Some(0),
@@ -276,6 +309,13 @@ mod governance_tests {
 pub struct FloatRadius(f64);
 
 #[cfg(test)]
+impl FloatRadius {
+    pub(crate) const fn from_bits_for_test(bits: u64) -> Self {
+        Self(f64::from_bits(bits))
+    }
+}
+
+#[cfg(test)]
 pub fn radius_covers_reference(center: f32, radius: FloatRadius, exact: f64) -> bool {
     let center = f64::from(center);
     radius.0.is_finite() && next_down(center - radius.0) <= exact && exact <= next_up(center + radius.0)
@@ -286,6 +326,13 @@ pub fn radius_covers_reference(center: f32, radius: FloatRadius, exact: f64) -> 
 #[doc(hidden)]
 #[derive(Clone, Debug)]
 pub struct FloatPlateauRadii<C: crate::Coordinate>(std::collections::BTreeMap<crate::plateau::BasisEdge<C>, FloatRadius>);
+
+#[cfg(all(test, feature = "dynamic-contour-tracking"))]
+impl<C: crate::Coordinate> FloatPlateauRadii<C> {
+    pub(crate) fn set_bits_for_test(&mut self, key: crate::plateau::BasisEdge<C>, bits: u64) {
+        self.0.insert(key, FloatRadius::from_bits_for_test(bits));
+    }
+}
 
 /// Arithmetic available only to the internal radius association.
 pub struct RadiusPermit(());
@@ -976,6 +1023,38 @@ impl<V: Accumulator> Tracked<V> {
     }
 }
 
+/// Read the stored radius bits without invoking a numerical assessment.
+#[cfg(test)]
+pub fn physical_radius_bits<V: Accumulator>(
+    radius: <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius,
+) -> Option<u64> {
+    <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::physical_radius_bits(PolicyPermit(()), radius)
+}
+
+/// Read policy evidence as stored fields without consulting certification.
+#[cfg(test)]
+pub fn physical_evidence<V: Accumulator>(
+    evidence: &<<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Evidence,
+) -> Option<PhysicalEvidence> {
+    <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::physical_evidence(PolicyPermit(()), evidence)
+}
+
+/// Visit each physically stored plateau radius without a key lookup.
+#[cfg(all(test, feature = "dynamic-contour-tracking"))]
+pub fn try_visit_physical_plateau_radii<C: crate::Coordinate, V: Accumulator, F, E>(
+    radii: &<<V as Accumulator>::Consistency as private::SealedPolicy<V>>::PlateauRadii<C>,
+    visit: F,
+) -> Result<(), E>
+where
+    F: FnMut(crate::plateau::BasisEdge<C>, u64) -> Result<(), E>,
+{
+    <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::try_visit_physical_plateau_radii(
+        PolicyPermit(()),
+        radii,
+        visit,
+    )
+}
+
 pub fn image_bits<V: Accumulator>(value: V) -> Option<u64> {
     <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::image_bits(PolicyPermit(()), value)
 }
@@ -1232,6 +1311,18 @@ pub mod private {
         type Evidence: Clone + std::fmt::Debug;
         #[doc(hidden)]
         type Radius: super::RadiusOps<V> + Clone + Copy + std::fmt::Debug + PartialEq;
+        #[cfg(test)]
+        fn physical_radius_bits(_: super::PolicyPermit, _: Self::Radius) -> Option<u64>;
+        #[cfg(test)]
+        fn physical_evidence(_: super::PolicyPermit, _: &Self::Evidence) -> Option<super::PhysicalEvidence>;
+        #[cfg(all(test, feature = "dynamic-contour-tracking"))]
+        fn try_visit_physical_plateau_radii<C: crate::Coordinate, F, E>(
+            _: super::PolicyPermit,
+            _: &Self::PlateauRadii<C>,
+            _: F,
+        ) -> Result<(), E>
+        where
+            F: FnMut(crate::plateau::BasisEdge<C>, u64) -> Result<(), E>;
         #[doc(hidden)]
         type PlateauRadii<C: crate::Coordinate>: super::RadiusMap<C, V, Self::Radius>;
         fn needs_restoration_scan(_: super::PolicyPermit) -> bool;
@@ -1295,6 +1386,25 @@ pub mod private {
     }
 
     impl<V: Accumulator + Eq> SealedPolicy<V> for Exact {
+        #[cfg(test)]
+        fn physical_radius_bits(_: super::PolicyPermit, _: Self::Radius) -> Option<u64> {
+            None
+        }
+        #[cfg(test)]
+        fn physical_evidence(_: super::PolicyPermit, _: &Self::Evidence) -> Option<super::PhysicalEvidence> {
+            None
+        }
+        #[cfg(all(test, feature = "dynamic-contour-tracking"))]
+        fn try_visit_physical_plateau_radii<C: crate::Coordinate, F, E>(
+            _: super::PolicyPermit,
+            _: &Self::PlateauRadii<C>,
+            _: F,
+        ) -> Result<(), E>
+        where
+            F: FnMut(crate::plateau::BasisEdge<C>, u64) -> Result<(), E>,
+        {
+            Ok(())
+        }
         fn exact_reconstruction(_: super::PolicyPermit) -> bool {
             true
         }
@@ -1328,6 +1438,25 @@ pub mod private {
     }
 
     impl<V: Accumulator> SealedPolicy<V> for Opaque {
+        #[cfg(test)]
+        fn physical_radius_bits(_: super::PolicyPermit, _: Self::Radius) -> Option<u64> {
+            None
+        }
+        #[cfg(test)]
+        fn physical_evidence(_: super::PolicyPermit, _: &Self::Evidence) -> Option<super::PhysicalEvidence> {
+            None
+        }
+        #[cfg(all(test, feature = "dynamic-contour-tracking"))]
+        fn try_visit_physical_plateau_radii<C: crate::Coordinate, F, E>(
+            _: super::PolicyPermit,
+            _: &Self::PlateauRadii<C>,
+            _: F,
+        ) -> Result<(), E>
+        where
+            F: FnMut(crate::plateau::BasisEdge<C>, u64) -> Result<(), E>,
+        {
+            Ok(())
+        }
         type Evidence = Erased;
         type Radius = Erased;
         type PlateauRadii<C: crate::Coordinate> = Erased;
@@ -1371,6 +1500,28 @@ pub mod private {
             impl SealedPolicy<$value> for $policy {
                 type Evidence = FloatEvidence;
                 type Radius = super::FloatRadius;
+                #[cfg(test)]
+                fn physical_radius_bits(_: super::PolicyPermit, radius: Self::Radius) -> Option<u64> {
+                    Some(radius.0.to_bits())
+                }
+                #[cfg(test)]
+                fn physical_evidence(_: super::PolicyPermit, evidence: &Self::Evidence) -> Option<super::PhysicalEvidence> {
+                    Some(evidence.physical_fields())
+                }
+                #[cfg(all(test, feature = "dynamic-contour-tracking"))]
+                fn try_visit_physical_plateau_radii<C: crate::Coordinate, F, E>(
+                    _: super::PolicyPermit,
+                    radii: &Self::PlateauRadii<C>,
+                    mut visit: F,
+                ) -> Result<(), E>
+                where
+                    F: FnMut(crate::plateau::BasisEdge<C>, u64) -> Result<(), E>,
+                {
+                    for (&key, radius) in &radii.0 {
+                        visit(key, radius.0.to_bits())?;
+                    }
+                    Ok(())
+                }
                 type PlateauRadii<C: crate::Coordinate> = super::FloatPlateauRadii<C>;
                 fn needs_restoration_scan(_: super::PolicyPermit) -> bool {
                     true

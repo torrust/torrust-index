@@ -35,6 +35,20 @@ pub struct Arena<T: Default> {
     slot_limit_for_test: Option<usize>,
 }
 
+/// Borrowed physical storage for the archive's independent arena sections.
+///
+/// This view is compiled with the wire tests until physical export connects it.
+/// No field is derived from occupancy or a recorded count.
+#[cfg(test)]
+pub struct PhysicalArena<'a, T: Default> {
+    pub(crate) slots: &'a [T],
+    pub(crate) occupied: &'a [u64],
+    pub(crate) free: &'a [u32],
+    pub(crate) count: u32,
+    pub(crate) generations: &'a [u32],
+    pub(crate) retire_exhausted: bool,
+}
+
 impl<T: Default> Arena<T> {
     /// Create an empty arena.
     #[must_use]
@@ -77,6 +91,19 @@ impl<T: Default> Arena<T> {
     #[inline]
     pub const fn count(&self) -> u32 {
         self.count
+    }
+
+    /// Borrow every physical array without interpreting slot identities.
+    #[cfg(test)]
+    pub(crate) fn physical(&self) -> PhysicalArena<'_, T> {
+        PhysicalArena {
+            slots: &self.slots,
+            occupied: &self.occupied,
+            free: &self.free,
+            count: self.count,
+            generations: &self.generations,
+            retire_exhausted: self.retire_exhausted,
+        }
     }
 
     /// Allocate a slot, returning its 0-based index and current generation.
