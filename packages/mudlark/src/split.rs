@@ -29,6 +29,7 @@ use crate::vtree::{propagate_evictable_flags, v_depth_uncached};
 /// 5. Bootstrap vs catalytic path
 /// 6. Preprocessing: contract 3-node parent if needed
 /// 7. Depth gate: `v_depth(entry) <= D_create`
+/// 8. Admit both G children against the active creation ceiling.
 ///
 /// # Panics
 ///
@@ -67,6 +68,10 @@ pub fn try_attempt_split<C: Coordinate, V: Accumulator + Inspectable, const N: u
 
     // Bootstrap case: entry is V-root with no parent.
     if scope.vnodes.get(entry_id.index()).parent.is_none() {
+        if !scope.creation_admission(false).permits_growth(&scope.gnodes, 2) {
+            scope.admission_diagnostics.split_refused();
+            return Ok(());
+        }
         scope.arm();
         let graph = &mut **scope;
         bootstrap_split(graph, g_id)?;
@@ -98,6 +103,21 @@ pub fn try_attempt_split<C: Coordinate, V: Accumulator + Inspectable, const N: u
     // Re-read entry_id — the G-node's entry link is unchanged by contraction.
     let entry_id = scope.gnodes.get(g_id.index()).entry.unwrap();
     if v_depth_uncached(&scope.vnodes, entry_id) > scope.live_depth_create {
+        #[cfg(test)]
+        if scope.creation_admission(false).is_checked() {
+            scope.admission_diagnostics.split_policy_declined();
+        }
+        if should_contract {
+            let graph = &mut **scope;
+            queue_split_neighborhoods(graph, entry_id, old_repair_candidates.as_deref());
+        }
+        return Ok(());
+    }
+
+    // Both child slots are one creation decision. A preprocessing contraction
+    // has already committed and its queued consequences still need repair.
+    if !scope.creation_admission(false).permits_growth(&scope.gnodes, 2) {
+        scope.admission_diagnostics.split_refused();
         if should_contract {
             let graph = &mut **scope;
             queue_split_neighborhoods(graph, entry_id, old_repair_candidates.as_deref());
@@ -153,7 +173,11 @@ fn bootstrap_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
 
     // G-Tree: create children.
     let left_id = alloc_g_child(&mut graph.gnodes, lo, depth + 1, g_id)?;
+    #[cfg(test)]
+    graph.note_g_creation();
     let right_id = alloc_g_child(&mut graph.gnodes, mid, depth + 1, g_id)?;
+    #[cfg(test)]
+    graph.note_g_creation();
     graph.gnodes.get_mut(g_id.index()).left = Some(left_id);
     graph.gnodes.get_mut(g_id.index()).right = Some(right_id);
 
@@ -200,7 +224,13 @@ fn bootstrap_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
 
     // Update graph state.
     graph.v_root = Some(root_s_id);
-    graph.node_count += 2;
+    #[cfg(test)]
+    let counted_at_creation = graph.creation_admission(false).is_checked();
+    #[cfg(not(test))]
+    let counted_at_creation = false;
+    if !counted_at_creation {
+        graph.node_count += 2;
+    }
     graph.structural_mutation_counts.splits = graph.structural_mutation_counts.splits.saturating_add(2);
     // +2 new terminals, −1 parent no longer terminal = net +1.
     graph.terminal_count += 1;
@@ -247,7 +277,11 @@ fn catalytic_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
 
     // G-Tree: create children.
     let left_id = alloc_g_child(&mut graph.gnodes, lo, depth + 1, g_id)?;
+    #[cfg(test)]
+    graph.note_g_creation();
     let right_id = alloc_g_child(&mut graph.gnodes, mid, depth + 1, g_id)?;
+    #[cfg(test)]
+    graph.note_g_creation();
     graph.gnodes.get_mut(g_id.index()).left = Some(left_id);
     graph.gnodes.get_mut(g_id.index()).right = Some(right_id);
 
@@ -312,7 +346,13 @@ fn catalytic_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     propagate_evictable_flags(&mut graph.vnodes, p_id);
 
     // Update node count.
-    graph.node_count += 2;
+    #[cfg(test)]
+    let counted_at_creation = graph.creation_admission(false).is_checked();
+    #[cfg(not(test))]
+    let counted_at_creation = false;
+    if !counted_at_creation {
+        graph.node_count += 2;
+    }
     graph.structural_mutation_counts.splits = graph.structural_mutation_counts.splits.saturating_add(2);
     // +2 new terminals, −1 parent no longer terminal = net +1.
     graph.terminal_count += 1;

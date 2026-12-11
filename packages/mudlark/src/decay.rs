@@ -27,6 +27,9 @@ use crate::traits::consistency::private::SealedPolicy;
 use crate::traits::{Accumulator, Attenuatable, Coordinate, Inspectable};
 use crate::{gtree, rebalance, vtree};
 
+const INVALID_ATTENUATION_REASON: &str = "attenuation must be >= 0 and not NaN";
+const INVALID_SELECTIVITY_REASON: &str = "q must be in [0.0, 1.0] and not NaN";
+
 /// Ordered validated own values carried into the commit pass unchanged.
 struct PreparedDecay<V> {
     order: Vec<GSlotPointer>,
@@ -201,13 +204,15 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
         //    uncertain IEEE comparisons also traverse represented leaves.
         self.violations = rebalance::find_violated_nodes_for_repair(&self.vnodes);
         let all_entries_finite = self.entries_finite();
-        let new_gnodes = rebalance::rebalance_with_entry_state(
+        let admission = self.creation_admission(false);
+        let new_gnodes = rebalance::rebalance_with_admission(
             &mut self.vnodes,
             &mut self.gnodes,
             &mut self.violations,
             self.live_depth_evict,
             N,
             all_entries_finite,
+            rebalance::RepairContext::new(admission, &mut self.admission_diagnostics, &mut self.node_count),
         )?
         .into_new_gnodes();
         if !new_gnodes.is_empty() {
@@ -392,13 +397,15 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
         let _ = is_global; // Both paths rebalance for selective.
         self.violations = rebalance::find_violated_nodes_for_repair(&self.vnodes);
         let all_entries_finite = self.entries_finite();
-        let new_gnodes = rebalance::rebalance_with_entry_state(
+        let admission = self.creation_admission(false);
+        let new_gnodes = rebalance::rebalance_with_admission(
             &mut self.vnodes,
             &mut self.gnodes,
             &mut self.violations,
             self.live_depth_evict,
             N,
             all_entries_finite,
+            rebalance::RepairContext::new(admission, &mut self.admission_diagnostics, &mut self.node_count),
         )?
         .into_new_gnodes();
         if !new_gnodes.is_empty() {
@@ -433,12 +440,14 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> M
             Ok(()) => {}
             Err(crate::rebalance::RepairFailure::Validation {
                 operation: "decay",
-                reason: "attenuation must be >= 0 and not NaN",
-            }) => panic!("decay: attenuation must be >= 0 and not NaN, got {attenuation}"),
+                reason,
+            }) if reason == INVALID_ATTENUATION_REASON => {
+                panic!("decay: {INVALID_ATTENUATION_REASON}, got {attenuation}")
+            }
             Err(crate::rebalance::RepairFailure::Validation {
                 operation: "decay",
-                reason: "q must be in [0.0, 1.0] and not NaN",
-            }) => panic!("decay: q must be in [0.0, 1.0] and not NaN, got {q}"),
+                reason,
+            }) if reason == INVALID_SELECTIVITY_REASON => panic!("decay: {INVALID_SELECTIVITY_REASON}, got {q}"),
             Err(failure) => self.panic_legacy_failure(failure),
         }
     }
@@ -471,13 +480,13 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> M
         if attenuation < 0.0 || attenuation.is_nan() {
             return Err(crate::rebalance::RepairFailure::Validation {
                 operation: "decay",
-                reason: "attenuation must be >= 0 and not NaN",
+                reason: INVALID_ATTENUATION_REASON,
             });
         }
         if !(0.0..=1.0).contains(&q) || q.is_nan() {
             return Err(crate::rebalance::RepairFailure::Validation {
                 operation: "decay",
-                reason: "q must be in [0.0, 1.0] and not NaN",
+                reason: INVALID_SELECTIVITY_REASON,
             });
         }
 

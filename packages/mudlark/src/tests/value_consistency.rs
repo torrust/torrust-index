@@ -925,6 +925,9 @@ struct ExactGraphStorage<C: crate::Coordinate, V: Accumulator, E> {
     _node_count: u32,
     _terminal_count: u32,
     _structural_mutation_counts: crate::StructuralMutationCounts,
+    _admission_diagnostics: crate::graph::AdmissionDiagnostics,
+    #[cfg(test)]
+    _committed_limits: Option<std::sync::Arc<crate::config::LimitState>>,
     _live_depth_evict: u32,
     _live_depth_create: u32,
     _depth_buffer: u32,

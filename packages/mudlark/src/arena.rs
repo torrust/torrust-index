@@ -152,15 +152,20 @@ impl<T: Default> Arena<T> {
     ///
     /// # Panics
     ///
-    /// Panics if the slot is not occupied in debug builds, or if free-list
-    /// capacity cannot be reserved for a reusable slot. The index conversion
-    /// panics only if an allocated index exceeds `u32`, which `alloc` cannot arrange.
+    /// Panics on an allocation failure returned by [`try_dealloc`](Self::try_dealloc),
+    /// and on the debug or index checks documented there.
     #[cfg(test)]
     pub fn dealloc(&mut self, index: usize) -> T {
         self.try_dealloc(index).unwrap_or_else(|failure| failure.panic_legacy())
     }
 
     /// Remove a slot after checking the required free-list capacity.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `index` is outside the arena, or if its slot is not occupied
+    /// in debug builds. The index conversion panics only if an allocated
+    /// index exceeds `u32`, which allocation cannot arrange.
     pub fn try_dealloc(&mut self, index: usize) -> Result<T, crate::rebalance::RepairFailure> {
         debug_assert!(self.is_occupied(index), "Arena::dealloc: slot {index} is not occupied");
         let retire = self.retire_exhausted && self.generations[index] == u32::MAX;

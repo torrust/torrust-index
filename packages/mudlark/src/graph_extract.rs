@@ -16,12 +16,16 @@ pub struct BulkItemSnapshot {
     pub state: crate::graph::CommitState,
     pub folds_coherent: bool,
     pub queue_empty: bool,
+    pub live_count: u32,
+    pub hard_ceiling: Option<u32>,
+    pub operating_target: Option<u32>,
 }
 
 #[cfg(test)]
 thread_local! {
     pub static CAPTURE_BULK_ITEM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub static BULK_ITEM_SNAPSHOT: std::cell::Cell<Option<BulkItemSnapshot>> = const { std::cell::Cell::new(None) };
+    pub static BULK_CREATION_COUNTS: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N> {
@@ -446,6 +450,12 @@ where
                             .v_root
                             .is_some_and(|root| g_total == scope.vnodes.get(root.index()).intensity_value()),
                         queue_empty: scope.violations.is_empty(),
+                        live_count: scope.gnodes.count(),
+                        hard_ceiling: scope
+                            .committed_limits
+                            .as_ref()
+                            .and_then(|limits| limits.effective().map(crate::config::NodeBudget::ceiling)),
+                        operating_target: scope.committed_limits.as_ref().and_then(|limits| limits.soft_target()),
                     };
                     BULK_ITEM_SNAPSHOT.with(|capture| capture.set(Some(snapshot)));
                 }

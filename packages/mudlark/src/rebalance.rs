@@ -739,8 +739,8 @@ fn sibling_of<V: Accumulator>(vnodes: &Arena<VNode<V>>, parent: VSlotPointer, ch
 /// **Precondition:** `c` is a V-entry backing a semi-internal G-node.
 /// `p` is a 2-node. `g` is a 2-node.
 ///
-/// Returns the newly created `GSlotPointer` so the caller can handle
-/// `node_count` and plateau maintenance.
+/// Returns the new child so the caller can finish restoration diagnostics
+/// and plateau placement.
 ///
 /// See §IDEA M-11.6.
 ///
@@ -759,11 +759,28 @@ pub fn legacy_promote<C: Coordinate, V: Accumulator>(
 }
 
 /// Restore the uncovered child while retaining capacity refusal.
+#[cfg(test)]
 pub fn try_legacy_promote<C: Coordinate, V: Accumulator>(
     vnodes: &mut Arena<VNode<V>>,
     gnodes: &mut Arena<GNode<C, V>>,
     c: VSlotPointer,
     n: u32,
+) -> Result<GSlotPointer, RepairFailure> {
+    try_legacy_promote_with_count(vnodes, gnodes, c, n, None)
+}
+
+/// Create the missing child and credit a supplied population at allocation.
+///
+/// # Panics
+///
+/// Panics if the candidate is not an entry of a semi-internal G-node, lacks
+/// the required ancestors, or has inconsistent structural links.
+fn try_legacy_promote_with_count<C: Coordinate, V: Accumulator>(
+    vnodes: &mut Arena<VNode<V>>,
+    gnodes: &mut Arena<GNode<C, V>>,
+    c: VSlotPointer,
+    n: u32,
+    node_count: Option<&mut u32>,
 ) -> Result<GSlotPointer, RepairFailure> {
     let p = vnodes.get(c.index()).parent.expect("legacy_promote: c must have a parent");
     let g = vnodes
@@ -806,6 +823,9 @@ pub fn try_legacy_promote<C: Coordinate, V: Accumulator>(
         entry: None,
     };
     let new_child_id = GSlotPointer::from_index(gnodes.try_alloc(new_child)?.0);
+    if let Some(node_count) = node_count {
+        *node_count = gnodes.count();
+    }
 
     // Link into parent's empty slot.
     {
@@ -1469,6 +1489,109 @@ pub enum DrainOutcome {
     SignedDiagnostic(Vec<GSlotPointer>),
 }
 
+/// Restoration permission for one drain; legacy graphs retain their depth gate.
+#[derive(Clone, Copy)]
+pub enum CreationAdmission {
+    Legacy,
+    #[cfg(test)]
+    Checked {
+        ceiling: Option<u32>,
+        maintenance: bool,
+    },
+}
+
+impl CreationAdmission {
+    pub const fn is_checked(self) -> bool {
+        #[cfg(test)]
+        {
+            matches!(self, Self::Checked { .. })
+        }
+        #[cfg(not(test))]
+        {
+            let _ = self;
+            false
+        }
+    }
+
+    /// Test prospective G growth against the committed ceiling without recording an attempt.
+    #[cfg(test)]
+    pub fn permits_growth<C: Coordinate, V: Accumulator>(self, gnodes: &Arena<GNode<C, V>>, growth: u32) -> bool {
+        match self {
+            Self::Legacy => true,
+            Self::Checked { ceiling, .. } => {
+                ceiling.is_none_or(|hard| gnodes.count().checked_add(growth).is_some_and(|next| next <= hard))
+            }
+        }
+    }
+
+    /// Public construction uses legacy creation until checked limits are activated.
+    #[cfg(not(test))]
+    pub const fn permits_growth<C: Coordinate, V: Accumulator>(self, _gnodes: &Arena<GNode<C, V>>, _growth: u32) -> bool {
+        let _ = self;
+        true
+    }
+
+    pub fn permits_restoration<C: Coordinate, V: Accumulator>(
+        self,
+        gnodes: &Arena<GNode<C, V>>,
+        vnodes: &Arena<VNode<V>>,
+        candidate: VSlotPointer,
+        depth_evict: u32,
+        diagnostics: &mut crate::graph::AdmissionDiagnostics,
+    ) -> bool {
+        #[cfg(not(test))]
+        let _ = (gnodes, diagnostics);
+        match self {
+            Self::Legacy => v_depth(vnodes, candidate) <= depth_evict,
+            #[cfg(test)]
+            Self::Checked { ceiling, maintenance } => {
+                if maintenance {
+                    diagnostics.restoration_suppressed();
+                    return false;
+                }
+                let admitted = Self::Checked { ceiling, maintenance }.permits_growth(gnodes, 1);
+                if !admitted {
+                    diagnostics.restoration_refused();
+                }
+                admitted
+            }
+        }
+    }
+}
+
+/// One repair drain's creation rule and its decision diagnostics.
+pub struct RepairContext<'a> {
+    admission: CreationAdmission,
+    diagnostics: &'a mut crate::graph::AdmissionDiagnostics,
+    node_count: Option<&'a mut u32>,
+}
+
+impl<'a> RepairContext<'a> {
+    /// Keep a checked drain's population credit tied to its admission rule.
+    pub const fn new(
+        admission: CreationAdmission,
+        diagnostics: &'a mut crate::graph::AdmissionDiagnostics,
+        node_count: &'a mut u32,
+    ) -> Self {
+        let node_count = if admission.is_checked() { Some(node_count) } else { None };
+        Self {
+            admission,
+            diagnostics,
+            node_count,
+        }
+    }
+
+    /// Direct legacy repair has no graph-level population to credit.
+    #[cfg(test)]
+    pub const fn legacy(diagnostics: &'a mut crate::graph::AdmissionDiagnostics) -> Self {
+        Self {
+            admission: CreationAdmission::Legacy,
+            diagnostics,
+            node_count: None,
+        }
+    }
+}
+
 impl DrainOutcome {
     pub(crate) fn into_new_gnodes(self) -> Vec<GSlotPointer> {
         match self {
@@ -1477,24 +1600,42 @@ impl DrainOutcome {
     }
 }
 
-/// Resolve a single violation at node `c`.
+/// Contract a three-child parent before resolving its violated child.
+fn prepare_parent_for_resolve<V: Accumulator>(
+    vnodes: &mut Arena<VNode<V>>,
+    p: VSlotPointer,
+    c: VSlotPointer,
+    violations: &mut Vec<VSlotPointer>,
+) -> Result<bool, RepairFailure> {
+    if structural_child_count(vnodes, p) != 3 {
+        return Ok(false);
+    }
+    tracing::debug!(p = %Nd(vnodes, p), "phase 1: contracting 3-node parent");
+    let merged = try_contract(vnodes, p)?;
+    push_side_effect_violations(vnodes, p, violations);
+    push_side_effect_violations(vnodes, merged, violations);
+    push_contraction_child_violations(vnodes, p, c, violations);
+    #[cfg(test)]
+    assert_queue_coverage(vnodes, violations, Some(c));
+    #[cfg(test)]
+    note_queue_event("parent contraction");
+    if !is_violated(vnodes, c) {
+        tracing::debug!("phase 1: resolved by contraction");
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Resolve one violation at node `c`, retaining side-effect repair candidates.
 ///
-/// Implements §IDEA M-11.9:
-/// 1. If parent is 3-node → contract.  Re-check; return if resolved.
-/// 2. If `c` is structural 2-node → standard promote (+ escalation).
-/// 3. Else → ensure grandparent is 2-node, then skip promote.
+/// Implements §IDEA M-11.9: contract a three-child parent, promote a
+/// structural two-child node, or make the grandparent a two-child node
+/// before skip promotion. A broken post-contraction parent link returns a
+/// structural failure. `Ok(Some(_))` reports a newly restored G child.
 ///
-/// Side-effect violations are pushed onto `violations`.
-///
-/// Returns `Ok(Some(GSlotPointer))` if a legacy promotion created a new G-node,
-/// `Ok(None)` otherwise. A broken post-contraction parent link returns a
-/// structural failure instead of treating the violation as resolved.
-///
-/// `depth_evict` is the current live $D_{\text{evict}}$ gate.  When a
-/// semi-internal entry would qualify for legacy promotion but
-/// `v_depth(c) > depth_evict`, the dispatcher falls through to skip
-/// promote instead — the heir would land past the eviction threshold
-/// and be immediately eligible for eviction (§IDEA M-11.7, §IDEA M-11.9).
+/// On the legacy route, `depth_evict` gates restoration; a deeper candidate
+/// takes skip promotion. On the checked route, the repair context instead
+/// permits restoration from live-count admission outside maintenance.
 pub fn resolve<C: Coordinate, V: Accumulator>(
     vnodes: &mut Arena<VNode<V>>,
     gnodes: &mut Arena<GNode<C, V>>,
@@ -1502,6 +1643,7 @@ pub fn resolve<C: Coordinate, V: Accumulator>(
     violations: &mut Vec<VSlotPointer>,
     depth_evict: u32,
     n: u32,
+    context: &mut RepairContext<'_>,
 ) -> Result<Option<GSlotPointer>, RepairFailure> {
     let _span = tracing::debug_span!("resolve", node = c.index()).entered();
     tracing::debug!(ctx = %Ctx(vnodes, c), "begin");
@@ -1512,20 +1654,8 @@ pub fn resolve<C: Coordinate, V: Accumulator>(
     };
 
     // ── Phase 1: ensure p is a 2-node ───────────────────────────
-    if structural_child_count(vnodes, p) == 3 {
-        tracing::debug!(p = %Nd(vnodes, p), "phase 1: contracting 3-node parent");
-        let merged = try_contract(vnodes, p)?;
-        push_side_effect_violations(vnodes, p, violations);
-        push_side_effect_violations(vnodes, merged, violations);
-        push_contraction_child_violations(vnodes, p, c, violations);
-        #[cfg(test)]
-        assert_queue_coverage(vnodes, violations, Some(c));
-        #[cfg(test)]
-        note_queue_event("parent contraction");
-        if !is_violated(vnodes, c) {
-            tracing::debug!("phase 1: resolved by contraction");
-            return Ok(None);
-        }
+    if prepare_parent_for_resolve(vnodes, p, c, violations)? {
+        return Ok(None);
     }
 
     let is_c_structural_2 = matches!(
@@ -1579,16 +1709,20 @@ pub fn resolve<C: Coordinate, V: Accumulator>(
 
         // Re-read grandparent after possible contraction.
         if let Some(g_id) = vnodes.get(p.index()).parent {
-            // §IDEA M-11.7: Check for semi-internal dispatch + depth gate.
+            // §IDEA M-11.7: Dispatch a semi-internal entry under the active creation rule.
             let is_semi = matches!(
                 &vnodes.get(c.index()).kind,
                 VKind::Entry { gnode, .. }
                     if gnodes.get(gnode.index()).is_semi_internal()
             );
 
-            if is_semi && v_depth(vnodes, c) <= depth_evict {
+            if is_semi
+                && context
+                    .admission
+                    .permits_restoration(gnodes, vnodes, c, depth_evict, context.diagnostics)
+            {
                 tracing::debug!("phase 2: legacy promote (semi-internal entry)");
-                let new_g = try_legacy_promote(vnodes, gnodes, c, n)?;
+                let new_g = try_legacy_promote_with_count(vnodes, gnodes, c, n, context.node_count.as_deref_mut())?;
                 result = Some(new_g);
                 // Legacy promote replaces c (high intensity) with ne
                 // (zero intensity) inside p. This collapses the uncle
@@ -1851,12 +1985,15 @@ pub fn rebalance<C: Coordinate, V: Accumulator + Inspectable>(
     depth_evict: u32,
     n: u32,
 ) -> Vec<GSlotPointer> {
-    rebalance_with_state(vnodes, gnodes, violations, depth_evict, n, None)
+    let mut diagnostics = crate::graph::AdmissionDiagnostics::default();
+    let mut context = RepairContext::legacy(&mut diagnostics);
+    rebalance_with_state(vnodes, gnodes, violations, depth_evict, n, None, &mut context)
         .unwrap_or_else(|error| error.panic_legacy())
         .into_new_gnodes()
 }
 
 /// Drain with the entry-finiteness fact maintained by a graph mutation.
+#[cfg(test)]
 pub fn rebalance_with_entry_state<C: Coordinate, V: Accumulator + Inspectable>(
     vnodes: &mut Arena<VNode<V>>,
     gnodes: &mut Arena<GNode<C, V>>,
@@ -1865,7 +2002,38 @@ pub fn rebalance_with_entry_state<C: Coordinate, V: Accumulator + Inspectable>(
     n: u32,
     all_entries_finite: bool,
 ) -> Result<DrainOutcome, RepairFailure> {
-    rebalance_with_state(vnodes, gnodes, violations, depth_evict, n, Some(all_entries_finite))
+    let mut diagnostics = crate::graph::AdmissionDiagnostics::default();
+    let mut context = RepairContext::legacy(&mut diagnostics);
+    rebalance_with_state(
+        vnodes,
+        gnodes,
+        violations,
+        depth_evict,
+        n,
+        Some(all_entries_finite),
+        &mut context,
+    )
+}
+
+/// Drain with the creation permission carried by a checked private graph.
+pub fn rebalance_with_admission<C: Coordinate, V: Accumulator + Inspectable>(
+    vnodes: &mut Arena<VNode<V>>,
+    gnodes: &mut Arena<GNode<C, V>>,
+    violations: &mut Vec<VSlotPointer>,
+    depth_evict: u32,
+    n: u32,
+    all_entries_finite: bool,
+    mut context: RepairContext<'_>,
+) -> Result<DrainOutcome, RepairFailure> {
+    rebalance_with_state(
+        vnodes,
+        gnodes,
+        violations,
+        depth_evict,
+        n,
+        Some(all_entries_finite),
+        &mut context,
+    )
 }
 
 fn rebalance_with_state<C: Coordinate, V: Accumulator + Inspectable>(
@@ -1875,6 +2043,7 @@ fn rebalance_with_state<C: Coordinate, V: Accumulator + Inspectable>(
     depth_evict: u32,
     n: u32,
     finite_hint: Option<bool>,
+    context: &mut RepairContext<'_>,
 ) -> Result<DrainOutcome, RepairFailure> {
     let mut new_gnodes = Vec::new();
     // The limit is diagnostic where a stopping theorem applies and a
@@ -1942,7 +2111,7 @@ fn rebalance_with_state<C: Coordinate, V: Accumulator + Inspectable>(
             "resolving violation",
         );
         let old_candidates = old_repair_candidates(vnodes, c);
-        match resolve(vnodes, gnodes, c, violations, depth_evict, n) {
+        match resolve(vnodes, gnodes, c, violations, depth_evict, n, context) {
             Ok(Some(gid)) => new_gnodes.push(gid),
             Ok(None) => {}
             Err(error) => {

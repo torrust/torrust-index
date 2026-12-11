@@ -35,7 +35,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// Handle new G-nodes created by `legacy_promote` during rebalance.
     ///
     /// For each new G-node:
-    /// 1. Increment `node_count`.
+    /// 1. Credit legacy bookkeeping; checked graphs counted at allocation.
     /// 2. The parent G-node transitioned semi-internal → internal.
     ///    Remove it from the plateau basis (if present) and place the
     ///    new terminal child at the appropriate depth.
@@ -45,8 +45,14 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// in a single batch.  This prevents cross-promote ordering
     /// issues when multiple legacy promotes occur in one `observe()`.
     pub(crate) fn handle_legacy_promotes(&mut self, new_gnodes: &[GSlotPointer]) {
+        #[cfg(test)]
+        let counted_at_creation = self.creation_admission(false).is_checked();
+        #[cfg(not(test))]
+        let counted_at_creation = false;
         for &_new_gid in new_gnodes {
-            self.node_count += 1;
+            if !counted_at_creation {
+                self.node_count += 1;
+            }
             self.structural_mutation_counts.restorations = self.structural_mutation_counts.restorations.saturating_add(1);
             // Legacy promote creates a new terminal child and transitions
             // its parent from semi-internal → internal.  The parent was
@@ -295,14 +301,16 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
         if evicted > 0 || !self.violations.is_empty() {
             self.arm();
             let all_entries_finite = self.entries_finite();
+            let admission = self.creation_admission(true);
             let graph = &mut *self.graph;
-            let new_gnodes = rebalance::rebalance_with_entry_state(
+            let new_gnodes = rebalance::rebalance_with_admission(
                 &mut graph.vnodes,
                 &mut graph.gnodes,
                 &mut graph.violations,
                 graph.live_depth_evict,
                 N,
                 all_entries_finite,
+                rebalance::RepairContext::new(admission, &mut graph.admission_diagnostics, &mut graph.node_count),
             )?
             .into_new_gnodes();
             if !new_gnodes.is_empty() {

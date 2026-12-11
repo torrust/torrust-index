@@ -1065,6 +1065,10 @@ fn check_node_count_consistency<C: Coordinate, V: Accumulator + Inspectable, con
     if actual != expected {
         errors.push(format!("Node count: graph.node_count()={expected}, arena count={actual}"));
     }
+    let occupied = graph.gnodes().iter_occupied().count();
+    if occupied != actual as usize {
+        errors.push(format!("Node count: arena count={actual}, occupied slots={occupied}"));
+    }
 }
 
 // ── Terminal count consistency ──────────────────────────────────────
@@ -1089,6 +1093,19 @@ fn check_hard_budget<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     graph: &GvGraph<C, V, N>,
     errors: &mut Vec<String>,
 ) {
+    #[cfg(test)]
+    if let Some(limits) = &graph.committed_limits {
+        if let Some(hard) = limits.effective() {
+            let occupied = graph.gnodes().iter_occupied().count();
+            if occupied > hard.ceiling() as usize {
+                errors.push(format!(
+                    "Hard budget violated (ADR-M-018): occupied nodes ({occupied}) > ceiling ({})",
+                    hard.ceiling()
+                ));
+            }
+        }
+        return;
+    }
     if let Some(budget) = graph.config().budget
         && graph.node_count() as usize > budget
     {
@@ -1106,6 +1123,10 @@ fn check_depth_gate_invariants<C: Coordinate, V: Accumulator + Inspectable, cons
     graph: &GvGraph<C, V, N>,
     errors: &mut Vec<String>,
 ) {
+    #[cfg(test)]
+    if graph.committed_limits.is_some() {
+        return;
+    }
     let d_create = graph.depth_create();
     let d_evict = graph.depth_evict();
     let buffer = graph.depth_buffer();

@@ -1917,10 +1917,6 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         ObservationPlateauSnapshot { prior }
     }
 
-    /// No plateau state is needed when active contour tracking is disabled.
-    #[cfg(not(feature = "dynamic-contour-tracking"))]
-    pub(crate) const fn snapshot_observation_plateaus(&self, _g_id: GSlotPointer) {}
-
     /// Replace the changed parts of each affected plateau from captured old
     /// values and current G pairs. Both exact laws permit checked replacement;
     /// every other declaration and unavailable replacement refolds the final
@@ -1976,12 +1972,6 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
             crate::invariants::emit_mutation_report(&report, "POST-OBSERVE");
         }
     }
-
-    /// No-op stub when plateau tracking is compiled out.
-    #[cfg(not(feature = "dynamic-contour-tracking"))]
-    #[inline(always)]
-    #[allow(clippy::unused_self, clippy::needless_pass_by_ref_mut)]
-    pub(crate) const fn plateau_after_observe(&mut self, _g_id: GSlotPointer, (): ()) {}
 
     /// Post-bootstrap-split: parent was terminal → now balanced
     /// internal. Remove old basis element and re-place at child depth.

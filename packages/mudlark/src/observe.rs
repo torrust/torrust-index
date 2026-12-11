@@ -184,6 +184,31 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
         ESTABLISHMENT_MERGED_QUEUE.with(|queue| *queue.borrow_mut() = self.violations.clone());
     }
 
+    /// Establish full finite coverage when this observation removes the last infinity.
+    fn scan_newly_finite_candidates(&mut self, prior_entries_finite: bool) {
+        if V::DOMAIN == crate::traits::ValueDomain::NonNegative && !prior_entries_finite && self.entries_finite() {
+            self.scan_and_merge_finite_candidates();
+        }
+    }
+
+    /// Drain observation repair with the graph's active creation permission.
+    fn rebalance_observation(&mut self) -> Result<Vec<crate::handle::GSlotPointer>, rebalance::RepairFailure> {
+        let all_entries_finite = self.entries_finite();
+        let admission = self.creation_admission(false);
+        let graph = &mut *self.graph;
+        let context = rebalance::RepairContext::new(admission, &mut graph.admission_diagnostics, &mut graph.node_count);
+        rebalance::rebalance_with_admission(
+            &mut graph.vnodes,
+            &mut graph.gnodes,
+            &mut graph.violations,
+            graph.live_depth_evict,
+            N,
+            all_entries_finite,
+            context,
+        )
+        .map(rebalance::DrainOutcome::into_new_gnodes)
+    }
+
     fn evict_over_soft_limit(&mut self) -> Result<(), rebalance::RepairFailure> {
         if let Some(soft_limit) = self.soft_limit
             && self.node_count as usize > soft_limit
@@ -221,6 +246,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
             value_v,
             old_repair_candidates,
         } = self.prepare_observation(g_id, delta)?;
+        #[cfg(feature = "dynamic-contour-tracking")]
         let prior_plateaus = self.snapshot_observation_plateaus(g_id);
         let prior_entries_finite = self.entries_finite();
 
@@ -284,6 +310,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
 
         // 4. Replace captured plateau contributions or refold current bases.
         // A panic here is armed trailing work and leaves the graph interrupted.
+        #[cfg(feature = "dynamic-contour-tracking")]
         self.plateau_after_observe(g_id, prior_plateaus);
 
         // 5. Attempt split.
@@ -300,21 +327,9 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
         // 6. A custom observation can turn the last infinite entry finite.
         // Establish complete finite-governance coverage before publishing
         // that state; ordinary already-finite observations keep local queues.
-        if V::DOMAIN == crate::traits::ValueDomain::NonNegative && !prior_entries_finite && self.entries_finite() {
-            self.scan_and_merge_finite_candidates();
-        }
+        self.scan_newly_finite_candidates(prior_entries_finite);
         // Drain violation queue.
-        let all_entries_finite = self.entries_finite();
-        let graph = &mut *self.graph;
-        let new_gnodes = rebalance::rebalance_with_entry_state(
-            &mut graph.vnodes,
-            &mut graph.gnodes,
-            &mut graph.violations,
-            graph.live_depth_evict,
-            N,
-            all_entries_finite,
-        )?
-        .into_new_gnodes();
+        let new_gnodes = self.rebalance_observation()?;
         if !new_gnodes.is_empty() {
             self.handle_legacy_promotes(&new_gnodes);
             self.repair_p_i4();

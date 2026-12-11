@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Torrust project contributors
 
+pub mod admission;
 pub mod arena;
 pub mod checked_config;
 pub mod config_validation;
