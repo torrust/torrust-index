@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Torrust project contributors
 
 pub mod arena;
+pub mod checked_config;
 pub mod config_validation;
 pub mod decay;
 #[cfg(feature = "dynamic-contour-tracking")]

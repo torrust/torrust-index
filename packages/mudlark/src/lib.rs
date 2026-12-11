@@ -112,6 +112,10 @@ pub(crate) mod plateau;
 pub(crate) mod view;
 
 // ── Surface 2 — Film (opaque operational types) ─────────────────
+// The graph's private construction route lifts this test gate when it consumes
+// these values; unused private declarations are denied before that route exists.
+#[cfg(test)]
+pub(crate) mod config;
 pub(crate) mod degraded;
 pub(crate) mod graph;
 pub(crate) mod graph_owner;

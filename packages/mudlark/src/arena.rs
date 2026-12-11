@@ -8,6 +8,9 @@
 
 use std::fmt;
 
+/// Maximum physical slots supported by the arena's count and slot index.
+pub const MAX_ADDRESSABLE_SLOTS: u32 = u32::MAX;
+
 /// A dense, reusable arena for cache-line-sized node types.
 ///
 /// Reusable slots are held on a free list; exhausted public-handle slots
@@ -92,7 +95,7 @@ impl<T: Default> Arena<T> {
             .unwrap_or_else(|| allocation_refused("live count exhausted"));
         if self.free.is_empty() {
             let index = self.slots.len();
-            let max_slots = u32::MAX as usize;
+            let max_slots = MAX_ADDRESSABLE_SLOTS as usize;
             #[cfg(test)]
             let max_slots = self.slot_limit_for_test.map_or(max_slots, |limit| limit.min(max_slots));
             if index >= max_slots {
