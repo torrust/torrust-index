@@ -152,6 +152,12 @@ impl<C: Coordinate, V: Accumulator, const N: u32> DegradedGraph<C, V, N> {
         self.storage.imported.as_ref()
     }
 
+    /// Create an impossible storage pair for the private codec refusal test.
+    #[cfg(test)]
+    pub(crate) fn pair_storage_for_test(&mut self, sections: crate::persistence::ValidatedSections) {
+        self.storage.imported = Some(sections);
+    }
+
     #[cfg(test)]
     pub(crate) const fn codec_storage(&self) -> Result<CodecStorageRef<'_, C, V, N>, crate::persistence::CodecError> {
         match (&self.storage.live, &self.storage.imported) {

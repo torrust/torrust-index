@@ -134,7 +134,14 @@ pub struct FloatEvidence {
 
 /// Stored floating fields without the shared atomic owner.
 #[cfg(test)]
-pub type PhysicalEvidence = (Option<u64>, bool, bool, Option<u64>, u8);
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PhysicalEvidence {
+    pub(crate) count: Option<u64>,
+    pub(crate) domain_ok: bool,
+    pub(crate) plateau_history_ok: bool,
+    pub(crate) nonfinite_entries: Option<u64>,
+    pub(crate) governance: u8,
+}
 
 /// Internal construction keeps detached evidence out of the public policy bound.
 pub struct PolicyPermit(());
@@ -209,13 +216,13 @@ impl FloatEvidence {
     /// Read stored evidence without cloning its atomic owner or assessing it.
     #[cfg(test)]
     pub(crate) fn physical_fields(&self) -> PhysicalEvidence {
-        (
-            self.count,
-            self.domain_ok,
-            self.plateau_history_ok,
-            self.nonfinite_entries,
-            self.governance.load(std::sync::atomic::Ordering::Relaxed),
-        )
+        PhysicalEvidence {
+            count: self.count,
+            domain_ok: self.domain_ok,
+            plateau_history_ok: self.plateau_history_ok,
+            nonfinite_entries: self.nonfinite_entries,
+            governance: self.governance.load(std::sync::atomic::Ordering::Relaxed),
+        }
     }
 
     fn new() -> Self {
