@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Capture old and new repair dependencies in every value regime, including exact and opaque carriers. Additional candidates can change a valid repair order and tree shape; Sentinel tracker counts, memory and work can rise or fall within its documented depth-dependent investment bound, and coordination can occur on different batches or not at all for a given workload. Repair order is not promised.
 - Check the performed partial-range and contour basis folds without changing their order, bound handling, or per-share cap. Remove redundant debug companion contour arithmetic; the existing contour replay checks remain.
 - Internal G/V derived values and cached child copies now move with their numerical evidence; plateau normalization and refolding update value and evidence through one owner. Public scalar layouts and count evidence remain unchanged.
 - Graph-extracted refinement is folded from current child sums; rounded bits can differ from detached `sum - own`. Detached reconstruction reports an unrepresentable performed addition instead of an arithmetic panic.

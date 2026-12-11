@@ -81,6 +81,8 @@
 //! | [`stale_repair_candidates_do_not_refuse_at_ceiling`] | Dead and satisfied queue hints are discarded before a defensive refusal |
 //! | [`missing_grandparent_after_contraction_is_structural_failure`] | A broken resolver link has a distinct failure outcome |
 //! | [`resolver_return_requeues_live_residual`] | A still-violated candidate is returned to its queue after a resolver return |
+//! | [`removal_candidates_cover_weakened_uncle_for_exact_and_opaque`] | Old adjacency catches a native violation after uncle removal in both regimes |
+//! | [`declined_split_retains_preprocessing_candidates`] | A declined split keeps candidates created by preprocessing contraction |
 
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -2521,6 +2523,96 @@ fn resolver_return_requeues_live_residual() {
     assert!(crate::rebalance::is_violated(&vnodes, candidate));
     crate::rebalance::requeue_residual(&vnodes, candidate, &mut violations, 1);
     assert_eq!(violations.last(), Some(&candidate));
+}
+
+fn assert_weakened_uncle_is_queued<V: Accumulator + Inspectable>() {
+    let (mut vnodes, root, initial) = crate::tests::spiked_vtree::SpikedVTree::<V>::balanced(2)
+        .base(V::from_f64(1.0))
+        .spike(V::from_f64(2.0), 4, 1)
+        .build();
+    assert!(initial.is_empty(), "the original uncle must satisfy the candidate");
+    let crate::vnode::VKind::Structural { children, .. } = &vnodes.get(root.index()).kind else {
+        panic!("balanced root must be structural");
+    };
+    let left = children.get(0).0;
+    let right = children.get(1).0;
+    let crate::vnode::VKind::Structural { children, .. } = &vnodes.get(left.index()).kind else {
+        panic!("left branch must be structural");
+    };
+    let candidate = children.get(0).0;
+    let crate::vnode::VKind::Structural { children, .. } = &vnodes.get(right.index()).kind else {
+        panic!("right branch must be structural");
+    };
+    let removed_uncle = children.get(0).0;
+    let old = crate::rebalance::snapshot_local_repair_candidates(&vnodes, candidate).unwrap_or_default();
+    let mut gnodes = crate::arena::Arena::new();
+    gnodes.alloc(crate::gnode::GNode::<u64, V>::default());
+    let new_root = crate::vtree::vtree_remove_leaf(&mut vnodes, &mut gnodes, removed_uncle, Some(root)).expect("root remains");
+    crate::vtree::recompute_all_v_intensities(&mut vnodes, new_root);
+    assert!(
+        crate::rebalance::is_violated(&vnodes, candidate),
+        "removed uncle must weaken the comparison"
+    );
+    let mut queued = Vec::new();
+    crate::rebalance::enqueue_local_repair_candidates(&vnodes, &old, &mut queued);
+    crate::rebalance::with_queue_oracle(|| crate::rebalance::assert_producer_queue_coverage(&vnodes, &queued));
+    assert!(queued.contains(&candidate), "the live violation must be queued");
+}
+
+#[test]
+fn removal_candidates_cover_weakened_uncle_for_exact_and_opaque() {
+    assert_weakened_uncle_is_queued::<u64>();
+    assert_weakened_uncle_is_queued::<Approx>();
+}
+
+#[test]
+fn declined_split_retains_preprocessing_candidates() {
+    let mut graph: GvGraph<u64, u64, 8> = GvGraph::new(crate::testing::default_config());
+    graph.observe(42, 10);
+    graph.config.split_threshold = 100;
+    graph.observe(42, 10);
+    graph.config.split_threshold = 5;
+    let root = graph.g_root;
+    let left = graph.gnodes.get(root.index()).left.expect("bootstrap left child");
+    graph.with_test_mutation(|scope| {
+        crate::split::attempt_split(scope, left);
+        let graph = &mut *scope.graph;
+        let new_gnodes = crate::rebalance::rebalance(
+            &mut graph.vnodes,
+            &mut graph.gnodes,
+            &mut graph.violations,
+            graph.live_depth_evict,
+            8,
+        );
+        graph.handle_legacy_promotes(&new_gnodes);
+        scope.complete();
+    });
+    let right = graph.gnodes.get(root.index()).right.expect("bootstrap right child");
+    let entry = graph.gnodes.get(right.index()).entry.expect("right entry");
+    let parent = graph.vnodes.get(entry.index()).parent.expect("V parent");
+    let crate::vnode::VKind::Structural { children, .. } = &graph.vnodes.get(parent.index()).kind else {
+        panic!("V parent must be structural");
+    };
+    assert_eq!(children.len(), 3, "preprocessing requires a ternary parent");
+    graph.gnodes.get_mut(right.index()).set_own_value(1000);
+    crate::gtree::recompute_g_sums(&mut graph.gnodes, right).expect("represented fixture fold");
+    graph.vnodes.get_mut(entry.index()).set_intensity_center_for_test(1000);
+    crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, entry, 1000);
+    crate::vtree::propagate_v_sums(&mut graph.vnodes, entry);
+    graph.live_depth_create = 0;
+    graph.with_test_mutation(|scope| {
+        crate::split::attempt_split(scope, right);
+        assert_eq!(scope.node_count(), 5, "the post-contraction depth gate declines creation");
+        assert!(crate::rebalance::is_violated(&scope.vnodes, entry));
+        crate::rebalance::with_queue_oracle(|| {
+            crate::rebalance::assert_producer_queue_coverage(&scope.vnodes, &scope.violations);
+        });
+        assert!(
+            scope.violations.contains(&entry),
+            "the declined split retains its current candidate"
+        );
+    });
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
 }
 
 #[test]

@@ -223,11 +223,6 @@ fn finite_reference_regime<V: Accumulator>() -> bool {
     <V::Consistency as SealedPolicy<V>>::needs_restoration_scan(policy_permit()) && V::DOMAIN == ValueDomain::NonNegative
 }
 
-/// General carriers gain current ancestor folds after regrouping; retain their neighboring repair candidates.
-fn general_refold_changes_scalar<V: Accumulator>() -> bool {
-    !exact_addition_declared::<V>() && !<V::Consistency as SealedPolicy<V>>::needs_restoration_scan(policy_permit())
-}
-
 fn all_entries_finite<V: Accumulator>(vnodes: &Arena<VNode<V>>) -> bool {
     vnodes.iter_occupied().all(|(_, node)| {
         !matches!(node.kind, VKind::Entry { .. }) || crate::traits::consistency::exact_leaf(node.intensity_value()).is_some()
@@ -1638,7 +1633,10 @@ fn old_repair_candidates<V: Accumulator>(vnodes: &Arena<VNode<V>>, c: VSlotPoint
 }
 
 pub fn snapshot_local_repair_candidates<V: Accumulator>(vnodes: &Arena<VNode<V>>, c: VSlotPointer) -> Option<Vec<VSlotPointer>> {
-    (finite_reference_regime::<V>() || general_refold_changes_scalar::<V>()).then(|| old_repair_candidates(vnodes, c))
+    if !vnodes.is_occupied(c.index()) {
+        return None;
+    }
+    Some(old_repair_candidates(vnodes, c))
 }
 
 pub fn enqueue_local_repair_candidates<V: Accumulator>(
@@ -1841,15 +1839,12 @@ fn rebalance_with_state<C: Coordinate, V: Accumulator + Inspectable>(
     let mut iterations: u64 = 0;
     let mut resolved: u64 = 0;
     let finite_drain = finite_drain(vnodes, finite_hint);
-    let stopping_proven =
-        V::DOMAIN == ValueDomain::NonNegative && (crate::traits::exact_addition_declared::<V>() || finite_drain);
+    let stopping_proven = V::DOMAIN == ValueDomain::NonNegative && (exact_addition_declared::<V>() || finite_drain);
     let mut ceiling_reported = false;
     let mut signed_stopped = false;
 
-    if finite_drain {
-        #[cfg(test)]
-        assert_queue_coverage(vnodes, violations, None);
-    }
+    #[cfg(test)]
+    assert_queue_coverage(vnodes, violations, None);
 
     let _span = tracing::debug_span!("rebalance", queue = violations.len()).entered();
 
@@ -1899,7 +1894,7 @@ fn rebalance_with_state<C: Coordinate, V: Accumulator + Inspectable>(
             node = %Ctx(vnodes, c),
             "resolving violation",
         );
-        let old_candidates = (finite_drain || general_refold_changes_scalar::<V>()).then(|| old_repair_candidates(vnodes, c));
+        let old_candidates = old_repair_candidates(vnodes, c);
         match resolve(vnodes, gnodes, c, violations, depth_evict, n) {
             Ok(Some(gid)) => new_gnodes.push(gid),
             Ok(None) => {}
@@ -1909,18 +1904,14 @@ fn rebalance_with_state<C: Coordinate, V: Accumulator + Inspectable>(
             }
         }
 
-        if let Some(old) = &old_candidates {
-            enqueue_local_repair_candidates(vnodes, old, violations);
-        }
+        enqueue_local_repair_candidates(vnodes, &old_candidates, violations);
 
         // A live candidate remains in flight until it is satisfied or
         // explicitly returned to the queue, in every comparison regime.
         requeue_residual(vnodes, c, violations, iterations);
 
-        if finite_drain {
-            #[cfg(test)]
-            assert_queue_coverage(vnodes, violations, None);
-        }
+        #[cfg(test)]
+        assert_queue_coverage(vnodes, violations, None);
 
         // Post-resolve full scan: detect violations created by resolve
         // that weren't enqueued.

@@ -46,7 +46,7 @@
 //! | [`release_first_observation_negative_goes_below_zero`] | Cold-start negative drives total below zero |
 //! | [`release_observe_negative_delta_goes_below_zero`] | Negative delta after positive drives below zero |
 //! | [`release_exact_cancellation_to_zero`] | Exact cancellation yields zero total |
-//! | [`signed_negative_delta_reports_residuals`] | Signed negative intensity leaves residual audits diagnostic in both profiles |
+//! | [`signed_negative_delta_keeps_audits_diagnostic`] | Signed negative intensity leaves sum audits diagnostic in both profiles |
 //! | [`release_sample_with_mixed_sign_children`] | Sampling from incoherent probability weights |
 //! | [`release_negative_intensity_not_detected_as_ghost`] | Below-ground intensity not flagged as ghost |
 //! | [`release_catalytic_split_not_violation_free_with_negative_entries`] | Splits not violation-free with negative entries |
@@ -213,11 +213,10 @@ fn release_exact_cancellation_to_zero() {
     );
 }
 
-/// After building structure, a negative delta can leave native V-I3
-/// violations. Signed residual audits are diagnostic in both profiles;
-/// explicit invariant inspection reports the remaining violation.
+/// A negative delta after building structure leaves signed sum audits
+/// diagnostic in both profiles, even when repair removes every ordering residual.
 #[test]
-fn signed_negative_delta_reports_residuals() {
+fn signed_negative_delta_keeps_audits_diagnostic() {
     let mut g: GvGraph<u64, SignedF64, 8> = GvGraph::new(signed_config());
     for _ in 0..20 {
         g.observe(42u64, SignedF64(10.0));
@@ -226,8 +225,14 @@ fn signed_negative_delta_reports_residuals() {
     g.observe(200u64, SignedF64(-5.0));
     let report = check_all_invariants(&g);
     assert!(
-        report.violations.iter().any(|message| message.contains("V-I3")),
-        "signed residual must remain visible: {report:?}"
+        report.assessments.iter().any(|finding| {
+            finding.site == "C01" && matches!(finding.outcome, torrust_mudlark::ConsistencyOutcome::Indeterminate(_))
+        }),
+        "signed sum assessment must remain diagnostic: {report:?}"
+    );
+    assert!(
+        report.violations.iter().all(|violation| !violation.starts_with("C01:")),
+        "signed sum assessment must not claim a violation: {report:?}"
     );
 }
 
