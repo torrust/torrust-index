@@ -4,6 +4,7 @@
 pub mod admission;
 pub mod arena;
 pub mod checked_config;
+pub mod checked_limits;
 pub mod config_validation;
 pub mod decay;
 #[cfg(feature = "dynamic-contour-tracking")]

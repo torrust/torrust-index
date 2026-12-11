@@ -16,6 +16,9 @@ use crate::traits::{Accumulator, Coordinate, Inspectable};
 use crate::{evict, rebalance, required_headroom, vtree};
 
 #[cfg(test)]
+type LimitInputsSnapshot = (Option<u32>, Option<u32>, Option<u32>);
+
+#[cfg(test)]
 thread_local! {
     pub(crate) static PANIC_BEFORE_REBALANCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(crate) static PANIC_BEFORE_V_PROPAGATION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -23,6 +26,9 @@ thread_local! {
     pub(crate) static PANIC_DURING_EVICTION_COMPLETION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(crate) static MAINTENANCE_SELECTIONS: std::cell::RefCell<Vec<(u32, crate::handle::VSlotPointer)>> = const { std::cell::RefCell::new(Vec::new()) };
     pub(crate) static PENDING_DURING_CHECKED_MAINTENANCE: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    pub(crate) static LIMITS_DURING_CHECKED_MAINTENANCE: std::cell::Cell<Option<LimitInputsSnapshot>> = const { std::cell::Cell::new(None) };
+    pub(crate) static PANIC_BEFORE_LIMIT_PUBLICATION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static PANIC_AFTER_LIMIT_PUBLICATION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
@@ -34,6 +40,65 @@ pub fn panic_before_v_propagation() {
 }
 
 impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N> {
+    /// Validate and publish one private checked limit transition.
+    ///
+    /// The outer result is a pre-write checked-value refusal. The inner result
+    /// is a graph failure classified by the common scope's commit state.
+    /// Maintenance runs with the old committed ceiling, and its count frame
+    /// ends before the new metadata is installed.
+    ///
+    /// # Panics
+    ///
+    /// Panics only when a test requests interruption on either side of the
+    /// metadata assignment.
+    #[cfg(test)]
+    pub(crate) fn try_change_checked_limits(
+        &mut self,
+        request: crate::config::LimitRequest,
+    ) -> Result<Result<bool, rebalance::RepairFailure>, crate::config::ConfigError> {
+        let mut scope = match MutationScope::try_new(self) {
+            Ok(scope) => scope,
+            Err(failure) => return Ok(Err(failure)),
+        };
+        let Some(committed) = scope.committed_limits.as_ref() else {
+            return Ok(Err(rebalance::RepairFailure::Structural("checked limit state absent")));
+        };
+        let transition = match committed.transition(request) {
+            Ok(transition) => transition,
+            Err(refusal) => {
+                scope.trace_checked_budget("setter", "validation_refused", None);
+                return Err(refusal);
+            }
+        };
+        if !transition.changed() {
+            scope.trace_checked_budget("setter", "unchanged", None);
+            return Ok(Ok(false));
+        }
+        if let Some(target) = transition.maintenance_target()
+            && let Err(failure) = scope.try_maintain_to(target, true)
+        {
+            scope.trace_checked_budget("setter", "repair_refused", Some(target));
+            return Ok(Err(failure));
+        }
+        let Ok(next) = transition.publish(scope.gnodes.count()) else {
+            scope.trace_checked_budget("setter", "target_unmet", None);
+            return Ok(Err(rebalance::RepairFailure::Structural("prospective limit target not met")));
+        };
+        scope.arm();
+        assert!(
+            !PANIC_BEFORE_LIMIT_PUBLICATION.with(|flag| flag.replace(false)),
+            "interrupted before limit publication"
+        );
+        scope.committed_limits = Some(std::sync::Arc::new(next));
+        assert!(
+            !PANIC_AFTER_LIMIT_PUBLICATION.with(|flag| flag.replace(false)),
+            "interrupted after limit publication"
+        );
+        scope.trace_checked_budget("setter", "published", None);
+        scope.complete();
+        Ok(Ok(true))
+    }
+
     /// Report a private checked-budget event with the committed inputs.
     #[cfg(test)]
     pub(crate) fn trace_checked_budget(&self, phase: &'static str, outcome: &'static str, target: Option<u32>) {
@@ -271,6 +336,16 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
     /// because each ancestor on that path is a distinct live G node.
     pub(crate) fn try_maintain_to(&mut self, target: u32, own_count: bool) -> Result<u32, rebalance::RepairFailure> {
         let count_scope = own_count.then(crate::rounding_count::Scope::begin);
+        #[cfg(test)]
+        LIMITS_DURING_CHECKED_MAINTENANCE.with(|snapshot| {
+            snapshot.set(self.committed_limits.as_ref().map(|limits| {
+                (
+                    limits.explicit().map(crate::config::NodeBudget::ceiling),
+                    limits.effective().map(crate::config::NodeBudget::ceiling),
+                    limits.policy().map(crate::config::PolicyLimit::value),
+                )
+            }));
+        });
         #[cfg(test)]
         PENDING_DURING_CHECKED_MAINTENANCE.with(|pending| {
             let count = match crate::rounding_count::pending() {

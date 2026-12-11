@@ -191,7 +191,7 @@ impl<S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'
 /// The first call has a window before both dispatchers are registered; the
 /// second registration rebuilds existing interest before capture begins.
 /// The retained dispatcher is never a thread's default.
-fn keep_capture_callsites_interested() {
+pub(super) fn keep_capture_callsites_interested() {
     static INTEREST_DISPATCH: OnceLock<tracing::Dispatch> = OnceLock::new();
     let _dispatch = INTEREST_DISPATCH.get_or_init(|| tracing::Dispatch::new(tracing_subscriber::registry()));
 }

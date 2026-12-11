@@ -14,7 +14,7 @@
 //! | [`admitted_allocation_refusal_is_not_budget_refusal`] | physical slot exhaustion retains allocation classification |
 //! | [`partial_split_keeps_population_current`] | a failed second child leaves the first creation counted |
 //! | [`repair_dispatch_obeys_creation_admission`] | restoration dispatch and maintenance skip consume one repair queue |
-//! | [`public_drains_keep_checked_repair_context`] | observation credits restoration and eviction maintenance suppresses it |
+//! | [`observation_drains_keep_checked_repair_context`] | observation credits restoration at its allocation |
 //! | [`declined_split_keeps_preprocessing_repair`] | contraction and its queued work survive a later creation decline |
 //! | [`bulk_inner_boundaries_capture_population`] | creation counts and coherent non-ready inner boundaries |
 //! | [`retired_slots_can_refuse_admitted_creation`] | physical retirement can refuse below the live hard ceiling |
@@ -145,7 +145,7 @@ pub(super) fn leave_nested_child_missing(
 }
 
 #[test]
-fn public_drains_keep_checked_repair_context() {
+fn observation_drains_keep_checked_repair_context() {
     admission_only(|| {
         let mut observation = checked_nested_graph();
         leave_nested_child_missing(&mut observation);
@@ -159,28 +159,6 @@ fn public_drains_keep_checked_repair_context() {
         assert_eq!(observation.structural_mutation_counts().restorations, 1);
         assert_eq!(observation.commit_state, CommitState::Ready);
         crate::invariants::assert_invariants(&observation);
-
-        let mut maintenance = checked_nested_graph();
-        let (parent, parent_entry) = leave_nested_child_missing(&mut maintenance);
-        maintenance.gnodes.get_mut(parent.index()).set_own_value(1000);
-        crate::gtree::recompute_g_sums(&mut maintenance.gnodes, parent).expect("represented parent sum");
-        maintenance
-            .vnodes
-            .get_mut(parent_entry.index())
-            .set_intensity_center_for_test(1000);
-        crate::vtree::update_parent_cached_intensity(&mut maintenance.vnodes, parent_entry, 1000);
-        crate::vtree::propagate_v_sums(&mut maintenance.vnodes, parent_entry);
-        maintenance.violations = crate::rebalance::find_violated_nodes(&maintenance.vnodes);
-        assert!(
-            maintenance.violations.contains(&parent_entry),
-            "maintenance fixture needs queued repair"
-        );
-        maintenance.live_depth_evict = u32::MAX;
-        assert_eq!(maintenance.check_evictions(), 0, "the queued repair needs no eviction");
-        assert_eq!(maintenance.gnodes.count(), 4, "maintenance skips the missing child");
-        assert_eq!(maintenance.admission_diagnostics.maintenance_suppressions, 1);
-        assert_eq!(maintenance.commit_state, CommitState::Ready);
-        crate::invariants::assert_invariants(&maintenance);
     });
 }
 

@@ -3,9 +3,9 @@
 
 //! Checked configuration inputs and pure limit derivation.
 //!
-//! These values have no graph mutation route yet. The addressability bound
-//! applies to a fresh graph: retired physical G slots can later consume the
-//! spare address range without increasing the live node count.
+//! A private test route applies their transitions before public activation.
+//! The addressability bound applies to a fresh graph: retired physical G slots
+//! can later consume the spare address range without increasing live count.
 
 use std::cmp::Ordering;
 use std::marker::PhantomData;
@@ -71,9 +71,9 @@ impl CreationDepth {
 ///
 /// The coherent checkpoints are the end of bootstrap, catalytic splitting,
 /// structural contraction and child restoration. At each checkpoint the
-/// connected V-tree uses at most `2*n_after-1` slots; within a primitive,
-/// bootstrap adds at most four temporary V slots, splitting three, and
-/// contraction or restoration one. A G creation is checked against the live
+/// connected V-tree uses at most `2*n_after-1` slots; before that checkpoint,
+/// bootstrap allocates at most four V slots, splitting three, and contraction
+/// or restoration one. A G creation is checked against the live
 /// ceiling before allocation and credited at allocation, so its coherent
 /// checkpoint has at most the admitted live G count. Retired G slots still
 /// consume physical address space: an admitted creation remains addressable
