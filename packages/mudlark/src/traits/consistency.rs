@@ -795,13 +795,6 @@ impl<V: Accumulator> Tracked<V> {
         Self::stored(V::default(), unavailable_radius::<V>())
     }
 
-    /// Retain the prior enclosure when the current absorption recomputation is representable.
-    pub(crate) fn checked_absorption_recompute(self, own: V, left: V, right: V) -> Option<Self> {
-        let children = left.checked_add(right)?;
-        let center = own.checked_add(children)?;
-        Some(Self::stored(center, self.radius))
-    }
-
     /// An unpublished structural copy has no stored enclosure until its refold.
     pub(crate) fn unpublished_copy(self) -> Self {
         Self::stored(self.center, unavailable_radius::<V>())

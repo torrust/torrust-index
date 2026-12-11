@@ -1,15 +1,15 @@
 # ADR-M-012: G-Sum Propagation via Recomputation
 
 **Status:** Decided  
-**Spec divergence:** Earlier sections preserve implementation and decision context. Prospective and required current G folds use checked arithmetic; the selected absorption maintenance remains a target.
+**Spec divergence:** Earlier sections preserve implementation and decision context. Prospective and required current G folds use checked arithmetic; absorption checks its deposit and retains unchanged exact-law totals or refolds the current G path.
 
 **Date:** 2026-02-24  
 **Updated:** 2026-12-06
 
 **Relates to:** [ADR-M-010](010-observation-generics.md) (cross-type
 observations — the motivating problem),
-[ADR-M-014](014-value-absorption.md) (absorption bypasses
-G-sum propagation entirely),
+[ADR-M-014](014-value-absorption.md) (law-selected absorption
+retention or current G refolding),
 [ADR-M-023](023-pewei-reconstruction.md) (`Accumulator::sub` added
 for reconstruction, not observe),
 [ADR-M-024](024-decay-semantics.md) (decay uses recomputation)  

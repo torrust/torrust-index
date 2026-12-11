@@ -15,7 +15,7 @@ use crate::graph::{GvGraph, MutationScope};
 use crate::handle::VSlotPointer;
 use crate::traits::consistency::policy_permit;
 use crate::traits::consistency::private::SealedPolicy;
-use crate::traits::{Accumulator, Coordinate, Inspectable};
+use crate::traits::{Accumulator, Coordinate, Inspectable, exact_addition_declared};
 use crate::vnode::VKind;
 use crate::{rebalance, vtree};
 
@@ -40,6 +40,10 @@ thread_local! {
 ///
 /// - If the V-entry is not backed by a terminal G-node with matching links.
 /// - If the G-node has no parent (G-root eviction is forbidden).
+/// - If the receiving deposit cannot be represented, before this eviction's
+///   first write. A prior write in an outer batch still leaves it interrupted.
+/// - If a required current G, V or plateau fold cannot be represented after
+///   the transfer begins; the graph remains interrupted.
 #[allow(clippy::too_many_lines)] // Plateau maintenance adds ~40 lines.
 pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     scope: &mut MutationScope<'_, C, V, N>,
@@ -112,7 +116,9 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     let new_parent_own = if zero_child {
         None
     } else {
-        let value = V::add(old_parent_own, child_sum);
+        let value = old_parent_own
+            .checked_add(child_sum)
+            .unwrap_or_else(|| rebalance::RepairFailure::Arithmetic("absorption deposit is not representable").panic_legacy());
         crate::graph::validate_prospective_own(value);
         Some(value)
     };
@@ -176,54 +182,41 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     }
     if let Some(new_parent_own) = new_parent_own {
         graph.gnodes.get_mut(parent_id.index()).set_own_value(new_parent_own);
+        // The checked transfer is still one performed addition. Record it
+        // after publication, separately from the paused C07 reference fold.
+        <V::Consistency as SealedPolicy<V>>::record_production_add(policy_permit());
         <V::Consistency as SealedPolicy<V>>::own(policy_permit(), &mut graph.consistency_evidence, new_parent_own);
     }
 
-    // Verify G-sum invariant: parent.sum should be unchanged (ADR-M-014 proof).
-    // Recompute to assert: sum = own_new + remaining_child.sum
+    // Assess the old aggregate against an independent current-operand order.
+    // An unavailable diagnostic fold cannot invalidate a lawful retention.
     if !zero_child {
         let p = graph.gnodes.get(parent_id.index());
-        let left_sum = p.left.map_or_else(V::zero, |l| graph.gnodes.get(l.index()).sum_value());
-        let right_sum = p.right.map_or_else(V::zero, |r| graph.gnodes.get(r.index()).sum_value());
-        let recomputed = parent_pair_before.checked_absorption_recompute(p.own_value(), left_sum, right_sum);
-        if let Some(recomputed) = recomputed {
-            crate::rounding_count::stage();
-            crate::rounding_count::stage();
-            let tracked = |id: Option<crate::handle::GSlotPointer>| {
-                id.map_or_else(
-                    || crate::traits::consistency::Tracked::zero(),
-                    |id| graph.gnodes.get(id.index()).sum_pair(),
-                )
-            };
-            let expected = tracked(p.left).add(tracked(p.right)).add(p.own_pair());
-            let actual = parent_pair_before.after_absorption(old_parent_own, child_pair, p.own_value());
-            let mut report = crate::invariants::InvariantReport::default();
-            crate::invariants::assess_tracked(
-                "C07",
-                expected,
-                actual,
-                &graph.consistency_evidence,
-                0,
-                crate::traits::consistency::RelationKind::Absorption,
-                &mut report,
-            );
-            if !matches!(
-                report.assessments.last().map(|finding| &finding.outcome),
-                Some(crate::invariants::ConsistencyOutcome::Equal | crate::invariants::ConsistencyOutcome::WithinBound)
-            ) || tracing::enabled!(tracing::Level::DEBUG)
-            {
-                crate::invariants::emit_mutation_report(&report, "evict tip");
-            }
-            graph.gnodes.get_mut(parent_id.index()).set_sum_pair(recomputed);
-        } else {
-            let mut report = crate::invariants::InvariantReport::default();
-            report
-                .violations
-                .push("C07: unrepresentable absorption recomputation".to_string());
+        let tracked = |id: Option<crate::handle::GSlotPointer>| {
+            id.map_or_else(
+                || crate::traits::consistency::Tracked::zero(),
+                |id| graph.gnodes.get(id.index()).sum_pair(),
+            )
+        };
+        let actual = parent_pair_before.after_absorption(old_parent_own, child_pair, p.own_value());
+        let mut report = crate::invariants::InvariantReport::default();
+        crate::invariants::assess_tracked_fold(
+            "C07",
+            [tracked(p.left), tracked(p.right), p.own_pair()],
+            actual,
+            &graph.consistency_evidence,
+            crate::traits::consistency::RelationKind::Absorption,
+            &mut report,
+        );
+        if !matches!(
+            report.assessments.last().map(|finding| &finding.outcome),
+            Some(crate::invariants::ConsistencyOutcome::Equal | crate::invariants::ConsistencyOutcome::WithinBound)
+        ) || tracing::enabled!(tracing::Level::DEBUG)
+        {
             crate::invariants::emit_mutation_report(&report, "evict tip");
         }
     }
-    if !zero_child && <V::Consistency as SealedPolicy<V>>::needs_restoration_scan(policy_permit()) {
+    if !zero_child && !exact_addition_declared::<V>() {
         crate::gtree::recompute_g_sums(&mut graph.gnodes, parent_id).unwrap_or_else(|error| error.panic_legacy());
     }
 
@@ -379,9 +372,13 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
         // The repaired G path can contribute to several plateau keys.
         // After membership settles, rebuild each surviving key touched
         // by a path basis member against the fresh G pairs.
-        if !zero_child && <V::Consistency as SealedPolicy<V>>::needs_restoration_scan(policy_permit()) {
-            let new_own = graph.gnodes.get(parent_id.index()).own_value();
-            graph.reconcile_absorption_plateaus(prior_plateaus, parent_id, old_parent_own, child_pair, new_own);
+        if !zero_child {
+            if <V::Consistency as SealedPolicy<V>>::needs_restoration_scan(policy_permit()) {
+                let new_own = graph.gnodes.get(parent_id.index()).own_value();
+                graph.reconcile_absorption_plateaus(prior_plateaus, parent_id, old_parent_own, child_pair, new_own);
+            } else if !exact_addition_declared::<V>() {
+                graph.plateau_recompute_sums("POST-EVICT");
+            }
         }
 
         if tracing::enabled!(tracing::Level::DEBUG) {

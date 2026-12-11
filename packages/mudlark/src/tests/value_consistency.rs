@@ -83,6 +83,11 @@
 //! | [`resolver_return_requeues_live_residual`] | A still-violated candidate is returned to its queue after a resolver return |
 //! | [`removal_candidates_cover_weakened_uncle_for_exact_and_opaque`] | Old adjacency catches a native violation after uncle removal in both regimes |
 //! | [`declined_split_retains_preprocessing_candidates`] | A declined split keeps candidates created by preprocessing contraction |
+//! | [`absorption_refuses_unrepresented_deposit_before_write`] | A sparse exact deposit refuses without changing a ready graph |
+//! | [`exact_absorption_retains_unavailable_reference_order`] | A checked transfer retains exact ancestors while an independent order is indeterminate |
+//! | [`absorption_counts_deposit_and_production_folds`] | A rounded deposit and required folds count their performed additions, while C07 adds none |
+//! | [`opaque_absorption_refolds_current_paths`] | A regrouping-sensitive carrier refreshes G ancestors, V copies and plateau bases |
+//! | [`absorption_refold_refuses_unavailable_current_grouping`] | An unqualified rounded carrier reports the required G fold failure after transfer |
 
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -114,6 +119,120 @@ fn counted_evict_tip<V: Accumulator + Inspectable, const N: u32>(
     let count_scope = crate::rounding_count::Scope::begin();
     crate::evict::evict_tip(scope, entry);
     <V::Consistency as SealedPolicy<V>>::record(policy_permit(), &mut scope.consistency_evidence, count_scope.finish());
+}
+
+fn sparse_absorption_graph() -> GvGraph<u64, crate::tests::traits::SparseExact, 8> {
+    use crate::tests::traits::SparseExact;
+
+    let mut graph = GvGraph::new(Config {
+        split_threshold: SparseExact(1),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    });
+    graph.observe(42, SparseExact(3));
+    graph.observe(200, SparseExact(2));
+    graph.observe(42, SparseExact(2));
+    graph.observe(10, SparseExact(1));
+    graph
+}
+
+#[test]
+fn absorption_refuses_unrepresented_deposit_before_write() {
+    use crate::tests::traits::SparseExact;
+
+    let mut graph: GvGraph<u64, SparseExact, 8> = GvGraph::new(Config {
+        split_threshold: SparseExact(2),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    });
+    graph.observe(42, SparseExact(3));
+    graph.config.split_threshold = SparseExact(11);
+    graph.observe(200, SparseExact(1));
+    graph.observe(42, SparseExact(3));
+    let root = graph.g_root;
+    let child = graph.gnodes.get(root.index()).left.expect("left child");
+    let entry = graph.gnodes.get(child.index()).entry.expect("left entry");
+    let before = (
+        graph.gnodes.get(root.index()).own_value(),
+        graph.gnodes.get(root.index()).sum_value(),
+        graph.node_count(),
+    );
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        graph.with_test_mutation(|scope| counted_evict_tip(scope, entry));
+    }));
+    let payload = outcome.expect_err("unrepresented deposit must refuse");
+    assert_eq!(
+        panic_text(&*payload),
+        "graph repair refused: absorption deposit is not representable"
+    );
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
+    assert_eq!(
+        (
+            graph.gnodes.get(root.index()).own_value(),
+            graph.gnodes.get(root.index()).sum_value(),
+            graph.node_count(),
+        ),
+        before
+    );
+    assert!(graph.gnodes.is_occupied(child.index()));
+}
+
+#[test]
+fn exact_absorption_retains_unavailable_reference_order() {
+    use crate::tests::traits::SparseExact;
+
+    let mut graph = sparse_absorption_graph();
+    let root = graph.g_root;
+    let parent = graph.gnodes.get(root.index()).left.expect("left branch");
+    let child = graph.gnodes.get(parent.index()).left.expect("left terminal");
+    let entry = graph.gnodes.get(child.index()).entry.expect("left entry");
+    let expected_own = graph
+        .gnodes
+        .get(parent.index())
+        .own_value()
+        .checked_add(graph.gnodes.get(child.index()).sum_value())
+        .expect("represented transfer");
+    assert_eq!(graph.gnodes.get(root.index()).sum_value(), SparseExact(8));
+    crate::gtree::take_refold_visits();
+    graph.with_test_mutation(|scope| counted_evict_tip(scope, entry));
+    assert_eq!(crate::gtree::take_refold_visits(), 0, "exact transfer needs no G refold");
+    assert_eq!(graph.gnodes.get(root.index()).sum_value(), SparseExact(8));
+    assert_eq!(graph.gnodes.get(parent.index()).sum_value(), SparseExact(3));
+    assert_eq!(graph.gnodes.get(parent.index()).own_value(), expected_own);
+    let report = crate::invariants::check_all_invariants(&graph);
+    assert!(report.violations.is_empty(), "lawful transfer has no violation: {report:?}");
+    assert!(
+        report
+            .assessments
+            .iter()
+            .any(|finding| { finding.site == "C01" && matches!(finding.outcome, ConsistencyOutcome::Indeterminate(_)) }),
+        "independent root order must remain unavailable: {report:?}"
+    );
+}
+
+#[test]
+fn absorption_counts_deposit_and_production_folds() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    graph.observe(3, 10.0);
+    graph.observe(0, 1.0);
+    let root = graph.g_root;
+    let child = graph.gnodes.get(root.index()).left.expect("bootstrap left child");
+    let entry = graph.gnodes.get(child.index()).entry.expect("left entry");
+    assert_eq!(graph.gnodes.get(child.index()).sum_value(), 1.0);
+    let before = graph.consistency_evidence.count.expect("count is available");
+    graph.with_test_mutation(|scope| counted_evict_tip(scope, entry));
+    let after = graph.consistency_evidence.count.expect("count remains available");
+    assert_eq!(
+        after - before,
+        7,
+        "deposit and production folds count once; C07 is diagnostic"
+    );
 }
 
 thread_local! {
@@ -881,6 +1000,138 @@ impl Inspectable for OpaqueFloat {
 
     fn from_f64(value: f64) -> Self {
         Self(value)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, PartialOrd)]
+struct RoundedGap(u8);
+
+impl Accumulator for RoundedGap {
+    type Consistency = Opaque;
+    type Addition = crate::Unspecified;
+    type Difference = crate::Unspecified;
+    const DOMAIN: ValueDomain = ValueDomain::NonNegative;
+
+    fn zero() -> Self {
+        Self(0)
+    }
+
+    fn add(self, other: Self) -> Self {
+        self.checked_add(other).expect("test sum is represented")
+    }
+
+    fn checked_add(self, other: Self) -> Option<Self> {
+        if (self.0, other.0) == (4, 1) || (self.0, other.0) == (1, 4) {
+            Some(Self(4))
+        } else {
+            self.0.checked_add(other.0).filter(|sum| *sum <= 7).map(Self)
+        }
+    }
+
+    fn sub(self, other: Self) -> Self {
+        self.checked_sub(other).expect("test difference is represented")
+    }
+
+    fn checked_sub(self, other: Self) -> Option<Self> {
+        self.0.checked_sub(other.0).map(Self)
+    }
+}
+
+impl Inspectable for RoundedGap {
+    fn to_f64_approx(self) -> f64 {
+        f64::from(self.0)
+    }
+
+    fn from_f64(value: f64) -> Self {
+        (0u8..=7)
+            .find(|&integer| f64::from(integer).to_bits() == value.to_bits())
+            .map(Self)
+            .expect("test value has a rounded representation")
+    }
+}
+
+#[test]
+fn absorption_refold_refuses_unavailable_current_grouping() {
+    let mut graph: GvGraph<u64, RoundedGap, 8> = GvGraph::new(Config {
+        split_threshold: RoundedGap(1),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    });
+    graph.observe(42, RoundedGap(3));
+    graph.config.split_threshold = RoundedGap(7);
+    graph.observe(200, RoundedGap(1));
+    graph.observe(42, RoundedGap(4));
+    let root = graph.g_root;
+    let child = graph.gnodes.get(root.index()).left.expect("left child");
+    let entry = graph.gnodes.get(child.index()).entry.expect("left entry");
+    let prior = graph.gnodes.get(root.index()).sum_pair();
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        graph.with_test_mutation(|scope| counted_evict_tip(scope, entry));
+    }));
+    let payload = outcome.expect_err("current G grouping must refuse");
+    assert_eq!(
+        panic_text(&*payload),
+        "graph repair refused: required G fold is not representable"
+    );
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
+    assert_eq!(graph.gnodes.get(root.index()).sum_pair().parts(), prior.parts());
+}
+
+#[test]
+fn opaque_absorption_refolds_current_paths() {
+    let mut graph: GvGraph<u64, OpaqueFloat, 8> = GvGraph::new(Config {
+        split_threshold: OpaqueFloat(5.0),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    });
+    graph.observe(200, OpaqueFloat(10.0));
+    graph.observe(42, OpaqueFloat(1e16));
+    graph.config.split_threshold = OpaqueFloat(1e20);
+    graph.observe(10, OpaqueFloat(1.0));
+    graph.observe(100, OpaqueFloat(1.0));
+
+    let root = graph.g_root;
+    let parent = graph.gnodes.get(root.index()).left.expect("left branch");
+    let child = graph.gnodes.get(parent.index()).left.expect("left terminal");
+    let entry = graph.gnodes.get(child.index()).entry.expect("left entry");
+    let parent_entry = graph.gnodes.get(parent.index()).entry.expect("receiving entry");
+    let root_before = graph.gnodes.get(root.index()).sum_value();
+    graph.with_test_mutation(|scope| counted_evict_tip(scope, entry));
+
+    let current_fold = |id: crate::handle::GSlotPointer| {
+        let node = graph.gnodes.get(id.index());
+        let child_sum = |id: Option<crate::handle::GSlotPointer>| {
+            id.map_or_else(OpaqueFloat::zero, |id| graph.gnodes.get(id.index()).sum_value())
+        };
+        node.own_value().add(child_sum(node.left).add(child_sum(node.right)))
+    };
+    assert_eq!(graph.gnodes.get(parent.index()).sum_value(), current_fold(parent));
+    assert_eq!(graph.gnodes.get(root.index()).sum_value(), current_fold(root));
+    assert_ne!(
+        graph.gnodes.get(root.index()).sum_value(),
+        root_before,
+        "ancestor must follow its current operands"
+    );
+    assert_eq!(
+        graph.vnodes.get(parent_entry.index()).intensity_value(),
+        graph.gnodes.get(parent.index()).own_value()
+    );
+    #[cfg(feature = "dynamic-contour-tracking")]
+    for (&key, plateau) in &graph.plateaus {
+        let expected = graph
+            .plateau_basis
+            .basis_elements(&key)
+            .iter()
+            .fold(OpaqueFloat::zero(), |sum, &id| {
+                sum.add(graph.gnodes.get(id.index()).sum_value())
+            });
+        assert_eq!(plateau.sum, expected, "plateau must follow its current basis");
     }
 }
 
