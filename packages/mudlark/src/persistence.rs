@@ -117,6 +117,7 @@ impl RunningBudget {
 #[non_exhaustive]
 pub enum CodecError {
     UnsupportedEncoding,
+    IncompatibleType,
     UnsupportedVersion,
     UnsupportedSchema,
     MalformedEnvelope,
@@ -359,7 +360,7 @@ impl<'a> Cursor<'a> {
 
 /// The outer frame is checked independently of the final physical field table.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Envelope {
+struct Envelope<'a> {
     cause: u8,
     geometry: u8,
     coordinate: ScalarEncoding,
@@ -368,9 +369,10 @@ struct Envelope {
     features: u8,
     evidence: u8,
     sections: u8,
+    payloads: [Option<&'a [u8]>; 8],
 }
 
-fn validate_envelope(bytes: &[u8], budget: &mut RunningBudget) -> Result<Envelope, CodecError> {
+fn validate_envelope<'a>(bytes: &'a [u8], budget: &mut RunningBudget) -> Result<Envelope<'a>, CodecError> {
     budget.check_depth()?;
     budget.check_bytes(bytes.len())?;
     let mut cursor = Cursor::new(bytes);
@@ -410,6 +412,7 @@ fn validate_envelope(bytes: &[u8], budget: &mut RunningBudget) -> Result<Envelop
         return Err(CodecError::MalformedEnvelope);
     }
     let mut prior = 0;
+    let mut payloads = [None; 8];
     for _ in 0..sections {
         let tag = cursor.u8()?;
         if tag <= prior || tag > SECTION_LIMIT {
@@ -417,10 +420,12 @@ fn validate_envelope(bytes: &[u8], budget: &mut RunningBudget) -> Result<Envelop
         }
         prior = tag;
         let length = usize::try_from(cursor.u64()?).map_err(|_| CodecError::LengthOverflow)?;
-        cursor.take(length).map_err(|error| match error {
+        let payload = cursor.take(length).map_err(|error| match error {
             CodecError::Truncated => CodecError::SectionLength,
             other => other,
         })?;
+        let index = usize::from(tag.checked_sub(1).ok_or(CodecError::MalformedTag)?);
+        *payloads.get_mut(index).ok_or(CodecError::MalformedTag)? = Some(payload);
     }
     cursor.finish()?;
     budget.charge_bytes(24 + usize::from(sections) * 9)?;
@@ -433,6 +438,7 @@ fn validate_envelope(bytes: &[u8], budget: &mut RunningBudget) -> Result<Envelop
         features,
         evidence,
         sections,
+        payloads,
     })
 }
 
@@ -454,9 +460,14 @@ impl BoundedOutput {
     }
 
     /// The caller has already charged the entire archive and each item.
-    fn precharged(expected: usize) -> Result<Self, CodecError> {
+    fn precharged(expected: usize, budget: &RunningBudget) -> Result<Self, CodecError> {
         if expected > isize::MAX as usize {
             return Err(CodecError::LengthOverflow);
+        }
+        if budget.limits.bytes.checked_sub(budget.bytes) != Some(expected)
+            || budget.limits.allocation.checked_sub(budget.allocation) != Some(expected)
+        {
+            return Err(CodecError::Internal);
         }
         let mut bytes = Vec::new();
         bytes.try_reserve_exact(expected).map_err(|_| CodecError::AllocationFailure)?;
@@ -632,6 +643,16 @@ fn copy_validated(bytes: &[u8]) -> Result<Vec<u8>, CodecError> {
 }
 
 impl ValidatedSections {
+    /// A typed owner cannot reinterpret an inert archive under different scalars or depth.
+    pub(crate) fn ensure_type<C: crate::Coordinate, V: Accumulator, const N: u32>(&self) -> Result<(), CodecError> {
+        let coordinate = coordinate_encoding::<C>()?;
+        let value = value_encoding::<V>()?;
+        if self.coordinate != coordinate || self.value != value || self.depth != N {
+            return Err(CodecError::IncompatibleType);
+        }
+        Ok(())
+    }
+
     fn borrowed(&self) -> SectionBytes<'_> {
         SectionBytes {
             coordinate: self.coordinate,
@@ -686,14 +707,6 @@ impl SectionBytes<'_> {
 fn decode_archive(bytes: &[u8], limits: CodecLimits) -> Result<(DegradationCause, ValidatedSections), CodecError> {
     let mut budget = RunningBudget::new(limits);
     let envelope = validate_envelope(bytes, &mut budget)?;
-    let mut cursor = Cursor::new(bytes);
-    cursor.take(24)?;
-    let mut payloads = [None; 8];
-    for _ in 0..envelope.sections {
-        let tag = cursor.u8()?;
-        let length = usize::try_from(cursor.u64()?).map_err(|_| CodecError::LengthOverflow)?;
-        payloads[usize::from(tag - 1)] = Some(cursor.take(length)?);
-    }
     let [
         Some(g_arena),
         Some(v_arena),
@@ -703,7 +716,7 @@ fn decode_archive(bytes: &[u8], limits: CodecLimits) -> Result<(DegradationCause
         Some(evidence),
         Some(repair),
         plateau,
-    ] = payloads
+    ] = envelope.payloads
     else {
         return Err(CodecError::MalformedEnvelope);
     };
@@ -754,8 +767,15 @@ fn encode_archive_sections(
     let mut budget = RunningBudget::new(limits);
     budget.check_depth()?;
     budget.charge_bytes(header)?;
+    let before_bytes = budget.bytes;
+    let before_allocation = budget.allocation;
     raw.validate(&mut budget)?;
-    let mut output = BoundedOutput::precharged(total)?;
+    if before_bytes.checked_sub(budget.bytes) != Some(payload_width)
+        || before_allocation.checked_sub(budget.allocation) != Some(payload_width)
+    {
+        return Err(CodecError::Internal);
+    }
+    let mut output = BoundedOutput::precharged(total, &budget)?;
     write_envelope(
         &mut output,
         cause,
@@ -1530,6 +1550,8 @@ mod tests {
     //! - `scalar_decode_tags_cover_both_roles` covers every scalar decode arm and coordinate restriction.
     //! - `output_byte_allowance_is_independent` covers output bytes apart from allocation.
     //! - `record_count_precedes_element_reads` covers an allowance refusal before the first element.
+    //! - `section_count_matches_frames` distinguishes a missing frame from an uncounted frame.
+    //! - `precharged_output_requires_exact_accounting` refuses uncharged output capacity.
     //! - `sections_share_items_and_output_capacity` covers one budget and one reservation across sections.
     //! - `physical_node_records_keep_fixed_storage` covers G links and every V child-array position.
     //! - `live_entry_flags_remain_distinct` covers separately stored exposure and eviction bits.
@@ -1538,6 +1560,7 @@ mod tests {
     //! - `physical_float_evidence_fields_are_encoded` covers the raw evidence owner read.
     //! - `validated_sections_remain_inert_through_ownership` covers imported byte ownership.
     //! - `featureless_import_retains_contour_section` covers known feature-bearing bytes without contour support.
+    //! - `contour_build_retains_featureless_archive` keeps known absent contour storage inert.
     //! - `plateau_containers_keep_independent_records` covers map, correspondence and pending fields.
     //! - `float_plateau_radius_bits_are_stored` covers the raw radius-map entry.
     //! - `empty_custom_sections_are_refused_before_any_slot_read` covers dispatch on empty storage.
@@ -1550,6 +1573,8 @@ mod tests {
     //! - `required_pointer_zero_remains_raw_in_archive` keeps an impossible link as inert data.
     //! - `repair_work_rejects_bad_framing_and_item_allowance` covers its independent sequence bound.
     //! - `private_archive_checks_mixed_float_widths` validates binary32 coordinates and binary64 evidence together.
+    //! - `private_archive_measurement` times retained encoding, imported encoding and inert decoding after checking their records.
+    //! - `typed_archive_installation_checks_all_parameters` refuses incompatible scalar roles and domain depth.
     //! - `contour_subrecords_refuse_tags_lengths_and_member_overrun` covers each independent contour sequence.
 
     use super::*;
@@ -1629,6 +1654,68 @@ mod tests {
         }
     }
 
+    impl crate::Coordinate for Bomb {
+        const BITS: u32 = u64::BITS;
+
+        fn zero() -> Self {
+            ARMED_CARRIER.with(|armed| assert!(!armed.get(), "custom coordinate zero was invoked"));
+            Self(0)
+        }
+
+        fn midpoint(lo: Self, depth: u32, n: u32) -> Option<Self> {
+            ARMED_CARRIER.with(|armed| assert!(!armed.get(), "custom midpoint was invoked"));
+            <u64 as crate::Coordinate>::midpoint(lo.0, depth, n).map(Self)
+        }
+
+        fn cell_end(lo: Self, depth: u32, n: u32) -> crate::Endpoint<Self> {
+            ARMED_CARRIER.with(|armed| assert!(!armed.get(), "custom cell end was invoked"));
+            match <u64 as crate::Coordinate>::cell_end(lo.0, depth, n) {
+                crate::Endpoint::Value(value) => crate::Endpoint::Value(Self(value)),
+                crate::Endpoint::AboveMax => crate::Endpoint::AboveMax,
+            }
+        }
+
+        fn width(start: Self, end: crate::Endpoint<Self>) -> crate::Extent<Self> {
+            ARMED_CARRIER.with(|armed| assert!(!armed.get(), "custom width was invoked"));
+            let end = match end {
+                crate::Endpoint::Value(value) => crate::Endpoint::Value(value.0),
+                crate::Endpoint::AboveMax => crate::Endpoint::AboveMax,
+            };
+            match <u64 as crate::Coordinate>::width(start.0, end) {
+                crate::Extent::Value(value) => crate::Extent::Value(Self(value)),
+                crate::Extent::Full => crate::Extent::Full,
+            }
+        }
+
+        fn next_value(self) -> crate::Endpoint<Self> {
+            ARMED_CARRIER.with(|armed| assert!(!armed.get(), "custom successor was invoked"));
+            match <u64 as crate::Coordinate>::next_value(self.0) {
+                crate::Endpoint::Value(value) => crate::Endpoint::Value(Self(value)),
+                crate::Endpoint::AboveMax => crate::Endpoint::AboveMax,
+            }
+        }
+
+        fn from_u64(value: u64) -> Self {
+            ARMED_CARRIER.with(|armed| assert!(!armed.get(), "custom coordinate conversion was invoked"));
+            Self(value)
+        }
+
+        fn to_f64(self) -> f64 {
+            ARMED_CARRIER.with(|armed| assert!(!armed.get(), "custom coordinate projection was invoked"));
+            <u64 as crate::Coordinate>::to_f64(self.0)
+        }
+
+        fn is_nan(self) -> bool {
+            ARMED_CARRIER.with(|armed| assert!(!armed.get(), "custom coordinate classification was invoked"));
+            false
+        }
+
+        fn total_cmp(&self, other: &Self) -> std::cmp::Ordering {
+            ARMED_CARRIER.with(|armed| assert!(!armed.get(), "custom coordinate comparison was invoked"));
+            self.0.cmp(&other.0)
+        }
+    }
+
     fn armed_call<T>(call: impl FnOnce() -> T) -> std::thread::Result<T> {
         ARMED_CARRIER.with(|armed| armed.set(true));
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(call));
@@ -1636,7 +1723,7 @@ mod tests {
         result
     }
 
-    fn validate_envelope(bytes: &[u8], limits: CodecLimits) -> Result<Envelope, CodecError> {
+    fn validate_envelope(bytes: &[u8], limits: CodecLimits) -> Result<Envelope<'_>, CodecError> {
         super::validate_envelope(bytes, &mut RunningBudget::new(limits))
     }
 
@@ -1689,7 +1776,7 @@ mod tests {
             expected_repair,
             "archive changed corrupt repair work"
         );
-        let retained = DegradedGraph::<u64, u64, 8>::from_validated_sections(imported, cause);
+        let retained = DegradedGraph::<u64, u64, 8>::from_validated_sections(imported, cause).unwrap();
         let archive_again = encode_archive(&retained, archive_limits).unwrap();
         let (again_cause, again) = decode_archive(&archive_again, archive_limits).unwrap();
         assert_eq!(again_cause, cause, "corrupt archive cause changed");
@@ -1758,6 +1845,75 @@ mod tests {
         bytes
     }
 
+    /// Writes focused figures to standard output deliberately; read with `-- --ignored --nocapture`.
+    #[test]
+    #[ignore = "focused archive measurement"]
+    fn private_archive_measurement() {
+        use std::fmt::Write as _;
+        use std::hint::black_box;
+        use std::io::Write as _;
+        use std::time::Instant;
+
+        let mut measurements = String::new();
+        for (size, repetitions) in [(32_usize, 20_usize), (1024, 8)] {
+            let mut graph = GvGraph::<u64, u64, 8>::new(Config {
+                split_threshold: 2,
+                depth_create: 3,
+                depth_evict: 6,
+                budget: None,
+                alpha_relax: 0.75,
+                bounded_eviction: true,
+            });
+            for index in 0..size {
+                graph.gnodes.alloc(GNode::root(u64::try_from(index).unwrap()));
+                graph.vnodes.alloc(VNode::default());
+            }
+            for index in (1..size).step_by(8) {
+                graph.gnodes.dealloc(index);
+                graph.vnodes.dealloc(index);
+            }
+            let g_slots = graph.gnodes.slot_len();
+            let v_slots = graph.vnodes.slot_len();
+            let g_live = graph.gnodes.count();
+            let v_live = graph.vnodes.count();
+            let retained = graph.degrade();
+            let limits = CodecLimits::new(1 << 24, 1 << 20, FORMAT_DEPTH, 1 << 24);
+            let bytes = encode_archive(&retained, limits).unwrap();
+            let (cause, sections) = decode_archive(&bytes, limits).unwrap();
+            let imported = DegradedGraph::<u64, u64, 8>::from_validated_sections(sections, cause).unwrap();
+            let imported_bytes = encode_archive(&imported, limits).unwrap();
+            let (redecoded_cause, redecoded) = decode_archive(&imported_bytes, limits).unwrap();
+            assert_eq!(redecoded_cause, cause);
+            assert_eq!(redecoded.g_records, imported.imported_sections().unwrap().g_records);
+            assert_eq!(redecoded.v_records, imported.imported_sections().unwrap().v_records);
+
+            let started = Instant::now();
+            for _ in 0..repetitions {
+                black_box(encode_archive(black_box(&retained), limits).unwrap());
+            }
+            let retained_ns = started.elapsed().as_nanos() / u128::try_from(repetitions).unwrap();
+            let started = Instant::now();
+            for _ in 0..repetitions {
+                black_box(encode_archive(black_box(&imported), limits).unwrap());
+            }
+            let imported_ns = started.elapsed().as_nanos() / u128::try_from(repetitions).unwrap();
+            let started = Instant::now();
+            for _ in 0..repetitions {
+                let (decoded_cause, decoded) = decode_archive(black_box(&bytes), limits).unwrap();
+                black_box(DegradedGraph::<u64, u64, 8>::from_validated_sections(decoded, decoded_cause).unwrap());
+            }
+            let decode_ns = started.elapsed().as_nanos() / u128::try_from(repetitions).unwrap();
+            writeln!(
+                measurements,
+                "archive measurement size={size} repetitions={repetitions} stored_shape={} bytes={} g_slots={g_slots} g_live={g_live} v_slots={v_slots} v_live={v_live} retained_encode_ns={retained_ns} imported_encode_ns={imported_ns} decode_ns={decode_ns}",
+                bytes[21],
+                bytes.len()
+            )
+            .unwrap();
+        }
+        std::io::stdout().lock().write_all(measurements.as_bytes()).unwrap();
+    }
+
     #[test]
     fn private_archive_round_trip_preserves_physical_records() {
         let limits = CodecLimits::new(1 << 20, 1_000, FORMAT_DEPTH, 1 << 20);
@@ -1778,7 +1934,7 @@ mod tests {
         assert_eq!(sections.value, ScalarEncoding::U64);
         assert_eq!(sections.depth, 8);
         assert_eq!(sections.plateau.is_some(), cfg!(feature = "dynamic-contour-tracking"));
-        let imported = DegradedGraph::<u64, u64, 8>::from_validated_sections(sections, cause);
+        let imported = DegradedGraph::<u64, u64, 8>::from_validated_sections(sections, cause).unwrap();
         let again = encode_archive(&imported, limits).unwrap();
         assert_eq!(again[13], 1, "requested cause tag changed after import");
         let (again_cause, again_sections) = decode_archive(&again, limits).unwrap();
@@ -1844,7 +2000,7 @@ mod tests {
             decode_archive(&archive, exact).is_ok(),
             "exact-fit archive decode was refused"
         );
-        let imported = DegradedGraph::<u64, u64, 8>::from_validated_sections(sections, cause);
+        let imported = DegradedGraph::<u64, u64, 8>::from_validated_sections(sections, cause).unwrap();
         for (name, storage) in [("live", &live), ("imported", &imported)] {
             assert!(
                 encode_archive(storage, exact).is_ok(),
@@ -1888,7 +2044,7 @@ mod tests {
             DegradationCause::Interrupted,
             "interrupted cause was decoded as requested"
         );
-        let imported = DegradedGraph::<u64, u64, 8>::from_validated_sections(sections, cause);
+        let imported = DegradedGraph::<u64, u64, 8>::from_validated_sections(sections, cause).unwrap();
         let again = encode_archive(&imported, limits).unwrap();
         assert_eq!(again[13], 2, "interrupted cause tag changed after import");
         assert_eq!(decode_archive(&again, limits).unwrap().0, DegradationCause::Interrupted);
@@ -1999,7 +2155,7 @@ mod tests {
         assert!(decoded.is_ok(), "required zero pointer was refused");
         let (cause, imported) = decoded.unwrap();
         assert_eq!(&imported.v_records[33..37], &[0; 4], "required zero pointer was refused");
-        let retained = DegradedGraph::<u64, u64, 8>::from_validated_sections(imported, cause);
+        let retained = DegradedGraph::<u64, u64, 8>::from_validated_sections(imported, cause).unwrap();
         let encoded = encode_archive(&retained, limits).unwrap();
         let (_, again) = decode_archive(&encoded, limits).unwrap();
         assert_eq!(&again.v_records[33..37], &[0; 4], "required zero pointer was repaired");
@@ -2024,6 +2180,95 @@ mod tests {
         assert_eq!(imported.value, ScalarEncoding::F64, "value width changed");
         assert_eq!(imported.evidence.first(), Some(&3), "binary64 evidence shape changed");
         assert_eq!(imported.depth, 8);
+    }
+
+    #[test]
+    fn typed_archive_installation_checks_all_parameters() {
+        let limits = CodecLimits::new(1 << 20, 1_000, FORMAT_DEPTH, 1 << 20);
+        let graph = GvGraph::<f32, f64, 8>::new(Config {
+            split_threshold: 2.0,
+            depth_create: 3,
+            depth_evict: 6,
+            budget: None,
+            alpha_relax: 0.75,
+            bounded_eviction: true,
+        });
+        let archive = encode_archive(&graph.degrade(), limits).unwrap();
+        let sections = || decode_archive(&archive, limits).unwrap().1;
+        assert!(
+            DegradedGraph::<f32, f64, 8>::from_validated_sections(sections(), DegradationCause::Requested).is_ok(),
+            "matching typed archive was refused"
+        );
+        assert_eq!(
+            DegradedGraph::<u64, f64, 8>::from_validated_sections(sections(), DegradationCause::Requested).err(),
+            Some(CodecError::IncompatibleType),
+            "coordinate type mismatch was accepted"
+        );
+        assert_eq!(
+            DegradedGraph::<f32, u64, 8>::from_validated_sections(sections(), DegradationCause::Requested).err(),
+            Some(CodecError::IncompatibleType),
+            "value type mismatch was accepted"
+        );
+        assert_eq!(
+            DegradedGraph::<f32, f64, 9>::from_validated_sections(sections(), DegradationCause::Requested).err(),
+            Some(CodecError::IncompatibleType),
+            "domain depth mismatch was accepted"
+        );
+        assert_eq!(
+            DegradedGraph::<Bomb, u64, 8>::from_validated_sections(sections(), DegradationCause::Requested).err(),
+            Some(CodecError::UnsupportedEncoding),
+            "unsupported coordinate was masked by a value mismatch"
+        );
+        assert_eq!(
+            DegradedGraph::<u64, Bomb, 8>::from_validated_sections(sections(), DegradationCause::Requested).err(),
+            Some(CodecError::UnsupportedEncoding),
+            "unsupported value was masked by a coordinate mismatch"
+        );
+    }
+
+    #[cfg(feature = "dynamic-contour-tracking")]
+    #[test]
+    fn contour_build_retains_featureless_archive() {
+        let limits = CodecLimits::new(1 << 20, 1_000, FORMAT_DEPTH, 1 << 20);
+        let graph = GvGraph::<u64, u64, 8>::new(Config {
+            split_threshold: 2,
+            depth_create: 3,
+            depth_evict: 6,
+            budget: None,
+            alpha_relax: 0.75,
+            bounded_eviction: true,
+        });
+        let mut archive = encode_archive(&graph.degrade(), limits).unwrap();
+        let mut cursor = Cursor::new(&archive);
+        cursor.take(24).unwrap();
+        let mut plateau_start = None;
+        for _ in 0..archive[23] {
+            let start = cursor.offset;
+            let tag = cursor.u8().unwrap();
+            let length = usize::try_from(cursor.u64().unwrap()).unwrap();
+            cursor.take(length).unwrap();
+            if tag == 8 {
+                plateau_start = Some(start);
+            }
+        }
+        archive.truncate(plateau_start.unwrap());
+        archive[21] = 0;
+        archive[23] = 6;
+        let decoded = decode_archive(&archive, limits);
+        assert!(decoded.is_ok(), "contour build refused known featureless archive");
+        let (cause, sections) = decoded.unwrap();
+        assert!(sections.plateau.is_none(), "absent contour storage was invented");
+        let imported = DegradedGraph::<u64, u64, 8>::from_validated_sections(sections, cause).unwrap();
+        let reencoded = encode_archive(&imported, limits).unwrap();
+        assert_eq!(
+            (reencoded[21], reencoded[23]),
+            (0, 6),
+            "featureless shape changed on re-encode"
+        );
+        assert!(
+            decode_archive(&reencoded, limits).is_ok(),
+            "retained featureless archive became invalid"
+        );
     }
 
     fn round_trip<T: Copy + 'static>(value: T, kind: ScalarEncoding, expected: &[u8]) {
@@ -2155,6 +2400,45 @@ mod tests {
         let mut output = bounded_output(1, LIMITS).unwrap();
         assert_eq!(output.write(&[1, 2]), Err(CodecError::Internal));
         assert_eq!(output.finish(), Err(CodecError::Internal));
+    }
+
+    #[test]
+    fn section_count_matches_frames() {
+        let mut frame = frame();
+        frame[23] = 1;
+        assert_eq!(
+            validate_envelope(&frame, LIMITS),
+            Err(CodecError::Truncated),
+            "section count larger than frames was not truncated"
+        );
+        frame.extend([1]);
+        frame.extend(0_u64.to_le_bytes());
+        let parsed = validate_envelope(&frame, LIMITS).unwrap();
+        assert_eq!(parsed.payloads[0], Some(&[][..]), "section payload table changed");
+        frame[23] = 0;
+        assert_eq!(
+            validate_envelope(&frame, LIMITS),
+            Err(CodecError::MalformedEnvelope),
+            "section count smaller than frames was accepted"
+        );
+    }
+
+    #[test]
+    fn precharged_output_requires_exact_accounting() {
+        let mut budget = RunningBudget::new(CodecLimits::new(10, 0, FORMAT_DEPTH, 10));
+        budget.charge_bytes(5).unwrap();
+        assert!(BoundedOutput::precharged(5, &budget).is_ok(), "charged output was refused");
+        assert_eq!(
+            BoundedOutput::precharged(6, &budget).err(),
+            Some(CodecError::Internal),
+            "uncharged output capacity was accepted"
+        );
+        budget.allocation += 1;
+        assert_eq!(
+            BoundedOutput::precharged(5, &budget).err(),
+            Some(CodecError::Internal),
+            "uncharged allocation capacity was accepted"
+        );
     }
 
     #[test]
@@ -2650,7 +2934,7 @@ mod tests {
             LIMITS,
         )
         .unwrap();
-        let degraded = DegradedGraph::<u64, u64, 8>::from_validated_sections(sections, DegradationCause::Interrupted);
+        let degraded = DegradedGraph::<u64, u64, 8>::from_validated_sections(sections, DegradationCause::Interrupted).unwrap();
         let owner = GraphOwner::from_degraded(degraded);
         assert!(owner.ready().is_none(), "imported bytes acquired a ready graph");
         assert_eq!(owner.degraded().unwrap().cause(), DegradationCause::Interrupted);
@@ -2705,10 +2989,9 @@ mod tests {
             LIMITS,
         )
         .unwrap();
-        let owner = GraphOwner::from_degraded(DegradedGraph::<u64, u64, 8>::from_validated_sections(
-            sections,
-            DegradationCause::Interrupted,
-        ));
+        let owner = GraphOwner::from_degraded(
+            DegradedGraph::<u64, u64, 8>::from_validated_sections(sections, DegradationCause::Interrupted).unwrap(),
+        );
         assert!(owner.ready().is_none(), "feature-bearing import became ready");
         let GraphOwnership::Degraded(degraded) = owner.into_inner() else {
             panic!("feature-bearing import was extracted as ready storage");
@@ -2961,6 +3244,20 @@ mod tests {
             alpha_relax: 0.75,
             bounded_eviction: true,
         });
+        #[cfg(feature = "dynamic-contour-tracking")]
+        let coordinate_graph = GvGraph::<Bomb, u64, 8>::new(Config {
+            split_threshold: 2,
+            depth_create: 3,
+            depth_evict: 6,
+            budget: None,
+            alpha_relax: 0.75,
+            bounded_eviction: true,
+        });
+        #[cfg(feature = "dynamic-contour-tracking")]
+        assert!(
+            !coordinate_graph.plateaus.is_empty(),
+            "custom coordinate fixture has no contour records"
+        );
         assert!(
             matches!(
                 armed_call(|| encode_g_records(&gnodes.physical(), LIMITS)),
@@ -2996,6 +3293,14 @@ mod tests {
                 Ok(Err(CodecError::UnsupportedEncoding))
             ),
             "contour section invoked a custom operation"
+        );
+        #[cfg(feature = "dynamic-contour-tracking")]
+        assert!(
+            matches!(
+                armed_call(|| encode_plateau_state(&coordinate_graph, LIMITS)),
+                Ok(Err(CodecError::UnsupportedEncoding))
+            ),
+            "contour coordinate role invoked a custom operation"
         );
     }
 

@@ -125,19 +125,20 @@ impl<C: Coordinate, V: Accumulator, const N: u32> DegradedGraph<C, V, N> {
         }
     }
 
-    /// Install validated section bytes without constructing a navigable graph.
+    /// Install matching validated bytes without constructing a navigable graph.
     #[cfg(test)]
-    pub(crate) const fn from_validated_sections(
+    pub(crate) fn from_validated_sections(
         sections: crate::persistence::ValidatedSections,
         cause: DegradationCause,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, crate::persistence::CodecError> {
+        sections.ensure_type::<C, V, N>()?;
+        Ok(Self {
             storage: DegradedStorage {
                 live: None,
                 imported: Some(sections),
             },
             cause,
-        }
+        })
     }
 
     /// Borrow live retained storage only when this is the live representation.
