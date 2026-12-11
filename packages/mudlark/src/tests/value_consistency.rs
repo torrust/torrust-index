@@ -88,11 +88,16 @@
 //! | [`absorption_counts_deposit_and_production_folds`] | A rounded deposit and required folds count their performed additions, while C07 adds none |
 //! | [`opaque_absorption_refolds_current_paths`] | A regrouping-sensitive carrier refreshes G ancestors, V copies and plateau bases |
 //! | [`absorption_refold_refuses_unavailable_current_grouping`] | An unqualified rounded carrier reports the required G fold failure after transfer |
+//! | [`float_c12_undefined_return_is_mismatch`] | A corrupted NaN return differs from a defined carrier replay |
+//! | [`float_c12_undefined_reference_is_indeterminate`] | Undefined rounded reference arithmetic retains a reason without a violation |
+//! | [`opaque_c12_replay_is_indeterminate`] | An opaque ledger declines carrier sum certification |
 
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::invariants::{ConsistencyOutcome, InvariantReport, assert_invariants, assess};
+#[cfg(debug_assertions)]
+use crate::traits::RoundedOverlapCarrier;
 use crate::traits::consistency::private::SealedPolicy;
 use crate::traits::consistency::{FloatEvidence, RelationKind, checked_fold, policy_permit};
 use crate::traits::{Accumulator, Attenuatable, Exact, Inspectable, Observation, Opaque, SignedF64, ValueDomain};
@@ -3538,9 +3543,92 @@ fn float_c12_detects_one_corrupted_cross_energy() {
     let graph = float_consumer_graph();
     let first = *graph.plateaus().keys().next().expect("plateau");
     let end = crate::BasisEdge(crate::Endpoint::Value(256u64));
-    let mut contour = graph.contour_range(first, end).expect("contour");
+    let provider = crate::F64Overlap;
+    let mut contour = graph.contour_range_with_rounded(first, end, &provider).expect("contour");
     contour.cross_plateau_energy += 1e-14;
-    crate::contour_range::debug_assert_contour_range_invariants(&contour);
+    let report = crate::contour_range::assess_contour_overlap(
+        &contour,
+        |value| provider.embed(value),
+        |left, right| <crate::F64Overlap as RoundedOverlapCarrier<f64>>::checked_sub(&provider, left, right),
+    );
+    crate::invariants::emit_mutation_report(&report, "contour overlap");
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn float_c12_unavailable_reference_is_indeterminate() {
+    let graph = float_consumer_graph();
+    let first = *graph.plateaus().keys().next().expect("plateau");
+    let end = crate::BasisEdge(crate::Endpoint::Value(256u64));
+    let contour = graph
+        .contour_range_with_rounded(first, end, &crate::F64Overlap)
+        .expect("contour");
+    let report = crate::contour_range::assess_contour_overlap(&contour, Some, |_, _| None);
+    assert_eq!(report.violations, Vec::<String>::new());
+    assert!(matches!(
+        &report.assessments[0].outcome,
+        ConsistencyOutcome::Indeterminate(reason) if reason == "cross overlap subtraction is not representable"
+    ));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn float_c12_undefined_return_is_mismatch() {
+    let graph = float_consumer_graph();
+    let first = *graph.plateaus().keys().next().expect("plateau");
+    let end = crate::BasisEdge(crate::Endpoint::Value(256u64));
+    let provider = crate::F64Overlap;
+    let mut contour = graph.contour_range_with_rounded(first, end, &provider).expect("contour");
+    contour.cross_plateau_energy = f64::NAN;
+    let report = crate::contour_range::assess_contour_overlap(
+        &contour,
+        |value| provider.embed(value),
+        |left, right| <crate::F64Overlap as RoundedOverlapCarrier<f64>>::checked_sub(&provider, left, right),
+    );
+    assert_eq!(report.assessments[0].outcome, ConsistencyOutcome::Mismatch);
+    assert_eq!(report.violations.len(), 1);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn float_c12_undefined_reference_is_indeterminate() {
+    let contour = crate::ContourRange::<u64, f64, f64> {
+        start: 0,
+        end: crate::Endpoint::Value(16),
+        basis: Vec::new(),
+        energy: f64::INFINITY,
+        exact_energy: f64::INFINITY,
+        plateau_energy: f64::INFINITY,
+        cross_plateau_energy: f64::NAN,
+        plateau_count: 0,
+    };
+    let report = crate::contour_range::assess_contour_overlap(&contour, Some, |left, right| Some(left - right));
+    assert_eq!(report.violations, Vec::<String>::new());
+    assert_eq!(
+        report.assessments[0].outcome,
+        ConsistencyOutcome::Indeterminate("undefined rounded overlap reference".to_string())
+    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn opaque_c12_replay_is_indeterminate() {
+    let contour = crate::ContourRange::<u64, OpaqueFloat, f64> {
+        start: 0,
+        end: crate::Endpoint::Value(16),
+        basis: Vec::new(),
+        energy: OpaqueFloat(2.0),
+        exact_energy: OpaqueFloat(2.0),
+        plateau_energy: 1.0,
+        cross_plateau_energy: 1.0,
+        plateau_count: 0,
+    };
+    let report = crate::contour_range::assess_contour_overlap(&contour, |value| Some(value.0), |left, right| Some(left - right));
+    assert_eq!(report.violations, Vec::<String>::new());
+    assert_eq!(
+        report.assessments[0].outcome,
+        ConsistencyOutcome::Indeterminate("opaque sum relation".to_string())
+    );
 }
 
 #[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]

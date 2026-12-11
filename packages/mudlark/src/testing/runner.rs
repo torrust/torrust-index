@@ -21,8 +21,9 @@ pub type SoftErrors = Vec<(usize, InvariantReport)>;
 
 fn print_indeterminate(report: &InvariantReport) {
     for finding in &report.assessments {
-        if matches!(finding.outcome, crate::ConsistencyOutcome::Indeterminate(_)) {
-            eprintln!("{finding:?}");
+        match &finding.outcome {
+            crate::ConsistencyOutcome::Indeterminate(_) => eprintln!("{finding:?}"),
+            crate::ConsistencyOutcome::Equal | crate::ConsistencyOutcome::WithinBound | crate::ConsistencyOutcome::Mismatch => {}
         }
     }
 }

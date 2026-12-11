@@ -841,12 +841,14 @@ fn step_9_energy_additivity(g: &GvGraph<u64, u64, 3>) {
     let mut tested = 0;
     for i in 0..eps.len() {
         for j in (i + 1)..eps.len() {
-            let cr = g.contour_range(eps[i], eps[j]).expect("valid lattice pair");
+            let cr = g
+                .contour_range_with_exact(eps[i], eps[j], &torrust_mudlark::I128Overlap)
+                .expect("valid lattice pair");
 
             // §CR M-10.4: energy = plateau_energy + cross_plateau_energy
             assert_eq!(
-                cr.energy,
                 cr.plateau_energy + cr.cross_plateau_energy,
+                i128::from(cr.energy),
                 "identity failed for [{}, {})",
                 eps[i].0,
                 eps[j].0,
@@ -886,8 +888,12 @@ fn step_10_contour_range_energy(g: &GvGraph<u64, u64, 3>) {
 
     for i in 0..eps.len() {
         for j in (i + 1)..eps.len() {
-            let full = g.contour_range(eps[i], eps[j]).unwrap();
-            let lite = g.contour_range_energy(eps[i], eps[j]).expect("same endpoints should work");
+            let full = g
+                .contour_range_with_exact(eps[i], eps[j], &torrust_mudlark::I128Overlap)
+                .unwrap();
+            let lite = g
+                .contour_range_energy_with_exact(eps[i], eps[j], &torrust_mudlark::I128Overlap)
+                .expect("same endpoints should work");
 
             assert_eq!(full.energy, lite.energy);
             assert_eq!(full.exact_energy, lite.exact_energy);

@@ -1248,6 +1248,9 @@ pub mod private {
         fn radius_assess_allowed(_: super::PolicyPermit, _: &Self::Evidence, _: RelationKind) -> bool {
             false
         }
+        fn overlap_replay_certified(_: super::PolicyPermit) -> bool {
+            true
+        }
         fn assess(
             _: super::PolicyPermit,
             expected: V,
@@ -1329,6 +1332,9 @@ pub mod private {
         type Radius = Erased;
         type PlateauRadii<C: crate::Coordinate> = Erased;
         fn needs_restoration_scan(_: super::PolicyPermit) -> bool {
+            false
+        }
+        fn overlap_replay_certified(_: super::PolicyPermit) -> bool {
             false
         }
         fn new_evidence(_: super::PolicyPermit) -> Self::Evidence {

@@ -1,7 +1,7 @@
 # ADR-M-020: Range Query Design
 
-**Status:** Decided  
-**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+**Status:** Implemented
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below is implemented: required partial-range additions are checked in their performed grouping and can explicitly refuse.
 
 **Date:** 2026-02-26  
 **Updated:** 2026-12-06

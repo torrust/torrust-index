@@ -30,7 +30,10 @@ use crate::vnode::VKind;
 type Evidence<V> = <<V as Accumulator>::Consistency as SealedPolicy<V>>::Evidence;
 
 /// Assessment of one value relation.
+///
+/// This enum is non-exhaustive; external matches need a wildcard arm.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ConsistencyOutcome {
     /// Native values agree.
     Equal,
@@ -38,10 +41,6 @@ pub enum ConsistencyOutcome {
     WithinBound,
     /// Certified values disagree.
     Mismatch,
-    /// Reserved for independently established arithmetic invalidity. The
-    /// current checker does not construct this variant: unavailable reference
-    /// arithmetic yields `Indeterminate` instead.
-    InvalidArithmetic(String),
     /// The available evidence cannot establish the relation, including when
     /// an independent reference fold has an unrepresentable intermediate.
     Indeterminate(String),
@@ -81,11 +80,11 @@ pub(crate) fn assess<V: Accumulator>(
     let outcome = <V::Consistency as SealedPolicy<V>>::assess(policy_permit(), expected, actual, evidence, stages, kind);
     let bounds = <V::Consistency as SealedPolicy<V>>::bound_context(policy_permit(), expected, actual, evidence, stages, kind);
     let context = format!("expected={expected:?}, actual={actual:?}, stages={stages}, evidence={evidence:?}, {bounds}");
-    if matches!(
-        outcome,
-        ConsistencyOutcome::Mismatch | ConsistencyOutcome::InvalidArithmetic(_)
-    ) {
-        report.violations.push(format!("{site}: {context}: {outcome:?}"));
+    match &outcome {
+        ConsistencyOutcome::Mismatch => {
+            report.violations.push(format!("{site}: {context}: {outcome:?}"));
+        }
+        ConsistencyOutcome::Equal | ConsistencyOutcome::WithinBound | ConsistencyOutcome::Indeterminate(_) => {}
     }
     report.assessments.push(ConsistencyFinding { site, context, outcome });
 }
@@ -116,23 +115,41 @@ pub(crate) fn assess_tracked<V: Accumulator>(
         stages,
         kind,
     );
-    let outcome = intersection.unwrap_or_else(|| match (&count_outcome, &radius_outcome) {
-        (ConsistencyOutcome::Mismatch | ConsistencyOutcome::InvalidArithmetic(_), _) => count_outcome,
-        (_, Some(ConsistencyOutcome::Mismatch)) => ConsistencyOutcome::Mismatch,
-        (ConsistencyOutcome::Indeterminate(_), Some(radius)) => radius.clone(),
-        (ConsistencyOutcome::WithinBound, Some(ConsistencyOutcome::Equal)) => ConsistencyOutcome::Equal,
-        _ => count_outcome,
+    let outcome = intersection.unwrap_or_else(|| match &count_outcome {
+        ConsistencyOutcome::Mismatch => ConsistencyOutcome::Mismatch,
+        ConsistencyOutcome::Indeterminate(_) => radius_outcome.as_ref().map_or_else(
+            || count_outcome.clone(),
+            |radius| match radius {
+                ConsistencyOutcome::Equal => ConsistencyOutcome::Equal,
+                ConsistencyOutcome::WithinBound => ConsistencyOutcome::WithinBound,
+                ConsistencyOutcome::Mismatch => ConsistencyOutcome::Mismatch,
+                ConsistencyOutcome::Indeterminate(reason) => ConsistencyOutcome::Indeterminate(reason.clone()),
+            },
+        ),
+        ConsistencyOutcome::WithinBound => match &radius_outcome {
+            Some(ConsistencyOutcome::Mismatch) => ConsistencyOutcome::Mismatch,
+            Some(ConsistencyOutcome::Equal) => ConsistencyOutcome::Equal,
+            Some(ConsistencyOutcome::WithinBound | ConsistencyOutcome::Indeterminate(_)) | None => {
+                ConsistencyOutcome::WithinBound
+            }
+        },
+        ConsistencyOutcome::Equal => match &radius_outcome {
+            Some(ConsistencyOutcome::Mismatch) => ConsistencyOutcome::Mismatch,
+            Some(ConsistencyOutcome::Equal | ConsistencyOutcome::WithinBound | ConsistencyOutcome::Indeterminate(_)) | None => {
+                ConsistencyOutcome::Equal
+            }
+        },
     });
     let bounds =
         <V::Consistency as SealedPolicy<V>>::bound_context(policy_permit(), expected_value, actual_value, evidence, stages, kind);
     let context = format!(
         "expected={expected_value:?}, actual={actual_value:?}, stages={stages}, evidence={evidence:?}, {bounds}, expected_radius={expected_radius:?}, actual_radius={actual_radius:?}, radius_outcome={radius_outcome:?}"
     );
-    if matches!(
-        outcome,
-        ConsistencyOutcome::Mismatch | ConsistencyOutcome::InvalidArithmetic(_)
-    ) {
-        report.violations.push(format!("{site}: {context}: {outcome:?}"));
+    match &outcome {
+        ConsistencyOutcome::Mismatch => {
+            report.violations.push(format!("{site}: {context}: {outcome:?}"));
+        }
+        ConsistencyOutcome::Equal | ConsistencyOutcome::WithinBound | ConsistencyOutcome::Indeterminate(_) => {}
     }
     report.assessments.push(ConsistencyFinding { site, context, outcome });
 }
@@ -233,8 +250,11 @@ fn ancestor_name(depth: usize) -> String {
 pub fn assert_invariants<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(graph: &GvGraph<C, V, N>) {
     let report = check_all_invariants(graph);
     for finding in &report.assessments {
-        if matches!(finding.outcome, ConsistencyOutcome::Indeterminate(_)) {
-            let _write_result = writeln!(std::io::stderr().lock(), "{finding:?}");
+        match &finding.outcome {
+            ConsistencyOutcome::Indeterminate(_) => {
+                let _write_result = writeln!(std::io::stderr().lock(), "{finding:?}");
+            }
+            ConsistencyOutcome::Equal | ConsistencyOutcome::WithinBound | ConsistencyOutcome::Mismatch => {}
         }
     }
     if !report.violations.is_empty() {
@@ -674,11 +694,12 @@ fn check_g_i4_entry_consistency<C: Coordinate, V: Accumulator + Inspectable, con
                 RelationKind::Copy,
                 report,
             );
-            if matches!(
-                report.assessments.last().map(|finding| &finding.outcome),
-                Some(ConsistencyOutcome::Mismatch | ConsistencyOutcome::InvalidArithmetic(_))
-            ) {
-                errors.push(format!("C02: G-node {idx} entry intensity differs from own"));
+            match report.assessments.last().map(|finding| &finding.outcome) {
+                Some(ConsistencyOutcome::Mismatch) => {
+                    errors.push(format!("C02: G-node {idx} entry intensity differs from own"));
+                }
+                Some(ConsistencyOutcome::Equal | ConsistencyOutcome::WithinBound | ConsistencyOutcome::Indeterminate(_))
+                | None => {}
             }
             if g.own_pair().parts().1 != v.intensity_pair().parts().1 {
                 let finding = format!("C02: G-node {idx} entry radius differs from own leaf radius");
@@ -736,11 +757,12 @@ fn check_v_i1_structural_sum<C: Coordinate, V: Accumulator + Inspectable, const 
                     RelationKind::Copy
                 };
                 assess("C03", cached_int, actual_int, evidence, 0, kind, report);
-                if matches!(
-                    report.assessments.last().map(|finding| &finding.outcome),
-                    Some(ConsistencyOutcome::Mismatch | ConsistencyOutcome::InvalidArithmetic(_))
-                ) {
-                    errors.push(format!("C03: V-node {idx} child {i} cached intensity differs"));
+                match report.assessments.last().map(|finding| &finding.outcome) {
+                    Some(ConsistencyOutcome::Mismatch) => {
+                        errors.push(format!("C03: V-node {idx} child {i} cached intensity differs"));
+                    }
+                    Some(ConsistencyOutcome::Equal | ConsistencyOutcome::WithinBound | ConsistencyOutcome::Indeterminate(_))
+                    | None => {}
                 }
                 if children.intensity_pair(i).parts().1 != actual_child.intensity_pair().parts().1 {
                     let finding = format!("C03: V-node {idx} child {i} cached radius differs");

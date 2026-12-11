@@ -72,6 +72,8 @@
 //! | [`catches_depth_gate_violation`] | D-I3 (depth gate ordering) |
 //! | [`catches_hard_budget_violation`] | hard budget (ADR-M-018) |
 
+#[cfg(debug_assertions)]
+use crate::ExactOverlapCarrier;
 use crate::GvGraph;
 use crate::invariants::check_all_invariants;
 use crate::testing::{Plan, budget_config, default_config, run};
@@ -459,9 +461,15 @@ fn catches_contour_cross_replay() {
     let g = complex_graph();
     let first = *g.plateaus().keys().next().expect("plateau");
     let end = crate::BasisEdge(crate::Endpoint::Value(256u64));
-    let mut contour = g.contour_range(first, end).expect("contour");
+    let provider = crate::I128Overlap;
+    let mut contour = g.contour_range_with_exact(first, end, &provider).expect("contour");
     contour.cross_plateau_energy += 1;
-    crate::contour_range::debug_assert_contour_range_invariants(&contour);
+    let report = crate::contour_range::assess_contour_overlap(
+        &contour,
+        |value| provider.embed(value),
+        |left, right| <crate::I128Overlap as ExactOverlapCarrier<u64>>::checked_sub(&provider, left, right),
+    );
+    crate::invariants::emit_mutation_report(&report, "contour overlap");
 }
 
 #[cfg(all(debug_assertions, feature = "dynamic-contour-tracking"))]
