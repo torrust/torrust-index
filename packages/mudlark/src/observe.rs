@@ -63,6 +63,8 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// governance guard and use native comparison. A required G, V or plateau fold
     /// can panic in every build profile after the first write if an intermediate
     /// is unrepresentable; earlier writes remain and the graph stays interrupted.
+    /// An addressability or arena-capacity refusal panics with
+    /// `graph allocation refused: <reason>` after arming and leaves the graph interrupted.
     /// Budget eviction can also refuse an unrepresentable absorption deposit
     /// after observation has armed; the graph then stays interrupted.
     /// A finite represented-leaf comparison can panic if its tree is

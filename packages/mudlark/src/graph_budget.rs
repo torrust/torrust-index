@@ -158,6 +158,8 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// An unfinished nonnegative repair at its defensive ceiling or a
     /// structural resolver failure panics with a declared repair message in every build profile;
     /// an armed batch remains interrupted.
+    /// An arena-capacity refusal panics with `graph allocation refused: <reason>`;
+    /// after arming, any earlier writes remain and the graph stays interrupted.
     ///
     /// # Examples
     ///

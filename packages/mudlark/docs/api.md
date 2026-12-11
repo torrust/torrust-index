@@ -707,11 +707,15 @@ parameter), `g_root()`, `gnode_info()`, `gnode_children()`,
 and `BasisElement.gnode_id`.
 
 The generation counter detects stale handles after arena slot reuse.
+The public G-node arena retires a slot after its final generation is removed,
+so no previously issued slot generation recurs. The internal V-node arena
+continues to reuse slots. An out-of-range public slot follows the consuming
+method's non-live-handle result without consulting a fabricated generation.
 Any consuming method panics with a diagnostic message if the
 generation does not match the slot's current generation.
 
-**Size:** 8 bytes. `Option<GNodeId>` is 12 bytes (no niche
-optimisation on `generation`). The internal hot paths use the
+**Size:** 8 bytes. `Option<GNodeId>` is also 8 bytes, using the
+`NonZeroU32` index niche. The internal hot paths use the
 4-byte `GSlotPointer` (`pub(crate)`) — `GNodeId` exists only at
 the API boundary.
 
@@ -740,8 +744,9 @@ Neither is re-exported from the crate root.
 > an arbitrary index could mint a handle that bypasses validation — is
 > real but already mitigated: every consuming method (`gnode_info`,
 > `is_ancestor_of`, `decay`) validates the handle against the arena's
-> generation counter and occupancy bitmap, panicking on stale or
-> fabricated handles. The handle is an opaque index + generation, not
+> generation counter and occupancy bitmap, panicking on a stale generation
+> while following each consuming method's non-live-handle contract for an
+> unknown slot. The handle is an opaque index + generation, not
 > a capability token. Refusing to serialize it would force callers to
 > use the `#[doc(hidden)]` `from_parts()`/`index()`/`generation()`
 > triple manually — strictly worse ergonomics for the same trust
@@ -924,7 +929,7 @@ asymptotic cost at a glance.
 5. `#[doc(hidden)]` — available but not part of the stable surface.
 6. Requires `dynamic-contour-tracking` feature (enabled by default).
 7. **Bound abbreviations:** `Insp` = `Inspectable`, `Att` = `Attenuatable`, `Pror` = `Proratable`, `Weigh` = `Weighable`. All methods additionally require the struct-level `V: Accumulator` bound.
-8. $O(G_{\max})$ applies to `semi_internal_count` alone: it scans the G-node arena instead of reading a maintained counter, because the transitions that create and destroy a semi-internal node are spread across splitting, eviction and legacy promotion. The scan visits every slot the arena has allocated and filters on occupancy, and freed slots are kept on a free list for reuse rather than released, so $G_{\max}$ is the arena's slot length — the high-water mark of the live G-node count — and not the current population: a graph that has shrunk through eviction still pays for its peak. The current `budget` field alone does not establish an every-instant hard ceiling; the selected admission rule will bound the peak when an effective hard limit is present. Every other accessor is a field or counter read in $O(1)$.
+8. $O(G_{\max})$ applies to `semi_internal_count` alone: it scans the G-node arena instead of reading a maintained counter, because the transitions that create and destroy a semi-internal node are spread across splitting, eviction and legacy promotion. The scan visits every physical slot and filters on occupancy. Reusable slots remain on a free list; retired public-handle slots remain physical and may make $G_{\max}$ exceed the high-water mark of live G-nodes over an exhausting lifetime. The current `budget` field alone does not establish an every-instant hard ceiling, and a live-node ceiling alone cannot bound cumulative retirement. Every other accessor is a field or counter read in $O(1)$.
 
 #### Construction
 
@@ -1421,7 +1426,7 @@ values, which start at their `Config` counterparts and may diverge
 after budget-driven depth-gate adjustment (§IDEA M-7.4).
 `depth_buffer` is invariant — fixed at construction.
 
-`semi_internal_count` returns the number of G-nodes carrying exactly one G-child. These are the half-subdivided cells of the observation-receiving contour: the half that was never subdivided still accumulates locally, so the node is a cell in its own right as well as an ancestor. It is the one accessor that scans rather than reads, because splitting, eviction and legacy promotion all move nodes into and out of that state and a counter threaded through every one of those sites would have to be correct at all of them to be trustworthy at any. The scan visits every slot the G-node arena has allocated and filters on occupancy, and freed slots are kept on a free list for reuse rather than released, so it is linear in the arena's slot length — the high-water mark of the live node count — and not in the current population: a graph that has shrunk through eviction still pays for its peak. The selected effective hard limit bounds that peak by creation admission; the current `budget` field alone does not establish this every-instant bound.
+`semi_internal_count` returns the number of G-nodes carrying exactly one G-child. These are the half-subdivided cells of the observation-receiving contour: the half that was never subdivided still accumulates locally, so the node is a cell in its own right as well as an ancestor. It is the one accessor that scans rather than reads, because splitting, eviction and legacy promotion all move nodes into and out of that state and a counter threaded through every one of those sites would have to be correct at all of them to be trustworthy at any. The scan visits every physical G-node slot and filters on occupancy. Reusable slots remain on a free list; retired public-handle slots remain physical and may make the arena's slot length exceed the high-water mark of the live node count. The current `budget` field alone does not establish an every-instant bound, and the selected live-node ceiling alone cannot bound cumulative retirement.
 
 `structural_mutation_counts` returns the monotonic totals specified immediately below. A fresh graph starts at zero, so replacing a graph opens a new counter epoch — callers that report interval deltas snapshot the value right after construction or replacement, otherwise the replacement itself reads as a collapse to zero.
 
@@ -1570,6 +1575,8 @@ same-thread callback mutations use separate count frames. After a caught
 committed mutation panic, partial writes are not rolled back. The current mutable API marks the graph interrupted before its first commit write under every policy and permanently refuses later mutation; pre-commit validation or arithmetic refusal leaves it usable. Infallible reads, including `extract`, `extract_to`, `layers` and `layers_to`, are unsupported on an interrupted legacy graph. `GvGraph::try_reconstruct` returns `GraphNeedsRevalidation` before traversal under every policy, with no recovery operation despite that compatibility name. Retained count data cannot certify a non-ready checker snapshot; the snapshot omits count availability, including while a commit is armed. This does not make arbitrary interrupted storage safe to inspect. In the selected owning surface, every policy retains degraded ownership after a committed interruption, with no graph read or restoration operation in 2.0. A returned post-write failure and an actual unwind both leave the retained owner degraded, though only the former returns a typed result.
 
 A nonnegative repair drain without a stopping theorem refuses at its defensive iteration ceiling with `graph repair refused: incomplete nonnegative repair`; a broken post-contraction parent link refuses with `graph repair refused: structural failure: no grandparent after g-contraction`. The mutable adapter panics with these messages. A refusal after arming keeps the graph interrupted and its candidate pending. Under exact nonnegative or finite nonnegative IEEE stopping premises, the ceiling is diagnostic and repair continues; signed drains may stop at the ceiling with pending work as a diagnostic, without claiming nonnegative governance. An admitted infinite leaf does not gain the finite stopping theorem. Required structural G and V folds refuse an unavailable intermediate explicitly. Absorption also checks its receiving deposit before writing and refuses an unavailable result with `graph repair refused: absorption deposit is not representable`; the graph remains ready if eviction had not already been armed by an outer operation. An unavailable required G refold after the transfer leaves an armed graph interrupted. A custom exact-law carrier with representation gaps must provide a truthful checked addition; required repair folds and the absorption deposit do not use a wrapping or saturating `add` to bypass that check. Observation stores the value returned by `Observation::accumulate`, which for a same-type observation uses `add`; the prospective whole total is checked separately.
+
+An addressability or arena-capacity refusal panics with `graph allocation refused: <reason>` in the current mutable surface. Public mutation paths arm before allocating, so a refused allocation leaves the graph interrupted, with any earlier writes retained.
 
 A required current G refold checks each child-before-own addition, including the zero operands of absent children, before publishing that node's value and evidence. A required V fold checks current children before publishing the structural node's sum and child cache; newly assembled nodes are initialized before publication. Unavailable intermediates panic in every profile with `graph repair refused: required G fold is not representable` or `graph repair refused: required V fold is not representable`; earlier armed writes remain and the graph is interrupted. Prospective whole-total validation does not certify every later performed intermediate.
 

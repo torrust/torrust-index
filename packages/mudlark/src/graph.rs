@@ -708,7 +708,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
 
         config.validate();
 
-        let mut gnodes = Arena::new();
+        let mut gnodes = Arena::with_public_handles();
         let mut vnodes = Arena::new();
 
         // Create the root G-node covering [0, 2^N).
@@ -1051,13 +1051,16 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
 
     /// Resolve a public G-node handle to an internal slot.
     ///
-    /// Returns `None` when the slot is currently not occupied.
+    /// Returns `None` when the slot is unknown or currently not occupied.
     /// Panics when the generation does not match the slot's current
     /// generation (stale-handle detection, ADR-M-040).
     #[must_use]
     #[inline]
     pub(crate) fn resolve_gnode_id(&self, id: GNodeId, context: &str) -> Option<GSlotPointer> {
         let index = id.index();
+        if index >= self.gnodes.slot_len() {
+            return None;
+        }
         let current_generation = self.gnodes.generation(index);
         assert!(
             id.generation() == current_generation,

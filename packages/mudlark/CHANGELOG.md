@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Retire a public G-node slot after its final generation is removed, preventing an old handle identity from recurring. Public handle consumers check slot addressability before generation and occupancy; an unknown slot follows the method's non-live-handle result. Internal V slots retain reuse. Checked arena allocation refuses unrepresentable or unavailable capacity before allocator metadata changes with `graph allocation refused: …`; an armed mutation remains interrupted after that panic.
 - Capture old and new repair dependencies in every value regime, including exact and opaque carriers. Additional candidates can change a valid repair order and tree shape; Sentinel tracker counts, memory and work can rise or fall within its documented depth-dependent investment bound, and coordination can occur on different batches or not at all for a given workload. Repair order is not promised.
 - Check the performed partial-range and contour basis folds without changing their order, bound handling, or per-share cap. Remove redundant debug companion contour arithmetic; the existing contour replay checks remain.
 - Internal G/V derived values and cached child copies now move with their numerical evidence; plateau normalization and refolding update value and evidence through one owner. Public scalar layouts and count evidence remain unchanged.

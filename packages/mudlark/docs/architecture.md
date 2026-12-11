@@ -198,8 +198,8 @@ in development; compiles to bare array access in release. std-only.
 ### 3.2 Handle types
 
 `GNodeId` is the public generational handle (8 bytes: slot index +
-generation counter, ADR-M-040). `Option<GNodeId>` is 12 bytes (no
-niche optimisation on `generation`). The generation counter detects
+generation counter, ADR-M-040). `Option<GNodeId>` is 8 bytes through
+the `NonZeroU32` index niche. The generation counter detects
 stale handles after slot reuse — a mismatch panics with a diagnostic
 message.
 
