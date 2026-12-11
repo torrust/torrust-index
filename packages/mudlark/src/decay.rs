@@ -531,6 +531,9 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> M
             self.arm();
             self.commit_decay_selective(root, is_global, prepared)?;
         }
+        if let Some(target) = self.checked_maintenance_target() {
+            self.try_maintain_to(target, false)?;
+        }
         <V::Consistency as SealedPolicy<V>>::record(policy_permit(), &mut self.consistency_evidence, count_scope.finish());
         if !<V::Consistency as SealedPolicy<V>>::needs_restoration_scan(policy_permit()) {
             return Ok(());

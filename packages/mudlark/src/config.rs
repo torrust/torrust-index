@@ -68,6 +68,17 @@ impl CreationDepth {
 /// boundary; the other listed creation primitives allocate at most three.
 /// The additional four slots in the ceiling calculation are conservative
 /// allowance for that primitive batch, not a memory reservation.
+///
+/// The coherent checkpoints are the end of bootstrap, catalytic splitting,
+/// structural contraction and child restoration. At each checkpoint the
+/// connected V-tree uses at most `2*n_after-1` slots; within a primitive,
+/// bootstrap adds at most four temporary V slots, splitting three, and
+/// contraction or restoration one. A G creation is checked against the live
+/// ceiling before allocation and credited at allocation, so its coherent
+/// checkpoint has at most the admitted live G count. Retired G slots still
+/// consume physical address space: an admitted creation remains addressable
+/// while `retired <= S_G-H`, and beyond that the arena can refuse allocation
+/// independently of the live budget.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AddressableCapacity {
     g_slots: u32,

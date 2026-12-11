@@ -20,6 +20,7 @@ pub mod gtree;
 pub mod handle;
 pub mod headroom;
 pub mod invariant_self;
+pub mod maintenance;
 pub mod observe;
 pub mod pewei;
 pub mod plan_builders;

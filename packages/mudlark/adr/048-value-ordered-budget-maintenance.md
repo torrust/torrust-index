@@ -47,6 +47,8 @@ An ordinary interval starting at `n0≤L` creates at most `S0+2≤L+1` nodes. It
 
 The ordinary-interval bound does not apply to a policy-limit decrease from a larger operating target. The initial non-root-population bound still applies; a policy-setting call itself creates no nodes.
 
+A selection pass visits at most `|V|≤2n−1` V-nodes. With `k` removals, selection takes `O(k·n)` work; contraction to the root is `O(n²)`. Repair adds work under its own completion premises. The open hypothesis (C) (§IDEA M-12.9.3) is not assumed (§IDEA M-12.6).
+
 **DC-048-5 — Retained refinement.** Maintenance restores size, not persistent fine detail.
 
 For any terminal at geometric depth `d`,

@@ -340,11 +340,14 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
             self.debug_assert_plateau_mirror_consistency("POST-REBALANCE");
         }
 
-        // 7. Dynamic depth control (§IDEA M-7.1, ADR-M-017).
-        self.adjust_depth_gates();
-
-        // 8. Budget-guarded eviction (ADR-M-015, ADR-M-018).
-        self.evict_over_soft_limit()?;
+        // Checked limits maintain the current target after each repair;
+        // public legacy construction retains its depth-gated reserve path.
+        if let Some(target) = self.checked_maintenance_target() {
+            self.try_maintain_to(target, false)?;
+        } else {
+            self.adjust_depth_gates();
+            self.evict_over_soft_limit()?;
+        }
 
         // 9. [ADR-M-031] Normalize plateau map — gated behind dirty
         //    flag so it's O(1) no-op for simple observations that

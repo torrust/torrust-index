@@ -21,6 +21,8 @@ thread_local! {
     pub(crate) static PANIC_BEFORE_V_PROPAGATION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(crate) static PANIC_AFTER_EVICTION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(crate) static PANIC_DURING_EVICTION_COMPLETION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static MAINTENANCE_SELECTIONS: std::cell::RefCell<Vec<(u32, crate::handle::VSlotPointer)>> = const { std::cell::RefCell::new(Vec::new()) };
+    pub(crate) static PENDING_DURING_CHECKED_MAINTENANCE: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
 #[cfg(test)]
@@ -32,6 +34,30 @@ pub fn panic_before_v_propagation() {
 }
 
 impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N> {
+    /// Report a private checked-budget event with the committed inputs.
+    #[cfg(test)]
+    pub(crate) fn trace_checked_budget(&self, phase: &'static str, outcome: &'static str, target: Option<u32>) {
+        let Some(limits) = &self.committed_limits else { return };
+        let target = target.or_else(|| limits.soft_target());
+        tracing::info!(
+            phase,
+            outcome,
+            explicit = ?limits.explicit(),
+            policy = ?limits.policy(),
+            effective = ?limits.effective(),
+            source = ?limits.source(),
+            current_count = self.gnodes.count(),
+            target,
+            "checked budget",
+        );
+    }
+
+    /// Public construction cannot carry checked limits before activation.
+    #[cfg(not(test))]
+    pub(crate) const fn trace_checked_budget(&self, phase: &'static str, outcome: &'static str, target: Option<u32>) {
+        let _ = (self, phase, outcome, target);
+    }
+
     /// Handle new G-nodes created by `legacy_promote` during rebalance.
     ///
     /// For each new G-node:
@@ -45,10 +71,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// in a single batch.  This prevents cross-promote ordering
     /// issues when multiple legacy promotes occur in one `observe()`.
     pub(crate) fn handle_legacy_promotes(&mut self, new_gnodes: &[GSlotPointer]) {
-        #[cfg(test)]
         let counted_at_creation = self.creation_admission(false).is_checked();
-        #[cfg(not(test))]
-        let counted_at_creation = false;
         for &_new_gid in new_gnodes {
             if !counted_at_creation {
                 self.node_count += 1;
@@ -193,9 +216,12 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         let mut scope = MutationScope::new(self);
         let evicted = {
             let _span = tracing::debug_span!("check_evictions", d_evict = scope.live_depth_evict).entered();
-            scope
-                .try_evict_candidates(None, true)
-                .unwrap_or_else(|failure| scope.panic_legacy_failure(failure))
+            let result = if let Some(target) = scope.checked_maintenance_target() {
+                scope.try_maintain_to(target, true)
+            } else {
+                scope.try_evict_candidates(None, true)
+            };
+            result.unwrap_or_else(|failure| scope.panic_legacy_failure(failure))
         };
         scope.complete();
         evicted
@@ -231,6 +257,59 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
         self.try_evict_candidates(stop_at, false)
     }
 
+    /// Remove current terminals until the committed target is met, repairing
+    /// after every removal so the next selection sees the resulting topology.
+    /// With plain count and successful noncreating repair, this removes exactly
+    /// `max(0, n_entry - target)` nodes. Each selection visits at most `2n-1`
+    /// V nodes, so `k` removals use `O(k*n)` selection work; repair is extra.
+    /// An ordinary observation starting with `n0 <= target` can add at most
+    /// `S0 + 2` G nodes before maintenance, where `S0 <= n0 - 1` is its initial
+    /// semi-internal population. Thus its peak is at most `2*target + 1`,
+    /// within the committed ceiling. Maintenance itself creates no G nodes;
+    /// this interval bound does not apply to a later policy contraction.
+    /// A successful limited boundary has terminal depth at most `target - 1`
+    /// because each ancestor on that path is a distinct live G node.
+    pub(crate) fn try_maintain_to(&mut self, target: u32, own_count: bool) -> Result<u32, rebalance::RepairFailure> {
+        let count_scope = own_count.then(crate::rounding_count::Scope::begin);
+        #[cfg(test)]
+        PENDING_DURING_CHECKED_MAINTENANCE.with(|pending| {
+            let count = match crate::rounding_count::pending() {
+                crate::rounding_count::PendingCount::Count(count) => Some(count),
+                _ => None,
+            };
+            pending.set(count);
+        });
+        self.maintenance_active = true;
+        self.trace_checked_budget("maintenance", "entered", Some(target));
+        let result = (|| {
+            let mut removed = 0;
+            while self.gnodes.count() > target {
+                let entry = evict::current_terminal(self).ok_or(rebalance::RepairFailure::Structural(
+                    "no non-root terminal above maintenance target",
+                ))?;
+                #[cfg(test)]
+                MAINTENANCE_SELECTIONS.with(|selections| selections.borrow_mut().push((self.gnodes.count(), entry)));
+                evict::try_evict_tip(self, entry)?;
+                removed += 1;
+                self.try_finish_eviction_repair(true)?;
+            }
+            // A queue may be pending even when no removal is required.
+            self.try_finish_eviction_repair(false)?;
+            Ok(removed)
+        })();
+        self.maintenance_active = false;
+        if let (Ok(_), Some(scope)) = (&result, count_scope) {
+            self.arm();
+            <V::Consistency as SealedPolicy<V>>::record(policy_permit(), &mut self.consistency_evidence, scope.finish());
+        }
+        self.trace_checked_budget(
+            "maintenance",
+            if result.is_ok() { "completed" } else { "refused" },
+            Some(target),
+        );
+        result
+    }
+
     /// Shared implementation for bounded and unbounded eviction.
     ///
     /// Two-phase collect-then-evict (ADR-M-015):
@@ -242,66 +321,87 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
     #[allow(clippy::too_many_lines)]
     fn try_evict_candidates(&mut self, stop_at: Option<usize>, own_count: bool) -> Result<u32, rebalance::RepairFailure> {
         let count_scope = own_count.then(crate::rounding_count::Scope::begin);
+        self.maintenance_active = true;
         let candidates = evict::scan_for_candidates(self);
         let _span = tracing::debug_span!("evict_batch", candidate_count = candidates.len(),).entered();
         let mut evicted: u32 = 0;
 
-        for v_id in candidates {
-            // Budget-bounded early exit.
-            if let Some(limit) = stop_at
-                && evicted as usize >= limit
-            {
-                break;
+        let result: Result<(), rebalance::RepairFailure> = (|| {
+            for v_id in candidates {
+                // Budget-bounded early exit.
+                if let Some(limit) = stop_at
+                    && evicted as usize >= limit
+                {
+                    break;
+                }
+
+                // Re-verify eligibility: the slot may have been
+                // invalidated by a prior eviction in this batch.
+                if !self.vnodes.is_occupied(v_id.index()) {
+                    continue;
+                }
+                let eligible_entry = matches!(
+                    &self.vnodes.get(v_id.index()).kind,
+                    crate::vnode::VKind::Entry { gnode, is_evictable: true, .. } if *gnode != self.g_root
+                );
+                if !eligible_entry {
+                    continue;
+                }
+                // Depth may have changed due to V-tree mutations. Keep
+                // revalidation read-only until this candidate commits.
+                let depth = vtree::v_depth_uncached(&self.vnodes, v_id);
+                if depth <= self.live_depth_evict {
+                    continue;
+                }
+
+                evict::try_evict_tip(self, v_id)?;
+                evicted += 1;
+
+                #[cfg(test)]
+                assert!(
+                    !PANIC_AFTER_EVICTION.with(|flag| flag.replace(false)),
+                    "interrupted after eviction"
+                );
+
+                // Post-eviction audit: find violations not in the queue.
+                if tracing::enabled!(tracing::Level::DEBUG) {
+                    crate::diagnostic::audit_violations(&self.vnodes, &self.violations, "POST-EVICT");
+                }
+
+                // Per-eviction mirror check — pinpoints which eviction
+                // in a batch caused a divergence (the batch-level
+                // POST-EVICT check at the end only reports *that* the
+                // batch diverged, not *which* eviction).
+                #[cfg(feature = "dynamic-contour-tracking")]
+                if cfg!(debug_assertions) {
+                    self.debug_assert_plateau_mirror_consistency(&format!("POST-EVICT-SINGLE-{evicted}"));
+                }
             }
 
-            // Re-verify eligibility: the slot may have been
-            // invalidated by a prior eviction in this batch.
-            if !self.vnodes.is_occupied(v_id.index()) {
-                continue;
-            }
-            let eligible_entry = matches!(
-                &self.vnodes.get(v_id.index()).kind,
-                crate::vnode::VKind::Entry { gnode, is_evictable: true, .. } if *gnode != self.g_root
-            );
-            if !eligible_entry {
-                continue;
-            }
-            // Depth may have changed due to V-tree mutations. Keep
-            // revalidation read-only until this candidate commits.
-            let depth = vtree::v_depth_uncached(&self.vnodes, v_id);
-            if depth <= self.live_depth_evict {
-                continue;
-            }
+            self.try_finish_eviction_repair(evicted > 0)?;
+            Ok(())
+        })();
+        self.maintenance_active = false;
+        result?;
 
-            evict::try_evict_tip(self, v_id)?;
-            evicted += 1;
-
-            #[cfg(test)]
-            assert!(
-                !PANIC_AFTER_EVICTION.with(|flag| flag.replace(false)),
-                "interrupted after eviction"
-            );
-
-            // Post-eviction audit: find violations not in the queue.
-            if tracing::enabled!(tracing::Level::DEBUG) {
-                crate::diagnostic::audit_violations(&self.vnodes, &self.violations, "POST-EVICT");
-            }
-
-            // Per-eviction mirror check — pinpoints which eviction
-            // in a batch caused a divergence (the batch-level
-            // POST-EVICT check at the end only reports *that* the
-            // batch diverged, not *which* eviction).
-            #[cfg(feature = "dynamic-contour-tracking")]
-            if cfg!(debug_assertions) {
-                self.debug_assert_plateau_mirror_consistency(&format!("POST-EVICT-SINGLE-{evicted}"));
-            }
+        if let Some(scope) = count_scope {
+            self.arm();
+            <V::Consistency as SealedPolicy<V>>::record(policy_permit(), &mut self.consistency_evidence, scope.finish());
         }
+        #[cfg(test)]
+        assert!(
+            !PANIC_DURING_EVICTION_COMPLETION.with(|flag| flag.replace(false)),
+            "interrupted during eviction completion"
+        );
+        Ok(evicted)
+    }
 
-        // A pending queue can require a drain even when no tip is eligible.
-        if evicted > 0 || !self.violations.is_empty() {
+    /// Complete the queued work of one removal or an already-pending queue.
+    fn try_finish_eviction_repair(&mut self, removed: bool) -> Result<(), rebalance::RepairFailure> {
+        if removed || !self.violations.is_empty() {
             self.arm();
             let all_entries_finite = self.entries_finite();
-            let admission = self.creation_admission(true);
+            let admission = self.creation_admission(self.maintenance_active);
             let graph = &mut *self.graph;
             let new_gnodes = rebalance::rebalance_with_admission(
                 &mut graph.vnodes,
@@ -338,15 +438,6 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
             self.debug_assert_plateau_mirror_consistency("POST-EVICT");
         }
 
-        if let Some(scope) = count_scope {
-            self.arm();
-            <V::Consistency as SealedPolicy<V>>::record(policy_permit(), &mut self.consistency_evidence, scope.finish());
-        }
-        #[cfg(test)]
-        assert!(
-            !PANIC_DURING_EVICTION_COMPLETION.with(|flag| flag.replace(false)),
-            "interrupted during eviction completion"
-        );
-        Ok(evicted)
+        Ok(())
     }
 }

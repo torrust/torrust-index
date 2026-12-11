@@ -27,6 +27,12 @@ use crate::view::Node;
 use crate::vnode::VNode;
 use crate::{required_headroom, structural_headroom};
 
+#[cfg(test)]
+thread_local! {
+    /// Isolate admission-only fixtures from the checked completion boundary.
+    pub(crate) static PAUSE_CHECKED_MAINTENANCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn prospective_own_is_valid<V: Accumulator>(value: V) -> bool {
     value.partial_cmp(&value).is_some() && (V::DOMAIN == ValueDomain::Signed || value >= V::zero())
 }
@@ -102,7 +108,8 @@ pub struct StructuralMutationCounts {
 /// persistence cannot encode this layout as final yet. The public split,
 /// restoration and eviction counts currently saturate silently. Limit
 /// activation must put all diagnostic units under one observable saturation
-/// flag without changing the existing public count fields beforehand.
+/// flag without changing the existing public count fields beforehand
+/// (AC-I1, DC-018-4).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct AdmissionDiagnostics {
     pub(crate) split_budget_refusals: u64,
@@ -598,6 +605,7 @@ pub struct MutationScope<'a, C: Coordinate, V: Accumulator + crate::traits::Insp
     pub(crate) graph: &'a mut GvGraph<C, V, N>,
     armed: bool,
     completed: bool,
+    pub(crate) maintenance_active: bool,
     governance_guard: Option<crate::traits::consistency::GovernanceGuard>,
     legacy_invalid_own: Option<V>,
 }
@@ -617,6 +625,7 @@ impl<'a, C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u3
             graph,
             armed: false,
             completed: false,
+            maintenance_active: false,
             governance_guard: None,
             legacy_invalid_own: None,
         })
@@ -706,6 +715,22 @@ impl<C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u32> D
 }
 
 impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
+    /// The private checked route's committed operating target.
+    #[cfg(test)]
+    pub(crate) fn checked_maintenance_target(&self) -> Option<u32> {
+        if PAUSE_CHECKED_MAINTENANCE.with(std::cell::Cell::get) {
+            return None;
+        }
+        self.committed_limits.as_ref().and_then(|limits| limits.soft_target())
+    }
+
+    /// Public construction keeps legacy reserve maintenance until activation.
+    #[cfg(not(test))]
+    pub(crate) const fn checked_maintenance_target(&self) -> Option<u32> {
+        let _ = self;
+        None
+    }
+
     /// The arena's occupied population is the creation authority.
     #[cfg(test)]
     pub(crate) fn admits_g_growth(&self, growth: u32) -> bool {

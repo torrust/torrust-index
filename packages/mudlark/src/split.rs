@@ -69,6 +69,7 @@ pub fn try_attempt_split<C: Coordinate, V: Accumulator + Inspectable, const N: u
     // Bootstrap case: entry is V-root with no parent.
     if scope.vnodes.get(entry_id.index()).parent.is_none() {
         if !scope.creation_admission(false).permits_growth(&scope.gnodes, 2) {
+            scope.trace_checked_budget("admission", "split_refused", None);
             scope.admission_diagnostics.split_refused();
             return Ok(());
         }
@@ -117,6 +118,7 @@ pub fn try_attempt_split<C: Coordinate, V: Accumulator + Inspectable, const N: u
     // Both child slots are one creation decision. A preprocessing contraction
     // has already committed and its queued consequences still need repair.
     if !scope.creation_admission(false).permits_growth(&scope.gnodes, 2) {
+        scope.trace_checked_budget("admission", "split_refused", None);
         scope.admission_diagnostics.split_refused();
         if should_contract {
             let graph = &mut **scope;
@@ -224,10 +226,7 @@ fn bootstrap_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
 
     // Update graph state.
     graph.v_root = Some(root_s_id);
-    #[cfg(test)]
     let counted_at_creation = graph.creation_admission(false).is_checked();
-    #[cfg(not(test))]
-    let counted_at_creation = false;
     if !counted_at_creation {
         graph.node_count += 2;
     }
@@ -346,10 +345,7 @@ fn catalytic_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     propagate_evictable_flags(&mut graph.vnodes, p_id);
 
     // Update node count.
-    #[cfg(test)]
     let counted_at_creation = graph.creation_admission(false).is_checked();
-    #[cfg(not(test))]
-    let counted_at_creation = false;
     if !counted_at_creation {
         graph.node_count += 2;
     }

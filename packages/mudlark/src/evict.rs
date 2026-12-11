@@ -68,10 +68,7 @@ pub fn try_evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
 
     // Read the backing G-node from the V-entry.
     let gnode_id = match &graph.vnodes.get(v_id.index()).kind {
-        VKind::Entry { gnode, is_evictable, .. } => {
-            assert!(*is_evictable, "evict_tip: V-entry {} is not evictable", v_id.index());
-            *gnode
-        }
+        VKind::Entry { gnode, .. } => *gnode,
         VKind::Structural { .. } => panic!("evict_tip: V-node {} is structural, not an entry", v_id.index()),
     };
     span.record("gnode", gnode_id.index());
@@ -682,6 +679,53 @@ pub fn scan_for_candidates<C: Coordinate, V: Accumulator, const N: u32>(graph: &
     }
     tracing::trace!(candidates = candidates.len(), "scan complete");
     candidates
+}
+
+/// Find the current non-root terminal by greatest V-depth, then ascending cell
+/// start, then shallower geometric depth. The last key defines a complete tie
+/// rule, although distinct terminals at one V-depth cannot share a cell start
+/// in a coherent tree, so it cannot decide a current selection.
+///
+/// The walk carries V-depth instead of populating the depth cache: selection
+/// can refuse before the enclosing mutation's first write (DC-047-1).
+pub fn current_terminal<C: Coordinate, V: Accumulator, const N: u32>(graph: &GvGraph<C, V, N>) -> Option<VSlotPointer> {
+    let root = graph.v_root?;
+    let mut best: Option<(VSlotPointer, u32, C, u32)> = None;
+    current_terminal_dfs(graph, root, 0, &mut best);
+    best.map(|(entry, _, _, _)| entry)
+}
+
+fn current_terminal_dfs<C: Coordinate, V: Accumulator, const N: u32>(
+    graph: &GvGraph<C, V, N>,
+    entry: VSlotPointer,
+    depth: u32,
+    best: &mut Option<(VSlotPointer, u32, C, u32)>,
+) {
+    match &graph.vnodes.get(entry.index()).kind {
+        VKind::Entry { gnode, .. } => {
+            if *gnode == graph.g_root {
+                return;
+            }
+            let node = graph.gnodes.get(gnode.index());
+            if !node.is_terminal() {
+                return;
+            }
+            let preferable = best.as_ref().is_none_or(|(_, prior_depth, prior_start, prior_geom)| {
+                depth > *prior_depth
+                    || (depth == *prior_depth
+                        && (node.lo.total_cmp(prior_start).is_lt()
+                            || (node.lo.total_cmp(prior_start).is_eq() && node.depth < *prior_geom)))
+            });
+            if preferable {
+                *best = Some((entry, depth, node.lo, node.depth));
+            }
+        }
+        VKind::Structural { children, .. } => {
+            for (child, _) in children.iter() {
+                current_terminal_dfs(graph, child, depth + 1, best);
+            }
+        }
+    }
 }
 
 /// Internal DFS worker for `scan_for_candidates`.
