@@ -298,6 +298,7 @@ Governed by [ADR-M-034](../adr/034-doc-comment-and-doctest-policy.md):
 | `buffer_oscillation.rs`      | Oscillating observation patterns and buffer stability         |                                                           |
 | `cascade.rs`                 | Multi-level split cascades                                    |                                                           |
 | `contour_range.rs`           | Contour range decomposition                                   | [ADR-M-037](../adr/037-contour-range-queries.md)          |
+| `contour_serde.rs`           | Full and energy-only overlap-result JSON compatibility        | [ADR-M-037](../adr/037-contour-range-queries.md)          |
 | `cross_type.rs`              | Different coordinate/value type combinations                  |                                                           |
 | `decay_infinite.rs`          | Infinite attenuation, factor-table depth bound regression     | [ADR-M-038](../adr/038-decay-factor-table-depth-bound.md) |
 | `eviction.rs`                | Eviction ordering and correctness                             |                                                           |
