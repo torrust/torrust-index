@@ -180,17 +180,7 @@ count as executable doc-tests.
 
 ### D7. CI enforcement
 
-The existing `cargo test` invocation already runs doc-tests. To
-prevent regressions:
-
-- `#![deny(missing_docs)]` on `lib.rs` ensures every public item has
-  a doc-comment. (Does not enforce doc-tests — that is a review-time
-  check.)
-- `#![doc(test(attr(deny(warnings))))]` on `lib.rs` ensures doc-test
-  code compiles warning-free.
-- A future `#![deny(rustdoc::missing_doc_code_examples)]` (nightly
-  lint) can be enabled once stabilised. Until then, coverage is
-  enforced by code review against this ADR's checklist.
+The continuous-integration unit matrix runs package-qualified doc-tests for Mudlark with all features and without default features, and for Sentinel with all features, on stable and nightly toolchains. A root-package `cargo test --doc` does not cover either library; `--all-targets` also omits doc-tests. Stable executes `compile_fail` examples without enforcing their pinned error codes; the nightly leg checks those codes. Neither `#![deny(missing_docs)]` nor `#![doc(test(attr(deny(warnings))))]` is set in `lib.rs`; review checks public-item comments and warning-free examples against this record. A future `#![deny(rustdoc::missing_doc_code_examples)]` lint can be considered once stabilised.
 
 ### D8. Feature-gated examples
 
@@ -387,8 +377,7 @@ implementation backlog.
   `Config` fields change, updating one snippet pattern fixes all
   doc-tests — grep for `split_threshold: 5u64` to find them all.
 
-- **`#![deny(missing_docs)]` catches omissions at compile time.**
-  Adding a `pub` item without a doc-comment is a hard error.
+- **Review catches missing public comments.** The crate does not set `#![deny(missing_docs)]`; a new `pub` item without a doc-comment must be identified against this record.
 
 - **Surface 3 is unaffected.** Internal modules remain lightly
   documented at the author's discretion — the mandate applies only to
