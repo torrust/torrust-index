@@ -13,6 +13,7 @@ use std::num::NonZeroUsize;
 #[cfg(feature = "dynamic-contour-tracking")]
 use crate::Endpoint;
 use crate::arena::PhysicalArena;
+use crate::config::{BindingSource, LimitSource};
 use crate::degraded::{CodecStorageRef, DegradationCause, DegradedGraph};
 use crate::gnode::GNode;
 use crate::handle::{GSlotPointer, VSlotPointer};
@@ -594,6 +595,7 @@ pub struct ValidatedSections {
     v_arena: Vec<u8>,
     g_records: Vec<u8>,
     v_records: Vec<u8>,
+    metadata: Vec<u8>,
     evidence: Vec<u8>,
     repair: Vec<u8>,
     plateau: Option<Vec<u8>>,
@@ -610,6 +612,7 @@ impl std::fmt::Debug for ValidatedSections {
             .field("v_arena_bytes", &self.v_arena.len())
             .field("g_record_bytes", &self.g_records.len())
             .field("v_record_bytes", &self.v_records.len())
+            .field("metadata_bytes", &self.metadata.len())
             .field("evidence_bytes", &self.evidence.len())
             .field("repair_bytes", &self.repair.len())
             .field("plateau_bytes", &self.plateau.as_ref().map(Vec::len))
@@ -627,6 +630,7 @@ struct SectionBytes<'a> {
     v_arena: &'a [u8],
     g_records: &'a [u8],
     v_records: &'a [u8],
+    metadata: &'a [u8],
     evidence: &'a [u8],
     repair: &'a [u8],
     plateau: Option<&'a [u8]>,
@@ -662,6 +666,7 @@ impl ValidatedSections {
             v_arena: &self.v_arena,
             g_records: &self.g_records,
             v_records: &self.v_records,
+            metadata: &self.metadata,
             evidence: &self.evidence,
             repair: &self.repair,
             plateau: self.plateau.as_deref(),
@@ -678,6 +683,7 @@ impl ValidatedSections {
             v_arena: copy_validated(sections.v_arena)?,
             g_records: copy_validated(sections.g_records)?,
             v_records: copy_validated(sections.v_records)?,
+            metadata: copy_validated(sections.metadata)?,
             evidence: copy_validated(sections.evidence)?,
             repair: copy_validated(sections.repair)?,
             plateau: sections.plateau.map(copy_validated).transpose()?,
@@ -693,6 +699,7 @@ impl SectionBytes<'_> {
         validate_g_records(self.g_records, self.coordinate, self.value, budget)?;
         budget.charge_bytes(self.v_records.len())?;
         validate_v_records(self.v_records, self.value, budget)?;
+        validate_metadata(self.metadata, self.value, budget)?;
         validate_numerical_evidence(self.evidence, self.value, budget)?;
         validate_repair_work(self.repair, budget)?;
         if let Some(bytes) = self.plateau {
@@ -702,8 +709,7 @@ impl SectionBytes<'_> {
     }
 }
 
-/// Accept only the private physical inventory. The metadata section is not
-/// published until the stored configuration and limits have a final layout.
+/// Accept the complete physical inventory without deriving graph meaning.
 fn decode_archive(bytes: &[u8], limits: CodecLimits) -> Result<(DegradationCause, ValidatedSections), CodecError> {
     let mut budget = RunningBudget::new(limits);
     let envelope = validate_envelope(bytes, &mut budget)?;
@@ -712,7 +718,7 @@ fn decode_archive(bytes: &[u8], limits: CodecLimits) -> Result<(DegradationCause
         Some(v_arena),
         Some(g_records),
         Some(v_records),
-        None,
+        Some(metadata),
         Some(evidence),
         Some(repair),
         plateau,
@@ -732,6 +738,7 @@ fn decode_archive(bytes: &[u8], limits: CodecLimits) -> Result<(DegradationCause
             v_arena,
             g_records,
             v_records,
+            metadata,
             evidence,
             repair,
             plateau,
@@ -752,13 +759,14 @@ fn encode_archive_sections(
     limits: CodecLimits,
 ) -> Result<Vec<u8>, CodecError> {
     let raw = sections.borrowed();
-    let count = if raw.plateau.is_some() { 7_usize } else { 6 };
+    let count = if raw.plateau.is_some() { 8_usize } else { 7 };
     let header = 24 + count * 9;
     let payload_width = checked_width([
         raw.g_arena.len(),
         raw.v_arena.len(),
         raw.g_records.len(),
         raw.v_records.len(),
+        raw.metadata.len(),
         raw.evidence.len(),
         raw.repair.len(),
         raw.plateau.map_or(0, <[u8]>::len),
@@ -789,6 +797,7 @@ fn encode_archive_sections(
         (2, raw.v_arena),
         (3, raw.g_records),
         (4, raw.v_records),
+        (5, raw.metadata),
         (6, raw.evidence),
         (7, raw.repair),
     ] {
@@ -819,7 +828,7 @@ fn write_envelope(
     };
     output.write(&[DEGRADED_MARKER, cause_tag, 1, coordinate.tag(), value.tag()])?;
     output.write(&depth.to_le_bytes())?;
-    output.write(&[u8::from(has_plateau), value.evidence_shape(), if has_plateau { 7 } else { 6 }])
+    output.write(&[u8::from(has_plateau), value.evidence_shape(), if has_plateau { 8 } else { 7 }])
 }
 
 fn write_section_header(output: &mut BoundedOutput, tag: u8, width: usize) -> Result<(), CodecError> {
@@ -843,6 +852,7 @@ fn encode_live_archive<C: crate::Coordinate, V: Accumulator, const N: u32>(
     if gvalue != vvalue {
         return Err(CodecError::Internal);
     }
+    let metadata = metadata_width(gvalue);
     let (evidence, evidence_value) = measure_numerical_evidence::<V>(&graph.consistency_evidence, &budget)?;
     if evidence_value != gvalue {
         return Err(CodecError::Internal);
@@ -857,8 +867,8 @@ fn encode_live_archive<C: crate::Coordinate, V: Accumulator, const N: u32>(
     #[cfg(not(feature = "dynamic-contour-tracking"))]
     let plateau = 0;
     let has_plateau = cfg!(feature = "dynamic-contour-tracking");
-    let header = 24 + if has_plateau { 7 * 9 } else { 6 * 9 };
-    let total = checked_width([header, ga, va, gr, vr, evidence, repair, plateau])?;
+    let header = 24 + if has_plateau { 8 * 9 } else { 7 * 9 };
+    let total = checked_width([header, ga, va, gr, vr, metadata, evidence, repair, plateau])?;
     let mut output = BoundedOutput::new(total, &mut budget)?;
     write_envelope(&mut output, cause, coordinate, gvalue, N, has_plateau)?;
     write_section_header(&mut output, 1, ga)?;
@@ -869,6 +879,8 @@ fn encode_live_archive<C: crate::Coordinate, V: Accumulator, const N: u32>(
     write_g_records(&gview, coordinate, gvalue, g_payload, &mut output)?;
     write_section_header(&mut output, 4, vr)?;
     write_v_records(&vview, gvalue, &mut output)?;
+    write_section_header(&mut output, 5, metadata)?;
+    write_metadata(graph, gvalue, &mut output)?;
     write_section_header(&mut output, 6, evidence)?;
     write_numerical_evidence::<V>(&graph.consistency_evidence, gvalue, &mut output)?;
     write_section_header(&mut output, 7, repair)?;
@@ -1097,6 +1109,98 @@ fn encode_v_records<V: Accumulator + 'static>(
     let mut output = BoundedOutput::new(width, &mut budget)?;
     write_v_records(view, value, &mut output)?;
     output.finish()
+}
+
+fn metadata_width(value: ScalarEncoding) -> usize {
+    100 + value.width()
+}
+
+fn write_optional_u32(output: &mut BoundedOutput, value: Option<u32>) -> Result<(), CodecError> {
+    output.write(&[u8::from(value.is_some())])?;
+    output.write(&value.unwrap_or(0).to_le_bytes())
+}
+
+fn read_optional_u32(cursor: &mut Cursor<'_>) -> Result<(), CodecError> {
+    if cursor.u8()? > 1 {
+        return Err(CodecError::MalformedTag);
+    }
+    cursor.u32()?;
+    Ok(())
+}
+
+/// Section 5 stores physical values independently; no limit relation is checked.
+fn validate_metadata(bytes: &[u8], value: ScalarEncoding, budget: &mut RunningBudget) -> Result<(), CodecError> {
+    budget.charge_bytes(bytes.len())?;
+    let mut cursor = Cursor::new(bytes);
+    if !matches!(cursor.u8()?, 1 | 2) {
+        return Err(CodecError::MalformedTag);
+    }
+    for _ in 0..4 {
+        cursor.u32()?;
+    }
+    cursor.take(value.width())?;
+    cursor.u32()?;
+    for _ in 0..4 {
+        read_optional_u32(&mut cursor)?;
+    }
+    if !matches!(cursor.u8()?, 0..=2) || !matches!(cursor.u8()?, 0..=3) {
+        return Err(CodecError::MalformedTag);
+    }
+    for _ in 0..7 {
+        cursor.u64()?;
+    }
+    if cursor.u8()? > 1 {
+        return Err(CodecError::MalformedTag);
+    }
+    cursor.finish()
+}
+
+fn write_metadata<C: crate::Coordinate, V: Accumulator, const N: u32>(
+    graph: &GvGraph<C, V, N>,
+    value: ScalarEncoding,
+    output: &mut BoundedOutput,
+) -> Result<(), CodecError> {
+    let commit = match graph.commit_state {
+        crate::graph::CommitState::Ready => 1,
+        crate::graph::CommitState::Interrupted => 2,
+    };
+    output.write(&[commit])?;
+    output.write(&g_pointer_word(Some(graph.g_root))?)?;
+    output.write(&v_pointer_word(graph.v_root)?)?;
+    output.write(&graph.node_count.to_le_bytes())?;
+    output.write(&graph.terminal_count.to_le_bytes())?;
+    encode_scalar(graph.split_threshold, value, output)?;
+    output.write(&graph.live_depth_create.to_le_bytes())?;
+    let limits = &graph.committed_limits;
+    write_optional_u32(output, limits.explicit().map(crate::config::NodeBudget::ceiling))?;
+    write_optional_u32(output, limits.effective().map(crate::config::NodeBudget::ceiling))?;
+    write_optional_u32(output, limits.policy().map(crate::config::PolicyLimit::value))?;
+    write_optional_u32(output, limits.soft_target())?;
+    let source = match limits.source() {
+        LimitSource::Explicit => 0,
+        LimitSource::DerivedFromPolicy => 1,
+        LimitSource::None => 2,
+    };
+    let binding = match limits.binding() {
+        BindingSource::HardRelation => 0,
+        BindingSource::Policy => 1,
+        BindingSource::Both => 2,
+        BindingSource::None => 3,
+    };
+    output.write(&[source, binding])?;
+    let diagnostics = &graph.mutation_diagnostics;
+    for counter in [
+        diagnostics.structural.splits,
+        diagnostics.structural.evictions,
+        diagnostics.structural.restorations,
+        diagnostics.admission.split_budget_refusals,
+        diagnostics.admission.restoration_budget_refusals,
+        diagnostics.admission.maintenance_suppressions,
+        diagnostics.admission.split_policy_declines,
+    ] {
+        output.write(&counter.to_le_bytes())?;
+    }
+    output.write(&[u8::from(diagnostics.admission.count_saturated)])
 }
 
 fn write_optional_u64(output: &mut BoundedOutput, value: Option<u64>) -> Result<(), CodecError> {
@@ -1566,6 +1670,8 @@ mod tests {
     //! - `empty_custom_sections_are_refused_before_any_slot_read` covers dispatch on empty storage.
     //! - `invalid_child_lengths_and_entry_links_remain_raw` covers stored V variants without graph traversal.
     //! - `private_archive_round_trip_preserves_physical_records` covers the envelope, shared allowances and inert import.
+    //! - `inconsistent_metadata_remains_raw` preserves unrelated recorded limits and diagnostics.
+    //! - `metadata_closed_tags_and_bounds_are_checked` refuses malformed metadata syntax without deriving limits.
     //! - `archive_allowances_fit_exactly_for_live_and_imported_storage` checks both encoder routes at their bounds.
     //! - `interrupted_archive_keeps_its_cause` checks both cause tags through import and re-encoding.
     //! - `private_archive_inventory_rejects_missing_and_mismatched_sections` covers mandatory tags and feature shape.
@@ -1606,6 +1712,22 @@ mod tests {
     use crate::vnode::PackedChildren;
 
     const LIMITS: CodecLimits = CodecLimits::new(1024, 100, FORMAT_DEPTH, 1024);
+
+    fn metadata_fixture(value: ScalarEncoding) -> Vec<u8> {
+        let mut bytes = vec![0; metadata_width(value)];
+        bytes[0] = 1;
+        bytes[41 + value.width()] = 2;
+        bytes[42 + value.width()] = 3;
+        bytes
+    }
+
+    fn encoded_metadata<C: crate::Coordinate, V: Accumulator, const N: u32>(graph: &GvGraph<C, V, N>) -> Vec<u8> {
+        let value = value_encoding::<V>().expect("supported fixture value");
+        let mut budget = RunningBudget::new(LIMITS);
+        let mut output = BoundedOutput::new(metadata_width(value), &mut budget).expect("metadata fits fixture allowance");
+        write_metadata(graph, value, &mut output).expect("metadata fields encode");
+        output.finish().expect("metadata width matches")
+    }
 
     thread_local! {
         static ARMED_CARRIER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -1985,6 +2107,70 @@ mod tests {
     }
 
     #[test]
+    fn inconsistent_metadata_remains_raw() {
+        let limits = CodecLimits::new(1 << 20, 1_000, FORMAT_DEPTH, 1 << 20);
+        let graph = checked_graph::<u64, u64, 8>(2, 3, None);
+        let archive = encode_archive(&graph.degrade(), limits).expect("live archive");
+        let (cause, mut sections) = decode_archive(&archive, limits).expect("valid physical sections");
+        let metadata = &mut sections.metadata;
+        let width = ScalarEncoding::U64.width();
+        metadata[9..13].copy_from_slice(&u32::MAX.to_le_bytes());
+        metadata[13..17].copy_from_slice(&0_u32.to_le_bytes());
+        metadata[21 + width] = 1;
+        metadata[22 + width..26 + width].copy_from_slice(&0_u32.to_le_bytes());
+        metadata[26 + width] = 0;
+        metadata[27 + width..31 + width].copy_from_slice(&123_u32.to_le_bytes());
+        metadata[31 + width] = 1;
+        metadata[32 + width..36 + width].copy_from_slice(&u32::MAX.to_le_bytes());
+        metadata[36 + width] = 1;
+        metadata[37 + width..41 + width].copy_from_slice(&1_u32.to_le_bytes());
+        metadata[41 + width] = 2;
+        metadata[42 + width] = 0;
+        for index in 0..7 {
+            let start = 43 + width + index * 8;
+            metadata[start..start + 8].copy_from_slice(&(u64::MAX - index as u64).to_le_bytes());
+        }
+        metadata[99 + width] = 1;
+        let expected = metadata.clone();
+        let imported = DegradedGraph::<u64, u64, 8>::from_validated_sections(sections, cause).expect("typed import");
+        let bytes = encode_archive(&imported, limits).expect("inconsistent metadata is retained");
+        let (_, round_trip) = decode_archive(&bytes, limits).expect("round trip is syntactically valid");
+        assert_eq!(round_trip.metadata, expected, "limit relations or diagnostics were recomputed");
+    }
+
+    #[test]
+    fn metadata_closed_tags_and_bounds_are_checked() {
+        let valid = metadata_fixture(ScalarEncoding::U64);
+        assert_eq!(validate_metadata(&valid, ScalarEncoding::U64, &mut RunningBudget::new(LIMITS)), Ok(()));
+        for offset in [0, 29, 34, 39, 44, 49, 50, 107] {
+            let mut malformed = valid.clone();
+            malformed[offset] = 255;
+            assert_eq!(
+                validate_metadata(&malformed, ScalarEncoding::U64, &mut RunningBudget::new(LIMITS)),
+                Err(CodecError::MalformedTag),
+                "closed metadata tag at {offset} was accepted"
+            );
+        }
+        let mut truncated = valid.clone();
+        truncated.pop();
+        assert_eq!(
+            validate_metadata(&truncated, ScalarEncoding::U64, &mut RunningBudget::new(LIMITS)),
+            Err(CodecError::Truncated)
+        );
+        let mut trailing = valid.clone();
+        trailing.push(0);
+        assert_eq!(
+            validate_metadata(&trailing, ScalarEncoding::U64, &mut RunningBudget::new(LIMITS)),
+            Err(CodecError::MalformedEnvelope)
+        );
+        let too_few = CodecLimits::new(valid.len() - 1, 100, FORMAT_DEPTH, valid.len());
+        assert_eq!(
+            validate_metadata(&valid, ScalarEncoding::U64, &mut RunningBudget::new(too_few)),
+            Err(CodecError::ResourceLimit)
+        );
+    }
+
+    #[test]
     fn archive_allowances_fit_exactly_for_live_and_imported_storage() {
         let generous = CodecLimits::new(1 << 20, 1_000, FORMAT_DEPTH, 1 << 20);
         let graph = checked_graph::<u64, u64, 8>(2, 3, None);
@@ -2203,7 +2389,7 @@ mod tests {
         }
         archive.truncate(plateau_start.unwrap());
         archive[21] = 0;
-        archive[23] = 6;
+        archive[23] = 7;
         let decoded = decode_archive(&archive, limits);
         assert!(decoded.is_ok(), "contour build refused known featureless archive");
         let (cause, sections) = decoded.unwrap();
@@ -2212,7 +2398,7 @@ mod tests {
         let reencoded = encode_archive(&imported, limits).unwrap();
         assert_eq!(
             (reencoded[21], reencoded[23]),
-            (0, 6),
+            (0, 7),
             "featureless shape changed on re-encode"
         );
         assert!(
@@ -2592,6 +2778,7 @@ mod tests {
                     v_arena: bytes[ga..ga + va].to_vec(),
                     g_records: bytes[ga + va..ga + va + gr].to_vec(),
                     v_records: bytes[ga + va + gr..].to_vec(),
+                    metadata: metadata_fixture(ScalarEncoding::U64),
                     evidence: vec![1],
                     repair: 0_u64.to_le_bytes().to_vec(),
                     plateau: None,
@@ -2799,6 +2986,7 @@ mod tests {
             v_arena: encode_arena_bookkeeping(&graph.vnodes.physical(), LIMITS).unwrap(),
             g_records: encode_g_records(&graph.gnodes.physical(), LIMITS).unwrap(),
             v_records: encode_v_records(&graph.vnodes.physical(), LIMITS).unwrap(),
+            metadata: encoded_metadata(&graph),
             evidence: encode_numerical_evidence::<u64>(&graph.consistency_evidence, LIMITS).unwrap(),
             repair: encode_repair_work(&graph.violations, LIMITS).unwrap(),
             #[cfg(feature = "dynamic-contour-tracking")]
@@ -2863,6 +3051,7 @@ mod tests {
                 v_arena,
                 g_records,
                 v_records,
+                metadata: encoded_metadata(&graph),
                 evidence: evidence.clone(),
                 repair: repair.clone(),
                 plateau: plateau.clone(),
@@ -2911,6 +3100,7 @@ mod tests {
                 v_arena: encode_arena_bookkeeping(&graph.vnodes.physical(), LIMITS).unwrap(),
                 g_records: encode_g_records(&graph.gnodes.physical(), LIMITS).unwrap(),
                 v_records: encode_v_records(&graph.vnodes.physical(), LIMITS).unwrap(),
+                metadata: encoded_metadata(&graph),
                 evidence: encode_numerical_evidence::<u64>(&graph.consistency_evidence, LIMITS).unwrap(),
                 repair: encode_repair_work(&graph.violations, LIMITS).unwrap(),
                 plateau: Some(plateau.clone()),
