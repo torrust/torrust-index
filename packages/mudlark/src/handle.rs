@@ -32,24 +32,18 @@
 //! needs a [`GNodeId`] to know where to start the decay walk:
 //!
 //! ```
-//! use torrust_mudlark::{Config, GvGraph, TemporalDecay};
+//! use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+//! use torrust_mudlark::{CheckedConfig, GvGraph, TemporalDecay};
 //!
-//! let cfg = Config {
-//!     split_threshold: 5u64,
-//!     depth_create: 3,
-//!     depth_evict: 6,
-//!     budget: None,
-//!     alpha_relax: 0.75,
-//!     bounded_eviction: true,
-//! };
-//! let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-//! g.observe(42, 100u64);
+//! let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+//! let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+//! g.observe(42, 100u64).unwrap();
 //!
 //! // Obtain the root handle, then decay the whole tree by 50 %.
-//! let root = g.g_root();
-//! g.decay(root, 0.5, 0.0);
+//! let root = g.ready().unwrap().g_root();
+//! g.decay(root, 0.5, 0.0).unwrap();
 //!
-//! assert!(g.total_sum() < 100);
+//! assert!(g.ready().unwrap().total_sum() < 100);
 //! ```
 //!
 //! # Obtaining handles
@@ -118,23 +112,17 @@ pub struct GSlotPointer(NonZeroU32);
 /// Obtain the root handle and use it for decay:
 ///
 /// ```
-/// use torrust_mudlark::{Config, GvGraph, TemporalDecay};
+/// use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+/// use torrust_mudlark::{CheckedConfig, GvGraph, TemporalDecay};
 ///
-/// let cfg = Config {
-///     split_threshold: 5u64,
-///     depth_create: 3,
-///     depth_evict: 6,
-///     budget: None,
-///     alpha_relax: 0.75,
-///     bounded_eviction: true,
-/// };
-/// let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-/// g.observe(42, 100u64);
+/// let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+/// let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+/// g.observe(42, 100u64).unwrap();
 ///
-/// let root = g.g_root();
-/// let before = g.total_sum();
-/// g.decay(root, 0.5, 0.0);
-/// assert!(g.total_sum() < before);
+/// let root = g.ready().unwrap().g_root();
+/// let before = g.ready().unwrap().total_sum();
+/// g.decay(root, 0.5, 0.0).unwrap();
+/// assert!(g.ready().unwrap().total_sum() < before);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -212,7 +200,7 @@ impl GNodeId {
 ///
 /// Within the crate, obtain the root handle via `GvGraph::v_root()`,
 /// which returns `Option<VSlotPointer>` — always `Some` for a graph
-/// created with [`GvGraph::new`].
+/// created through [`GraphOwner::from_checked`].
 ///
 /// `VSlotPointer` implements `Copy`, `Debug`, `PartialEq`, `Eq`, and
 /// `Hash` — same ergonomics as [`GNodeId`].
@@ -221,7 +209,7 @@ impl GNodeId {
 /// [`extract()`]: crate::GvGraph::extract
 /// [`Cell`]: crate::Cell
 /// [`Pewei`]: crate::Pewei
-/// [`GvGraph::new`]: crate::GvGraph::new
+/// [`GraphOwner::from_checked`]: crate::GraphOwner::from_checked
 ///
 /// # Examples
 ///

@@ -46,17 +46,15 @@
 //! ## Usage
 //!
 //! ```
-//! # use torrust_mudlark::{Config, GvGraph};
-//! # let mut g = GvGraph::<u64, u64, 8>::new(Config {
-//! #     split_threshold: 5u64, depth_create: 3, depth_evict: 6,
-//! #     budget: None, alpha_relax: 0.75, bounded_eviction: true,
-//! # });
+//! # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+//! # use torrust_mudlark::{CheckedConfig, GvGraph};
+//! # let mut g = GraphOwner::<u64, u64, 8>::from_checked(CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap());
 //! // Expose the film — accumulate spatial observations.
-//! g.observe(42, 10u64);
-//! g.observe(200, 5u64);
+//! g.observe(42, 10u64).unwrap();
+//! g.observe(200, 5u64).unwrap();
 //!
 //! // Make a contact print — extract the significance snapshot.
-//! let pewei = g.extract();
+//! let pewei = g.ready().unwrap().extract();
 //!
 //! // Walk the significance hierarchy layer by layer.
 //! for layer in &pewei.layers {
@@ -378,19 +376,13 @@ impl<C: Coordinate, V: Accumulator + Proratable> BoundSnapshot<C, V> {
 /// # Examples
 ///
 /// ```
-/// # use torrust_mudlark::{Config, GvGraph, Pewei};
-/// # let cfg = Config {
-/// #     split_threshold: 5u64,
-/// #     depth_create: 3,
-/// #     depth_evict: 6,
-/// #     budget: None,
-/// #     alpha_relax: 0.75,
-/// #     bounded_eviction: true,
-/// # };
-/// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-/// g.observe(42, 10u64);
-/// g.observe(200, 5u64);
-/// let pewei: Pewei<u64, u64> = g.extract();
+/// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+/// # use torrust_mudlark::{CheckedConfig, GvGraph, Pewei};
+/// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+/// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+/// g.observe(42, 10u64).unwrap();
+/// g.observe(200, 5u64).unwrap();
+/// let pewei: Pewei<u64, u64> = g.ready().unwrap().extract();
 /// assert_eq!(pewei.domain_start, 0);
 /// assert_eq!(pewei.domain_end, torrust_mudlark::Endpoint::Value(256));
 /// assert!(!pewei.layers.is_empty());
@@ -484,12 +476,10 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
     /// # Examples
     ///
     /// ```
-    /// use torrust_mudlark::{Config, GvGraph};
-    /// let graph = GvGraph::<u8, u64, 8>::new(Config {
-    ///     split_threshold: 5, depth_create: 3, depth_evict: 6,
-    ///     budget: None, alpha_relax: 0.75, bounded_eviction: true,
-    /// });
-    /// let image = graph.extract();
+    /// use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// use torrust_mudlark::{CheckedConfig, GvGraph};
+    /// let graph = GraphOwner::<u8, u64, 8>::from_checked(CheckedConfig::<u8, u64, 8>::new(SplitThreshold::new(5).unwrap(), CreationDepth::new(3), None, None).unwrap());
+    /// let image = graph.ready().unwrap().extract();
     /// assert!(image.validate().is_ok());
     /// ```
     pub fn validate(&self) -> Result<(), GeometryError> {
@@ -621,18 +611,12 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// # g.observe(42, 10u64);
-    /// let pewei = g.extract();
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// # g.observe(42, 10u64).unwrap();
+    /// let pewei = g.ready().unwrap().extract();
     /// assert!(pewei.layer_count() >= 1);
     /// ```
     #[inline]
@@ -648,18 +632,12 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// # g.observe(42, 10u64);
-    /// let pewei = g.extract();
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// # g.observe(42, 10u64).unwrap();
+    /// let pewei = g.ready().unwrap().extract();
     /// assert!(pewei.node_count() >= 1);
     /// ```
     #[must_use]
@@ -679,19 +657,13 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// g.observe(42, 10u64);
-    /// g.observe(200, 5u64);
-    /// let pewei = g.extract();
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// g.observe(42, 10u64).unwrap();
+    /// g.observe(200, 5u64).unwrap();
+    /// let pewei = g.ready().unwrap().extract();
     /// assert_eq!(pewei.total_energy(), 15);
     /// ```
     /// Fold the image's transition baselines and terminal values with checked
@@ -773,19 +745,13 @@ impl<C: Coordinate, V: Accumulator + Proratable> Pewei<C, V> {
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph, Span};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// g.observe(42, 10u64);
-    /// g.observe(200, 5u64);
-    /// let pewei = g.extract();
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph, Span};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// g.observe(42, 10u64).unwrap();
+    /// g.observe(200, 5u64).unwrap();
+    /// let pewei = g.ready().unwrap().extract();
     /// let spans = pewei.reconstruct(pewei.layer_count().saturating_sub(1));
     ///
     /// // Spans partition the full domain with no gaps.
@@ -1227,18 +1193,12 @@ fn descend<C: Coordinate, V: Accumulator + Proratable>(
 /// # Examples
 ///
 /// ```
-/// # use torrust_mudlark::{Config, GvGraph, Layer};
-/// # let cfg = Config {
-/// #     split_threshold: 5u64,
-/// #     depth_create: 3,
-/// #     depth_evict: 6,
-/// #     budget: None,
-/// #     alpha_relax: 0.75,
-/// #     bounded_eviction: true,
-/// # };
-/// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-/// # g.observe(42, 10u64);
-/// let pewei = g.extract();
+/// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+/// # use torrust_mudlark::{CheckedConfig, GvGraph, Layer};
+/// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+/// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+/// # g.observe(42, 10u64).unwrap();
+/// let pewei = g.ready().unwrap().extract();
 ///
 /// // Layers are ordered by significance (most significant first).
 /// assert!(!pewei.layers.is_empty());
@@ -1298,21 +1258,15 @@ pub struct Layer<C: Coordinate, V: Accumulator> {
 /// # Examples
 ///
 /// ```
-/// # use torrust_mudlark::{Config, GvGraph, Transition};
-/// # let cfg = Config {
-/// #     split_threshold: 5u64,
-/// #     depth_create: 3,
-/// #     depth_evict: 6,
-/// #     budget: None,
-/// #     alpha_relax: 0.75,
-/// #     bounded_eviction: true,
-/// # };
-/// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
+/// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+/// # use torrust_mudlark::{CheckedConfig, GvGraph, Transition};
+/// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+/// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
 /// // Concentrate enough energy to trigger splits and create transitions.
 /// for _ in 0..20 {
-///     g.observe(42, 10u64);
+///     g.observe(42, 10u64).unwrap();
 /// }
-/// let pewei = g.extract();
+/// let pewei = g.ready().unwrap().extract();
 /// let transitions: Vec<&Transition<u64, u64>> =
 ///     pewei.layers.iter().flat_map(|l| &l.transitions).collect();
 /// if let Some(tr) = transitions.first() {
@@ -1356,18 +1310,12 @@ impl<C: Coordinate, V: Accumulator + Weighable> Transition<C, V> {
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// # for _ in 0..20 { g.observe(42, 10u64); }
-    /// let pewei = g.extract();
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// # for _ in 0..20 { g.observe(42, 10u64).unwrap(); }
+    /// let pewei = g.ready().unwrap().extract();
     /// for tr in pewei.layers.iter().flat_map(|l| &l.transitions) {
     ///     match tr.snr() {
     ///         Some(ratio) => assert!(ratio >= 0.0),
@@ -1389,18 +1337,12 @@ impl<C: Coordinate, V: Accumulator + Weighable> Transition<C, V> {
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// # for _ in 0..20 { g.observe(42, 10u64); }
-    /// let pewei = g.extract();
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// # for _ in 0..20 { g.observe(42, 10u64).unwrap(); }
+    /// let pewei = g.ready().unwrap().extract();
     /// for tr in pewei.layers.iter().flat_map(|l| &l.transitions) {
     ///     assert_eq!(tr.width(), torrust_mudlark::Extent::Value(tr.end.value().unwrap() - tr.start));
     /// }
@@ -1436,18 +1378,12 @@ impl<C: Coordinate, V: Accumulator + Weighable> Transition<C, V> {
 /// # Examples
 ///
 /// ```
-/// # use torrust_mudlark::{Config, GvGraph, Terminal};
-/// # let cfg = Config {
-/// #     split_threshold: 5u64,
-/// #     depth_create: 3,
-/// #     depth_evict: 6,
-/// #     budget: None,
-/// #     alpha_relax: 0.75,
-/// #     bounded_eviction: true,
-/// # };
-/// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-/// # g.observe(42, 10u64);
-/// let pewei = g.extract();
+/// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+/// # use torrust_mudlark::{CheckedConfig, GvGraph, Terminal};
+/// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+/// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+/// # g.observe(42, 10u64).unwrap();
+/// let pewei = g.ready().unwrap().extract();
 /// let terminals: Vec<&Terminal<u64, u64>> =
 ///     pewei.layers.iter().flat_map(|l| &l.terminals).collect();
 /// assert!(!terminals.is_empty());
@@ -1481,18 +1417,12 @@ impl<C: Coordinate, V: Accumulator> Terminal<C, V> {
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// # g.observe(42, 10u64);
-    /// let pewei = g.extract();
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// # g.observe(42, 10u64).unwrap();
+    /// let pewei = g.ready().unwrap().extract();
     /// for t in pewei.layers.iter().flat_map(|l| &l.terminals) {
     ///     assert_eq!(t.width(), torrust_mudlark::Extent::Value(t.end.value().unwrap() - t.start));
     /// }

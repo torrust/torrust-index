@@ -1580,7 +1580,27 @@ mod tests {
     use super::*;
     use crate::arena::Arena;
     use crate::degraded::{CodecStorageRef, DegradationCause, DegradedGraph};
-    use crate::graph::{CommitState, Config, GvGraph};
+    use crate::graph::{CommitState, GvGraph};
+
+    fn checked_graph<C: crate::traits::Coordinate, V: crate::traits::Accumulator, const N: u32>(
+        threshold: V,
+        depth: u32,
+        hard: Option<u64>,
+    ) -> GvGraph<C, V, N> {
+        let explicit = hard.map(|requested| {
+            crate::config::NodeBudget::explicit(requested, crate::config::AddressableCapacity::for_graph::<C, V>())
+                .expect("fixture hard limit is addressable")
+                .budget()
+        });
+        let checked = crate::config::CheckedConfig::new(
+            crate::config::SplitThreshold::new(threshold).expect("fixture threshold is positive"),
+            crate::config::CreationDepth::new(depth),
+            explicit,
+            None,
+        )
+        .expect("fixture configuration is valid");
+        GvGraph::new_with_checked_limits(checked)
+    }
     use crate::graph_owner::{GraphOwner, GraphOwnership};
     use crate::handle::VSlotPointer;
     use crate::vnode::PackedChildren;
@@ -1856,14 +1876,7 @@ mod tests {
 
         let mut measurements = String::new();
         for (size, repetitions) in [(32_usize, 20_usize), (1024, 8)] {
-            let mut graph = GvGraph::<u64, u64, 8>::new(Config {
-                split_threshold: 2,
-                depth_create: 3,
-                depth_evict: 6,
-                budget: None,
-                alpha_relax: 0.75,
-                bounded_eviction: true,
-            });
+            let mut graph = checked_graph::<u64, u64, 8>(2, 3, None);
             for index in 0..size {
                 graph.gnodes.alloc(GNode::root(u64::try_from(index).unwrap()));
                 graph.vnodes.alloc(VNode::default());
@@ -1917,14 +1930,7 @@ mod tests {
     #[test]
     fn private_archive_round_trip_preserves_physical_records() {
         let limits = CodecLimits::new(1 << 20, 1_000, FORMAT_DEPTH, 1 << 20);
-        let graph = GvGraph::<u64, u64, 8>::new(Config {
-            split_threshold: 2,
-            depth_create: 3,
-            depth_evict: 6,
-            budget: None,
-            alpha_relax: 0.75,
-            bounded_eviction: true,
-        });
+        let graph = checked_graph::<u64, u64, 8>(2, 3, None);
         let degraded = graph.degrade();
         let bytes = encode_archive(&degraded, limits).unwrap();
         assert_eq!(bytes[13], 1, "requested cause tag changed");
@@ -1981,14 +1987,7 @@ mod tests {
     #[test]
     fn archive_allowances_fit_exactly_for_live_and_imported_storage() {
         let generous = CodecLimits::new(1 << 20, 1_000, FORMAT_DEPTH, 1 << 20);
-        let graph = GvGraph::<u64, u64, 8>::new(Config {
-            split_threshold: 2,
-            depth_create: 3,
-            depth_evict: 6,
-            budget: None,
-            alpha_relax: 0.75,
-            bounded_eviction: true,
-        });
+        let graph = checked_graph::<u64, u64, 8>(2, 3, None);
         let live = graph.degrade();
         let archive = encode_archive(&live, generous).unwrap();
         let (cause, sections) = decode_archive(&archive, generous).unwrap();
@@ -2027,14 +2026,7 @@ mod tests {
     #[test]
     fn interrupted_archive_keeps_its_cause() {
         let limits = CodecLimits::new(1 << 20, 1_000, FORMAT_DEPTH, 1 << 20);
-        let mut graph = GvGraph::<u64, u64, 8>::new(Config {
-            split_threshold: 2,
-            depth_create: 3,
-            depth_evict: 6,
-            budget: None,
-            alpha_relax: 0.75,
-            bounded_eviction: true,
-        });
+        let mut graph = checked_graph::<u64, u64, 8>(2, 3, None);
         graph.commit_state = CommitState::Interrupted;
         let archive = encode_archive(&graph.degrade(), limits).unwrap();
         assert_eq!(archive[13], 2, "interrupted cause tag changed");
@@ -2053,14 +2045,7 @@ mod tests {
     #[test]
     fn private_archive_inventory_rejects_missing_and_mismatched_sections() {
         let limits = CodecLimits::new(1 << 20, 1_000, FORMAT_DEPTH, 1 << 20);
-        let graph = GvGraph::<u64, u64, 8>::new(Config {
-            split_threshold: 2,
-            depth_create: 3,
-            depth_evict: 6,
-            budget: None,
-            alpha_relax: 0.75,
-            bounded_eviction: true,
-        });
+        let graph = checked_graph::<u64, u64, 8>(2, 3, None);
         let bytes = encode_archive(&graph.degrade(), limits).unwrap();
         let mut missing = bytes.clone();
         let mut cursor = Cursor::new(&bytes);
@@ -2105,14 +2090,7 @@ mod tests {
     #[test]
     fn private_archive_refuses_dual_storage() {
         let limits = CodecLimits::new(1 << 20, 1_000, FORMAT_DEPTH, 1 << 20);
-        let graph = GvGraph::<u64, u64, 8>::new(Config {
-            split_threshold: 2,
-            depth_create: 3,
-            depth_evict: 6,
-            budget: None,
-            alpha_relax: 0.75,
-            bounded_eviction: true,
-        });
+        let graph = checked_graph::<u64, u64, 8>(2, 3, None);
         let mut degraded = graph.degrade();
         let archive = encode_archive(&degraded, limits).unwrap();
         let (_, imported) = decode_archive(&archive, limits).unwrap();
@@ -2127,14 +2105,7 @@ mod tests {
     #[test]
     fn required_pointer_zero_remains_raw_in_archive() {
         let limits = CodecLimits::new(1 << 20, 1_000, FORMAT_DEPTH, 1 << 20);
-        let graph = GvGraph::<u64, u64, 8>::new(Config {
-            split_threshold: 2,
-            depth_create: 3,
-            depth_evict: 6,
-            budget: None,
-            alpha_relax: 0.75,
-            bounded_eviction: true,
-        });
+        let graph = checked_graph::<u64, u64, 8>(2, 3, None);
         let mut archive = encode_archive(&graph.degrade(), limits).unwrap();
         let mut cursor = Cursor::new(&archive);
         cursor.take(24).unwrap();
@@ -2164,14 +2135,7 @@ mod tests {
     #[test]
     fn private_archive_checks_mixed_float_widths() {
         let limits = CodecLimits::new(1 << 20, 1_000, FORMAT_DEPTH, 1 << 20);
-        let graph = GvGraph::<f32, f64, 8>::new(Config {
-            split_threshold: 2.0,
-            depth_create: 3,
-            depth_evict: 6,
-            budget: None,
-            alpha_relax: 0.75,
-            bounded_eviction: true,
-        });
+        let graph = checked_graph::<f32, f64, 8>(2.0, 3, None);
         let archive = encode_archive(&graph.degrade(), limits).unwrap();
         let decoded = decode_archive(&archive, limits);
         assert!(decoded.is_ok(), "mixed-width archive was refused");
@@ -2185,14 +2149,7 @@ mod tests {
     #[test]
     fn typed_archive_installation_checks_all_parameters() {
         let limits = CodecLimits::new(1 << 20, 1_000, FORMAT_DEPTH, 1 << 20);
-        let graph = GvGraph::<f32, f64, 8>::new(Config {
-            split_threshold: 2.0,
-            depth_create: 3,
-            depth_evict: 6,
-            budget: None,
-            alpha_relax: 0.75,
-            bounded_eviction: true,
-        });
+        let graph = checked_graph::<f32, f64, 8>(2.0, 3, None);
         let archive = encode_archive(&graph.degrade(), limits).unwrap();
         let sections = || decode_archive(&archive, limits).unwrap().1;
         assert!(
@@ -2230,14 +2187,7 @@ mod tests {
     #[test]
     fn contour_build_retains_featureless_archive() {
         let limits = CodecLimits::new(1 << 20, 1_000, FORMAT_DEPTH, 1 << 20);
-        let graph = GvGraph::<u64, u64, 8>::new(Config {
-            split_threshold: 2,
-            depth_create: 3,
-            depth_evict: 6,
-            budget: None,
-            alpha_relax: 0.75,
-            bounded_eviction: true,
-        });
+        let graph = checked_graph::<u64, u64, 8>(2, 3, None);
         let mut archive = encode_archive(&graph.degrade(), limits).unwrap();
         let mut cursor = Cursor::new(&archive);
         cursor.take(24).unwrap();
@@ -2840,14 +2790,7 @@ mod tests {
 
     #[test]
     fn mixed_scalar_widths_validate_physical_sections() {
-        let graph = GvGraph::<u8, u64, 8>::new(Config {
-            split_threshold: 2,
-            depth_create: 3,
-            depth_evict: 6,
-            budget: None,
-            alpha_relax: 0.75,
-            bounded_eviction: true,
-        });
+        let graph = checked_graph::<u8, u64, 8>(2, 3, None);
         let sections = ValidatedSections {
             coordinate: ScalarEncoding::U8,
             value: ScalarEncoding::U64,
@@ -2899,14 +2842,7 @@ mod tests {
 
     #[test]
     fn validated_sections_remain_inert_through_ownership() {
-        let graph = GvGraph::<u64, u64, 8>::new(Config {
-            split_threshold: 2,
-            depth_create: 3,
-            depth_evict: 6,
-            budget: None,
-            alpha_relax: 0.75,
-            bounded_eviction: true,
-        });
+        let graph = checked_graph::<u64, u64, 8>(2, 3, None);
         let g_arena = encode_arena_bookkeeping(&graph.gnodes.physical(), LIMITS).unwrap();
         let v_arena = encode_arena_bookkeeping(&graph.vnodes.physical(), LIMITS).unwrap();
         let g_records = encode_g_records(&graph.gnodes.physical(), LIMITS).unwrap();
@@ -2964,14 +2900,7 @@ mod tests {
     #[cfg(not(feature = "dynamic-contour-tracking"))]
     #[test]
     fn featureless_import_retains_contour_section() {
-        let graph = GvGraph::<u64, u64, 8>::new(Config {
-            split_threshold: 2,
-            depth_create: 3,
-            depth_evict: 6,
-            budget: None,
-            alpha_relax: 0.75,
-            bounded_eviction: true,
-        });
+        let graph = checked_graph::<u64, u64, 8>(2, 3, None);
         let plateau = vec![0_u8; 41];
         let sections = validate_owned_sections(
             &ValidatedSections {
@@ -3006,14 +2935,7 @@ mod tests {
     #[cfg(feature = "dynamic-contour-tracking")]
     #[test]
     fn plateau_containers_keep_independent_records() {
-        let mut graph = GvGraph::<u64, u64, 8>::new(Config {
-            split_threshold: 2,
-            depth_create: 3,
-            depth_evict: 6,
-            budget: None,
-            alpha_relax: 0.75,
-            bounded_eviction: true,
-        });
+        let mut graph = checked_graph::<u64, u64, 8>(2, 3, None);
         let plateau = graph.plateaus.values_mut().next().unwrap();
         plateau.basis_edge = BasisEdge(Endpoint::Value(99));
         plateau.start = 11;
@@ -3101,14 +3023,7 @@ mod tests {
     #[cfg(feature = "dynamic-contour-tracking")]
     #[test]
     fn float_plateau_radius_bits_are_stored() {
-        let mut graph = GvGraph::<u64, f32, 8>::new(Config {
-            split_threshold: 2.0,
-            depth_create: 3,
-            depth_evict: 6,
-            budget: None,
-            alpha_relax: 0.75,
-            bounded_eviction: true,
-        });
+        let mut graph = checked_graph::<u64, f32, 8>(2.0, 3, None);
         let radius_bits = (-0.75_f64).to_bits();
         graph
             .plateau_radii
@@ -3197,14 +3112,7 @@ mod tests {
 
         let gnodes = Arena::<GNode<u64, Custom>>::new();
         let vnodes = Arena::<VNode<Custom>>::new();
-        let graph = GvGraph::<u64, Custom, 8>::new(Config {
-            split_threshold: Custom(2),
-            depth_create: 3,
-            depth_evict: 6,
-            budget: None,
-            alpha_relax: 0.75,
-            bounded_eviction: true,
-        });
+        let graph = checked_graph::<u64, Custom, 8>(Custom(2), 3, None);
         assert_eq!(
             encode_g_records(&gnodes.physical(), LIMITS),
             Err(CodecError::UnsupportedEncoding),
@@ -3236,23 +3144,9 @@ mod tests {
         coordinate_nodes.alloc(GNode::root(Bomb(0)));
         let mut vnodes = Arena::<VNode<Bomb>>::new();
         vnodes.alloc(VNode::default());
-        let graph = GvGraph::<u64, Bomb, 8>::new(Config {
-            split_threshold: Bomb(2),
-            depth_create: 3,
-            depth_evict: 6,
-            budget: None,
-            alpha_relax: 0.75,
-            bounded_eviction: true,
-        });
+        let graph = checked_graph::<u64, Bomb, 8>(Bomb(2), 3, None);
         #[cfg(feature = "dynamic-contour-tracking")]
-        let coordinate_graph = GvGraph::<Bomb, u64, 8>::new(Config {
-            split_threshold: 2,
-            depth_create: 3,
-            depth_evict: 6,
-            budget: None,
-            alpha_relax: 0.75,
-            bounded_eviction: true,
-        });
+        let coordinate_graph = checked_graph::<Bomb, u64, 8>(2, 3, None);
         #[cfg(feature = "dynamic-contour-tracking")]
         assert!(
             !coordinate_graph.plateaus.is_empty(),
@@ -3465,14 +3359,7 @@ mod tests {
             }
         }
 
-        let mut graph = GvGraph::<u64, u64, 8>::new(Config {
-            split_threshold: 2,
-            depth_create: 3,
-            depth_evict: 6,
-            budget: None,
-            alpha_relax: 0.75,
-            bounded_eviction: true,
-        });
+        let mut graph = checked_graph::<u64, u64, 8>(2, 3, None);
         graph.gnodes.alloc(GNode::root(16));
         graph.gnodes.alloc(GNode::root(32));
         graph.gnodes.dealloc(2);
@@ -3995,14 +3882,7 @@ mod tests {
         let limits = CodecLimits::new(0, 0, FORMAT_DEPTH, 0);
         let gnodes = Arena::<GNode<u64, u64>>::new();
         let vnodes = Arena::<VNode<u64>>::new();
-        let graph = GvGraph::<u64, u64, 8>::new(Config {
-            split_threshold: 2,
-            depth_create: 3,
-            depth_evict: 6,
-            budget: None,
-            alpha_relax: 0.75,
-            bounded_eviction: true,
-        });
+        let graph = checked_graph::<u64, u64, 8>(2, 3, None);
         assert_eq!(
             encode_arena_bookkeeping(&gnodes.physical(), limits),
             Err(CodecError::ResourceLimit),

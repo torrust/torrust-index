@@ -70,7 +70,7 @@
 //!   `ContourRangeEnergy`), and
 //!   owned extraction snapshots (`Pewei`, `Layer`).
 //! - **Surface 2 — Film:** Opaque operational types users interact
-//!   with (`GvGraph`, `Config`, traits).
+//!   with (`GraphOwner`, immutable ready `GvGraph` reads, checked configuration, traits).
 //! - **Surface 3 — Emulsion:** `pub(crate)` internal machinery
 //!   (arenas, tree nodes, routing, rebalance, split, evict, …).
 //!
@@ -78,24 +78,6 @@
 //! + `#[doc(hidden)]` as testing affordances — downstream
 //!   integration tests may call `assert_invariants()` and reuse
 //!   shared test infrastructure (config presets, plan runner, etc.).
-
-/// Maximum structural headroom implied by the fixed depth buffer.
-const fn structural_headroom(depth_buffer: u32) -> usize {
-    // Saturating rather than wrapping: an unrepresentable ceiling leaves no
-    // representable budget that could clear it, so the saturated figure
-    // carries that verdict into the configuration guard.
-    match 3usize.checked_pow(depth_buffer.saturating_add(1)) {
-        Some(headroom) => headroom,
-        None => usize::MAX,
-    }
-}
-
-/// Maximum of the structural ceiling and twice the remaining convergence steps.
-fn required_headroom(structural_headroom: usize, convergence_steps: usize) -> usize {
-    // The convergence term follows the structural term's saturation rule: an
-    // unrepresentable requirement cannot be cleared by a representable budget.
-    structural_headroom.max(convergence_steps.saturating_mul(2))
-}
 
 // ── Surface 1 — Prints (view types users hold and inspect) ──────
 //
@@ -112,9 +94,6 @@ pub(crate) mod plateau;
 pub(crate) mod view;
 
 // ── Surface 2 — Film (opaque operational types) ─────────────────
-// Checked limits compile with their private construction tests until graph
-// mutation consumes them in ordinary builds.
-#[cfg(test)]
 pub(crate) mod config;
 pub(crate) mod degraded;
 pub(crate) mod graph;
@@ -173,7 +152,7 @@ mod _readme {}
 // ── Public re-exports (ADR-M-032) ──────────────────────────────────
 //
 // One canonical path per public type. Downstream code should
-// `use torrust_mudlark::{GvGraph, Config, Cell, …}` — never reach
+// `use torrust_mudlark::{GraphOwner, CheckedConfig, Cell, …}` — never reach
 // into sub-modules.
 //
 // Surface 1 — Prints (ADR-M-032 §S1, view types):
@@ -195,8 +174,9 @@ mod _readme {}
 //
 // Surface 2 — Film (ADR-M-032 §S2, operational types):
 //   degraded: DegradationCause, DegradedGraph
-//   graph:    Config, GvGraph, StructuralMutationCounts
-//   graph_owner: GraphOwner, GraphOwnership
+//   graph:    GvGraph, StructuralMutationCounts
+//   config:   CheckedConfig, SplitThreshold, CreationDepth, NodeBudget, PolicyLimit
+//   graph_owner: GraphOwner, OwnerMutationError
 //   traits:   Accumulator, AdditionLaw, Attenuatable, BoundedShare, Coordinate,
 //             DifferenceLaw, ExactDifference, ExactRealisedAddition,
 //             ExactCancellativeAddition, ExactRepresentedDifference,
@@ -204,6 +184,10 @@ mod _readme {}
 //             Observation, Proratable, Rng, SpatialRead,
 //             SpatialWrite, TemporalDecay, Weighable,
 //             WeightedSampler
+pub use config::{
+    AddressableCapacity, BindingSource, CapacitySource, CheckedConfig, CheckedNodeCeiling, ClampReport, ConfigError,
+    CreationDepth, LimitSource, NodeBudget, PolicyLimit, SplitThreshold,
+};
 pub use contour_range::{BasisElement, ContourRange, ContourRangeEnergy};
 pub use degraded::{DegradationCause, DegradedGraph};
 pub use endpoint::Endpoint;
@@ -212,11 +196,12 @@ pub use geometry_error::GeometryError;
 pub use gnode::GState;
 #[doc(hidden)]
 pub use graph::GNodeChildren;
-pub use graph::{Config, GvGraph, StructuralMutationCounts};
-pub use graph_owner::{GraphOwner, GraphOwnership};
+pub use graph::{GvGraph, StructuralMutationCounts};
+pub use graph_owner::{GraphOwner, LimitChangeReport, MutationDiagnostics, OwnerMutationError, ReadyLimitSnapshot};
 pub use handle::GNodeId;
 pub use pewei::{Layer, Pewei, ReconstructionError, Terminal, Transition};
 pub use plateau::{BasisEdge, Plateau};
+pub use rebalance::RepairFailure;
 pub use traits::{
     Accumulator, AdditionLaw, Attenuatable, BoundedShare, ConsistencyPolicy, Coordinate, DifferenceLaw, Exact,
     ExactCancellativeAddition, ExactDifference, ExactOverlapCarrier, ExactRealisedAddition, ExactRepresentedDifference,

@@ -101,22 +101,16 @@ pub struct GNode<C, V: Accumulator> {
 /// branching points with finer spatial detail underneath:
 ///
 /// ```
-/// # use torrust_mudlark::{Config, GvGraph, GState};
-/// # let cfg = Config {
-/// #     split_threshold: 5u64,
-/// #     depth_create: 3,
-/// #     depth_evict: 6,
-/// #     budget: None,
-/// #     alpha_relax: 0.75,
-/// #     bounded_eviction: true,
-/// # };
-/// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
+/// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+/// # use torrust_mudlark::{CheckedConfig, GvGraph, GState};
+/// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+/// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
 /// // Enough energy to trigger subdivision.
-/// g.observe(42, 10u64);
+/// g.observe(42, 10u64).unwrap();
 ///
 /// let mut terminals = 0u32;
 /// let mut branching = 0u32;
-/// for (_layer, node) in g.layers() {
+/// for (_layer, node) in g.ready().unwrap().layers() {
 ///     match node.state {
 ///         GState::Terminal => terminals += 1,
 ///         GState::SemiInternal | GState::Internal => branching += 1,

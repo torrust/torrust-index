@@ -12,7 +12,7 @@ use super::Accumulator;
 /// Bridge between observation input and storage.  A `GvGraph` with
 /// `V = u16` can accept observations in `f64`, performing the math
 /// at float precision and truncating back to `u16` for storage.  In
-/// [`GvGraph::observe`](crate::GvGraph::observe), the `delta`
+/// [`GraphOwner::observe`](crate::GraphOwner::observe), the `delta`
 /// parameter is `O: Observation<V>` — the compiler selects the
 /// correct accumulation rule based on the concrete types.
 ///
@@ -68,27 +68,21 @@ use super::Accumulator;
 /// ```
 ///
 /// In context — `Observation` is the delta type for
-/// [`GvGraph::observe`](crate::GvGraph::observe):
+/// [`GraphOwner::observe`](crate::GraphOwner::observe):
 ///
 /// ```
-/// # use torrust_mudlark::{Config, GvGraph};
-/// # let cfg = Config {
-/// #     split_threshold: 5u64,
-/// #     depth_create: 3,
-/// #     depth_evict: 6,
-/// #     budget: None,
-/// #     alpha_relax: 0.75,
-/// #     bounded_eviction: true,
-/// # };
-/// let mut g = GvGraph::<u64, u64, 8>::new(cfg);
+/// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+/// # use torrust_mudlark::{CheckedConfig, GvGraph};
+/// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+/// let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
 ///
 /// // Same-type observation (u64 → u64, blanket impl).
-/// g.observe(42, 10u64);
-/// assert_eq!(g.total_sum(), 10);
+/// g.observe(42, 10u64).unwrap();
+/// assert_eq!(g.ready().unwrap().total_sum(), 10);
 ///
 /// // Cross-type observation (f64 → u64).
-/// g.observe(100, 5.0f64);
-/// assert_eq!(g.total_sum(), 15);
+/// g.observe(100, 5.0f64).unwrap();
+/// assert_eq!(g.ready().unwrap().total_sum(), 15);
 /// ```
 ///
 /// # References

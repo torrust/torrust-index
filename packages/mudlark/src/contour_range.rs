@@ -66,25 +66,19 @@ use crate::traits::{Accumulator, Coordinate};
 /// of the query range:
 ///
 /// ```
-/// use torrust_mudlark::{Config, GvGraph, BasisEdge};
+/// use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+/// use torrust_mudlark::{CheckedConfig, GvGraph, BasisEdge};
 ///
-/// let cfg = Config {
-///     split_threshold: 2u64,
-///     depth_create: 3,
-///     depth_evict: 6,
-///     budget: None,
-///     alpha_relax: 0.75,
-///     bounded_eviction: true,
-/// };
-/// let mut g = GvGraph::<u64, u64, 8>::new(cfg);
+/// let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(2u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+/// let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
 /// for _ in 0..10 {
-///     g.observe(16, 5u64);
-///     g.observe(48, 5u64);
+///     g.observe(16, 5u64).unwrap();
+///     g.observe(48, 5u64).unwrap();
 /// }
 ///
 /// // Full-domain range: the G-root is the single basis element.
-/// let first = *g.plateaus().keys().next().unwrap();
-/// let cr = g.contour_range_with_exact(first, BasisEdge(torrust_mudlark::Endpoint::Value(256u64)), &torrust_mudlark::I128Overlap).unwrap();
+/// let first = *g.ready().unwrap().plateaus().keys().next().unwrap();
+/// let cr = g.ready().unwrap().contour_range_with_exact(first, BasisEdge(torrust_mudlark::Endpoint::Value(256u64)), &torrust_mudlark::I128Overlap).unwrap();
 ///
 /// assert!(!cr.basis.is_empty());
 /// let elem = &cr.basis[0];
@@ -143,25 +137,19 @@ pub struct BasisElement<C: Coordinate, V: Accumulator> {
 /// Obtain a full decomposition and inspect its basis set:
 ///
 /// ```
-/// use torrust_mudlark::{Config, GvGraph, BasisEdge, ContourRange};
+/// use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+/// use torrust_mudlark::{CheckedConfig, GvGraph, BasisEdge, ContourRange};
 ///
-/// let cfg = Config {
-///     split_threshold: 2u64,
-///     depth_create: 3,
-///     depth_evict: 6,
-///     budget: None,
-///     alpha_relax: 0.75,
-///     bounded_eviction: true,
-/// };
-/// let mut g = GvGraph::<u64, u64, 8>::new(cfg);
+/// let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(2u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+/// let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
 /// for _ in 0..10 {
-///     g.observe(16, 5u64);
-///     g.observe(48, 5u64);
+///     g.observe(16, 5u64).unwrap();
+///     g.observe(48, 5u64).unwrap();
 /// }
 ///
 /// // Full-domain contour range.
-/// let first = *g.plateaus().keys().next().unwrap();
-/// let cr = g.contour_range_with_exact(first, BasisEdge(torrust_mudlark::Endpoint::Value(256u64)), &torrust_mudlark::I128Overlap).unwrap();
+/// let first = *g.ready().unwrap().plateaus().keys().next().unwrap();
+/// let cr = g.ready().unwrap().contour_range_with_exact(first, BasisEdge(torrust_mudlark::Endpoint::Value(256u64)), &torrust_mudlark::I128Overlap).unwrap();
 ///
 /// assert_eq!(torrust_mudlark::Endpoint::Value(cr.start), first.0);
 /// assert_eq!(cr.end, torrust_mudlark::Endpoint::Value(256));
@@ -240,27 +228,21 @@ pub struct ContourRange<C: Coordinate, V: Accumulator, E = ()> {
 /// [`ContourRange`] without allocating decomposition vectors:
 ///
 /// ```
-/// use torrust_mudlark::{Config, GvGraph, BasisEdge, ContourRangeEnergy};
+/// use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+/// use torrust_mudlark::{CheckedConfig, GvGraph, BasisEdge, ContourRangeEnergy};
 ///
-/// let cfg = Config {
-///     split_threshold: 2u64,
-///     depth_create: 3,
-///     depth_evict: 6,
-///     budget: None,
-///     alpha_relax: 0.75,
-///     bounded_eviction: true,
-/// };
-/// let mut g = GvGraph::<u64, u64, 8>::new(cfg);
+/// let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(2u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+/// let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
 /// for _ in 0..10 {
-///     g.observe(16, 5u64);
-///     g.observe(48, 5u64);
+///     g.observe(16, 5u64).unwrap();
+///     g.observe(48, 5u64).unwrap();
 /// }
 ///
-/// let first = *g.plateaus().keys().next().unwrap();
-/// let e = g.contour_range_energy(first, BasisEdge(torrust_mudlark::Endpoint::Value(256u64))).unwrap();
+/// let first = *g.ready().unwrap().plateaus().keys().next().unwrap();
+/// let e = g.ready().unwrap().contour_range_energy(first, BasisEdge(torrust_mudlark::Endpoint::Value(256u64))).unwrap();
 ///
 /// // Energy fields match the full decomposition.
-/// let cr = g.contour_range(first, BasisEdge(torrust_mudlark::Endpoint::Value(256u64))).unwrap();
+/// let cr = g.ready().unwrap().contour_range(first, BasisEdge(torrust_mudlark::Endpoint::Value(256u64))).unwrap();
 /// assert_eq!(e.energy, cr.energy);
 /// assert_eq!(e.exact_energy, cr.exact_energy);
 /// assert_eq!(e.plateau_count, cr.plateau_count);

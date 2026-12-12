@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Torrust project contributors
 
-use super::SpatialRead;
+use super::{Accumulator, Attenuatable};
 
 /// Subband-adaptive temporal scaling of accumulated intensities.
 ///
@@ -61,34 +61,28 @@ use super::SpatialRead;
 ///
 /// # Implementations
 ///
-/// [`GvGraph<C, V, N>`](crate::GvGraph) is the primary implementor.
+/// [`GraphOwner<C, V, N>`](crate::GraphOwner) is the primary implementor.
 ///
 /// # Examples
 ///
 /// Accept any scalable structure via a trait bound:
 ///
 /// ```
-/// use torrust_mudlark::{SpatialRead, TemporalDecay, GNodeId};
+/// use torrust_mudlark::{CheckedConfig, CreationDepth, GNodeId, GraphOwner, OwnerMutationError, SplitThreshold, TemporalDecay};
 ///
-/// fn half_life<S: TemporalDecay>(s: &mut S, root: GNodeId) {
-///     s.decay(root, 0.5, 0.0);
+/// fn half_life<S: TemporalDecay>(s: &mut S, root: GNodeId) -> Result<(), OwnerMutationError> {
+///     s.decay(root, 0.5, 0.0)
 /// }
 ///
-/// # use torrust_mudlark::{Config, GvGraph};
-/// # let cfg = Config {
-/// #     split_threshold: 5u64,
-/// #     depth_create: 3,
-/// #     depth_evict: 6,
-/// #     budget: None,
-/// #     alpha_relax: 0.75,
-/// #     bounded_eviction: true,
-/// # };
-/// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-/// g.observe(42, 100u64);
-/// let before = g.total_sum();
-/// let root = g.g_root();
-/// half_life(&mut g, root);
-/// assert!(g.total_sum() < before);
+/// let cfg = CheckedConfig::<u64, u64, 8>::new(
+///     SplitThreshold::new(5).unwrap(), CreationDepth::new(3), None, None,
+/// ).unwrap();
+/// let mut owner = GraphOwner::from_checked(cfg);
+/// owner.observe(42, 100u64).unwrap();
+/// let before = owner.ready().unwrap().total_sum();
+/// let root = owner.ready().unwrap().g_root();
+/// half_life(&mut owner, root).unwrap();
+/// assert!(owner.ready().unwrap().total_sum() < before);
 /// ```
 ///
 /// # References
@@ -96,7 +90,10 @@ use super::SpatialRead;
 /// - [ADR-M-032] — Three-surface visibility model
 ///
 /// [ADR-M-032]: https://github.com/torrust/torrust-index/blob/develop/packages/mudlark/adr/032-three-surface-model.md
-pub trait TemporalDecay: SpatialRead {
+pub trait TemporalDecay {
+    /// Carrier whose values this instrument can scale.
+    type Accum: Accumulator + Attenuatable;
+
     /// Apply temporal scaling to a G-subtree.
     ///
     /// - `root` — the G-node whose subtree receives scaling.  Pass
@@ -113,23 +110,29 @@ pub trait TemporalDecay: SpatialRead {
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// use torrust_mudlark::TemporalDecay;
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// g.observe(42, 100u64);
-    /// let root = g.g_root();
+    /// use torrust_mudlark::{CheckedConfig, CreationDepth, GraphOwner, SplitThreshold, TemporalDecay};
+    /// let cfg = CheckedConfig::<u64, u64, 8>::new(
+    ///     SplitThreshold::new(5).unwrap(), CreationDepth::new(3), None, None,
+    /// ).unwrap();
+    /// let mut owner = GraphOwner::from_checked(cfg);
+    /// owner.observe(42, 100u64).unwrap();
+    /// let root = owner.ready().unwrap().g_root();
     ///
     /// // Attenuation: 50% regression.
-    /// TemporalDecay::decay(&mut g, root, 0.5, 0.0);
-    /// assert!(g.total_sum() < 100);
+    /// TemporalDecay::decay(&mut owner, root, 0.5, 0.0).unwrap();
+    /// assert!(owner.ready().unwrap().total_sum() < 100);
     /// ```
-    fn decay(&mut self, root: crate::handle::GNodeId, attenuation: f64, q: f64);
+    /// A normal refusal preserves ready ownership before the first write and
+    /// retains degraded ownership after it. Success finishes required work;
+    /// an actual unwind returns no result.
+    ///
+    /// # Errors
+    ///
+    /// Returns the owning mutation outcome for validation or required work.
+    fn decay(
+        &mut self,
+        root: crate::handle::GNodeId,
+        attenuation: f64,
+        q: f64,
+    ) -> Result<(), crate::graph_owner::OwnerMutationError>;
 }

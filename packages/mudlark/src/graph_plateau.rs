@@ -377,25 +377,19 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph, BasisEdge};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph, BasisEdge};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
     /// // Fresh graph has exactly one plateau covering the full domain.
-    /// let p = g.plateaus();
+    /// let p = g.ready().unwrap().plateaus();
     /// assert_eq!(p.len(), 1);
     ///
     /// // After enough observations the contour refines.
     /// for i in 0..10 {
-    ///     g.observe(i * 25, 10u64);
+    ///     g.observe(i * 25, 10u64).unwrap();
     /// }
-    /// let p = g.plateaus();
+    /// let p = g.ready().unwrap().plateaus();
     /// assert!(p.len() >= 1);
     ///
     /// // Floor-key lookup: find the plateau containing coordinate 42.
@@ -2262,25 +2256,19 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// # Examples
     ///
     /// ```
-    /// use torrust_mudlark::{Config, GvGraph, BasisEdge};
+    /// use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// use torrust_mudlark::{CheckedConfig, GvGraph, BasisEdge};
     ///
-    /// let cfg = Config {
-    ///     split_threshold: 2u64,
-    ///     depth_create: 3,
-    ///     depth_evict: 6,
-    ///     budget: None,
-    ///     alpha_relax: 0.75,
-    ///     bounded_eviction: true,
-    /// };
-    /// let mut g = GvGraph::<u64, u64, 8>::new(cfg);
+    /// let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(2u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
     /// for _ in 0..10 {
-    ///     g.observe(16, 5u64);
-    ///     g.observe(48, 5u64);
+    ///     g.observe(16, 5u64).unwrap();
+    ///     g.observe(48, 5u64).unwrap();
     /// }
     ///
     /// // Arbitrary coordinates → lattice-aligned contour range endpoints.
-    /// if let Some((start, end)) = g.select_plateaus(10, torrust_mudlark::Endpoint::Value(60)) {
-    ///     let cr = g.contour_range(start, end).unwrap();
+    /// if let Some((start, end)) = g.ready().unwrap().select_plateaus(10, torrust_mudlark::Endpoint::Value(60)) {
+    ///     let cr = g.ready().unwrap().contour_range(start, end).unwrap();
     ///     assert!(cr.basis.len() >= 1);
     /// }
     /// ```

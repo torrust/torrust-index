@@ -13,8 +13,9 @@ use crate::traits::{Accumulator, Coordinate};
 /// matches must include a wildcard arm.
 ///
 /// ```
-/// # use torrust_mudlark::{Config, DegradationCause, GvGraph};
-/// # let graph = GvGraph::<u64, u64, 8>::new(Config { split_threshold: 2, depth_create: 3, depth_evict: 6, budget: None, alpha_relax: 0.75, bounded_eviction: true });
+/// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+/// # use torrust_mudlark::{CheckedConfig, DegradationCause, GvGraph};
+/// # let graph = GraphOwner::<u64, u64, 8>::from_checked(CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(2).unwrap(), CreationDepth::new(3), None, None).unwrap());
 /// let label = match graph.degrade().cause() {
 ///     DegradationCause::Requested => "requested",
 ///     DegradationCause::Interrupted => "interrupted",
@@ -39,45 +40,45 @@ pub enum DegradationCause {
 /// may later encode its physical records without traversing graph links.
 ///
 /// ```compile_fail,E0599
-/// # use torrust_mudlark::{Config, GvGraph};
-/// # let graph = GvGraph::<u64, u64, 8>::new(Config { split_threshold: 2, depth_create: 3, depth_evict: 6, budget: None, alpha_relax: 0.75, bounded_eviction: true });
+/// # use torrust_mudlark::{CheckedConfig, CreationDepth, GraphOwner, SplitThreshold};
+/// # let graph = GraphOwner::<u64, u64, 8>::from_checked(CheckedConfig::new(SplitThreshold::new(2).unwrap(), CreationDepth::new(3), None, None).unwrap());
 /// let degraded = graph.degrade();
 /// let _ = degraded.total_sum();
 /// ```
 ///
 /// ```compile_fail,E0599
-/// # use torrust_mudlark::{Config, GvGraph};
-/// # let graph = GvGraph::<u64, u64, 8>::new(Config { split_threshold: 2, depth_create: 3, depth_evict: 6, budget: None, alpha_relax: 0.75, bounded_eviction: true });
+/// # use torrust_mudlark::{CheckedConfig, CreationDepth, GraphOwner, SplitThreshold};
+/// # let graph = GraphOwner::<u64, u64, 8>::from_checked(CheckedConfig::new(SplitThreshold::new(2).unwrap(), CreationDepth::new(3), None, None).unwrap());
 /// let mut degraded = graph.degrade();
 /// degraded.observe(16, 1);
 /// ```
 ///
 /// ```compile_fail,E0599
-/// # use torrust_mudlark::{Config, GvGraph};
-/// # let graph = GvGraph::<u64, u64, 8>::new(Config { split_threshold: 2, depth_create: 3, depth_evict: 6, budget: None, alpha_relax: 0.75, bounded_eviction: true });
+/// # use torrust_mudlark::{CheckedConfig, CreationDepth, GraphOwner, SplitThreshold};
+/// # let graph = GraphOwner::<u64, u64, 8>::from_checked(CheckedConfig::new(SplitThreshold::new(2).unwrap(), CreationDepth::new(3), None, None).unwrap());
 /// let degraded = graph.degrade();
 /// let _ = degraded.extract();
 /// ```
 ///
 /// ```compile_fail,E0599
-/// # use torrust_mudlark::{Config, GvGraph};
-/// # let graph = GvGraph::<u64, u64, 8>::new(Config { split_threshold: 2, depth_create: 3, depth_evict: 6, budget: None, alpha_relax: 0.75, bounded_eviction: true });
+/// # use torrust_mudlark::{CheckedConfig, CreationDepth, GraphOwner, SplitThreshold};
+/// # let graph = GraphOwner::<u64, u64, 8>::from_checked(CheckedConfig::new(SplitThreshold::new(2).unwrap(), CreationDepth::new(3), None, None).unwrap());
 /// let degraded = graph.degrade();
 /// let _ = degraded.clone();
 /// ```
 ///
 /// ```compile_fail,E0277
-/// # use torrust_mudlark::{Config, GvGraph};
-/// # let graph = GvGraph::<u64, u64, 8>::new(Config { split_threshold: 2, depth_create: 3, depth_evict: 6, budget: None, alpha_relax: 0.75, bounded_eviction: true });
+/// # use torrust_mudlark::{CheckedConfig, CreationDepth, GraphOwner, SplitThreshold};
+/// # let graph = GraphOwner::<u64, u64, 8>::from_checked(CheckedConfig::new(SplitThreshold::new(2).unwrap(), CreationDepth::new(3), None, None).unwrap());
 /// let degraded = graph.degrade();
 /// let _ = format!("{degraded:?}");
 /// ```
 ///
 /// ```compile_fail,E0277
-/// # use torrust_mudlark::{Config, GvGraph};
-/// # let graph = GvGraph::<u64, u64, 8>::new(Config { split_threshold: 2, depth_create: 3, depth_evict: 6, budget: None, alpha_relax: 0.75, bounded_eviction: true });
+/// # use torrust_mudlark::{CheckedConfig, CreationDepth, GraphOwner, SplitThreshold};
+/// # let graph = GraphOwner::<u64, u64, 8>::from_checked(CheckedConfig::new(SplitThreshold::new(2).unwrap(), CreationDepth::new(3), None, None).unwrap());
 /// let degraded = graph.degrade();
-/// let _: GvGraph<u64, u64, 8> = degraded.into();
+/// let _: torrust_mudlark::GvGraph<u64, u64, 8> = degraded.into();
 /// ```
 pub struct DegradedGraph<C: Coordinate, V: Accumulator, const N: u32> {
     storage: DegradedStorage<C, V, N>,
@@ -143,9 +144,18 @@ impl<C: Coordinate, V: Accumulator, const N: u32> DegradedGraph<C, V, N> {
 
     /// Borrow live retained storage only when this is the live representation.
     /// Persistence enumerates its physical containers; it calls no graph method.
-    #[cfg(test)]
     pub(crate) const fn live_storage(&self) -> Option<&GvGraph<C, V, N>> {
         self.storage.live.as_ref()
+    }
+
+    /// Borrow live retained storage only for an active owning mutation scope.
+    pub(crate) const fn live_storage_mut(&mut self) -> Option<&mut GvGraph<C, V, N>> {
+        self.storage.live.as_mut()
+    }
+
+    /// Take live storage after an owning mutation has completed.
+    pub(crate) const fn take_live_storage(&mut self) -> Option<GvGraph<C, V, N>> {
+        self.storage.live.take()
     }
 
     #[cfg(test)]
@@ -192,22 +202,24 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
 
 #[cfg(test)]
 mod tests {
-    //! - `interrupted_legacy_storage_keeps_its_cause_and_contents` checks retained classification.
+    //! - `interrupted_storage_keeps_its_cause_and_contents` checks retained classification.
     //! - `impossible_storage_shape_is_internal` checks the exclusive representation boundary.
 
     use super::*;
-    use crate::graph::Config;
+    fn checked_graph() -> GvGraph<u64, u64, 8> {
+        let checked = crate::config::CheckedConfig::new(
+            crate::config::SplitThreshold::new(2).expect("positive threshold"),
+            crate::config::CreationDepth::new(3),
+            None,
+            None,
+        )
+        .expect("checked configuration");
+        GvGraph::new_with_checked_limits(checked)
+    }
 
     #[test]
-    fn interrupted_legacy_storage_keeps_its_cause_and_contents() {
-        let mut graph = GvGraph::<u64, u64, 8>::new(Config {
-            split_threshold: 2,
-            depth_create: 3,
-            depth_evict: 6,
-            budget: None,
-            alpha_relax: 0.75,
-            bounded_eviction: true,
-        });
+    fn interrupted_storage_keeps_its_cause_and_contents() {
+        let mut graph = checked_graph();
         graph.observe(16, 3);
         let retained_count = graph.node_count;
         graph.commit_state = CommitState::Interrupted;
@@ -220,14 +232,7 @@ mod tests {
 
     #[test]
     fn impossible_storage_shape_is_internal() {
-        let graph = GvGraph::<u64, u64, 8>::new(Config {
-            split_threshold: 2,
-            depth_create: 3,
-            depth_evict: 6,
-            budget: None,
-            alpha_relax: 0.75,
-            bounded_eviction: true,
-        });
+        let graph = checked_graph();
         let mut degraded = graph.degrade();
         let CodecStorageRef::Live(live) = degraded.codec_storage().unwrap() else {
             panic!("live storage lost its representation");

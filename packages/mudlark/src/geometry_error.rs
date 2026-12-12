@@ -6,12 +6,10 @@
 /// # Examples
 ///
 /// ```
-/// use torrust_mudlark::{Config, GeometryError, GvGraph};
-/// let graph = GvGraph::<u8, u64, 8>::new(Config {
-///     split_threshold: 5, depth_create: 3, depth_evict: 6,
-///     budget: None, alpha_relax: 0.75, bounded_eviction: true,
-/// });
-/// let mut image = graph.extract();
+/// use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+/// use torrust_mudlark::{CheckedConfig, GeometryError, GvGraph};
+/// let graph = GraphOwner::<u8, u64, 8>::from_checked(CheckedConfig::<u8, u64, 8>::new(SplitThreshold::new(5).unwrap(), CreationDepth::new(3), None, None).unwrap());
+/// let mut image = graph.ready().unwrap().extract();
 /// image.geometry_version = 1;
 /// let error: GeometryError = image.validate().unwrap_err();
 /// assert!(error.to_string().contains("version"));

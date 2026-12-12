@@ -3,7 +3,7 @@
 
 //! Checked configuration inputs and pure limit derivation.
 //!
-//! A private test route applies their transitions before public activation.
+//! Checked construction installs these values as the graph's committed limits.
 //! The addressability bound applies to a fresh graph: retired physical G slots
 //! can later consume the spare address range without increasing live count.
 
@@ -36,12 +36,16 @@ pub enum ConfigError {
 pub struct SplitThreshold<V: Accumulator>(V);
 
 impl<V: Accumulator> SplitThreshold<V> {
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::ThresholdNotPositive`] unless the value compares strictly above zero.
     pub fn new(value: V) -> Result<Self, ConfigError> {
         (value.partial_cmp(&V::zero()) == Some(Ordering::Greater))
             .then_some(Self(value))
             .ok_or(ConfigError::ThresholdNotPositive)
     }
 
+    #[must_use]
     pub const fn value(self) -> V {
         self.0
     }
@@ -52,10 +56,12 @@ impl<V: Accumulator> SplitThreshold<V> {
 pub struct CreationDepth(u32);
 
 impl CreationDepth {
+    #[must_use]
     pub const fn new(depth: u32) -> Self {
         Self(depth)
     }
 
+    #[must_use]
     pub const fn value(self) -> u32 {
         self.0
     }
@@ -91,6 +97,7 @@ impl AddressableCapacity {
     /// The parallel occupancy, generation and free-list vectors use no more
     /// bytes per slot than either node vector. Their independent allocator
     /// failure remains possible even below this addressability bound.
+    #[must_use]
     pub fn for_graph<C: Coordinate, V: Accumulator>() -> Self {
         fn slots_for<T>() -> u32 {
             let by_bytes = (isize::MAX as usize) / size_of::<T>().max(1);
@@ -105,6 +112,7 @@ impl AddressableCapacity {
     }
 
     #[cfg(test)]
+    #[must_use]
     pub const fn limited_for_test(g_slots: u32, v_slots: u32) -> Self {
         Self { g_slots, v_slots }
     }
@@ -112,11 +120,13 @@ impl AddressableCapacity {
     /// Largest fresh-graph ceiling satisfying `H<=S_G` and `2H+3<=S_V`.
     ///
     /// The V inequality is the checked form of `2H-1+4<=S_V`.
+    #[must_use]
     pub const fn maximum_ceiling(self) -> u32 {
         let by_v = self.v_slots.saturating_sub(3) / 2;
         if self.g_slots < by_v { self.g_slots } else { by_v }
     }
 
+    #[must_use]
     pub const fn limiting_arena(self) -> CapacitySource {
         let by_v = self.v_slots.saturating_sub(3) / 2;
         if self.g_slots < by_v {
@@ -142,6 +152,7 @@ pub enum CapacitySource {
 pub struct CheckedNodeCeiling(u32);
 
 impl CheckedNodeCeiling {
+    #[must_use]
     pub const fn value(self) -> u32 {
         self.0
     }
@@ -155,6 +166,7 @@ pub enum NodeBudget {
 }
 
 impl NodeBudget {
+    #[must_use]
     pub const fn ceiling(self) -> u32 {
         match self {
             Self::PlainNodeCountUnrestrictedRestorations(ceiling) => ceiling.value(),
@@ -162,6 +174,11 @@ impl NodeBudget {
     }
 
     /// Construct an explicit hard limit and report any visible upper clamp.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error below the minimum or when the addressable capacity
+    /// cannot hold a hard ceiling.
     pub fn explicit(requested: u64, capacity: AddressableCapacity) -> Result<ClampReport, ConfigError> {
         if requested < 3 {
             return Err(ConfigError::HardLimitBelowThree);
@@ -203,18 +220,23 @@ pub struct ClampReport {
 }
 
 impl ClampReport {
+    #[must_use]
     pub const fn requested(&self) -> u64 {
         self.requested
     }
+    #[must_use]
     pub const fn budget(&self) -> NodeBudget {
         self.budget
     }
+    #[must_use]
     pub const fn clamped(&self) -> bool {
         self.clamped
     }
+    #[must_use]
     pub const fn responsible_bound(&self) -> u32 {
         self.responsible_bound
     }
+    #[must_use]
     pub const fn capacity_source(&self) -> CapacitySource {
         self.capacity_source
     }
@@ -225,10 +247,14 @@ impl ClampReport {
 pub struct PolicyLimit(u32);
 
 impl PolicyLimit {
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::PolicyLimitBelowOne`] for zero.
     pub fn new(value: u32) -> Result<Self, ConfigError> {
         (value >= 1).then_some(Self(value)).ok_or(ConfigError::PolicyLimitBelowOne)
     }
 
+    #[must_use]
     pub const fn value(self) -> u32 {
         self.0
     }
@@ -244,6 +270,10 @@ pub struct CheckedConfig<C: Coordinate, V: Accumulator, const N: u32> {
 }
 
 impl<C: Coordinate, V: Accumulator, const N: u32> CheckedConfig<C, V, N> {
+    /// # Errors
+    ///
+    /// Returns an error for an invalid geometry depth or an unrepresentable
+    /// effective ceiling derived from the supplied limits.
     pub fn new(
         threshold: SplitThreshold<V>,
         creation_depth: CreationDepth,
@@ -261,18 +291,23 @@ impl<C: Coordinate, V: Accumulator, const N: u32> CheckedConfig<C, V, N> {
         })
     }
 
+    #[must_use]
     pub const fn threshold(&self) -> SplitThreshold<V> {
         self.threshold
     }
+    #[must_use]
     pub const fn creation_depth(&self) -> CreationDepth {
         self.creation_depth
     }
-    pub const fn limits(&self) -> &LimitState {
+    #[must_use]
+    #[cfg(test)]
+    pub(crate) const fn limits(&self) -> &LimitState {
         &self.limits
     }
 
     /// Consume a validated initial configuration for graph construction.
-    pub fn into_parts(self) -> (SplitThreshold<V>, CreationDepth, LimitState) {
+    #[must_use]
+    pub(crate) const fn into_parts(self) -> (SplitThreshold<V>, CreationDepth, LimitState) {
         (self.threshold, self.creation_depth, self.limits)
     }
 }
@@ -344,6 +379,9 @@ impl LimitState {
     }
 
     #[cfg(test)]
+    /// # Errors
+    ///
+    /// Returns an error when the requested limit relation exceeds capacity.
     pub fn derive_for_test(
         explicit: Option<NodeBudget>,
         policy: Option<PolicyLimit>,
@@ -352,25 +390,35 @@ impl LimitState {
         Self::derive(explicit, policy, capacity)
     }
 
+    #[must_use]
     pub const fn explicit(&self) -> Option<NodeBudget> {
         self.explicit
     }
+    #[must_use]
     pub const fn effective(&self) -> Option<NodeBudget> {
         self.effective
     }
+    #[must_use]
     pub const fn source(&self) -> LimitSource {
         self.source
     }
+    #[must_use]
     pub const fn policy(&self) -> Option<PolicyLimit> {
         self.policy
     }
+    #[must_use]
     pub const fn soft_target(&self) -> Option<u32> {
         self.soft_target
     }
+    #[must_use]
     pub const fn binding(&self) -> BindingSource {
         self.binding
     }
 
+    /// # Errors
+    ///
+    /// Returns an error when the prospective pair cannot be represented or
+    /// when a meaningful explicit move fails its binding preconditions.
     pub fn transition(&self, request: LimitRequest) -> Result<LimitTransition, ConfigError> {
         if !self.transitionable {
             return Err(ConfigError::UnpublishedLimitState);
@@ -427,17 +475,26 @@ pub struct LimitTransition {
 }
 
 impl LimitTransition {
+    #[must_use]
     pub const fn changed(&self) -> bool {
         self.changed
     }
+    #[must_use]
     pub const fn maintenance_target(&self) -> Option<u32> {
         self.maintenance_target
     }
+    #[must_use]
+    #[cfg(test)]
     pub const fn prospective(&self) -> &LimitState {
         &self.next
     }
 
     /// Release the prospective state only after required maintenance fits it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the unpublished transition if the live count still exceeds
+    /// the required maintenance target.
     pub fn publish(self, live: u32) -> Result<LimitState, Self> {
         if self.maintenance_target.is_none_or(|target| live <= target) {
             let mut next = self.next;

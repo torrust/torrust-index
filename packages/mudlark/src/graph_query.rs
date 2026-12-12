@@ -54,16 +54,10 @@ impl<C: Coordinate, V: Accumulator + Weighable, const N: u32> GvGraph<C, V, N> {
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph, Rng};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph, Rng};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
     /// # struct SimpleRng(u64);
     /// # impl Rng for SimpleRng {
     /// #     fn next_f64(&mut self) -> f64 {
@@ -73,10 +67,10 @@ impl<C: Coordinate, V: Accumulator + Weighable, const N: u32> GvGraph<C, V, N> {
     /// # }
     /// # let mut rng = SimpleRng(12345);
     /// // Empty graph — total intensity is zero.
-    /// assert!(g.sample(&mut rng).is_none());
+    /// assert!(g.ready().unwrap().sample(&mut rng).is_none());
     ///
-    /// g.observe(100, 20u64);
-    /// let cell = g.sample(&mut rng).unwrap();
+    /// g.observe(100, 20u64).unwrap();
+    /// let cell = g.ready().unwrap().sample(&mut rng).unwrap();
     /// assert!(cell.end.contains_from(cell.start, 100));
     /// ```
     #[must_use]
@@ -190,18 +184,12 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     /// # Examples
     ///
     /// ```
-    /// use torrust_mudlark::{GvGraph, Config};
-    /// let cfg = Config {
-    ///     split_threshold: 100u64,
-    ///     depth_create: 3,
-    ///     depth_evict: 6,
-    ///     budget: None,
-    ///     alpha_relax: 0.75,
-    ///     bounded_eviction: true,
-    /// };
-    /// let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// g.observe(42, 10u64);
-    /// let cell = g.get(42);
+    /// use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// use torrust_mudlark::{GvGraph, CheckedConfig};
+    /// let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(100u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// g.observe(42, 10u64).unwrap();
+    /// let cell = g.ready().unwrap().get(42);
     /// assert!(cell.end.contains_from(cell.start, 42));
     /// assert_eq!(cell.intensity, 10);
     /// ```
@@ -355,24 +343,18 @@ impl<C: Coordinate, V: Accumulator + Proratable, const N: u32> GvGraph<C, V, N> 
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// g.observe(10, 3u64);
-    /// g.observe(200, 7u64);
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// g.observe(10, 3u64).unwrap();
+    /// g.observe(200, 7u64).unwrap();
     ///
     /// // Full domain.
-    /// assert_eq!(g.range_sum(..), 10);
+    /// assert_eq!(g.ready().unwrap().range_sum(..), 10);
     ///
     /// // Sub-range containing only the first observation.
-    /// assert!(g.range_sum(0..128) >= 3);
+    /// assert!(g.ready().unwrap().range_sum(0..128) >= 3);
     /// ```
     #[must_use]
     pub fn range_sum<R: std::ops::RangeBounds<C>>(&self, range: R) -> V {
@@ -499,27 +481,21 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
     /// # Examples
     ///
     /// ```
-    /// use torrust_mudlark::{Config, GvGraph, BasisEdge, ContourRange};
+    /// use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// use torrust_mudlark::{CheckedConfig, GvGraph, BasisEdge, ContourRange};
     ///
-    /// let cfg = Config {
-    ///     split_threshold: 2u64,
-    ///     depth_create: 3,
-    ///     depth_evict: 6,
-    ///     budget: None,
-    ///     alpha_relax: 0.75,
-    ///     bounded_eviction: true,
-    /// };
-    /// let mut g = GvGraph::<u64, u64, 8>::new(cfg);
+    /// let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(2u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
     /// for _ in 0..10 {
-    ///     g.observe(16, 5u64);
-    ///     g.observe(48, 5u64);
+    ///     g.observe(16, 5u64).unwrap();
+    ///     g.observe(48, 5u64).unwrap();
     /// }
     ///
-    /// let plateaus = g.plateaus();
+    /// let plateaus = g.ready().unwrap().plateaus();
     /// let first = *plateaus.keys().next().unwrap();
     /// let end = BasisEdge(torrust_mudlark::Endpoint::Value(256u64));  // domain sentinel = 2^N
     ///
-    /// let cr = g.contour_range(first, end).unwrap();
+    /// let cr = g.ready().unwrap().contour_range(first, end).unwrap();
     /// assert!(!cr.basis.is_empty());
     /// assert!(cr.basis.iter().filter(|b| b.is_boundary_thatch).count() <= 2);
     /// // Full-domain: energy == exact_energy (no boundary thatching).
@@ -701,27 +677,21 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
     /// # Examples
     ///
     /// ```
-    /// use torrust_mudlark::{Config, GvGraph, BasisEdge, ContourRangeEnergy};
+    /// use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// use torrust_mudlark::{CheckedConfig, GvGraph, BasisEdge, ContourRangeEnergy};
     ///
-    /// let cfg = Config {
-    ///     split_threshold: 2u64,
-    ///     depth_create: 3,
-    ///     depth_evict: 6,
-    ///     budget: None,
-    ///     alpha_relax: 0.75,
-    ///     bounded_eviction: true,
-    /// };
-    /// let mut g = GvGraph::<u64, u64, 8>::new(cfg);
+    /// let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(2u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
     /// for _ in 0..10 {
-    ///     g.observe(16, 5u64);
-    ///     g.observe(48, 5u64);
+    ///     g.observe(16, 5u64).unwrap();
+    ///     g.observe(48, 5u64).unwrap();
     /// }
     ///
-    /// let plateaus = g.plateaus();
+    /// let plateaus = g.ready().unwrap().plateaus();
     /// let first = *plateaus.keys().next().unwrap();
     /// let end = BasisEdge(torrust_mudlark::Endpoint::Value(256u64));  // domain sentinel = 2^N
     ///
-    /// let e = g.contour_range_energy(first, end).unwrap();
+    /// let e = g.ready().unwrap().contour_range_energy(first, end).unwrap();
     /// // Full-domain: energy == exact_energy (no boundary thatching).
     /// assert_eq!(e.energy, e.exact_energy);
     /// assert!(e.energy > 0);
