@@ -539,4 +539,4 @@ than `BTreeSet`, because `GSlotPointer` implements `Hash + Eq` but not
 
 ## Selected 2.0 amendment
 
-Integration signatures migrate to consuming ready-owner mutation and explicit degraded handling. No continuation of the earlier call surface is promised to external consumers.
+Integration signatures use mutation through a retained `GraphOwner`, immutable ready borrows for queries, and explicit degraded handling. No continuation of the earlier call surface is promised to external consumers.

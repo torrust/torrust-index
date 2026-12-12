@@ -31,6 +31,8 @@ This is type-honest: the threshold is "number of observations a cell must accumu
 
 ### Hardcoded mudlark-internal knobs · `sec:sentinel:mudlark-internal-knobs`
 
+The table below records the retired direct-`Config` interface. Current checked ownership has no relaxation or bounded-eviction knob; its default hard ceiling and derived target are recorded in the amendment below.
+
 Two `Config<V>` fields are not exposed in `SentinelConfig`:
 
 | Field | Value | Rationale |

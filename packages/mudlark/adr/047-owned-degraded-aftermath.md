@@ -1,6 +1,6 @@
 # ADR-M-047: Owned Degraded Aftermath
 
-**Status:** Selected target for 2.0
+**Status:** Implemented for live 2.0 graphs
 
 **Date:** 2026-12-06
 
