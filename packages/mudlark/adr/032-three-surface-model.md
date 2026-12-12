@@ -1,7 +1,7 @@
 # ADR-M-032: Three-Surface Visibility Model
 
 **Status:** Decided
-**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below is implemented for live checked ownership and query-selected overlap carriers; imported archive sections remain inert.
 
 **Date:** 2026-03-03
 **Updated:** 2026-12-06
@@ -464,7 +464,7 @@ partial-overlap artefact, not an optical phenomenon.
 
 #### `ContourRange<C, V>` — `Clone`
 
-Full basis-set decomposition plus pre-computed energy fields (§CR.6, §CR.13). The following scalar layout describes current code; DC-037-7 selects a distinct overlap carrier for plateau and cross-plateau fields.
+Full basis-set decomposition plus pre-computed energy fields (§CR.6, §CR.13). The following scalar layout describes the earlier code; the live query surface uses the distinct overlap carrier selected by DC-037-7 for plateau and cross-plateau fields.
 
 ```rust
 pub struct ContourRange<C: Coordinate, V: Accumulator> {
@@ -547,7 +547,7 @@ meter with, and the chemistry contracts that constrain compatibility.
 
 ### 2.1 Film stock — `Config<V>`
 
-Manufacturing specification. The literal below describes current code; checked configuration and runtime limit setters are selected by ADR-M-045 and ADR-M-018.
+Manufacturing specification. The literal below describes the earlier code; checked configuration and runtime limit setters now implement ADR-M-045 and ADR-M-018.
 
 ```rust
 #[derive(Debug, Clone)]
@@ -561,12 +561,12 @@ pub struct Config<V: Accumulator> {
 }
 ```
 
-No `Default` impl. The current constructor performs range checks; retired D-I3 is not validation of the selected configuration. The target replaces primitive fields with checked `SplitThreshold<V>`, `NodeBudget` and `PolicyLimit` values, plus validated independent creation parameters. It removes `depth_evict`, `alpha_relax` and `bounded_eviction`; the operating target derives from effective limits rather than a stored soft-limit field.
+No `Default` impl. The earlier constructor performed range checks; retired D-I3 is not validation of the checked configuration. The live surface uses checked `SplitThreshold<V>`, `NodeBudget` and `PolicyLimit` values, plus validated independent creation parameters. It removes `depth_evict`, `alpha_relax` and `bounded_eviction`; the operating target derives from effective limits rather than a stored soft-limit field.
 
 _Analog (illustrative):_ **Film stock specification.** ISO rating,
 grain-size distribution, reciprocity — chosen at the store, baked
 at manufacture. The mapping holds for threshold and depth parameters.
-The current `budget` and `bounded_eviction` fields are computational resource constraints
+The earlier `budget` and `bounded_eviction` fields were computational resource constraints
 with no physical counterpart; film does not have a "maximum number of
 grains."
 
@@ -767,7 +767,7 @@ not (generic / `impl Trait` method parameters).
 | Concept                               | Fidelity         | Analog                                                                                                |
 | ------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------- |
 | `GvGraph`                             | **Load-bearing** | Undeveloped film — perpetually latent, never fixed                                                    |
-| `Config` (checked threshold and limits in target) | **Illustrative** | Film stock specification; node limits have no physical counterpart. |
+| Earlier `Config` (checked threshold and limits in live construction) | **Illustrative** | Film stock specification; node limits have no physical counterpart. |
 | `Accumulator` operations and named properties | **Load-bearing** | Emulsion chemistry; named laws refine operation guarantees, while numerical consistency policy is separate. |
 | `Observation` / `ScalableObservation` | **Illustrative** | Photon characteristics. `accumulate` maps well; `ScalableObservation::scale` has no photon analog.    |
 | `Coordinate`                          | **Load-bearing** | Position on the film plane                                                                            |
@@ -869,7 +869,7 @@ would make the ADR's reasoning harder to follow:
   hand-wave adequately. `SemiInternal` has no crystallographic
   meaning — crystals do not have exactly one sub-crystal. The state
   is a tree property (child-pointer count), not a material property.
-- **Current `Config.budget` / `bounded_eviction`; selected checked limits.** Computational resource
+- **Earlier `Config.budget` / `bounded_eviction`; live checked limits.** Computational resource
   constraints with no physical counterpart. Film does not have a
   "maximum grain count."
 

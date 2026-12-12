@@ -1,7 +1,7 @@
 # ADR-M-040: GNodeId — Generational Public Handle
 
 **Status:** Accepted  
-**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 handle path and is implemented; the owning mutation surface remains pending.
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 handle path and is implemented; the owning mutation surface is implemented.
 
 **Date:** 2026-03-27  
 **Updated:** 2026-12-06

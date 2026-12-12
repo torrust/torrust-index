@@ -1,12 +1,12 @@
 # ADR-M-048: Value-Ordered Budget Maintenance
 
-**Status:** Selected target for 2.0
+**Status:** Implemented for live 2.0 graphs
 
 **Date:** 2026-12-06
 
 **Spec:** §§IDEA M-7.2–7.5, §IDEA M-12, §THEORY M-A.11
 
-**Spec divergence:** Yes — inner bulk observations finish their current work under one outer completion boundary, and internal split and eviction participate in their enclosing mutation. Current candidate selection, every maintenance boundary and suppression through trailing repair remain targets.
+**Spec divergence:** Current candidate selection, every maintenance boundary and suppression through trailing repair are implemented. Inner bulk observations complete work inside one outer owner boundary; earlier alternatives remain historical.
 
 **API:** Observation, bulk insertion, decay and policy-limit setting
 

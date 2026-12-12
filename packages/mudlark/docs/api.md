@@ -1,16 +1,14 @@
 # Mudlark — Public API Reference
 
-**Current surface and selected target.** The signatures and compiling examples below describe the current code. A common first-commit guard refuses later mutation after an interrupted commit under every value policy. Observation and decay check prospective whole totals before their first writes. Required G/V mutation folds use checked arithmetic; structural regrouping retains an enclosing sum only under declared exact addition, while observation plateaus use two-law replacement or fresh current-basis folds. Query-local contour providers now supply a distinct overlap carrier for plateau and cross energy. ADR-M-045 through ADR-M-050 also select checked configuration and limits, an independently controlled creation depth, complete value-ordered budget maintenance, an owning ready/degraded mutation surface, and a degraded-only archive. The restricted `GraphOwner` and `DegradedGraph` types and consuming `GvGraph::degrade` operation are available; the other target APIs are not callable until implemented.
+**Current 2.0 surface.** `CheckedConfig<C, V, N>` validates the split threshold, creation depth and optional hard and policy inputs. `GraphOwner::from_checked` installs that configuration and owns the ready graph. Observation, decay, ordered bulk insertion, maintenance, hard-limit changes and policy-limit changes mutate through `GraphOwner`; `ready()` grants only an immutable graph borrow. `ready_limits()` and `ready_diagnostics()` report coherent committed values at a ready boundary. `degrade()` consumes the owner and retains storage without ready graph capabilities.
 
-A required G, V or plateau fold in the current mutable surface can panic in every build profile after the mutation is armed when an intermediate cannot be represented. This applies to observation, decay and eviction maintenance; earlier writes, if any, remain, and the graph is interrupted. Without live contour tracking, an on-demand `plateaus()` rebuild can panic on the same arithmetic refusal without mutating the graph.
+A refusal before the first graph write leaves the owner ready. Once the common scope begins committing, a returned failure or unwind leaves it degraded; no graph read, mutation or recovery operation is available on that state. Bulk insertion has one outer boundary while each item completes its repair and maintenance before the next item is read. A required G, V or plateau fold whose performed arithmetic cannot be represented refuses explicitly in every build profile. Earlier committed writes are not rolled back. An on-demand plateau rebuild can also refuse without mutating ready storage.
 
-The target removes public `Config` struct literals and its `budget`, `depth_evict`, `alpha_relax` and `bounded_eviction` fields; removes `GvGraph::check_evictions`, `depth_evict` and `depth_buffer`; and replaces direct mutable `GvGraph` mutation and mutation-trait calls with an owning handle that reports ready, refused or degraded outcomes. `depth_create` becomes an independent validated creation-policy input. Checked `SplitThreshold<V>`, `NodeBudget` and `PolicyLimit` values, runtime hard/policy-limit setters, effective-ceiling/source accessors and a consuming `degrade` operation are selected; `degrade` is now callable. Explicit hard-limit construction reports the requested and effective values and whether addressability clamped the request before installation. Ready graph reads remain ready-only; degraded state has persistence but no graph inspection or restoration API in 2.0.
+`NodeBudget::explicit` reports its requested and effective hard ceilings and any addressability clamp before installation. A policy input $Q$ without an explicit hard input derives $H=2Q+1$ and target $L=Q$. The ready snapshot distinguishes explicit and derived sources even when the numeric ceilings agree. A meaningful hard move validates both binding predicates and performs no eviction. A lower policy target completes current-terminal maintenance under the old committed tuple before the new tuple is published. Terminal removal has no depth floor; V-depth ranks current candidates.
 
-`GraphOwner::new` consumes a graph and classifies an already interrupted legacy graph as degraded. `ready()` returns only an immutable ready borrow; `degraded()` returns a restricted degraded-object borrow; `into_inner()` consumes the owner and returns the actual `GraphOwnership::Ready` or `GraphOwnership::Degraded` variant. `GraphOwner::from_degraded` installs retained degraded storage. `GvGraph::degrade` consumes a graph without graph traversal, arithmetic or allocation and returns a `DegradedGraph` with a `Requested` or `Interrupted` cause. `DegradationCause` is non-exhaustive: external matches must include a wildcard arm so future causes remain possible. The cause tag does not inspect graph contents. No degraded graph read, clone, formatting or ready conversion is available. Legacy mutable graph methods remain until mutation moves to the owner; degraded persistence is still pending.
+The immutable ready graph supplies point, range, contour, sampling and extraction queries. Query-local `ExactOverlapCarrier` and `RoundedOverlapCarrier` providers compute contour overlap fields without changing ledger energy. Integer reconstruction conserves represented mass for additive-consistent images with representable totals by assigning an odd remainder to the geometric right half. Validation checks both-visible total identity under declared exact addition; other carriers receive no exact-total certificate. A degraded-only archive is retained as private storage work and grants no ready reconstruction capability.
 
-For the selected plain-node-count policy, a target of $N$ nodes requires $H\geq2N+1$ to reserve room for structural creation and unrestricted restoration outside maintenance. A policy input $Q$ alone derives $H=2Q+1$ and $L=Q$; removing an explicit hard input retains that derived ceiling while $Q$ remains. The readout distinguishes explicit and derived sources even when their numeric ceilings are equal. Runtime hard-limit installation requires a policy input and checks the prospective pair before publication. A lower policy target completes maintenance before the new tuple is published. A refusal before the first write leaves ready ownership; an interruption after commit begins yields degraded ownership, including a reported failure distinct from an unwind. These are selected behavior, not current callable signatures.
-
-`NonnegativeOrder`, `ExactRealisedAddition`, `ExactDifference` and `BoundedShare` are available optional properties refining existing operations without changing their base contracts. Addition and difference properties are derived from required sealed law associations; unsigned built-ins declare both exact laws. Observation plateau replacement requires both exact arithmetic declarations; retaining unchanged enclosing structural sums requires exact addition alone. Other required structural folds use current children. The sealed consistency policy controls numerical evidence, and sampling depends on its weight capability separately. Query-local `ExactOverlapCarrier` and `RoundedOverlapCarrier` providers compute contour overlap fields in their carrier without changing ledger energy. Integer reconstruction now conserves represented mass for additive-consistent images with representable totals by assigning an odd remainder to the geometric right half. Validation checks both-visible total identity for declared exact addition; other carriers receive no exact-total certificate.
+`NonnegativeOrder`, `ExactRealisedAddition`, `ExactDifference` and `BoundedShare` refine existing value operations without changing their base contracts. Addition and difference properties derive from sealed law associations; unsigned built-ins declare both exact laws. Observation plateau replacement requires both exact declarations, while retaining unchanged enclosing structural sums requires exact addition alone. The sealed consistency policy controls numerical evidence, and sampling depends on weight capability separately.
 
 The definitive specification for the public surface of the `torrust-mudlark` crate.
 Everything listed here is intentionally public. Everything else is
@@ -31,9 +29,8 @@ Modelled on `std::collections` conventions where reasonable.
    dual-tree internals.
 4. **Composable queries.** The plateau `BTreeMap` exposes standard
    `BTreeMap` iteration and range methods via `std`.
-5. **No `Default` where it lies.** Neither `Config<V>` nor `GvGraph`
-   implements `Default` — `split_threshold`, `depth_create`, and
-   `depth_evict` are domain-dependent.
+5. **No `Default` where it lies.** `CheckedConfig<C, V, N>` and `GvGraph`
+   have no default: the split threshold and creation depth require a domain choice.
 
 ---
 
@@ -86,16 +83,21 @@ pub use geometry_error::GeometryError;
 pub use pewei::ReconstructionError;
 
 // Surface 2 — Film (opaque operational types).
-pub use graph::{Config, GvGraph, StructuralMutationCounts};
+pub use config::{AddressableCapacity, BindingSource, CapacitySource, CheckedConfig,
+                 CheckedNodeCeiling, ClampReport, ConfigError, CreationDepth, LimitSource,
+                 NodeBudget, PolicyLimit, SplitThreshold};
+pub use graph::{GvGraph, StructuralMutationCounts};
 pub use degraded::{DegradationCause, DegradedGraph};
-pub use graph_owner::{GraphOwner, GraphOwnership};
-pub use traits::{Accumulator, AdditionLaw, Attenuatable, BoundedShare, Coordinate, DifferenceLaw,
-                 ExactCancellativeAddition, ExactDifference, ExactRealisedAddition, ExactRepresentedDifference,
-                 Inspectable, NonnegativeOrder, Unspecified,
-                 ConsistencyPolicy, Exact, IeeeF32, IeeeF64, Opaque,
-                 SignedF32, SignedF64, ValueDomain, Observation, Proratable, Rng, ScalableObservation,
-                 SpatialRead, SpatialWrite, TemporalDecay, Weighable,
-                 WeightedSampler};
+pub use graph_owner::{GraphOwner, LimitChangeReport, MutationDiagnostics,
+                      OwnerMutationError, ReadyLimitSnapshot};
+pub use rebalance::RepairFailure;
+pub use traits::{Accumulator, AdditionLaw, Attenuatable, BoundedShare, Coordinate,
+                 DifferenceLaw, ExactCancellativeAddition, ExactDifference,
+                 ExactOverlapCarrier, ExactRealisedAddition, ExactRepresentedDifference,
+                 F64Overlap, I128Overlap, IeeeF32, IeeeF64, Inspectable, NonnegativeOrder,
+                 Observation, Opaque, Proratable, Rng, RoundedOverlapCarrier,
+                 ScalableObservation, SignedF32, SignedF64, SpatialRead, SpatialWrite,
+                 TemporalDecay, Unspecified, ValueDomain, Weighable, WeightedSampler};
 pub use invariants::{ConsistencyFinding, ConsistencyOutcome, InvariantReport};
 
 // #[doc(hidden)] — available but not part of the primary API surface.
@@ -412,7 +414,7 @@ Methods (require `V: Proratable`):
 on refusal. A scalar image has no arithmetic certificate, so a negative
 nonnegative-domain rounded residual is refused. `GvGraph::try_reconstruct(max_layer)`
 builds an internal bound snapshot and applies the same layer truncation.
-Graph-backed reconstruction returns `GraphNeedsRevalidation` for an interrupted graph under every policy, before extraction or traversal. The compatibility name does not provide a recovery operation. Exact, opaque and signed graphs share this common interruption boundary. The selected owning surface instead retains degraded state without a graph-backed reconstruction method or 2.0 restoration transition.
+The internal graph-backed reconstruction check retains `GraphNeedsRevalidation` for an interrupted graph, before extraction or traversal. The compatibility name does not provide a recovery operation. Public callers can borrow a `GvGraph` only while its owner is ready; degraded ownership exposes no graph-backed reconstruction method or 2.0 restoration transition.
 It silently clamps a negative residual only within its certified bound
 and refuses one beyond that bound; exact nonnegative values are never
 clamped. Signed residuals remain computed, including negative values,
@@ -834,57 +836,17 @@ variants. The enum implements `Debug`, `Clone`, `PartialEq`, `Eq`,
 The **opaque operational types** through which users expose, measure,
 and attenuate the medium.
 
-### 5.1 `Config<V>`
+### 5.1 Checked construction and committed limits
 
-Film stock specification — fixed before loading.
+`CheckedConfig<C, V, N>` holds a `SplitThreshold<V>` above neutral importance, a validated `CreationDepth`, and optional checked `NodeBudget` and `PolicyLimit` inputs. `GraphOwner::from_checked(config)` constructs the ready graph. There is no public configuration struct literal, default graph constructor or mutable graph constructor.
 
-```rust
-#[derive(Debug, Clone, PartialEq)]
-pub struct Config<V: Accumulator> {
-    pub split_threshold: V,       // θ — minimum intensity to split
-    pub depth_create: u32,        // D_create — max V-depth for split
-    pub depth_evict: u32,         // D_evict — min V-depth for eviction
-    pub budget: Option<usize>,    // hard node-count ceiling
-    pub alpha_relax: f64,         // α_relax — depth-gate hysteresis ∈ (0, 1)
-    pub bounded_eviction: bool,   // stop early once under budget
-}
-```
+`NodeBudget::explicit(requested, capacity)` returns a clamp report containing the requested and effective hard ceiling. A present ceiling is at least three. `PolicyLimit::new(q)` requires a positive target. A policy without an explicit ceiling derives $H=2q+1$ and $L=q$; an explicit ceiling with a policy derives `L = min(q, (H - 1) / 2)`. The ready snapshot names the effective ceiling, its source, the binding relation, the target and the live G-node count.
 
-The split threshold must compare strictly above neutral importance. Zero, negative and unordered thresholds are rejected at graph construction. Positive infinity is accepted and is never crossed by the threshold test. Accumulation and independent structural checks remain enabled. The current field still stores `V`; the checked `SplitThreshold<V>` representation remains a selected target.
+Only `GraphOwner` changes limits. A meaningful explicit hard move validates the complete prospective pair and both binding predicates before writing, performs no eviction and publishes one new tuple. A policy contraction removes current terminals under the old committed tuple, finishes repair, then publishes the new tuple. A request that changes nothing performs no evidence write. A refusal before the first write leaves ready ownership; a failure after an earlier removal leaves degraded storage.
 
-`alpha_relax` controls the **hysteresis band** for dynamic depth-gate
-adjustment (§IDEA M-7.4). When a `budget` is set, the system tightens
-both gates in lockstep (lowering `D_evict` and `D_create` by 1)
-whenever the node count exceeds the soft limit, but only _relaxes_ them
-(raising both by 1) once the count drops below
-`soft_limit × alpha_relax` and the prospective creation depth leaves
-positive soft-limit headroom under the budget. The buffer
-`D_evict − D_create` is invariant
-(ADR-M-017). The gap between those two thresholds is a dead
-zone where the depth gates hold steady, preventing oscillation. Values
-near 0 make the system very reluctant to relax — once tightened it stays
-coarse until the tree is nearly empty; values near 1 narrow the dead
-zone so the system re-expands almost immediately after shedding nodes,
-maximising detail retention at the cost of more frequent gate changes.
-A typical default is 0.75.
+### 5.2 `GvGraph<C, V, N>` and owning mutation
 
-`Config` records the **initial** depth gates. After construction,
-dynamic adjustments modify the live values on `GvGraph` itself —
-accessible via `depth_create()` and `depth_evict()` — while
-`config().depth_create` and `config().depth_evict` retain their
-construction-time values.
-
-No `Default` impl. Validated at construction:
-
-- `split_threshold` compares strictly above neutral importance.
-- `depth_create < depth_evict` (current depth-gate constraint).
-- `depth_create >= 1`.
-- `alpha_relax ∈ (0.0, 1.0)`.
-- When `budget` is `Some`: budget > max(3^(buffer+1), 2\*(D_create−1)).
-
-### 5.2 `GvGraph<C, V, N>` — the negative
-
-The live dual-tree index. Continuously exposed and regressing.
+`GvGraph` is available only as an immutable ready borrow from `GraphOwner`. It provides graph queries and snapshots; it has no public construction or mutation route. `GraphOwner` supplies `observe`, `decay`, `extend_observations`, `maintain`, `set_hard_limit` and `set_policy_limit`. A degraded owner exposes neither ready queries nor mutation. The read methods below are called through an immutable ready borrow; mutation remains on `GraphOwner`.
 
 ```rust
 pub struct GvGraph<C: Coordinate, V: Accumulator, const N: u32> { /* opaque */ }
@@ -896,83 +858,44 @@ pub struct GvGraph<C: Coordinate, V: Accumulator, const N: u32> { /* opaque */ }
 
 All fields are `pub(crate)`. The struct is opaque to external consumers.
 
-**Method index** — grouped by category, with trait-bound and
-asymptotic cost at a glance.
+**Method index** — `GraphOwner` owns writes and `GvGraph` supplies immutable ready reads.
 
-| Method                        | Bound         | Category           | Cost                                                           | One-liner                                                                                                        |
-| ----------------------------- | ------------- | ------------------ | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `new`                         | —             | Construction       | $O(1)$                                                         | Single root covering $[0, 2^N)$                                                                                  |
-| `from_observations`           | `Insp`        | Construction       | $n \times$ observe                                             | `new` + `extend`                                                                                                 |
-| `observe` | `Insp` | Spatial mutation | $O(d+h_V)+R_{\text{observe}}+M_{\text{observe}}$^[1]^ | Route → accumulate → split → rebalance |
-| `decay` | `Att + Insp` | Temporal transform | $O(S+V+d_r)+C_{\text{scan}}+R+M$^[2]^ | Subband-adaptive scaling of G-subtree |
-| `check_evictions` | `Insp` | Maintenance | Scan + eviction maintenance + actual repair^[3]^ | Evict eligible candidates |
-| `get`                         | —             | Point query        | $O(d)$                                                         | Cell at coordinate                                                                                               |
-| `plateaus`                    | `Insp`        | Projection         | $O(1)$ / $O(G)$^[4]^                                           | Bottom-contour `BTreeMap`                                                                                        |
-| `range_sum`                   | `Pror`        | Projection         | $O(N)$                                                         | Pro-rated sum over arbitrary range                                                                               |
-| `contour_range`               | `Pror + Insp` | Projection         | $O(N + P)$ plus plateau rebuild                                  | Basis decomposition and ledger fields; overlap is uncomputed                                      |
-| `contour_range_with_exact` / `contour_range_with_rounded` | `Pror + Insp` | Projection | $O(N + P)$ plus plateau rebuild | Full result with query-selected carrier overlap values |
-| `contour_range_energy`        | `Pror + Insp` | Projection         | $O(N + P)$ plus plateau rebuild                                  | Energy-only variant with uncomputed overlap                                            |
-| `contour_range_energy_with_exact` / `contour_range_energy_with_rounded` | `Pror + Insp` | Projection | $O(N + P)$ plus plateau rebuild | Energy-only result with carrier overlap values |
-| `select_plateaus`             | `Insp`        | Projection support | $O(\log P)$                                                    | Snap coordinates to lattice endpoints                                                                            |
-| `sample`                      | `Weigh`       | Stochastic         | $\leq 1.44H + 1$ exp.                                          | Weighted random cell                                                                                             |
-| `extract`                     | `Insp`        | Snapshot           | $O(\lvert V\rvert)$                                            | Full PEWEI                                                                                                       |
-| `layers`                      | `Insp`        | Iteration          | $O(\lvert V\rvert)$ total                                      | Lazy BFS yielding `(layer, Node)`                                                                                |
-| `gnode_info`                  | —             | Introspection      | $O(1)$                                                         | `Node` snapshot by handle                                                                                        |
-| `is_ancestor_of`              | —             | Introspection      | $O(1)$                                                         | Proper ancestor test (interval containment)                                                                      |
-| `gnode_children`^[5]^         | —             | Introspection      | $O(1)$                                                         | Current child handles                                                                                            |
-| `build_plateaus`^[5]^         | `Insp`        | Diagnostic         | $O(G + B\log B)$                                               | Full plateau rebuild via DFS                                                                                     |
-| `debug_plateau_basis`^[5][7]^ | `Insp`        | Diagnostic         | $O(B)$                                                         | Per-plateau basis bookkeeping                                                                                    |
-| Accessors (13)                | —             | Accessor           | $O(1)$ / $O(G_{\max})$^[8]^                                    | `node_count`, `terminal_count`, `semi_internal_count`, `structural_mutation_counts`, `budget`, `total_sum`, `config`, `g_root`, depth gates, `headroom`, `soft_limit` |
+| Receiver and method | Bound | Category | Description |
+| --- | --- | --- | --- |
+| `GraphOwner::from_checked` | `Accumulator` | Construction | Install checked inputs and create a ready root |
+| `GraphOwner::observe` | `Inspectable` | Mutation | Route, accumulate, split, repair and maintain |
+| `GraphOwner::extend_observations` | `Inspectable` | Bulk mutation | Ordered observations under one outer boundary |
+| `GraphOwner::decay` | `Attenuatable + Inspectable` | Mutation | Scale a subtree and finish repair and maintenance |
+| `GraphOwner::maintain` | `Inspectable` | Maintenance | Remove current terminal candidates to the committed target |
+| `GraphOwner::set_hard_limit`, `set_policy_limit` | `Inspectable` | Limits | Validate and publish one committed tuple |
+| `GraphOwner::ready_limits`, `ready_diagnostics` | `Accumulator` | Readout | Coherent committed limits and mutation diagnostics |
+| `GvGraph::get`, `gnode_info`, `is_ancestor_of` | `Accumulator` | Read | Point and handle queries |
+| `GvGraph::plateaus`, `select_plateaus` | `Inspectable` | Projection | Contour basis access |
+| `GvGraph::range_sum` | `Proratable` | Projection | Pro-rated sum over an arbitrary range |
+| `GvGraph::contour_range`, `contour_range_energy` | `Proratable + Inspectable` | Projection | Ledger decomposition without overlap fields |
+| `GvGraph::contour_range_with_exact`, `contour_range_with_rounded` and energy counterparts | `Proratable + Inspectable` | Projection | Query-selected overlap carrier |
+| `GvGraph::sample` | `Weighable` | Sampling | Weighted random cell |
+| `GvGraph::extract`, `layers` | `Inspectable` | Snapshot | Detached image and lazy layer walk |
+| `GvGraph::node_count`, `terminal_count`, `semi_internal_count`, `structural_mutation_counts`, `total_sum`, `g_root` | `Accumulator` | Readout | Ready graph population, history, aggregate and root |
 
-1. Observation includes its own actual repair cost R_observe and plateau maintenance M_observe in addition to routing and propagation. Budget-triggered scanning, eviction maintenance and its trailing repair add separate costs (§IDEA M-12.6 and ADR-M-044). No height-only amortised bound for either complete drain is implied; the proportional-traffic estimate in §IDEA M-18.8 requires an additional cost premise.
-2. For decay, S is the targeted G-subtree size, V the global V size, d_r the target depth, C_scan the applicable full governance scan, R actual repair work and M plateau maintenance. Uniform floating scaling need not preserve key order. All non-no-op paths refold, scan and drain; §THEORY M-A.8.6 supplies the selected finite IEEE costs and premises.
-3. Charge candidate scanning, eviction maintenance and actual trailing repair separately (§IDEA M-12.6 and ADR-M-044). Initial violation count or height alone does not bound all generated work. The finite event bound in §THEORY M-A.7 has static-policy premises and is not an API work guarantee; its height-form estimates remain conditional.
-4. $O(1)$ with `dynamic-contour-tracking` (default); $O(G + B\log B)$ rebuild without.
-5. `#[doc(hidden)]` — available but not part of the stable surface.
-6. Requires `dynamic-contour-tracking` feature (enabled by default).
-7. **Bound abbreviations:** `Insp` = `Inspectable`, `Att` = `Attenuatable`, `Pror` = `Proratable`, `Weigh` = `Weighable`. All methods additionally require the struct-level `V: Accumulator` bound.
-8. $O(G_{\max})$ applies to `semi_internal_count` alone: it scans the G-node arena instead of reading a maintained counter, because the transitions that create and destroy a semi-internal node are spread across splitting, eviction and legacy promotion. The scan visits every physical slot and filters on occupancy. Reusable slots remain on a free list; retired public-handle slots remain physical and may make $G_{\max}$ exceed the high-water mark of live G-nodes over an exhausting lifetime. The current `budget` field alone does not establish an every-instant hard ceiling, and a live-node ceiling alone cannot bound cumulative retirement. Every other accessor is a field or counter read in $O(1)$.
+Observation cost includes routing, propagation, actual repair work and plateau maintenance. A contraction also charges each current-terminal selection and removal; candidate selection can scan the current tree after every removal, so no height-only or fixed-work claim follows from the target. `semi_internal_count` scans occupied arena slots; retired public-handle slots can make physical storage larger than live population. Other listed scalar accessors read maintained state. Without live contour tracking, `plateaus()` rebuilds the contour on demand.
 
 #### Construction
 
 ```rust
-pub fn new(config: Config<V>) -> Self;
+use torrust_mudlark::{CheckedConfig, CreationDepth, GraphOwner, SplitThreshold};
+let checked = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+let mut owner = GraphOwner::from_checked(checked);
+owner.observe(42, 1u64).unwrap();
 ```
 
-Requires only `V: Accumulator`. Initialises both trees with a single
-shared G-node covering `[0, 2^N)`. Panics (compile-time) if
-`N > C::BITS`, or at runtime if config validation fails.
+Construction validates the coordinate domain, threshold and prospective limit relation before installing the graph. The ready graph begins with one root covering the full domain. There is no public graph constructor or mutable graph accessor. Explicit hard inputs are built with `NodeBudget::explicit`, which returns a clamp report.
 
-Available when `V: Inspectable`:
+#### Observation (owning mutation)
 
-```rust
-pub fn from_observations<O, I>(config: Config<V>, iter: I) -> Self
-where
-    O: Observation<V>,
-    I: IntoIterator<Item = (C, O)>;
-```
+`GraphOwner::observe(coord, delta) -> Result<(), OwnerMutationError>` routes and accumulates one observation, then completes split, repair, plateau work and current-target maintenance before ready publication. A typed pre-write refusal returns `Refused`; a typed failure after arming returns `Interrupted` and retains degraded storage. A required fold or user arithmetic panic unwinds without a result and follows the same first-write ownership boundary. Cost includes routing, propagation, actual repair-drain work and plateau maintenance; a new required current-basis fold can add work proportional to the affected basis population.
 
-`from_observations` is `new` + `extend` — replaces `FromIterator`
-(which would require a fictitious `Config::default()`).
-Because each element runs the full `observe()` pipeline, the
-iteration order of the `IntoIterator` matters structurally — see
-[`Extend<(C, O)>` semantics](#extendc-o-semantics) for the full
-discussion.
-
-Cost: $n \times$ `observe` cost (see below).
-
-#### Observation (mutation)
-
-Available when `V: Inspectable`.
-
-```rust
-pub fn observe<O: Observation<V>>(&mut self, coord: C, delta: O);
-```
-
-Pipeline: route → accumulate → propagate → violation check → split →
-rebalance → depth control → budget-guarded eviction.
-
-Cost: routing, accumulation and propagation contribute $O(d_{\text{geo}}+h_V)$; add the observation's actual repair-drain work $R_{\text{observe}}$ and plateau maintenance $M_{\text{observe}}$. Rebalance has no established $O(h_V)$ bound per observation. Observation plateau maintenance uses checked replacement of captured contributions when both exact arithmetic laws are declared; a refused check or any other declaration refolds each affected key's current basis, which can add work linear in the affected basis population. The selected IEEE protocol adds the refold, dependency and comparison costs in §THEORY M-A.8.6. Budget-guarded eviction, when triggered, separately adds scanning, eviction maintenance and its trailing drain; measured amortised behavior (§PERF M-3, §PERF M-7.1) is not a general height-only bound.
+`GraphOwner::extend_observations(iter)` applies observations in order under one outer interruption boundary. Each inner item finishes repair and maintenance before the next item is read; the iterator is destroyed before ready ownership returns. A later refusal or iterator panic after a committed prefix retains degraded storage.
 
 #### Point query
 
@@ -1238,118 +1161,11 @@ wasted structural expansion below the cutoff (ADR-M-041, DC-041-3).
 
 Cost: $O(L_K + S_K)$ total, amortised across `next()` calls.
 
-#### Temporal decay
+#### Temporal decay and maintenance
 
-Available when `V: Attenuatable + Inspectable`.
+`GraphOwner::decay(root, attenuation, q) -> Result<(), OwnerMutationError>` applies subband-adaptive decay to a live G-subtree. `attenuation` is nonnegative, including infinity; `q` is in `[0, 1]`. At zero attenuation, the per-depth factor follows the $0^0 = 1$ convention: with `q = 1`, the subtree root survives while finer values are zeroed (§THEORY M-7.3). The owner completes repair and current-target maintenance before publishing readiness. An invalid parameter returns a typed pre-write refusal; a stale root remains a programmer-error panic before writing (ADR-M-040 D4). An unavailable required fold after arming leaves the owner degraded. The ready graph can be read through `owner.ready()` before choosing a root handle.
 
-```rust
-pub fn decay(&mut self, root: GNodeId, attenuation: f64, q: f64);
-```
-
-Subband-adaptive temporal decay. `root` specifies the G-subtree
-(use `g_root()` for the entire tree).
-
-- `attenuation` — base factor in `[0, ∞]`. Values in `(0, 1)` cause
-  exponential decay, `1.0` is a no-op, values above `1.0` amplify,
-  `0.0` is annihilation (§THEORY M-7.3), `∞` is infinite
-  amplification (mirror of annihilation).
-- `q` — selectivity in `[0, 1]`:
-  - $q = 0$: uniform — all subbands decay at the same rate.
-  - $q > 0$: selective — coarse persists, fine fades faster.
-  - $q = 1$: maximum selectivity.
-
-Per-depth factor (for $\text{att} > 0$):
-
-$$\ln\lambda(d) = \ln(\text{att}) \cdot (1 + q \cdot (2d_\text{local}/D - 1))$$
-
-**Annihilation** ($\text{att} = 0$): the per-depth factor is
-$0^{\text{exponent}}$, using the convention $0^0 = 1$. At $q < 1$
-every exponent is positive, so the entire subtree is zeroed. At
-$q = 1$ the subtree root's exponent is $1 - q = 0$, giving
-$0^0 = 1$ — the root is preserved while all descendants are zeroed.
-This is the _detail flush_ (§THEORY M-7.3): the coarsest codeword
-survives; all refinement must be re-earned.
-
-**Infinite amplification** ($\text{att} = \infty$): the per-depth
-factor is $\infty^{\text{exponent}}$, using the convention
-$\infty^0 = 1$. Mirror of annihilation: at $q < 1$ every exponent is
-positive, so the entire subtree receives $\infty$. At $q = 1$ the
-subtree root's exponent is $1 - q = 0$, giving $\infty^0 = 1$ — the
-root is preserved while all descendants receive $\infty$. The actual
-effect on accumulator values is determined by the `V: Attenuatable`
-implementation (e.g. built-in integers saturate via `as` cast).
-
-Panics if `root` is not live (freed by eviction), `attenuation` is
-negative or NaN, `q` outside `[0, 1]` or NaN, or the prospective whole
-G total is not representable. Each affected own value is evaluated
-once; its subtree total and the unchanged ancestors are checked before
-the first write. Does not trigger eviction. Invariants (G-I1, V-I1,
-V-I3) are restored via trailing rebalance.
-
-> **Stale-handle panic — rationale and caveats.**
->
-> `decay()` panics on a stale `root`; `gnode_info()` and
-> `is_ancestor_of()` return `None` / `false`. The asymmetry is
-> intentional. `gnode_info()` is a _query_ — asking "does this node
-> still exist?" is a reasonable question with a reasonable answer.
-> `decay()` is a _mutation_ that walks a subtree, recomputes sums,
-> and fixes V-I3 violations across the graph. Decaying a freed
-> subtree is structurally incoherent — there is no meaningful
-> partial result or graceful degradation, so the alternatives are
-> `panic!` or `Result`. Since the caller chose which subtree to
-> decay, a dead root signals a contract violation, and the panic
-> message names the exact stale index to aid diagnosis.
->
-> **Staleness is not always a logic error.** A `GNodeId` obtained
-> from `gnode_info()`, `layers()`, or `BasisElement.gnode_id` can
-> become stale after any mutating call — budget-guarded eviction
-> inside `observe()` (step 8) or an explicit `check_evictions()`
-> can remove the backing G-node while the caller still holds the
-> handle. This is normal operation, not a bug in the caller's logic.
->
-> Certain handles are **structurally safe**:
->
-> - `g_root()` — the root covers $[0, 2^N)$ and can never be
->   evicted. This is the common case for global decay.
-> - `Node.parent` — Shield 3 (structural immunity) guarantees the
->   parent is eviction-immune while any child exists, so a parent
->   handle obtained from a live child is safe until that child is
->   itself evicted.
->
-> Handles to arbitrary deep leaves or subtree roots obtained via
-> introspection carry **no structural guarantee** across mutation
-> boundaries. The recommended defensive pattern:
->
-> ```rust
-> // Liveness check before subtree decay.
-> if graph.gnode_info(subtree_root).is_some() {
->     graph.decay(subtree_root, att, q);
-> }
-> ```
->
-> The check and the decay are not atomic — in principle a concurrent
-> mutation could evict the node between the two calls. However,
-> mutating methods take `&mut self`, so within a single exclusive
-> borrow the check-then-decay sequence is safe — no concurrent
-> mutation can interleave. In architectures where the graph is
-> behind a `Mutex` or `RwLock`, the write-guard must span both calls.
-
-Cost: $O(S+V+d_r)+C_{\text{scan}}+R+M$, with terms defined in the method table. The G traversal is local to the target, but V refolding/scanning is global and R charges the actual drain, including subsequent generated candidates. No K-times-height or uniform-float-zero-violations guarantee is supplied. The implemented method does not evict; ADR-M-024 leaves callers to invoke `check_evictions()` separately, unlike the composite operation still shown in §IDEA M-14.4.
-
-#### Manual eviction
-
-Available when `V: Inspectable`.
-
-```rust
-pub fn check_evictions(&mut self) -> u32;
-```
-
-Evict all eligible candidates (unbounded). Returns the number evicted.
-Trailing rebalance restores V-I3.
-
-Each absorbed terminal leaves the V tree before its value is deposited into the G parent; the receiving V path is then refreshed in the resulting topology. The deposit is checked before the eviction's first write. For a nonzero transfer, declared exact addition permits retaining unchanged enclosing G totals; other carriers refold the current G path. IEEE values reconcile changed plateau references and unqualified non-IEEE carriers rebuild current plateau sums. A proven zero terminal skips those added numerical walks. A caught interruption after removal leaves the graph unusable for further mutation under the common commit boundary.
-
-Cost per call includes the candidate scan, each actual eviction’s maintenance and the trailing repair work. Charge selected IEEE evidence and exact-key comparisons as in ADR-M-044. §THEORY M-A.7 leaves the linear-cascade hypothesis open and supplies no total convergence-cost guarantee with or without P4; individual successful drains require the exact or selected finite IEEE premises of §THEORY M-A.8.
+`GraphOwner::maintain() -> Result<u32, OwnerMutationError>` removes current terminal candidates until the committed operating target holds, returning the removal count. Each candidate is selected from the current tree after the preceding removal and repair. Absorption removes its terminal V leaf before depositing its checked value in the G parent; an interruption after a committed removal retains degraded storage. Candidate selection may scan the current tree for every removal, so no fixed-work bound follows from the target. §THEORY M-A.7 leaves the linear-cascade hypothesis open.
 
 #### G-node introspection (ADR-M-036)
 
@@ -1424,10 +1240,9 @@ Only available with `dynamic-contour-tracking`.
 #### Accessors
 
 ```rust
-// Size and capacity — all O(1) maintained counters.
+// Ready population — maintained counters.
 pub const fn node_count(&self) -> u32;         // total G-nodes
 pub const fn terminal_count(&self) -> u32;     // leaf cells only
-pub const fn budget(&self) -> Option<usize>;   // shorthand for config().budget
 pub fn total_sum(&self) -> V;                  // G-root sum (aggregate of all observations)
 
 // Population by G-node state — scanned, not maintained.
@@ -1436,29 +1251,13 @@ pub fn semi_internal_count(&self) -> u32;      // nodes carrying exactly one G-c
 // Structural history — monotonic totals since construction.
 pub const fn structural_mutation_counts(&self) -> StructuralMutationCounts;
 
-// Configuration.
-pub const fn config(&self) -> &Config<V>;
-
 // Tree handles.
 pub fn g_root(&self) -> GNodeId;
-pub(crate) const fn v_root(&self) -> Option<VSlotPointer>;
 ```
 
-```rust
-// Dynamic depth control.
-pub const fn depth_evict(&self) -> u32;
-pub const fn depth_create(&self) -> u32;
-pub const fn depth_buffer(&self) -> u32;       // D_evict − D_create (fixed)
-pub const fn headroom(&self) -> usize;         // 3^(buffer+1)
-pub const fn soft_limit(&self) -> Option<usize>; // budget − max(headroom, 2(D_c−1)); dynamic (ADR-M-018)
-```
+Committed hard and policy inputs, their effective ceiling, source, binding and current target are read through `GraphOwner::ready_limits()`. It returns `None` when the owner is degraded. The creation depth is validated by `CheckedConfig` before construction and does not change afterward.
 
-`depth_evict` and `depth_create` return the **current** dynamic gate
-values, which start at their `Config` counterparts and may diverge
-after budget-driven depth-gate adjustment (§IDEA M-7.4).
-`depth_buffer` is invariant — fixed at construction.
-
-`semi_internal_count` returns the number of G-nodes carrying exactly one G-child. These are the half-subdivided cells of the observation-receiving contour: the half that was never subdivided still accumulates locally, so the node is a cell in its own right as well as an ancestor. It is the one accessor that scans rather than reads, because splitting, eviction and legacy promotion all move nodes into and out of that state and a counter threaded through every one of those sites would have to be correct at all of them to be trustworthy at any. The scan visits every physical G-node slot and filters on occupancy. Reusable slots remain on a free list; retired public-handle slots remain physical and may make the arena's slot length exceed the high-water mark of the live node count. The current `budget` field alone does not establish an every-instant bound, and the selected live-node ceiling alone cannot bound cumulative retirement.
+`semi_internal_count` returns the number of G-nodes carrying exactly one G-child. These are the half-subdivided cells of the observation-receiving contour: the half that was never subdivided still accumulates locally, so the node is a cell in its own right as well as an ancestor. The scan visits every physical G-node slot and filters on occupancy. Reusable slots remain on a free list; retired public-handle slots remain physical and may make the arena's slot length exceed the high-water mark of the live node count. A live-node ceiling alone cannot bound cumulative retirement.
 
 `structural_mutation_counts` returns the monotonic totals specified immediately below. A fresh graph starts at zero, so replacing a graph opens a new counter epoch — callers that report interval deltas snapshot the value right after construction or replacement, otherwise the replacement itself reads as a collapse to zero.
 
@@ -1477,7 +1276,7 @@ pub struct StructuralMutationCounts {
 | Field          | Counts                             | Incremented by                                                                    |
 | -------------- | ---------------------------------- | --------------------------------------------------------------------------------- |
 | `splits`       | child G-nodes created by bisection | every bootstrap or catalytic split, two per bisection                             |
-| `evictions`    | terminal child G-nodes removed     | every tip eviction, budget-guarded inside `observe` or swept by `check_evictions` |
+| `evictions`    | terminal child G-nodes removed     | every terminal removal, including current-target maintenance |
 | `restorations` | missing child G-nodes recreated    | every legacy promotion performed during rebalance, one per recreated child        |
 
 A split is counted per child created rather than per parent bisection, so a bisection that creates both children adds two. Counting the individual structural changes is what makes the totals composable across operations: a caller can add the effect of two calls without reconstructing events from node-state deltas. Restoration is not a bisection — legacy promotion recreates a single missing child and adds one restoration, leaving `splits` untouched.
@@ -1603,13 +1402,13 @@ pub fn check_all_invariants<C: Coordinate, V: Accumulator + Inspectable, const N
 violations; it prints indeterminate assessments without treating them
 as failures. Count evidence assumes a completed graph mutation;
 same-thread callback mutations use separate count frames. After a caught
-committed mutation panic, partial writes are not rolled back. The current mutable API marks the graph interrupted before its first commit write under every policy and permanently refuses later mutation; pre-commit validation or arithmetic refusal leaves it usable. Infallible reads, including `extract`, `extract_to`, `layers` and `layers_to`, are unsupported on an interrupted legacy graph. `GvGraph::try_reconstruct` returns `GraphNeedsRevalidation` before traversal under every policy, with no recovery operation despite that compatibility name. Retained count data cannot certify a non-ready checker snapshot; the snapshot omits count availability, including while a commit is armed. This does not make arbitrary interrupted storage safe to inspect. In the selected owning surface, every policy retains degraded ownership after a committed interruption, with no graph read or restoration operation in 2.0. A returned post-write failure and an actual unwind both leave the retained owner degraded, though only the former returns a typed result.
+committed mutation panic, partial writes are not rolled back. The owning API moves storage into degraded ownership before its first commit write under every policy. A pre-write refusal preserves ready ownership; a post-write failure retains degraded storage and returns `OwnerMutationError::Interrupted`. An actual unwind returns no result and follows the same ownership boundary. Infallible graph reads, including extraction and layer iteration, require a ready borrow. Retained count data cannot certify a non-ready checker snapshot; the snapshot omits count availability while a commit is armed. A degraded owner exposes neither graph reads nor a restoration operation in 2.0.
 
-A nonnegative repair drain without a stopping theorem refuses at its defensive iteration ceiling with `graph repair refused: incomplete nonnegative repair`; a broken post-contraction parent link refuses with `graph repair refused: structural failure: no grandparent after g-contraction`. The mutable adapter panics with these messages. A refusal after arming keeps the graph interrupted and its candidate pending. Under exact nonnegative or finite nonnegative IEEE stopping premises, the ceiling is diagnostic and repair continues; signed drains may stop at the ceiling with pending work as a diagnostic, without claiming nonnegative governance. An admitted infinite leaf does not gain the finite stopping theorem. Required structural G and V folds refuse an unavailable intermediate explicitly. Absorption also checks its receiving deposit before writing and refuses an unavailable result with `graph repair refused: absorption deposit is not representable`; the graph remains ready if eviction had not already been armed by an outer operation. An unavailable required G refold after the transfer leaves an armed graph interrupted. A custom exact-law carrier with representation gaps must provide a truthful checked addition; required repair folds and the absorption deposit do not use a wrapping or saturating `add` to bypass that check. Observation stores the value returned by `Observation::accumulate`, which for a same-type observation uses `add`; the prospective whole total is checked separately.
+A nonnegative repair drain without a stopping theorem refuses at its defensive iteration ceiling with `graph repair refused: incomplete nonnegative repair`; a broken post-contraction parent link refuses with `graph repair refused: structural failure: no grandparent after g-contraction`. The owning caller returns the corresponding typed failure, classified by whether the scope has been armed. A refusal after arming keeps the graph interrupted and its candidate pending. Under exact nonnegative or finite nonnegative IEEE stopping premises, the ceiling is diagnostic and repair continues; signed drains may stop at the ceiling with pending work as a diagnostic, without claiming nonnegative governance. An admitted infinite leaf does not gain the finite stopping theorem. Required structural G and V folds refuse an unavailable intermediate explicitly. Absorption also checks its receiving deposit before writing and returns `RepairFailure::Arithmetic("absorption deposit is not representable")` on an unavailable result; the owner remains ready if no outer operation has committed its first write. An unavailable required G refold after the transfer leaves an armed graph interrupted. A custom exact-law carrier with representation gaps must provide a truthful checked addition; required repair folds and the absorption deposit do not use a wrapping or saturating `add` to bypass that check. Observation stores the value returned by `Observation::accumulate`, which for a same-type observation uses `add`; the prospective whole total is checked separately.
 
-An addressability or arena-capacity refusal panics with `graph allocation refused: <reason>` in the current mutable surface. Public mutation paths arm before allocating, so a refused allocation leaves the graph interrupted, with any earlier writes retained.
+An addressability or arena-capacity refusal reaches the owner as `RepairFailure::Allocation`, distinct from a budget-declined creation. Public mutation paths arm before allocating, so a refused allocation returns an interrupted owning failure with any earlier writes retained. The internal panic adapter uses `graph allocation refused: <reason>`.
 
-A required current G refold checks each child-before-own addition, including the zero operands of absent children, before publishing that node's value and evidence. A required V fold checks current children before publishing the structural node's sum and child cache; newly assembled nodes are initialized before publication. Unavailable intermediates panic in every profile with `graph repair refused: required G fold is not representable` or `graph repair refused: required V fold is not representable`; earlier armed writes remain and the graph is interrupted. Prospective whole-total validation does not certify every later performed intermediate.
+A required current G refold checks each child-before-own addition, including the zero operands of absent children, before publishing that node's value and evidence. A required V fold checks current children before publishing the structural node's sum and child cache; newly assembled nodes are initialized before publication. An unavailable required G fold reaches the owning caller as `RepairFailure::Arithmetic`: `Refused` before the first write or `Interrupted` afterward. An unavailable required V or plateau fold instead panics with its declared `graph repair refused: …` payload and returns no result. Earlier armed writes remain in degraded storage. Prospective whole-total validation does not certify every later performed intermediate.
 
 NaN own values and nonnegative-domain copy corruption are violations;
 matching NaN stored aggregates arising from admitted mixed-sign infinite
@@ -1682,7 +1481,7 @@ pub trait Proratable: Accumulator {
 #### `Inspectable`
 
 Diagnostic `f64` projection — required by `observe()`, `extract()`,
-`layers()`, `check_evictions()`, `contour_range()`,
+`layers()`, `GraphOwner::maintain()`, `contour_range()`,
 `contour_range_energy()`, and invariant diagnostics. Semantically
 distinct from `Weighable::weight` — this is for human-readable output
 and value synthesis, not correctness-critical sampling weights or
@@ -1849,7 +1648,7 @@ bounds — `get()` needs only `Accumulator`, `sample()` needs
 | ----------- | --------------------------- | ----------------------------------------------------------- | ------------- |
 | `get()`     | `Accumulator`               | `Accumulator + Inspectable` (`SpatialRead`)                 | `Inspectable` |
 | `sample()`  | `Accumulator + Weighable`   | `Accumulator + Inspectable + Weighable` (`WeightedSampler`) | `Inspectable` |
-| `observe()` | `Accumulator + Inspectable` | `Accumulator + Inspectable` (`SpatialWrite`)                | —             |
+| `GraphOwner::observe()` | `Accumulator + Inspectable` | `Accumulator + Inspectable` (`SpatialWrite` on `GraphOwner`) | — |
 
 The gap is a Rust language constraint, not a design choice.
 A trait impl block must satisfy every method in the trait
@@ -1882,23 +1681,11 @@ in the method index.
 > separate bound could close this gap at source, making
 > `SpatialRead`'s impl require only `Accumulator`.
 
-#### `Extend<(C, O)>` semantics
+#### Ordered bulk observation
 
-On successful completion, `Extend` has the same numerical and structural result as calling `observe()` for each
-`(coord, delta)` pair in iterator order — the current implementation is a
-plain `for` loop with no deferred or batched structural work. Each
-observation runs the full `observe()` pipeline (accumulate →
-propagate → split → rebalance → evict → plateau normalise), so the
-graph's invariants hold after every element, not just at the end.
-The current loop has one outer interruption boundary: the first inner commit arms it, and each inner observation finishes its repair and evidence work before the iterator supplies another item. A later refusal, iterator failure or iterator destructor panic leaves the graph interrupted after any committed prefix. A failure before the first inner commit leaves it usable. A delegated observation failure follows the same boundary: it is not rolled back by `Extend`. The iterator is destroyed before readiness is published.
+`GraphOwner::extend_observations()` consumes an iterator of `(coord, delta)` pairs in order. Each inner observation completes repair and current-target maintenance before the next item is read. The first commit arms one outer interruption boundary; later refusals, iterator failures and destructor panics retain degraded storage after any committed prefix. A refusal before the first write leaves ready storage intact. The iterator is destroyed before readiness is published. There is no `Extend` implementation or public `from_observations` constructor.
 
-No batch optimisation is feasible here: every `observe()` may trigger
-splits that change routing boundaries, rebalances that reshape the
-V-Tree, or evictions that remove nodes entirely. A deferred-work
-scheme would need to route subsequent observations through stale
-receivers — violating §IDEA M-8's per-observation guarantees. The
-cost is therefore $O(n)$ calls to `observe()` with their full
-per-call amortised cost (§IDEA M-8.3), not a cheaper bulk insert.
+Each observation can change routing and terminal candidates, so bulk insertion charges the actual work of each inner operation (§IDEA M-8.3).
 
 **Ordering matters structurally, not algebraically.** Because
 `Accumulator::add` is commutative (P0), aggregate values like
@@ -1914,9 +1701,9 @@ differ — an intentional consequence of the online, adaptive design.
 
 **Not implemented:**
 
-- `FromIterator` — would require `Config::default()`.
+- `FromIterator` — construction requires checked configuration.
 - `IntoIterator` — iterate via `plateaus()` instead.
-- `Default` on `Config<V>` or `GvGraph` — domain-dependent parameters.
+- `Default` on `GvGraph` — construction requires checked configuration.
 
 ---
 
@@ -1938,7 +1725,7 @@ these. Listed here for completeness — not part of the public API.
 | `observe`       | `observe()` hot-path implementation                                                    |
 | `decay` | `decay()` implementation |
 | `diagnostic`    | Consolidated audit functions (ADR-M-028)                                               |
-| `graph_budget`  | Budget enforcement, depth-gate adjustment (ADR-M-030)                                  |
+| `graph_budget`  | Checked limit publication and current-terminal maintenance (ADR-M-030)                |
 | `graph_extract` | PEWEI extraction, layer iteration (ADR-M-030)                                          |
 | `graph_plateau` | Plateau mirror maintenance                                                             |
 | `graph_query`   | Sampling, point query, range sum, contour range decomposition (ADR-M-030, ADR-M-037)   |

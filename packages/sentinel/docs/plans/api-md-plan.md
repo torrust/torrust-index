@@ -128,7 +128,7 @@ Key field groups:
 - CUSUM parameters (`cusum_slow_decay`, `cusum_coord_slow_decay`, `cusum_allowance_sigmas`)
 - Clip parameters (`clip_sigmas`, `clip_pressure_decay`)
 - Analysis selection (`analysis_k`, `analysis_depth_cutoff`)
-- G-V Graph passthrough (`split_threshold`, `d_create`, `d_evict`, `budget`)
+- G-V Graph inputs (`split_threshold`, `d_create`, `budget`); the retired `d_evict` passthrough is historical planning text
 - Noise injection (`noise_schedule`, `noise_seed`, `noise_batch_size`)
 - Output control (`per_sample_scores`)
 

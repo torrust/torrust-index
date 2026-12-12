@@ -1,7 +1,7 @@
 # ADR-M-041: Depth-Limited PEWEI Extraction
 
 **Status:** Decided — implemented  
-**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+**Spec divergence:** Earlier sections preserve implementation and decision context. Depth-limited extraction is a ready graph read through immutable owner access; an interrupted owner has no extraction capability.
 
 **Date:** 2026-04-07  
 **Updated:** 2026-12-06
@@ -345,4 +345,4 @@ never worse than the full BFS.
 
 ## Selected 2.0 amendment
 
-Geometry and full/truncated extraction equivalence remain. Both reconstruction paths now use the conserving integer partition. Ready-owner-only extraction remains a separate ownership target.
+Geometry and full/truncated extraction equivalence remain. Both reconstruction paths use the conserving integer partition. Extraction reads an immutable graph borrowed from a ready owner; degraded ownership grants no graph read.

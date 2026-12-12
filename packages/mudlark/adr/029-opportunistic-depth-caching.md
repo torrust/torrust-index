@@ -1,7 +1,7 @@
 # ADR-M-029: Opportunistic V-Tree Depth Caching
 
 **Status:** Decided  
-**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+**Spec divergence:** Earlier sections preserve the retired candidate scan and depth gate. Current maintenance selection reads V depth without a cache write before arming; mutation paths place cache writes inside the common boundary.
 
 **Date:** 2026-03-02  
 **Updated:** 2026-12-06

@@ -1,7 +1,7 @@
 # ADR-M-025: Public API Surface
 
 **Status:** Decided (Implemented)  
-**Spec divergence:** Earlier sections preserve implementation and decision context. Legacy graph mutations now refuse reuse after an interrupted commit under every policy; public owning mutation and checked configuration remain targets.
+**Spec divergence:** Earlier sections preserve implementation and decision context. Checked construction and public owning mutation are implemented; immutable ready borrows replace direct public graph mutation. The earlier graph mutation surface remains historical context.
 
 **Date:** 2026-02-26  
 **Updated:** 2026-12-06

@@ -10,10 +10,9 @@
 
 **Updated:** 2026-12-06
 
-**Spec divergence:** The shipped graph withdraws the child's V leaf before the adjacent G unlink and deposit, then refolds the receiving paths and completes affected plateau maintenance. The selected value-ordered budget maintenance in ADR-M-045 remains separate from this transfer.
+**Spec divergence:** The shipped graph withdraws the child's V leaf before the adjacent G unlink and deposit, then refolds the receiving paths and completes affected plateau maintenance. The value-ordered budget maintenance of ADR-M-048 uses this transfer for each removal.
 
-**API:** [§API M-5.2](../docs/api.md#manual-eviction)
-(`check_evictions` — absorption on eviction)
+**API:** §API M-5.2 (`GraphOwner::maintain` — absorption on removal)
 
 **Surface:** 3 (Emulsion)
 

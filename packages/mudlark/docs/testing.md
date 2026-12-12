@@ -1,6 +1,6 @@
 # Testing
 
-**Current suite and selected target.** The test names and fixtures indexed below exercise the current API. Common first-commit guarding now covers all value policies: pre-commit refusal preserves usability, while an interrupted commit refuses later legacy mutations and graph-backed reconstruction. Bulk insertion holds one outer boundary while each inner observation finishes its present repair and evidence work. The selected public budget and ownership contract still requires migrated fixtures for checked limits, admission outcomes, complete maintenance, ready/degraded mutation results and degraded archives. Existing depth-gate and manual-sweep expectations are historical test subjects until replaced; their presence does not verify the selected target. A policy contraction workload must request a lower target explicitly, while automatic maintenance is checked at the current derived target.
+**Current suite.** The tests below exercise checked construction and owning mutation. A refusal before the first write preserves ready ownership; an interrupted commit retains degraded storage. Bulk insertion holds one outer boundary while each inner observation finishes repair and maintenance. The public fixtures cover checked limits, admission, current-terminal maintenance and ready/degraded outcomes. A policy contraction workload requests a lower target explicitly; automatic maintenance uses the committed target. Private archive fixtures validate retained storage; a public codec remains pending.
 
 This document describes the scope, style, and conventions of the
 `torrust-mudlark` test suite, and provides an index of every test
@@ -14,7 +14,7 @@ file and benchmark.
 
 The test suite validates:
 
-- **Structural invariants** — focused tests invoke `assert_invariants()` or `check_all_invariants()` at chosen coherent boundaries and inspect the relevant findings. A degraded target outcome has no graph-read invariant check; its retention and archive are tested through their own APIs when implemented.
+- **Structural invariants** — focused tests invoke `assert_invariants()` or `check_all_invariants()` at chosen coherent boundaries and inspect the relevant findings. A degraded outcome has no graph-read invariant check; its retention and archive are tested through their own APIs.
 
 - **Correctness of the public API** — all Surface 1 (Prints) and
   Surface 2 (Film) operations specified in
@@ -80,7 +80,7 @@ Surface 3 (Emulsion) internals.
 
 ### 3.1 Invariant checking
 
-Every test that mutates a `GvGraph` calls `assert_invariants(&g)`
+Tests that complete graph mutation call `assert_invariants(&g)`
 at least once (typically at the end). Stress tests use
 `run_checked()` with `check_every = 1` to validate invariants
 after **every** observation.
@@ -150,27 +150,25 @@ Builders that divide by a domain or width reject a zero divisor at entry; the tw
 
 #### Config presets (`config.rs`)
 
-| Preset                    | Key characteristics                             |
-| ------------------------- | ----------------------------------------------- |
-| `default_config`          | θ=5, D_create=3, D_evict=6, no budget           |
-| `no_split_config`         | θ=100, single root node                         |
-| `budget_config(n)`        | Default + budget of `n`                         |
-| `budget_config_unbounded` | Budgeted with unbounded eviction                |
-| `tight_budget_config`     | Minimum viable budget (82)                      |
-| `small_buffer_config(n)`  | D_create=2, D_evict=4, budget `n`               |
-| `low_threshold_config`    | θ=2, aggressive splitting                       |
-| `cascade_config`          | θ=3, D_create=2, D_evict=5                      |
-| `deep_config`             | D_create=6, D_evict=12                          |
-| `aggressive_config`       | θ=3, D_create=2, D_evict=4, budgeted            |
-| `wide_shallow_config`     | θ=8, D_create=2, D_evict=4, wider splits        |
-| `worked_example_config`   | Matches idea.md worked example                  |
-| `decay_config`            | D_create=4, D_evict=8 for decay tests           |
-| `range_tree_config`       | θ=3, D_create=4, D_evict=8 for range queries    |
-| `contour_range_config`    | θ=3, D_create=3, D_evict=6, budgeted (contours) |
-| `evictable_config`        | θ=3, D_create=2, D_evict=4, tight budget        |
-| `f64_default_config`      | f64 baseline: θ=5.0, D_create=3, D_evict=8      |
-| `f64_no_split_config`     | f64, θ=100.0, no splits                         |
-| `f64_deep_config`         | f64, D_create=6, D_evict=12                     |
+| Preset                  | Checked inputs and purpose                                  |
+| ----------------------- | ----------------------------------------------------------- |
+| `default_config`        | θ=5, creation depth 3, no limit                             |
+| `budget_config(n)`      | Default threshold and depth, explicit hard ceiling `n`      |
+| `tight_budget_config`   | Explicit hard ceiling 82                                    |
+| `small_buffer_config(n)` | Alias of `budget_config(n)` for existing workload plans     |
+| `no_split_config`       | θ=100, keeps small observations at the root                 |
+| `low_threshold_config`  | θ=2, creation depth 4                                       |
+| `cascade_config`        | θ=3, creation depth 4                                       |
+| `deep_config`           | θ=2, creation depth 5                                       |
+| `aggressive_config`     | θ=1, creation depth 5                                       |
+| `wide_shallow_config`   | θ=10, creation depth 2                                      |
+| `worked_example_config` | Same checked inputs as `default_config`                     |
+| `decay_config`          | Same checked inputs as `default_config`                     |
+| `range_tree_config`     | θ=1, creation depth 3                                       |
+| `contour_range_config`  | θ=2, creation depth 3                                       |
+| `evictable_config`      | Same checked inputs as `default_config`                     |
+| `f64_default_config`    | Binary64 θ=5.0, creation depth 3                             |
+| `f64_deep_config`       | Binary64 θ=5.0, creation depth 8                             |
 
 #### Runners (`runner.rs`)
 
@@ -294,9 +292,10 @@ Governed by [ADR-M-034](../adr/034-doc-comment-and-doctest-policy.md):
 | File                         | Focus                                                         | Key ADRs                                                  |
 | ---------------------------- | ------------------------------------------------------------- | --------------------------------------------------------- |
 | `bench_mirrors.rs`           | Correctness mirrors for every Criterion benchmark scenario    | [ADR-M-035](../adr/035-benchmarking-framework.md)         |
-| `budget.rs`                  | Budget enforcement, over-budget recovery, depth-gate dynamics |                                                           |
-| `buffer_oscillation.rs`      | Oscillating observation patterns and buffer stability         |                                                           |
+| `budget.rs`                  | Ready-boundary size and conservation under committed ceilings |                                                           |
+| `buffer_oscillation.rs`      | Conservation and invariants under current-target maintenance  |                                                           |
 | `cascade.rs`                 | Multi-level split cascades                                    |                                                           |
+| `convergence_headroom.rs`    | Addressable hard-ceiling clamp through checked construction   |                                                           |
 | `contour_range.rs`           | Contour range decomposition                                   | [ADR-M-037](../adr/037-contour-range-queries.md)          |
 | `contour_serde.rs`           | Full and energy-only overlap-result JSON compatibility        | [ADR-M-037](../adr/037-contour-range-queries.md)          |
 | `cross_type.rs`              | Different coordinate/value type combinations                  |                                                           |
@@ -314,6 +313,7 @@ Governed by [ADR-M-034](../adr/034-doc-comment-and-doctest-policy.md):
 | `negative_f64.rs`            | Negative `f64` observations and property-profile violations   |                                                           |
 | `plateau.rs`                 | Plateau projection                                            |                                                           |
 | `sentinel_api.rs`            | Sentinel integration API (gnode_id, gnode_info, ancestry)     | [ADR-M-036](../adr/036-sentinel-integration-api.md)       |
+| `soft_limit_formula.rs`      | Committed operating-target derivation and source changes      |                                                           |
 | `stress_patterns.rs`         | High-volume adversarial and randomised workloads              |                                                           |
 
 ### 5.3 Shared test support

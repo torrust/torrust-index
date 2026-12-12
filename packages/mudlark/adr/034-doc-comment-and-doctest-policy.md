@@ -1,7 +1,7 @@
 # ADR-M-034: Doc-Comment and Doc-Test Policy
 
 **Status:** Decided  
-**Spec divergence:** Earlier sections preserve implementation and decision context. Documentation of the exported arithmetic-property traits and the guarded legacy graph behavior is current. The selected migrations of examples to checked configuration, owning mutation calls and explicit degraded outcomes remain targets.
+**Spec divergence:** Earlier sections preserve implementation and decision context. README and source examples use checked construction and owning calls; the API reference describes current owning mutation and immutable ready graph reads.
 
 **Date:** 2026-03-04  
 **Updated:** 2026-12-06
@@ -390,4 +390,4 @@ implementation backlog.
 
 ## Selected 2.0 amendment
 
-The public reference migrates examples to checked configuration, owning mutation calls and explicit degraded outcomes while retaining the documentation policy for each exposed item.
+Executable README and source examples use checked configuration and owning mutation calls, including explicit degraded outcomes. Historical graph mutation excerpts in the API reference are marked as retired; its detailed method descriptions require revision while this documentation policy remains in force.

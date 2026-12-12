@@ -1,7 +1,7 @@
 # ADR-M-007: Thread Safety
 
 **Status:** Decided  
-**Spec divergence:** The common interruption field is plain graph-owned state under exclusive mutation; public ready/degraded ownership and the depth controller remain targets. Earlier sections preserve implementation and decision context.
+**Spec divergence:** The common interruption field is plain graph-owned state under exclusive mutation. Public ready/degraded ownership is active, and the coupled depth controller is retired; earlier sections preserve implementation and decision context.
 
 **Date:** 2026-02-24  
 **Updated:** 2026-12-06
@@ -164,4 +164,4 @@ through.
 
 ## Selected 2.0 amendment
 
-The current graph has more than one interior-mutable bookkeeping field; no claim that a single field accounts for all mutation is retained. The target removes coupled gates, uses sequential mutation through an exclusive ready owner, and keeps independent ready clones with no shared mutable arena.
+The graph has more than one interior-mutable bookkeeping field; no claim that a single field accounts for all mutation is retained. Sequential mutation runs through an exclusive ready owner, and independent ready clones share no mutable arena. The coupled depth gates are absent.

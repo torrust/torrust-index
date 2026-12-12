@@ -539,7 +539,6 @@ pub struct SentinelConfig<V: Accumulator> {
     // ── G-V Graph passthrough ───────────────────────────
     pub split_threshold: V,           // Default: 100
     pub d_create: u32,                // Default: 3
-    pub d_evict: u32,                 // Default: 6
     pub budget: usize,                // Default: 100_000
 
     // ── Noise injection ─────────────────────────────────
@@ -572,8 +571,7 @@ pub struct SentinelConfig<V: Accumulator> {
 **G-V Graph passthrough** (§ALGO S-13.3):
 - `split_threshold`: Observations before cell subdivision.
 - `d_create`: Maximum V-Tree depth for new splits.
-- `d_evict`: Minimum V-Tree depth for eviction eligibility.
-- `budget`: Hard ceiling on live G-nodes.
+- `budget`: Hard ceiling on live G-nodes; the default 100,000 derives an operating target of 49,999.
 
 **Noise injection** (§ALGO S-11, ADR-S-015):
 - `noise_schedule`: Depth-tiered warm-up schedule.
@@ -820,14 +818,12 @@ These modules implement the internal machinery. Their interfaces may change with
 | `ClipPressureDecayOutOfRange`        | `clip_pressure_decay` must be in `(0.0, 1.0)`                                                                                                                    |
 | `SplitThresholdNotPositive`          | `split_threshold` must be positive, judged on its `f64` reading                                                                                                  |
 | `DCreateZero`                        | `d_create` must be ≥ 1                                                                                                                                           |
-| `DEvictNotGreaterThanDCreate`        | `d_evict` must be > `d_create`                                                                                                                                   |
 | `BudgetZero`                         | `budget` must be ≥ 1                                                                                                                                             |
-| `BudgetTooSmall`                     | `budget` must exceed the headroom the depth pair implies — three raised to the gap between the depths plus one, or twice the creation depth less one, whichever is larger. Checked only where `budget` is non-zero and `d_evict` exceeds `d_create`, since otherwise the pair is already refused above |
+| `BudgetBelowThree`                   | a positive `budget` below three cannot hold the root and a split pair                                                                                           |
 | `NoiseBatchSizeZero`                 | `noise_batch_size` must be ≥ 1 while the noise schedule is enabled; a disabled schedule leaves the field unchecked                                                |
 | `NoiseBatchSizeTooLarge`             | with noise enabled, the matrices one warm-up batch allocates must be representable — the bound either overflows or exceeds what the address space permits          |
 | `NoiseScheduleDecayOutOfRange`       | a `Geometric` schedule's `decay` must be in `(0.0, 1.0]`; the upper bound is included, unlike the decay fields above                                              |
 | `NoiseScheduleRootZero`              | a `Geometric` schedule's `root` must be non-zero where its `min` is above zero                                                                                    |
-| `DepthBufferTooLarge`                | the headroom the depth pair implies is too large to represent at all, so no `budget` can satisfy it; checked under the same guard as `BudgetTooSmall`             |
 | `TrackerDimensionTooSmall`           | the coordinate width `N` must be at least the narrowest width a tracker can model. Judged at construction rather than by `validate()`: the width is a parameter of the type, which the configuration alone cannot see |
 | `TrackerDimensionTooLarge`           | the coordinate width `N` must not exceed the widest width a centred bit vector can carry. Judged at construction, for the same reason                              |
 | `BackgroundWarmingThreadUnavailable` | not a constraint violation: `background_warming` was asked for and the operating system refused the thread. Raised where the thread is asked for, and returned alone rather than alongside the violations above |

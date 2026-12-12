@@ -1,6 +1,6 @@
 # ADR-M-018: Hard Budget Guarantee by Creation Admission
 
-**Status:** Selected target for 2.0
+**Status:** Implemented for live 2.0 graphs
 
 **Date:** 2026-02-25
 
@@ -8,7 +8,7 @@
 
 **Spec:** §§IDEA M-7.2–7.5, §THEORY M-A.11
 
-**Spec divergence:** Yes — admission, complete maintenance and runtime limit publication replace the depth-gated reserve implementation only when integrated.
+**Spec divergence:** Admission, complete maintenance and runtime limit publication are integrated for live checked ownership. The depth-gated reserve below is a historical alternative.
 
 **API:** Admission-policy enum, explicit and effective limits, setters, source, binding and admission diagnostics
 

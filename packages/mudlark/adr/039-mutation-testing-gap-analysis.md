@@ -1,7 +1,7 @@
 # ADR-M-039: Mutation Testing Gap Analysis
 
 **Status:** Decided  
-**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+**Spec divergence:** Earlier sections preserve implementation and decision context. Checked-limit and typed ownership boundary witnesses are active; degraded archive persistence remains private and its public witness is outstanding.
 
 **Date:** 2026-03-20  
 **Updated:** 2026-12-06
@@ -240,4 +240,4 @@ The recommended implementation order, by risk and effort:
 
 ## Selected 2.0 amendment
 
-Configuration-boundary tests migrate to checked limits, typed interruption outcomes and degraded persistence witnesses. Historical test results remain historical rather than evidence for the selected target.
+Configuration-boundary tests use checked limits and typed interruption outcomes. Public degraded-persistence witnesses await the archive surface. Historical test results remain historical rather than evidence for current ownership behavior.
