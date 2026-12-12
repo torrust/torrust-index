@@ -48,6 +48,10 @@
 //! | [`decay_validates_whole_buffer_once`] | Uniform and selective attenuation are evaluated once and refused before any write |
 //! | [`exact_evidence_has_no_layout_cost`] | Evidence and node layouts |
 //! | [`node_layout_rows_cover_scalar_representations`] | Node and cache sizes and alignments across coordinate and value representations |
+//! | [`profile_idle_harness`] | Isolated allocation-profile control without graph storage |
+//! | [`profile_exact_live_storage`] | Isolated exact graph growth without invariant formatting |
+//! | [`profile_float_live_storage`] | Isolated rounded graph growth without invariant formatting |
+//! | [`profile_float_extraction`] | Isolated rounded extraction and reconstruction scratch |
 //! | [`plateau_value_and_evidence_keys_survive_refolds`] | Multi-key normalization restores a missing value and evidence key before refolding |
 //! | [`diagnostic_folds_do_not_advance_mutation_count`] | Check arithmetic is excluded from mutation history |
 //! | [`sparse_reference_unavailability_is_indeterminate`] | Explicit fold orders separate unavailable checking from a completed mismatch |
@@ -4340,6 +4344,48 @@ fn node_layout_rows_cover_scalar_representations() {
         (0, 1),
         "erased evidence gained storage or alignment"
     );
+}
+
+// These ignored fixtures are selected one at a time by an external allocation
+// profiler. Their graph and extraction work is deliberately free of checker
+// formatting, so the resulting allocation stacks describe peaks during
+// growth in the named phase rather than only storage retained at its end.
+#[test]
+#[ignore = "external allocation profile control"]
+fn profile_idle_harness() {
+    std::hint::black_box(());
+}
+
+#[test]
+#[ignore = "external exact storage allocation profile"]
+fn profile_exact_live_storage() {
+    let mut owner = crate::GraphOwner::new(checked_fixture::<u64, u64, 8>(5, 3, None));
+    for step in 0..2_048_u64 {
+        owner.observe(step % 256, 6).expect("profile observation");
+    }
+    std::hint::black_box(owner);
+}
+
+#[test]
+#[ignore = "external rounded storage allocation profile"]
+fn profile_float_live_storage() {
+    let mut owner = crate::GraphOwner::new(checked_fixture::<u64, f64, 8>(5.0, 3, None));
+    for step in 0..2_048_u64 {
+        owner.observe(step % 256, 6.0).expect("profile observation");
+    }
+    std::hint::black_box(owner);
+}
+
+#[test]
+#[ignore = "external rounded extraction allocation profile"]
+fn profile_float_extraction() {
+    let mut owner = crate::GraphOwner::new(checked_fixture::<u64, f64, 8>(5.0, 3, None));
+    for step in 0..2_048_u64 {
+        owner.observe(step % 256, 6.0).expect("profile observation");
+    }
+    let image = owner.ready().expect("ready profile graph").extract();
+    let reconstructed = image.reconstruct(8);
+    std::hint::black_box((owner, image, reconstructed));
 }
 
 #[cfg(feature = "dynamic-contour-tracking")]
