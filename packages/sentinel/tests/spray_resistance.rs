@@ -181,7 +181,6 @@ fn g_nodes_bounded_by_budget_under_spray() {
         budget,
         split_threshold: 10,
         d_create: 3,
-        d_evict: 6,
         ..test_config()
     };
     let mut s = Sentinel128::new(cfg).unwrap();

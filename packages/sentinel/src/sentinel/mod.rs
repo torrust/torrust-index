@@ -54,6 +54,7 @@
 //! | [`a_scoreless_coordination_pass_keeps_contexts_while_membership_stands`] | coordination | A coordination pass with no cell scores fires no context, but it preserves every context whose two subtrees still contain online competitive cells. Learned coordination state belongs to that membership and survives a quiet batch. |
 //! | [`a_one_sided_scoring_pass_keeps_the_membership_context`] | coordination | When only one region contributes a score, the shared context does not fire but remains allocated because the competitive member in the quiet subtree is still online. A later two-sided batch resumes the same learned context instead of warming a replacement. |
 //! | [`a_context_is_destroyed_when_a_subtree_leaves_membership`] | coordination | A context is destroyed as soon as one of its subtrees contains no online competitive member. Retention follows the group that owns the learned state, so a topology that no longer represents that group cannot keep its tracker. |
+//! | [`interrupted_graph_refuses_sentinel_reads_and_ingest`] | ownership | A committed graph unwind withholds the read borrow and makes later ingestion panic. |
 //! | [`active_counts_exclude_cells_still_warming`] | health | The active tracker counts describe the cells that are online, not the cells the selector has decided to pay for. The two differ whenever a cell is still warming: the selection names it, but it has no tracker yet and cannot have produced anything, so counting it active reports a cell as working for as many batches as its warm-up lasts. Reading the figures from the selection made that the normal case under background warming, where the drain no longer happens inside the ingest that created the cell. |
 //! | [`the_semi_internal_count_follows_the_graph`] | health | The semi-internal count is read from the graph rather than left at a constant. Semi-internal nodes are a reachable state — an eviction that takes one child of a pair leaves the parent with a single subdivided half — and they sit on the contour, so a figure fixed at zero is wrong exactly when the structure is being reshaped, which is when a reader would look at it. |
 
@@ -69,7 +70,10 @@ use std::time::Instant;
 use rand::rngs::SmallRng;
 use rand::{RngExt, SeedableRng};
 use rand_distr::{Distribution, Gamma};
-use torrust_mudlark::{Config as GvConfig, Coordinate, Endpoint, GNodeId, GvGraph, Inspectable, StructuralMutationCounts};
+use torrust_mudlark::{
+    AddressableCapacity, CheckedConfig, Coordinate, CreationDepth, Endpoint, GNodeId, GraphOwner, GvGraph, Inspectable,
+    NodeBudget, OwnerMutationError, SplitThreshold, StructuralMutationCounts,
+};
 
 use self::tracker::SubspaceTracker;
 use crate::{
@@ -79,6 +83,15 @@ use crate::{
 };
 
 // ─── Internal state types ───────────────────────────────────
+
+/// Convert an operational graph failure at Sentinel's infallible boundary.
+///
+/// # Panics
+///
+/// Panics with the operation's message when Mudlark refuses or interrupts it.
+fn finish_graph_mutation(result: Result<(), OwnerMutationError>, message: &'static str) {
+    result.expect(message);
+}
 
 /// Per-cell analysis state.
 ///
@@ -168,7 +181,7 @@ where
     /// The G-V Graph spatial substrate (§ALGO S-3.2).
     ///
     /// Owns the adaptive spatial partition of the observation domain.
-    graph: GvGraph<C, V, N>,
+    graph: GraphOwner<C, V, N>,
 
     /// Per-cell analysis state, keyed by `GNodeId`.
     ///
@@ -227,6 +240,23 @@ where
     C: Coordinate + crate::CentredBitSource,
     V: Inspectable + torrust_mudlark::Attenuatable,
 {
+    /// Convert a validated Sentinel configuration into checked spatial inputs.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a configuration accepted by Sentinel is refused by the
+    /// checked graph constructor. The caller validates before reaching this
+    /// conversion, and reset reuses that validated configuration.
+    fn checked_graph_config(config: &SentinelConfig<V>) -> CheckedConfig<C, V, N> {
+        let threshold = SplitThreshold::new(config.split_threshold).expect("validated split threshold");
+        let requested = u64::try_from(config.budget).unwrap_or(u64::MAX);
+        let hard = NodeBudget::explicit(requested, AddressableCapacity::for_graph::<C, V>())
+            .expect("validated hard ceiling")
+            .budget();
+        CheckedConfig::new(threshold, CreationDepth::new(config.d_create), Some(hard), None)
+            .expect("validated spatial configuration")
+    }
+
     /// Create a new sentinel with the given configuration.
     ///
     /// Validates the configuration and creates the root tracker.
@@ -250,6 +280,11 @@ where
     /// That fault arrives alone rather than among the others: the thread is
     /// requested only once the configuration has been accepted, so by the
     /// time it can be refused there is nothing left to collect it with.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if checked construction unexpectedly has no ready graph,
+    /// which [`GraphOwner::from_checked`] cannot arrange.
     pub fn new(config: SentinelConfig<V>) -> Result<Self, ConfigErrors> {
         // The root tracker spans the whole coordinate width, so a width the
         // tracker cannot model is refused here rather than left to build a
@@ -287,15 +322,7 @@ where
         }
 
         // ── G-V Graph construction ──────────────────────
-        let gv_config = GvConfig {
-            split_threshold: config.split_threshold,
-            depth_create: config.d_create,
-            depth_evict: config.d_evict,
-            budget: Some(config.budget),
-            alpha_relax: 0.75,
-            bounded_eviction: true,
-        };
-        let graph: GvGraph<C, V, N> = GvGraph::new(gv_config);
+        let graph = GraphOwner::from_checked(Self::checked_graph_config(&config));
 
         // ── Persistent RNG (§ALGO S-11.1) ─────────────────
         let mut noise_rng = config
@@ -303,7 +330,7 @@ where
             .map_or_else(|| SmallRng::from_rng(&mut rand::rng()), SmallRng::seed_from_u64);
 
         // ── Root tracker (permanent, §ALGO S-8.4) ─────────
-        let root_gnode = graph.g_root();
+        let root_gnode = graph.ready().expect("constructed graph is ready").g_root();
         let mut root_cell = CellState {
             tracker: SubspaceTracker::new(N as usize, &config, config.cusum_slow_decay),
             depth: 0,
@@ -323,7 +350,11 @@ where
         cells.insert(root_gnode, root_cell);
 
         // ── Initial analysis set (just root) ────────────
-        let analysis_set = AnalysisSet::recompute::<N>(&graph, config.analysis_k, config.analysis_depth_cutoff);
+        let analysis_set = AnalysisSet::recompute::<N>(
+            graph.ready().expect("constructed graph is ready"),
+            config.analysis_k,
+            config.analysis_depth_cutoff,
+        );
 
         let staging = Arc::new(Mutex::new(staging::StagingArea::<C>::new()));
 
@@ -350,7 +381,10 @@ where
             None
         };
 
-        let init_structural_mutation_counts = graph.structural_mutation_counts();
+        let init_structural_mutation_counts = graph
+            .ready()
+            .expect("constructed graph is ready")
+            .structural_mutation_counts();
 
         Ok(Self {
             config,
@@ -387,6 +421,9 @@ where
     /// # Panics
     ///
     /// Panics if the internal staging mutex is poisoned.
+    /// Panics if Mudlark refuses or interrupts an observation. After an
+    /// interrupted graph mutation, later ingestion also panics because the
+    /// graph remains degraded until `reset()` replaces it.
     pub fn ingest(&mut self, values: &[C]) -> BatchReport<C> {
         // ── Arrival stamp (§ALGO S-14.1) ──────────────────
         // The batch arrives whole at this call boundary, so this one
@@ -451,10 +488,10 @@ where
         let unit_delta = V::from_f64(1.0);
 
         #[cfg(debug_assertions)]
-        let pre_observe_sum = self.graph.total_sum();
+        let pre_observe_sum = self.graph().total_sum();
 
         for &value in values {
-            self.graph.observe(value, unit_delta);
+            finish_graph_mutation(self.graph.observe(value, unit_delta), "sentinel observation completes");
         }
 
         #[cfg(debug_assertions)]
@@ -470,7 +507,7 @@ where
             // reproduces exactly what the loop above did, so the comparison
             // is against the accumulator's own notion of the sum.
             let expected_sum = values.iter().fold(pre_observe_sum, |acc, _| acc.add(unit_delta));
-            let actual_sum = self.graph.total_sum();
+            let actual_sum = self.graph().total_sum();
             debug_assert!(
                 actual_sum == expected_sum,
                 "feed-forward invariant violated: total_sum should increase by exactly n"
@@ -500,9 +537,9 @@ where
         let (splits, net_removals, terminal_count) = self.take_structural_mutation_counts();
 
         let contour = ContourSnapshot {
-            plateau_count: self.graph.plateaus().len(),
-            cell_count: terminal_count as usize + self.graph.semi_internal_count() as usize,
-            total_importance: self.graph.total_sum().to_f64_approx(),
+            plateau_count: self.graph().plateaus().len(),
+            cell_count: terminal_count as usize + self.graph().semi_internal_count() as usize,
+            total_importance: self.graph().total_sum().to_f64_approx(),
             splits_since_last_report: splits,
             net_removals_since_last_report: net_removals,
         };
@@ -603,8 +640,8 @@ where
 
         if active_trackers == 0 {
             return HealthReport {
-                total_g_nodes: self.graph.node_count() as usize,
-                semi_internal_count: self.graph.semi_internal_count() as usize,
+                total_g_nodes: self.graph().node_count() as usize,
+                semi_internal_count: self.graph().semi_internal_count() as usize,
                 active_trackers: 0,
                 active_competitive_trackers: 0,
                 active_ancestor_trackers: 0,
@@ -698,8 +735,8 @@ where
         let rank_mean = rank_sum as f64 / n;
 
         HealthReport {
-            total_g_nodes: self.graph.node_count() as usize,
-            semi_internal_count: self.graph.semi_internal_count() as usize,
+            total_g_nodes: self.graph().node_count() as usize,
+            semi_internal_count: self.graph().semi_internal_count() as usize,
             active_trackers,
             active_competitive_trackers: competitive_count,
             active_ancestor_trackers: ancestor_count,
@@ -855,9 +892,15 @@ where
     }
 
     /// Read-only access to the G-V Graph.
+    ///
+    /// # Panics
+    ///
+    /// Panics after an earlier graph mutation was interrupted and the caller
+    /// retained this sentinel by catching the unwind. Degraded graph
+    /// storage has no ready read capability.
     #[must_use]
     pub const fn graph(&self) -> &GvGraph<C, V, N> {
-        &self.graph
+        self.graph.ready().expect("sentinel graph is degraded")
     }
 
     /// Read-only access to the current analysis set.
@@ -907,21 +950,13 @@ where
             .map_or_else(|| SmallRng::from_rng(&mut rand::rng()), SmallRng::seed_from_u64);
 
         // Reset the G-V Graph to a single root node.
-        let gv_config = GvConfig {
-            split_threshold: self.config.split_threshold,
-            depth_create: self.config.d_create,
-            depth_evict: self.config.d_evict,
-            budget: Some(self.config.budget),
-            alpha_relax: 0.75,
-            bounded_eviction: true,
-        };
-        self.graph = GvGraph::new(gv_config);
-        self.root_gnode = self.graph.g_root();
+        self.graph = GraphOwner::from_checked(Self::checked_graph_config(&self.config));
+        self.root_gnode = self.graph().g_root();
 
         // Begin a new counter epoch at the replacement graph's initial totals,
         // so the next report cannot attribute the old graph's teardown or the
         // replacement itself to its reporting interval.
-        self.prev_structural_mutation_counts = self.graph.structural_mutation_counts();
+        self.prev_structural_mutation_counts = self.graph().structural_mutation_counts();
 
         // Recreate the root tracker with auto noise injection. The width
         // needs no second judgement here: it is fixed by the type, the sole
@@ -948,7 +983,7 @@ where
         self.cells.insert(self.root_gnode, root_cell);
 
         // Recompute empty analysis set.
-        self.analysis_set = AnalysisSet::recompute::<N>(&self.graph, self.config.analysis_k, self.config.analysis_depth_cutoff);
+        self.analysis_set = AnalysisSet::recompute::<N>(self.graph(), self.config.analysis_k, self.config.analysis_depth_cutoff);
 
         // Restart background thread if configured (Step 3.4).
         //
@@ -1015,6 +1050,8 @@ where
     ///
     /// - `attenuation < 0.0` or `attenuation.is_nan()`.
     /// - `q < 0.0`, `q > 1.0`, or `q.is_nan()`.
+    /// - Mudlark refuses or interrupts the graph mutation. After an
+    ///   interruption, a later decay also panics because the graph remains degraded until `reset()` replaces it.
     ///
     /// # Examples
     ///
@@ -1030,8 +1067,8 @@ where
     /// assert!(s.graph().total_sum() < 3);
     /// ```
     pub fn decay(&mut self, attenuation: f64, q: f64) {
-        let root = self.graph.g_root();
-        self.graph.decay(root, attenuation, q);
+        let root = self.graph().g_root();
+        finish_graph_mutation(self.graph.decay(root, attenuation, q), "sentinel decay completes");
     }
 
     /// Apply spatial decay to a subtree of the G-V Graph.
@@ -1065,6 +1102,8 @@ where
     ///   restructured since the handle was obtained).
     /// - `attenuation < 0.0` or `attenuation.is_nan()`.
     /// - `q < 0.0`, `q > 1.0`, or `q.is_nan()`.
+    /// - Mudlark refuses or interrupts the graph mutation. After an
+    ///   interruption, a later decay also panics because the graph remains degraded until `reset()` replaces it.
     ///
     /// # Examples
     ///
@@ -1080,7 +1119,7 @@ where
     /// assert!(s.graph().total_sum() < 3);
     /// ```
     pub fn decay_subtree(&mut self, root: GNodeId, attenuation: f64, q: f64) {
-        self.graph.decay(root, attenuation, q);
+        finish_graph_mutation(self.graph.decay(root, attenuation, q), "sentinel subtree decay completes");
     }
 
     /// List all cell `GNodeId`s in the full analysis set.
@@ -1186,7 +1225,7 @@ where
             self.warming_thread = None;
         }
 
-        let new_set = AnalysisSet::recompute::<N>(&self.graph, self.config.analysis_k, self.config.analysis_depth_cutoff);
+        let new_set = AnalysisSet::recompute::<N>(self.graph(), self.config.analysis_k, self.config.analysis_depth_cutoff);
         self.degenerate_cells_skipped = new_set.degenerate_cells_skipped();
 
         // ── Identify entries and exits ──────────────────────
@@ -1271,7 +1310,7 @@ where
             // depth first, then the smaller identifier — and the order the
             // new cells come online in would be settled by where they sit
             // in the tree rather than by the traffic behind them.
-            staging.update_volumes(&self.graph);
+            staging.update_volumes(self.graph());
 
             // ── Warm-up dispatch ────────────────────────────
             if self.warming_thread.is_none() {
@@ -1422,7 +1461,7 @@ where
         // The score tree controls firing. A batch with fewer than two scoring
         // regions produces no coordination reports, regardless of membership.
         let mut reports =
-            Self::build_coordination_tree(&self.graph, &scoring_gnodes, self.root_gnode).map_or_else(Vec::new, |scoring_tree| {
+            Self::build_coordination_tree(self.graph(), &scoring_gnodes, self.root_gnode).map_or_else(Vec::new, |scoring_tree| {
                 let (reports, _cells) = self.walk_coordination(&scoring_tree, cell_scores);
                 reports
             });
@@ -1445,7 +1484,7 @@ where
             .iter()
             .filter_map(|(&gnode, cell)| cell.is_competitive.then_some(gnode))
             .collect();
-        let active_gnodes = Self::build_coordination_tree(&self.graph, &member_gnodes, self.root_gnode)
+        let active_gnodes = Self::build_coordination_tree(self.graph(), &member_gnodes, self.root_gnode)
             .map_or_else(BTreeSet::new, |membership_tree| {
                 Self::collect_internal_gnodes(&membership_tree)
             });
@@ -1836,9 +1875,9 @@ where
             ancestor_reports: Vec::new(),
             coordination_reports: Vec::new(),
             contour: ContourSnapshot {
-                plateau_count: self.graph.plateaus().len(),
-                cell_count: terminal_count as usize + self.graph.semi_internal_count() as usize,
-                total_importance: self.graph.total_sum().to_f64_approx(),
+                plateau_count: self.graph().plateaus().len(),
+                cell_count: terminal_count as usize + self.graph().semi_internal_count() as usize,
+                total_importance: self.graph().total_sum().to_f64_approx(),
                 splits_since_last_report: splits,
                 net_removals_since_last_report: net_removals,
             },
@@ -1858,7 +1897,7 @@ where
     /// reset snapshot a new graph immediately, so replacement never creates a
     /// synthetic interval delta (§ALGO S-14.10).
     fn take_structural_mutation_counts(&mut self) -> (u32, u32, u32) {
-        let current = self.graph.structural_mutation_counts();
+        let current = self.graph().structural_mutation_counts();
         let previous = self.prev_structural_mutation_counts;
 
         let raw_splits = current.splits.saturating_sub(previous.splits);
@@ -1871,7 +1910,7 @@ where
         (
             u32::try_from(raw_splits).unwrap_or(u32::MAX),
             u32::try_from(raw_net_removals).unwrap_or(u32::MAX),
-            self.graph.terminal_count(),
+            self.graph().terminal_count(),
         )
     }
 }
@@ -2084,7 +2123,7 @@ mod tests {
     /// Return one live context, its two child subtrees, and one competitive member from each subtree.
     fn context_branches(sentinel: &SpectralSentinel<u128, u64, 128>) -> (GNodeId, GNodeId, GNodeId, GNodeId, GNodeId) {
         let context = *sentinel.coordination.keys().next().expect("the fixture has a context");
-        let children = sentinel.graph.gnode_children(context).expect("a context is internal");
+        let children = sentinel.graph().gnode_children(context).expect("a context is internal");
         let left = children.left.expect("a context has a left subtree");
         let right = children.right.expect("a context has a right subtree");
         let member_in = |subtree| {
@@ -2092,7 +2131,8 @@ mod tests {
                 .cells
                 .iter()
                 .find_map(|(&gnode, cell)| {
-                    (cell.is_competitive && (gnode == subtree || sentinel.graph.is_ancestor_of(subtree, gnode))).then_some(gnode)
+                    (cell.is_competitive && (gnode == subtree || sentinel.graph().is_ancestor_of(subtree, gnode)))
+                        .then_some(gnode)
                 })
                 .expect("each context subtree has an online competitive member")
         };
@@ -2146,8 +2186,9 @@ mod tests {
     fn a_context_is_destroyed_when_a_subtree_leaves_membership() {
         let mut sentinel = sentinel_with_coordination_context();
         let (context, _left, right, left_member, _right_member) = context_branches(&sentinel);
+        let graph = sentinel.graph.ready().expect("context graph is ready");
         for (&gnode, cell) in &mut sentinel.cells {
-            if gnode == right || sentinel.graph.is_ancestor_of(right, gnode) {
+            if gnode == right || graph.is_ancestor_of(right, gnode) {
                 cell.is_competitive = false;
             }
         }
@@ -2216,6 +2257,52 @@ mod tests {
         assert!(health.investment_set_size > health.active_trackers);
     }
 
+    #[test]
+    fn interrupted_graph_refuses_sentinel_reads_and_ingest() {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+
+        let config = SentinelConfig::<u64> {
+            noise_schedule: NoiseSchedule::Explicit(vec![]),
+            background_warming: false,
+            ..SentinelConfig::default()
+        };
+        let mut sentinel: SpectralSentinel<u128, u64, 128> = SpectralSentinel::new(config).expect("valid sentinel");
+        let mut first = true;
+        let interrupted = catch_unwind(AssertUnwindSafe(|| {
+            sentinel.graph.extend_observations(std::iter::from_fn(|| {
+                if std::mem::replace(&mut first, false) {
+                    Some((42, 1))
+                } else {
+                    panic!("sentinel fixture iterator stopped");
+                }
+            }))
+        }));
+        let payload = interrupted.expect_err("iterator must unwind after one committed observation");
+        assert_eq!(payload.downcast_ref::<&str>(), Some(&"sentinel fixture iterator stopped"));
+
+        let read = catch_unwind(AssertUnwindSafe(|| sentinel.graph()));
+        let payload = read.expect_err("degraded graph cannot be read");
+        let actual = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .expect("string payload");
+        assert_eq!(actual, "sentinel graph is degraded");
+
+        let ingest = catch_unwind(AssertUnwindSafe(|| sentinel.ingest(&[43])));
+        let payload = ingest.expect_err("later ingestion must refuse degraded storage");
+        let actual = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .expect("string payload");
+        if cfg!(debug_assertions) {
+            assert_eq!(actual, "sentinel graph is degraded");
+        } else {
+            assert_eq!(actual, "sentinel observation completes: AlreadyDegraded");
+        }
+    }
+
     /// The semi-internal count is read from the graph rather than left at a
     /// constant. Semi-internal nodes are a reachable state — an eviction that
     /// takes one child of a pair leaves the parent with a single subdivided
@@ -2230,7 +2317,6 @@ mod tests {
         let collapse_cfg = SentinelConfig::<u64> {
             split_threshold: 5,
             d_create: 3,
-            d_evict: 4,
             budget: 10,
             noise_schedule: NoiseSchedule::Explicit(vec![]),
             noise_seed: Some(42),
@@ -2243,15 +2329,18 @@ mod tests {
         let mut saw_terminal_parent_collapse = false;
 
         for (coord, delta) in traffic {
-            let nodes_before = counter_sentinel.graph.node_count();
-            let terminals_before = counter_sentinel.graph.terminal_count();
-            let mutations_before = counter_sentinel.graph.structural_mutation_counts();
+            let nodes_before = counter_sentinel.graph().node_count();
+            let terminals_before = counter_sentinel.graph().terminal_count();
+            let mutations_before = counter_sentinel.graph().structural_mutation_counts();
 
-            counter_sentinel.graph.observe(coord, delta);
+            counter_sentinel
+                .graph
+                .observe(coord, delta)
+                .expect("sentinel observation completes");
 
-            let nodes_after = counter_sentinel.graph.node_count();
-            let terminals_after = counter_sentinel.graph.terminal_count();
-            let mutations_after = counter_sentinel.graph.structural_mutation_counts();
+            let nodes_after = counter_sentinel.graph().node_count();
+            let terminals_after = counter_sentinel.graph().terminal_count();
+            let mutations_after = counter_sentinel.graph().structural_mutation_counts();
             let expected_splits = mutations_after.splits - mutations_before.splits;
             let expected_evictions = mutations_after.evictions - mutations_before.evictions;
             let expected_restorations = mutations_after.restorations - mutations_before.restorations;
@@ -2289,12 +2378,10 @@ mod tests {
         assert!(
             saw_terminal_parent_collapse,
             "the tight budget must return a split parent to one terminal: \
-             split={saw_split}, nodes={}, terminals={}, depth_create={}, depth_evict={}, mutations={:?}",
-            counter_sentinel.graph.node_count(),
-            counter_sentinel.graph.terminal_count(),
-            counter_sentinel.graph.depth_create(),
-            counter_sentinel.graph.depth_evict(),
-            counter_sentinel.graph.structural_mutation_counts(),
+             split={saw_split}, nodes={}, terminals={}, mutations={:?}",
+            counter_sentinel.graph().node_count(),
+            counter_sentinel.graph().terminal_count(),
+            counter_sentinel.graph().structural_mutation_counts(),
         );
 
         let cfg = SentinelConfig::<u64> {
@@ -2302,7 +2389,7 @@ mod tests {
             forgetting_factor: 0.90,
             analysis_k: 16,
             split_threshold: 5,
-            budget: 200,
+            budget: 100,
             noise_schedule: NoiseSchedule::Explicit(vec![1]),
             noise_batch_size: 2,
             noise_seed: Some(42),
@@ -2321,7 +2408,7 @@ mod tests {
 
             assert_eq!(
                 report.health.semi_internal_count,
-                sentinel.graph.semi_internal_count() as usize,
+                sentinel.graph().semi_internal_count() as usize,
                 "the reported figure is the graph's own count"
             );
             if report.health.semi_internal_count > 0 {

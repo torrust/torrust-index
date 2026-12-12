@@ -51,31 +51,36 @@
 
 use std::collections::BTreeSet;
 
-use torrust_mudlark::{Config as GvConfig, GNodeId, GvGraph};
+use torrust_mudlark::{CheckedConfig, CreationDepth, GNodeId, GraphOwner, GvGraph, SplitThreshold};
 
 use crate::analysis_set::*;
 
 // ── Helpers ─────────────────────────────────────────────
 
-fn test_graph() -> GvGraph<u128, u64, 128> {
-    let cfg = GvConfig {
-        split_threshold: 100,
-        depth_create: 3,
-        depth_evict: 6,
-        budget: Some(100_000),
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    };
-    GvGraph::new(cfg)
+fn test_graph() -> GraphOwner<u128, u64, 128> {
+    let cfg = CheckedConfig::new(
+        SplitThreshold::new(100u64).expect("positive split threshold"),
+        CreationDepth::new(3),
+        None,
+        None,
+    )
+    .expect("valid graph configuration");
+    GraphOwner::from_checked(cfg)
 }
 
 /// Feed uniform traffic to force splits.
-fn populated_graph() -> GvGraph<u128, u64, 128> {
+fn populated_graph() -> GraphOwner<u128, u64, 128> {
     let mut graph = test_graph();
     for i in 0u128..2000 {
-        graph.observe(i * (u128::MAX / 2000), 1u64);
+        graph.observe(i * (u128::MAX / 2000), 1u64).expect("observation succeeds");
     }
     graph
+}
+
+fn ready<C: torrust_mudlark::Coordinate, V: torrust_mudlark::Accumulator, const N: u32>(
+    graph: &GraphOwner<C, V, N>,
+) -> &GvGraph<C, V, N> {
+    graph.ready().expect("test graph remains ready")
 }
 
 // ── recompute() — construction ──────────────────────────
@@ -90,7 +95,7 @@ fn populated_graph() -> GvGraph<u128, u64, 128> {
 #[test]
 fn empty_graph_produces_root_only() {
     let graph = test_graph();
-    let set = AnalysisSet::recompute(&graph, 10, 6);
+    let set = AnalysisSet::recompute(ready(&graph), 10, 6);
     assert_eq!(set.competitive_count(), 0);
     assert_eq!(set.total_count(), 1); // root only
 }
@@ -106,8 +111,8 @@ fn empty_graph_produces_root_only() {
 #[test]
 fn root_always_present() {
     let graph = test_graph();
-    let set = AnalysisSet::recompute(&graph, 10, 6);
-    assert!(set.contains(graph.g_root()));
+    let set = AnalysisSet::recompute(ready(&graph), 10, 6);
+    assert!(set.contains(ready(&graph).g_root()));
 }
 
 /// However much traffic the graph has seen, and however generous the budget,
@@ -122,9 +127,9 @@ fn root_always_present() {
 #[test]
 fn root_is_never_competitive() {
     let graph = populated_graph();
-    let set = AnalysisSet::recompute(&graph, 100, 6);
+    let set = AnalysisSet::recompute(ready(&graph), 100, 6);
     assert!(
-        !set.is_competitive(graph.g_root()),
+        !set.is_competitive(ready(&graph).g_root()),
         "root must never appear in the competitive set (§ALGO S-8.1)",
     );
 }
@@ -139,7 +144,7 @@ fn root_is_never_competitive() {
 #[test]
 fn competitive_set_respects_k() {
     let graph = populated_graph();
-    let set = AnalysisSet::recompute(&graph, 2, 6);
+    let set = AnalysisSet::recompute(ready(&graph), 2, 6);
     assert!(set.competitive_count() <= 2);
 }
 
@@ -158,12 +163,12 @@ fn competitive_set_respects_k() {
 #[test]
 fn budget_of_one_selects_one_cell() {
     let graph = populated_graph();
-    let available = AnalysisSet::recompute(&graph, 1000, 6).competitive_count();
+    let available = AnalysisSet::recompute(ready(&graph), 1000, 6).competitive_count();
     assert!(available >= 1, "the populated graph must offer at least one candidate");
 
-    let set = AnalysisSet::recompute(&graph, 1, 6);
+    let set = AnalysisSet::recompute(ready(&graph), 1, 6);
     assert_eq!(set.competitive_count(), 1);
-    assert!(!set.is_competitive(graph.g_root()));
+    assert!(!set.is_competitive(ready(&graph).g_root()));
 }
 
 /// The same rule at a budget the root could not have exhausted on its own: the
@@ -176,12 +181,12 @@ fn budget_of_one_selects_one_cell() {
 #[test]
 fn a_larger_budget_fills_every_slot_with_selectable_cells() {
     let graph = populated_graph();
-    let available = AnalysisSet::recompute(&graph, 1000, 6).competitive_count();
+    let available = AnalysisSet::recompute(ready(&graph), 1000, 6).competitive_count();
     assert!(available >= 3, "the populated graph must offer at least three candidates");
 
-    let set = AnalysisSet::recompute(&graph, 3, 6);
+    let set = AnalysisSet::recompute(ready(&graph), 3, 6);
     assert_eq!(set.competitive_count(), 3);
-    assert!(!set.is_competitive(graph.g_root()));
+    assert!(!set.is_competitive(ready(&graph).g_root()));
 }
 
 /// A budget of zero is the boundary of the same ceiling: a well-populated
@@ -194,11 +199,11 @@ fn a_larger_budget_fills_every_slot_with_selectable_cells() {
 #[test]
 fn k_zero_yields_no_competitive_entries() {
     let graph = populated_graph();
-    let set = AnalysisSet::recompute(&graph, 0, 6);
+    let set = AnalysisSet::recompute(ready(&graph), 0, 6);
     assert_eq!(set.competitive_count(), 0);
     // Full set still has at least the root.
     assert!(set.total_count() >= 1);
-    assert!(set.contains(graph.g_root()));
+    assert!(set.contains(ready(&graph).g_root()));
 }
 
 /// The depth cutoff bounds the V-depth of every competitive cell: with the
@@ -215,9 +220,9 @@ fn depth_cutoff_zero_excludes_all_non_root() {
     // depth_cutoff=0 means only V-depth 0 entries qualify.
     // In practice this is restrictive enough that the
     // competitive set should be small or empty.
-    let set = AnalysisSet::recompute(&graph, 100, 0);
+    let set = AnalysisSet::recompute(ready(&graph), 100, 0);
     // Root is always present but never competitive.
-    assert!(set.contains(graph.g_root()));
+    assert!(set.contains(ready(&graph).g_root()));
     // All competitive entries (if any) must have v_depth == 0.
     for entry in set.competitive() {
         assert_eq!(entry.v_depth, 0, "depth_cutoff=0 should only admit v_depth=0");
@@ -230,23 +235,22 @@ fn depth_cutoff_zero_excludes_all_non_root() {
 #[test]
 fn float_cells_stop_at_model_width() {
     const MODEL_WIDTH: u32 = 4;
-    let cfg = GvConfig {
-        split_threshold: 5.0,
-        depth_create: 8,
-        depth_evict: 16,
-        budget: None,
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    };
-    let mut graph = GvGraph::<f64, f64, MODEL_WIDTH>::new(cfg);
+    let cfg = CheckedConfig::new(
+        SplitThreshold::new(5.0).expect("positive split threshold"),
+        CreationDepth::new(8),
+        None,
+        None,
+    )
+    .expect("valid graph configuration");
+    let mut graph = GraphOwner::<f64, f64, MODEL_WIDTH>::from_checked(cfg);
     for _ in 0..100 {
-        graph.observe(2.0, 10.0);
+        graph.observe(2.0, 10.0).expect("observation succeeds");
     }
 
-    let deepest = graph.layers().map(|(_, node)| node.depth).max().unwrap_or_default();
+    let deepest = ready(&graph).layers().map(|(_, node)| node.depth).max().unwrap_or_default();
     assert_eq!(deepest, MODEL_WIDTH, "repeated observations should reach the final cell");
 
-    let set = AnalysisSet::recompute(&graph, usize::MAX, usize::MAX);
+    let set = AnalysisSet::recompute(ready(&graph), usize::MAX, usize::MAX);
     assert!(
         set.competitive().iter().all(|entry| entry.depth <= MODEL_WIDTH),
         "selection must exclude every node deeper than N",
@@ -264,8 +268,8 @@ fn float_cells_stop_at_model_width() {
 #[test]
 fn tie_breaking_is_deterministic() {
     let graph = test_graph();
-    let set1 = AnalysisSet::recompute(&graph, 3, 6);
-    let set2 = AnalysisSet::recompute(&graph, 3, 6);
+    let set1 = AnalysisSet::recompute(ready(&graph), 3, 6);
+    let set2 = AnalysisSet::recompute(ready(&graph), 3, 6);
     assert_eq!(
         set1.competitive().iter().map(|e| e.start).collect::<Vec<_>>(),
         set2.competitive().iter().map(|e| e.start).collect::<Vec<_>>(),
@@ -283,7 +287,7 @@ fn tie_breaking_is_deterministic() {
 #[test]
 fn competitive_ordering_by_importance_then_start() {
     let graph = populated_graph();
-    let set = AnalysisSet::recompute(&graph, 20, 6);
+    let set = AnalysisSet::recompute(ready(&graph), 20, 6);
     let comp = set.competitive();
     for pair in comp.windows(2) {
         let (a, b) = (&pair[0], &pair[1]);
@@ -311,11 +315,11 @@ fn internal_nodes_eligible_for_competitive_set() {
     // eligible.
     let mut graph = test_graph();
     for _ in 0..500 {
-        graph.observe(0u128, 1u64);
-        graph.observe(u128::MAX / 2, 1u64);
+        graph.observe(0u128, 1u64).expect("observation succeeds");
+        graph.observe(u128::MAX / 2, 1u64).expect("observation succeeds");
     }
 
-    let set = AnalysisSet::recompute(&graph, 100, 20);
+    let set = AnalysisSet::recompute(ready(&graph), 100, 20);
     assert!(
         set.competitive_count() > 0,
         "graph with splits should have competitive entries",
@@ -334,7 +338,7 @@ fn internal_nodes_eligible_for_competitive_set() {
 #[test]
 fn full_set_is_superset_of_competitive() {
     let graph = populated_graph();
-    let set = AnalysisSet::recompute(&graph, 10, 6);
+    let set = AnalysisSet::recompute(ready(&graph), 10, 6);
     for entry in set.competitive() {
         assert!(set.contains(entry.gnode), "competitive entry must appear in full set");
     }
@@ -351,7 +355,7 @@ fn full_set_is_superset_of_competitive() {
 #[test]
 fn contains_returns_false_for_absent_node() {
     let graph = test_graph();
-    let set = AnalysisSet::recompute(&graph, 10, 6);
+    let set = AnalysisSet::recompute(ready(&graph), 10, 6);
     // GNodeId is an opaque arena handle. A fabricated id that was
     // never allocated by the graph cannot appear in the set.
     let bogus = GNodeId::from_parts(999_999, 0);
@@ -368,7 +372,7 @@ fn contains_returns_false_for_absent_node() {
 #[test]
 fn is_competitive_true_for_selected_entries() {
     let graph = populated_graph();
-    let set = AnalysisSet::recompute(&graph, 10, 6);
+    let set = AnalysisSet::recompute(ready(&graph), 10, 6);
     for entry in set.competitive() {
         assert!(set.is_competitive(entry.gnode));
     }
@@ -385,7 +389,7 @@ fn is_competitive_true_for_selected_entries() {
 #[test]
 fn is_competitive_false_for_ancestor_only() {
     let graph = populated_graph();
-    let set = AnalysisSet::recompute(&graph, 10, 6);
+    let set = AnalysisSet::recompute(ready(&graph), 10, 6);
     for entry in set.full() {
         if !entry.is_competitive {
             assert!(
@@ -409,7 +413,7 @@ fn is_competitive_false_for_ancestor_only() {
 #[test]
 fn summary_empty_graph() {
     let graph = test_graph();
-    let set = AnalysisSet::recompute(&graph, 10, 6);
+    let set = AnalysisSet::recompute(ready(&graph), 10, 6);
     let s = set.summary();
     assert_eq!(s.competitive_size, 0);
     assert_eq!(s.full_size, 1); // root only
@@ -429,7 +433,7 @@ fn summary_empty_graph() {
 #[test]
 fn summary_with_competitive_cells() {
     let graph = populated_graph();
-    let set = AnalysisSet::recompute(&graph, 4, 6);
+    let set = AnalysisSet::recompute(ready(&graph), 4, 6);
     let s = set.summary();
     assert!(s.competitive_size > 0);
     assert!(s.competitive_size <= 4);
@@ -448,7 +452,7 @@ fn summary_with_competitive_cells() {
 #[test]
 fn summary_online_keeps_the_investment_count_whole() {
     let graph = populated_graph();
-    let set = AnalysisSet::recompute(&graph, 4, 6);
+    let set = AnalysisSet::recompute(ready(&graph), 4, 6);
     assert!(set.total_count() > 1, "the fixture must select more than the root");
 
     // One cell online; every other selected cell stands for one still being
@@ -474,7 +478,7 @@ fn summary_online_keeps_the_investment_count_whole() {
 #[test]
 fn summary_depth_range_includes_root() {
     let graph = populated_graph();
-    let set = AnalysisSet::recompute(&graph, 4, 6);
+    let set = AnalysisSet::recompute(ready(&graph), 4, 6);
     let s = set.summary();
     assert_eq!(s.depth_range.0, 0, "root at depth 0 is always in the full set");
 }
@@ -490,7 +494,7 @@ fn summary_depth_range_includes_root() {
 #[test]
 fn summary_importance_range_positive() {
     let graph = populated_graph();
-    let set = AnalysisSet::recompute(&graph, 10, 6);
+    let set = AnalysisSet::recompute(ready(&graph), 10, 6);
     let s = set.summary();
     if s.competitive_size > 0 {
         assert!(s.importance_range.0 > 0.0, "min importance should be positive");
@@ -509,7 +513,7 @@ fn summary_importance_range_positive() {
 #[test]
 fn summary_v_depth_range_nonzero() {
     let graph = populated_graph();
-    let set = AnalysisSet::recompute(&graph, 10, 6);
+    let set = AnalysisSet::recompute(ready(&graph), 10, 6);
     let s = set.summary();
     if s.competitive_size > 0 {
         assert!(s.v_depth_range.0 > 0, "competitive entries should have v_depth > 0");
