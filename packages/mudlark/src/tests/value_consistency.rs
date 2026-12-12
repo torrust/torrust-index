@@ -9,6 +9,9 @@
 //! |------|-------|
 //! | [`exact_fraction_and_large_integer`] | Native exact folds avoid projection loss |
 //! | [`float_bound_and_exhaustion`] | Finite bound and binary32 exhaustion |
+//! | [`real_f32_count_history_prefix`] | Real observations advance the count while a bounded prefix stays coherent |
+//! | [`real_f32_count_history_sizing_prefix`] | Explicit audited prefix uses the full history's fixed leaves and zero observations |
+//! | [`real_f32_count_exhaustion_history`] | Explicit full history crosses the binary32 count boundary and retains radius checking |
 //! | [`entry_radius_copy_is_checked_independently`] | G-entry radius copy |
 //! | [`cached_radius_copy_is_checked_independently`] | V-cache radius copy |
 //! | [`copy_failures_remain_visible_after_interruption`] | Entry and cache findings survive the common refusal |
@@ -1732,6 +1735,196 @@ fn float_bound_and_exhaustion() {
             && finding.context.contains("expected_interval=None")
             && finding.context.contains("radius_outcome=Some(Equal)")
     }));
+}
+
+fn f32_count_history_prefix(observations: usize, audit_every: usize) -> u64 {
+    let mut graph: GvGraph<u64, f32, 8> = checked_fixture(f32::INFINITY, 3, None);
+    let initial = graph.consistency_evidence.count.expect("fresh count is available");
+    for operation in 1..=observations {
+        graph.observe(42, 1.0_f32);
+        if operation % audit_every == 0 {
+            let report = crate::invariants::check_all_invariants(&graph);
+            assert!(report.violations.is_empty(), "coherent observation prefix: {report:?}");
+        }
+    }
+    let counted_stages = graph.consistency_evidence.count.expect("finite history keeps its count");
+    let stages_per_observation = if cfg!(feature = "dynamic-contour-tracking") { 5 } else { 4 };
+    assert_eq!(
+        counted_stages - initial,
+        (observations as u64) * stages_per_observation,
+        "every observation must account for all recorded stages"
+    );
+    assert!(counted_stages < 1 << 24, "bounded prefix precedes exhaustion");
+    counted_stages
+}
+
+#[test]
+fn real_f32_count_history_prefix() {
+    let operations = 64;
+    let counted_stages = f32_count_history_prefix(operations, 16);
+    assert_eq!(
+        counted_stages,
+        if cfg!(feature = "dynamic-contour-tracking") {
+            320
+        } else {
+            256
+        }
+    );
+}
+
+/// Build the fixed-leaf graph used by both the sizing prefix and full history.
+fn f32_count_fixed_leaf_graph() -> GvGraph<u64, f32, 8> {
+    let mut graph: GvGraph<u64, f32, 8> = checked_fixture(5.0, 3, None);
+    graph.observe(200, 16_777_216.0);
+    graph.observe(42, 1.0);
+    graph.observe(10, 4.0);
+    let root = graph.g_root.index();
+    assert!(graph.gnodes.get(root).left.is_some(), "the history needs fixed child leaves");
+    graph.split_threshold = f32::INFINITY;
+    graph
+}
+
+/// The fixed topology makes a measured prefix predictive of the full history.
+#[test]
+#[ignore = "explicit audited sizing prefix"]
+fn real_f32_count_history_sizing_prefix() {
+    let mut graph = f32_count_fixed_leaf_graph();
+    let initial = graph.consistency_evidence.count.expect("fixed leaves have a finite count");
+    assert_eq!(initial, if cfg!(feature = "dynamic-contour-tracking") { 37 } else { 34 });
+    let fixed_nodes = graph.node_count();
+    let stages_per_observation = if cfg!(feature = "dynamic-contour-tracking") { 11 } else { 10 };
+    let operations = 131_072_u64;
+    for operation in 1..=operations {
+        graph.observe(42, 0.0_f32);
+        if operation % 16_384 == 0 {
+            let report = crate::invariants::check_all_invariants(&graph);
+            assert!(report.violations.is_empty(), "coherent fixed-leaf prefix: {report:?}");
+        }
+    }
+    let counted_stages = graph.consistency_evidence.count.expect("sizing prefix keeps its count");
+    assert_eq!(graph.node_count(), fixed_nodes, "sizing leaves stay fixed");
+    assert_eq!(
+        counted_stages - initial,
+        operations * stages_per_observation,
+        "the sizing prefix measures the full history's stage rate"
+    );
+    assert!(counted_stages < 1 << 24, "sizing prefix precedes exhaustion");
+}
+
+/// A count-only comparison must identify exhaustion, not a different kind of indeterminacy.
+fn assert_f32_count_exhausted(graph: &GvGraph<u64, f32, 8>, fixed_sum: f32, counted_stages: u64) {
+    assert!(matches!(
+        <crate::traits::IeeeF32 as SealedPolicy<f32>>::assess(
+            policy_permit(),
+            fixed_sum,
+            fixed_sum,
+            &graph.consistency_evidence,
+            0,
+            RelationKind::Sum,
+        ),
+        ConsistencyOutcome::Indeterminate(reason)
+            if reason == format!("numerical bound exhausted at {counted_stages} stages")
+    ));
+}
+
+/// A separately invoked history exercises the count boundary through real observations.
+#[test]
+#[ignore = "explicit full binary32 history and timing"]
+fn real_f32_count_exhaustion_history() {
+    let mut graph = f32_count_fixed_leaf_graph();
+    let root = graph.g_root.index();
+    let fixed_nodes = graph.node_count();
+    let fixed_sum = graph.gnodes.get(root).sum_value();
+    let start_count = graph.consistency_evidence.count.expect("fixed leaves have a finite count");
+    assert_eq!(start_count, if cfg!(feature = "dynamic-contour-tracking") { 37 } else { 34 });
+    let radius = f64::from_bits(
+        crate::traits::consistency::physical_radius_bits::<f32>(graph.gnodes.get(root).sum_pair().parts().1)
+            .expect("binary32 sum has a stored radius"),
+    );
+    assert!(radius.is_finite() && radius > 0.0, "fixed leaves need a useful finite radius");
+    graph.observe(42, 0.0_f32);
+    let after_first = graph
+        .consistency_evidence
+        .count
+        .expect("first zero observation records its stages");
+    let stages_per_observation = after_first - start_count;
+    assert_eq!(
+        stages_per_observation,
+        if cfg!(feature = "dynamic-contour-tracking") { 11 } else { 10 },
+        "the fixed-leaf operation records its performed additions"
+    );
+    let mut operations = 1usize;
+    // The topology is fixed and each zero observation records at least two
+    // stages, so the 2^23 guard cannot fire before the count reaches 2^24.
+    while graph.consistency_evidence.count.expect("finite count is available") < 1 << 24 {
+        assert!(operations < 1 << 23, "the history must reach the count boundary");
+        graph.observe(42, 0.0_f32);
+        operations += 1;
+        if operations % 262_144 == 0 {
+            let report = crate::invariants::check_all_invariants(&graph);
+            assert!(report.violations.is_empty(), "coherent history: {report:?}");
+        }
+    }
+    let counted_stages = graph.consistency_evidence.count.expect("full history keeps its count");
+    assert_eq!(
+        counted_stages - start_count,
+        (operations as u64) * stages_per_observation,
+        "every fixed-leaf observation must record its measured stages"
+    );
+    let report = crate::invariants::check_all_invariants(&graph);
+    assert!(report.violations.is_empty(), "the intact history must remain coherent");
+    assert_eq!(
+        graph.node_count(),
+        fixed_nodes,
+        "zero observations must keep the topology fixed"
+    );
+    assert_eq!(
+        graph.gnodes.get(root).sum_value(),
+        fixed_sum,
+        "zero observations must keep the leaves fixed"
+    );
+    let node = graph.gnodes.get(root);
+    let actual_radius = f64::from_bits(
+        crate::traits::consistency::physical_radius_bits::<f32>(node.sum_pair().parts().1)
+            .expect("binary32 sum has a stored radius"),
+    );
+    let mut expected = crate::traits::consistency::Tracked::<f32>::zero().add(node.own_pair());
+    for child in [node.left, node.right].into_iter().flatten() {
+        expected = expected.add(graph.gnodes.get(child.index()).sum_pair());
+    }
+    let expected_radius = f64::from_bits(
+        crate::traits::consistency::physical_radius_bits::<f32>(expected.parts().1)
+            .expect("binary32 reference fold has a radius"),
+    );
+    let paired_radius = expected_radius + actual_radius;
+    assert!(
+        paired_radius.is_finite() && (2.0..200.0).contains(&paired_radius),
+        "the two C01 radii cover one binary32 step: expected={expected_radius}, actual={actual_radius}"
+    );
+    assert_f32_count_exhausted(&graph, fixed_sum, counted_stages);
+    assert!(report.assessments.iter().any(|finding| {
+        finding.site == "C01"
+            && finding.outcome == ConsistencyOutcome::Equal
+            && finding.context.contains("expected_interval=None")
+            && finding.context.contains("radius_outcome=Some(Equal)")
+    }));
+    let original = graph.gnodes.get(root).sum_value();
+    graph.gnodes.get_mut(root).set_sum_center_for_test(original + 2.0);
+    let bounded = crate::invariants::check_all_invariants(&graph);
+    assert!(bounded.assessments.iter().any(|finding| {
+        finding.site == "C01"
+            && finding.outcome == ConsistencyOutcome::WithinBound
+            && finding.context.contains("expected_interval=None")
+            && finding.context.contains("radius_outcome=Some(WithinBound)")
+    }));
+    graph.gnodes.get_mut(root).set_sum_center_for_test(original + 100.0);
+    let corrupt = crate::invariants::check_all_invariants(&graph);
+    assert!(
+        corrupt
+            .assessments
+            .iter()
+            .any(|finding| { finding.site == "C01" && finding.outcome == ConsistencyOutcome::Mismatch })
+    );
 }
 
 #[test]
