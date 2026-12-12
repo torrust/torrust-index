@@ -225,7 +225,10 @@ impl ViolationSources {
 /// Helper: create a V-entry with given intensity.
 fn make_entry(vnodes: &mut Arena<VNode<u64>>, intensity: u64) -> VSlotPointer {
     let e = VNode {
-        intensity,
+        intensity: crate::traits::consistency::Tracked::stored_for_test(
+            intensity,
+            crate::traits::consistency::unavailable_radius::<u64>(),
+        ),
         parent: None,
         cached_depth: AtomicU32::new(DEPTH_STALE),
         kind: VKind::Entry {
@@ -249,10 +252,13 @@ fn make_gnodes() -> Arena<GNode<u64, u64>> {
 
 /// Helper: create a structural 2-node with given children.
 fn make_structural_2(vnodes: &mut Arena<VNode<u64>>, a: VSlotPointer, b: VSlotPointer) -> VSlotPointer {
-    let a_int = vnodes.get(a.index()).intensity;
-    let b_int = vnodes.get(b.index()).intensity;
+    let a_int = vnodes.get(a.index()).intensity_value();
+    let b_int = vnodes.get(b.index()).intensity_value();
     let s = VNode {
-        intensity: a_int + b_int,
+        intensity: crate::traits::consistency::Tracked::stored_for_test(
+            a_int + b_int,
+            crate::traits::consistency::unavailable_radius::<u64>(),
+        ),
         parent: None,
         cached_depth: AtomicU32::new(DEPTH_STALE),
         kind: VKind::Structural {
@@ -268,11 +274,14 @@ fn make_structural_2(vnodes: &mut Arena<VNode<u64>>, a: VSlotPointer, b: VSlotPo
 
 /// Helper: create a structural 3-node with given children.
 fn make_structural_3(vnodes: &mut Arena<VNode<u64>>, a: VSlotPointer, b: VSlotPointer, c: VSlotPointer) -> VSlotPointer {
-    let a_int = vnodes.get(a.index()).intensity;
-    let b_int = vnodes.get(b.index()).intensity;
-    let c_int = vnodes.get(c.index()).intensity;
+    let a_int = vnodes.get(a.index()).intensity_value();
+    let b_int = vnodes.get(b.index()).intensity_value();
+    let c_int = vnodes.get(c.index()).intensity_value();
     let s = VNode {
-        intensity: a_int + b_int + c_int,
+        intensity: crate::traits::consistency::Tracked::stored_for_test(
+            a_int + b_int + c_int,
+            crate::traits::consistency::unavailable_radius::<u64>(),
+        ),
         parent: None,
         cached_depth: AtomicU32::new(DEPTH_STALE),
         kind: VKind::Structural {
@@ -440,7 +449,7 @@ fn contract_3node_to_2node() {
 
     // Merged node is a 2-node with b and c.
     let m_node = vnodes.get(m.index());
-    assert_eq!(m_node.intensity, 15);
+    assert_eq!(m_node.intensity_value(), 15);
     assert_eq!(m_node.parent, Some(p));
     if let VKind::Structural { children, .. } = &m_node.kind {
         assert_eq!(children.len(), 2);
@@ -546,7 +555,7 @@ fn rebalance_resolves_single_violation() {
     let _g = make_structural_2(&mut vnodes, p, uncle);
 
     let mut violations = vec![c];
-    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX);
+    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX, 8);
 
     assert!(!is_violated(&vnodes, c));
     assert!(violations.is_empty(), "unexpected invariant violations: {violations:?}");
@@ -557,7 +566,7 @@ fn rebalance_empty_queue_is_noop() {
     let mut vnodes: Arena<VNode<u64>> = Arena::new();
     let mut gnodes = make_gnodes();
     let mut violations = vec![];
-    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX);
+    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX, 8);
     assert!(violations.is_empty(), "unexpected invariant violations: {violations:?}");
 }
 
@@ -569,7 +578,7 @@ fn rebalance_skips_destroyed_node() {
     vnodes.dealloc(e.index());
 
     let mut violations = vec![e];
-    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX);
+    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX, 8);
     assert!(violations.is_empty(), "unexpected invariant violations: {violations:?}");
 }
 
@@ -584,7 +593,7 @@ fn rebalance_skips_already_resolved() {
     let _g = make_structural_2(&mut vnodes, p, uncle);
 
     let mut violations = vec![c];
-    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX);
+    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX, 8);
     assert!(violations.is_empty(), "unexpected invariant violations: {violations:?}");
 }
 
@@ -600,7 +609,7 @@ fn resolve_with_contraction_first() {
     let _g = make_structural_2(&mut vnodes, p, uncle);
 
     let mut violations = vec![c];
-    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX);
+    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX, 8);
 
     assert!(!is_violated(&vnodes, c));
 }
@@ -657,7 +666,7 @@ fn structural_violation_resolved_by_rebalance() {
     let _gg = make_structural_2(&mut vnodes, g, uncle_gg);
 
     let mut violations = vec![p];
-    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX);
+    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX, 8);
 
     assert!(violations.is_empty(), "unexpected invariant violations: {violations:?}");
     assert!(find_violated_nodes(&vnodes).is_empty(), "all violations should be resolved");
@@ -874,7 +883,7 @@ fn escalation_direct_breaks_promote_cycle() {
 
     // Rebalance must terminate and leave no violations.
     let mut violations = vec![c];
-    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX);
+    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX, 8);
 
     assert!(violations.is_empty(), "unexpected invariant violations: {violations:?}");
     let remaining = find_violated_nodes(&vnodes);
@@ -925,7 +934,7 @@ fn escalation_with_structural_heaviest_child() {
     assert!(!is_violated(&vnodes, p), "p(37) <= uncle_gg(40)");
 
     let mut violations = vec![c];
-    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX);
+    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX, 8);
 
     assert!(violations.is_empty(), "unexpected invariant violations: {violations:?}");
     let remaining = find_violated_nodes(&vnodes);
@@ -971,7 +980,7 @@ fn escalation_indirect_child_of_heaviest_violated() {
     assert!(!is_violated(&vnodes, p), "p(25) <= uncle_gg(30)");
 
     let mut violations = vec![c];
-    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX);
+    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX, 8);
 
     assert!(violations.is_empty(), "unexpected invariant violations: {violations:?}");
     let remaining = find_violated_nodes(&vnodes);
@@ -1060,10 +1069,10 @@ fn source_8_three_to_two_transition_necessary() {
 
     // Simulate removal: convert p from 3-node to 2-node.
     {
-        let a_int = vnodes.get(a.index()).intensity;
-        let b_int = vnodes.get(b.index()).intensity;
+        let a_int = vnodes.get(a.index()).intensity_value();
+        let b_int = vnodes.get(b.index()).intensity_value();
         let p_node = vnodes.get_mut(p.index());
-        p_node.intensity = a_int + b_int;
+        p_node.set_intensity_center_for_test(a_int + b_int);
         p_node.kind = VKind::Structural {
             children: PackedChildren::new_2((a, a_int), (b, b_int)),
             has_evictable: true,
@@ -1254,7 +1263,7 @@ fn source_10_full_rebalance_resolves_all() {
     // Seed all current violations and rebalance.
     let mut violations = find_violated_nodes(&vnodes);
     assert!(violations.contains(&x1), "x1 should be in initial violations");
-    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX);
+    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX, 8);
 
     let remaining = find_violated_nodes(&vnodes);
     assert!(
@@ -1361,7 +1370,7 @@ fn escalation_direct_resulting_structure() {
     let _gg = make_structural_2(&mut vnodes, g, uncle_gg);
 
     let mut violations = vec![c];
-    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX);
+    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX, 8);
 
     // Post-rebalance: no violations, and c1's intensity is preserved.
     let remaining = find_violated_nodes(&vnodes);
@@ -1369,17 +1378,17 @@ fn escalation_direct_resulting_structure() {
 
     // c1 must still be live and have its original intensity.
     assert!(vnodes.is_occupied(c1.index()), "c1 entry must still be live after escalation");
-    assert_eq!(vnodes.get(c1.index()).intensity, 20, "c1 intensity must be preserved");
+    assert_eq!(vnodes.get(c1.index()).intensity_value(), 20, "c1 intensity must be preserved");
 
     // c2 must also be live with its intensity.
     assert!(vnodes.is_occupied(c2.index()), "c2 entry must still be live after escalation");
-    assert_eq!(vnodes.get(c2.index()).intensity, 10, "c2 intensity must be preserved");
+    assert_eq!(vnodes.get(c2.index()).intensity_value(), 10, "c2 intensity must be preserved");
 
     // All original entry intensities must be conserved (sum = 20 + 10 + 4 + 8 + 40 = 82).
     let total: u64 = [c1, c2, sib, uncle_g, uncle_gg]
         .iter()
         .filter(|id| vnodes.is_occupied(id.index()))
-        .map(|id| vnodes.get(id.index()).intensity)
+        .map(|id| vnodes.get(id.index()).intensity_value())
         .sum();
     assert_eq!(total, 82, "total entry intensities must be conserved");
 }
@@ -1410,7 +1419,7 @@ fn escalation_structural_heaviest_resulting_structure() {
     let _gg = make_structural_2(&mut vnodes, g, uncle_gg);
 
     let mut violations = vec![c];
-    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX);
+    rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX, 8);
 
     let remaining = find_violated_nodes(&vnodes);
     assert!(remaining.is_empty(), "should have no violations: {remaining:?}");
@@ -1420,7 +1429,7 @@ fn escalation_structural_heaviest_resulting_structure() {
     for (id, expected) in &entries {
         assert!(vnodes.is_occupied(id.index()), "entry {id:?} must be live after escalation");
         assert_eq!(
-            vnodes.get(id.index()).intensity,
+            vnodes.get(id.index()).intensity_value(),
             *expected,
             "entry {id:?} intensity must be preserved"
         );
@@ -1428,7 +1437,7 @@ fn escalation_structural_heaviest_resulting_structure() {
 
     // Total intensity conserved.
     let total: u64 = entries.iter().map(|(_, v)| v).sum();
-    let actual_total: u64 = entries.iter().map(|(id, _)| vnodes.get(id.index()).intensity).sum();
+    let actual_total: u64 = entries.iter().map(|(id, _)| vnodes.get(id.index()).intensity_value()).sum();
     assert_eq!(actual_total, total, "total entry intensities must be conserved");
 
     // h1 must NOT be a direct child of gg (it was skip-promoted, but not THAT far).

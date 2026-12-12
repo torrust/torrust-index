@@ -15,8 +15,11 @@
 use std::time::Duration;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use torrust_mudlark::GvGraph;
-use torrust_mudlark::testing::{Plan, budget_config, deep_config, default_config, f64_default_config, run};
+use torrust_mudlark::testing::Plan;
+#[cfg(feature = "dynamic-contour-tracking")]
+use torrust_mudlark::{BasisEdge, Endpoint};
+
+mod support;
 
 const SWEEP: [usize; 4] = [100, 1_000, 10_000, 100_000];
 
@@ -31,9 +34,9 @@ fn bench_observe_spread(c: &mut Criterion) {
             b.iter_batched(
                 || Plan::<u64, u64>::new().spread(256, 6, n),
                 |plan| {
-                    let mut g = GvGraph::<u64, u64, 8>::new(default_config());
+                    let mut g = support::owner::<u64, u64, 8>(5, 3, None);
                     for &(coord, delta) in &plan.observations {
-                        g.observe(coord, delta);
+                        g.observe(coord, delta).expect("benchmark observation");
                     }
                     g
                 },
@@ -56,9 +59,9 @@ fn bench_observe_spread_budgeted(c: &mut Criterion) {
             b.iter_batched(
                 || Plan::<u64, u64>::new().spread(256, 6, n),
                 |plan| {
-                    let mut g = GvGraph::<u64, u64, 8>::new(budget_config(500));
+                    let mut g = support::owner::<u64, u64, 8>(5, 3, Some(500));
                     for &(coord, delta) in &plan.observations {
-                        g.observe(coord, delta);
+                        g.observe(coord, delta).expect("benchmark observation");
                     }
                     g
                 },
@@ -81,9 +84,9 @@ fn bench_observe_skewed(c: &mut Criterion) {
             b.iter_batched(
                 || Plan::<u64, u64>::new().skewed(256, n),
                 |plan| {
-                    let mut g = GvGraph::<u64, u64, 8>::new(default_config());
+                    let mut g = support::owner::<u64, u64, 8>(5, 3, None);
                     for &(coord, delta) in &plan.observations {
-                        g.observe(coord, delta);
+                        g.observe(coord, delta).expect("benchmark observation");
                     }
                     g
                 },
@@ -106,9 +109,9 @@ fn bench_observe_deep(c: &mut Criterion) {
             b.iter_batched(
                 || Plan::<u64, u64>::new().sweep(256, n),
                 |plan| {
-                    let mut g = GvGraph::<u64, u64, 8>::new(deep_config());
+                    let mut g = support::owner::<u64, u64, 8>(2, 5, None);
                     for &(coord, delta) in &plan.observations {
-                        g.observe(coord, delta);
+                        g.observe(coord, delta).expect("benchmark observation");
                     }
                     g
                 },
@@ -134,9 +137,9 @@ fn bench_observe_spread_f64(c: &mut Criterion) {
             b.iter_batched(
                 || Plan::<f64, f64>::new().spread(256, 6.0, n),
                 |plan| {
-                    let mut g = GvGraph::<f64, f64, 52>::new(f64_default_config());
+                    let mut g = support::owner::<f64, f64, 52>(5.0, 3, None);
                     for &(coord, delta) in &plan.observations {
-                        g.observe(coord, delta);
+                        g.observe(coord, delta).expect("benchmark observation");
                     }
                     g
                 },
@@ -147,6 +150,106 @@ fn bench_observe_spread_f64(c: &mut Criterion) {
 
     group.finish();
 }
+
+// Compare the cost of value-changing observations on one-, three- and
+// larger-member plateau bases. Setup, basis inspection and checks stay outside
+// the measured batch. The same fixture runs against either observation producer.
+#[cfg(feature = "dynamic-contour-tracking")]
+fn prepared_plateau_owner(depth: u32, plan: &Plan<u64, f64>) -> torrust_mudlark::GraphOwner<u64, f64, 16> {
+    let mut owner = support::owner::<u64, f64, 16>(5.0, depth, None);
+    owner.extend_observations(plan.observations.clone()).expect("benchmark setup");
+    owner
+        .decay(owner.ready().expect("ready setup").g_root(), 0.0, 0.0)
+        .expect("benchmark reset");
+    owner
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+fn bench_observe_plateau_f64(c: &mut Criterion) {
+    const BATCH: usize = 64;
+    let plan = Plan::<u64, f64>::new().spread(65_536, 6.0, 512);
+    let prepared = prepared_plateau_owner(8, &plan);
+
+    let large_plan = Plan::<u64, f64>::new().random_spray(7, 65_536, 6.0, 4_096);
+    let large_prepared = prepared_plateau_owner(12, &large_plan);
+    let mut dense_coords = [None; 3];
+    for (&key, plateau) in large_prepared.ready().expect("ready setup").plateaus().iter() {
+        let Endpoint::Value(coord) = key.0 else {
+            continue;
+        };
+        let Some(range) = large_prepared
+            .ready()
+            .expect("ready setup")
+            .contour_range(key, BasisEdge(plateau.end))
+        else {
+            continue;
+        };
+        for (slot, basis_size) in dense_coords.iter_mut().zip([1, 3, 5]) {
+            if slot.is_none() && range.basis.len() == basis_size {
+                *slot = Some(coord);
+            }
+        }
+    }
+    let [dense_single, dense_three, dense_five] = dense_coords.map(|coord| coord.expect("prepared basis size"));
+
+    let mut group = c.benchmark_group("observe/plateau_f64");
+    group.throughput(Throughput::Elements(BATCH as u64));
+    for (label, graph, coord, expected_basis) in [
+        ("single", prepared.ready().expect("ready setup"), 0_u64, 1_usize),
+        ("three", prepared.ready().expect("ready setup"), 488, 3),
+        ("dense_single", large_prepared.ready().expect("ready setup"), dense_single, 1),
+        ("dense_three", large_prepared.ready().expect("ready setup"), dense_three, 3),
+        ("large", large_prepared.ready().expect("ready setup"), dense_five, 5),
+    ] {
+        let key = BasisEdge(Endpoint::Value(coord));
+        let plateau = *graph.plateaus().get(&key).expect("prepared plateau");
+        let end = BasisEdge(plateau.end);
+        let basis = graph.contour_range(key, end).expect("prepared contour range").basis.len();
+        assert_eq!(basis, expected_basis);
+
+        let dense = label.starts_with("dense") || label == "large";
+        let checked_plan = if dense { &large_plan } else { &plan };
+        let mut checked = prepared_plateau_owner(if dense { 12 } else { 8 }, checked_plan);
+        for _ in 0..BATCH {
+            checked.observe(coord, 0.01).expect("benchmark observation");
+        }
+        assert_eq!(checked.ready().expect("ready graph").node_count(), graph.node_count());
+        let current = *checked
+            .ready()
+            .expect("ready graph")
+            .plateaus()
+            .get(&key)
+            .expect("retained plateau");
+        let current_range = checked
+            .ready()
+            .expect("ready graph")
+            .contour_range(key, BasisEdge(current.end))
+            .expect("current contour range");
+        assert_eq!(current_range.basis.len(), expected_basis);
+        assert_eq!(current.sum.to_bits(), current_range.energy.to_bits());
+        assert_eq!(
+            torrust_mudlark::invariants::check_all_invariants(checked.ready().expect("ready graph")).violations,
+            Vec::<String>::new()
+        );
+
+        group.bench_with_input(BenchmarkId::new(label, expected_basis), &coord, |b, &coordinate| {
+            b.iter_batched(
+                || prepared_plateau_owner(if dense { 12 } else { 8 }, checked_plan),
+                |mut graph| {
+                    for _ in 0..BATCH {
+                        graph.observe(coordinate, 0.01).expect("benchmark observation");
+                    }
+                    std::hint::black_box(graph)
+                },
+                criterion::BatchSize::LargeInput,
+            );
+        });
+    }
+    group.finish();
+}
+
+#[cfg(not(feature = "dynamic-contour-tracking"))]
+const fn bench_observe_plateau_f64(_: &mut Criterion) {}
 
 // ── observe/zigzag ──────────────────────────────────────────────
 //
@@ -161,7 +264,11 @@ fn bench_observe_zigzag(c: &mut Criterion) {
         group.bench_with_input(BenchmarkId::from_parameter(n), &n, |b, &n| {
             b.iter_batched(
                 || Plan::<u64, u64>::new().zigzag(0, 255, 6, n),
-                |plan| run::<u64, u64, 8>(default_config(), &plan),
+                |plan| {
+                    let mut owner = support::owner::<u64, u64, 8>(5, 3, None);
+                    owner.extend_observations(plan.observations).expect("benchmark observations");
+                    owner
+                },
                 criterion::BatchSize::SmallInput,
             );
         });
@@ -183,7 +290,11 @@ fn bench_observe_diamond(c: &mut Criterion) {
         group.bench_with_input(BenchmarkId::from_parameter(n), &n, |b, &n| {
             b.iter_batched(
                 || Plan::<u64, u64>::new().diamond(256, 6, n),
-                |plan| run::<u64, u64, 8>(default_config(), &plan),
+                |plan| {
+                    let mut owner = support::owner::<u64, u64, 8>(5, 3, None);
+                    owner.extend_observations(plan.observations).expect("benchmark observations");
+                    owner
+                },
                 criterion::BatchSize::SmallInput,
             );
         });
@@ -205,7 +316,11 @@ fn bench_observe_golden_spiral(c: &mut Criterion) {
         group.bench_with_input(BenchmarkId::from_parameter(n), &n, |b, &n| {
             b.iter_batched(
                 || Plan::<u64, u64>::new().golden_spiral(256, 6, n),
-                |plan| run::<u64, u64, 8>(default_config(), &plan),
+                |plan| {
+                    let mut owner = support::owner::<u64, u64, 8>(5, 3, None);
+                    owner.extend_observations(plan.observations).expect("benchmark observations");
+                    owner
+                },
                 criterion::BatchSize::SmallInput,
             );
         });
@@ -225,6 +340,7 @@ criterion_group! {
     bench_observe_skewed,
     bench_observe_deep,
     bench_observe_spread_f64,
+    bench_observe_plateau_f64,
     bench_observe_zigzag,
     bench_observe_diamond,
     bench_observe_golden_spiral,

@@ -1,20 +1,26 @@
 # ADR-M-015: Eviction Scan Design
 
-**Status:** Decided  
-**Date:** 2026-02-25  
-**Updated:** 2026-03-03  
-**API:** [§API M-5.2](../docs/api.md#manual-eviction)
-(`check_evictions`), [§API M-5.1](../docs/api.md#51-configv)
-(`bounded_eviction`)  
+**Status:** Decided
+
+**Date:** 2026-02-25
+
+**Prior update:** 2026-03-03
+
+**Updated:** 2026-12-06
+
+**Spec divergence:** The scan design and bounded mode below describe the retired 1.x route. Current 2.0 maintenance and policy-limit contraction select one current terminal at a time and complete repair before readiness.
+
+**API:** §API M-5.2 (`GraphOwner::maintain`, `GraphOwner::set_policy_limit`)
+
 **Surface:** 3 (Emulsion)
 
 ## Context
 
-The eviction subsystem identifies entries that have sunk past the
-depth threshold `D_evict` and are backed by terminal G-nodes
+The earlier eviction subsystem identified entries that had sunk past the
+depth threshold `D_evict` and were backed by terminal G-nodes
 ([ADR-M-013](013-eviction-eligibility.md)) and removes them via
 absorption ([ADR-M-014](014-value-absorption.md)). Five interrelated
-design choices must be resolved together:
+design choices were analyzed together:
 
 1. **Trigger:** When does `check_evictions` fire?
 2. **Ordering:** In what order are eligible entries evicted?
@@ -22,39 +28,26 @@ design choices must be resolved together:
 4. **Rebalance timing:** Inline per-eviction or batched?
 5. **Return value:** What does `check_evictions` report?
 
-These choices interact: the trigger strategy constrains the cost
-model, which constrains acceptable per-pass counts, which constrains
-rebalance timing. This ADR resolves them as a unit.
+These choices interact: the trigger strategy constrains the cost model, which constrains acceptable per-pass counts and repair timing. The earlier options below remain rationale; the selected operation is stated in the Decision section.
 
-**Spec references:** §IDEA M-8 (Step 7 — `check_evictions()`),
-§IDEA M-12.6 (scan pseudocode / `scan_for_candidates`), §IDEA M-12.5 (tip
-eviction operation / absorption), §IDEA M-12.5.1 (Two-Path Coverage
-Lemma — violation correctness across intensity + structural
-mutations), §IDEA M-12.7 (bottom-up contraction / tides), §IDEA M-12.8 (two
-simplifications — direct + implicit), §IDEA M-12.9 (correctness,
-convergence to fixed point, finite-time bound), §IDEA M-12.9.3(G) (ghost
-fast path — normative $O(1)$ requirement), §IDEA M-7.4 (dynamic depth
-control / `adjust_depth_gates()`).
+**Spec references:** §IDEA M-12.6 (current-candidate selection), §IDEA M-12.5 (tip removal and absorption), §IDEA M-12.5.1 (Two-Path Coverage Lemma), §IDEA M-12.7 (target-directed contraction), §IDEA M-12.8 (direct and implicit effects), §IDEA M-12.9 (correctness and conditional estimates), §IDEA M-12.9.3(G.1) (ghost numerical fast path), §IDEA M-7.4 (derived limits and safe publication).
 
 **Related ADRs:**
 
-- [ADR-M-013](013-eviction-eligibility.md): eligibility rule
-  (`depth_V > D_evict ∧ is_evictable`)
+- [ADR-M-013](013-eviction-eligibility.md): terminal eligibility and root exclusion
 - [ADR-M-014](014-value-absorption.md): absorption semantics
   (`parent.own += child.sum`)
-- [ADR-M-017](017-dynamic-depth-control.md): dynamic depth control
-  (`adjust_depth_gates` runs as Step 7, before eviction)
-- [ADR-M-018](018-hard-budget-guarantee.md): introduces the dynamic
-  soft limit (`soft_limit = budget − max(headroom, 2*(D_create − 1))`)
-  that replaces raw `budget` as the eviction trigger
-- [ADR-M-029](029-opportunistic-depth-caching.md): cached V-depth
-  reduces Phase 2 re-verification from O(h_V) to O(1) per candidate
+- [ADR-M-017](017-dynamic-depth-control.md): independent creation-depth policy
+- [ADR-M-018](018-hard-budget-guarantee.md): effective ceiling and derived operating target
+- [ADR-M-029](029-opportunistic-depth-caching.md): cached V-depth for current-rank reads
 - [ADR-M-031](031-sorted-placement-normalize-elimination.md): sorted
   plateau placement; `normalize_plateaus` runs post-eviction
 
 ---
 
-## Analysis
+## Earlier scan alternatives and cost evidence
+
+The options in this section explain the earlier scan design and its rejected alternatives. Its gate, frozen-candidate and complexity claims do not define the selected required-maintenance operation below.
 
 ### The cost of a scan
 
@@ -148,7 +141,7 @@ pub fn observe<O: Observation<V>>(&mut self, coord: C, delta: O) {
     // 5. Attempt split
     // 6. Rebalance + handle legacy promotes (ADR-M-017)
 
-    // 7. Dynamic depth control (§IDEA M-7.4, ADR-M-017)
+    // 7. Earlier dynamic depth control (ADR-M-017)
     self.adjust_depth_gates();
 
     // 8. Budget-guarded eviction (ADR-M-015, ADR-M-018)
@@ -268,7 +261,7 @@ Two sub-options for `budget: None`:
 automatic lifecycle management. They get `check_evictions()` as a
 public method if they want it.
 
-### Recommendation: Option E with E1 for `budget: None`
+### Earlier recommendation: Option E with E1 for `budget: None`
 
 ```rust
 // Inside observe(), after step 7 (adjust_depth_gates):
@@ -296,9 +289,7 @@ pub fn check_evictions(&mut self) -> u32 { ... }
 **Cost on hot path (under soft limit):** 1 branch on `Option`, 1
 integer comparison. Both predict well. Effectively zero.
 
-**Cost when triggered:** O(evictable_tips) for scan + eviction +
-O(violations) for post-eviction rebalance. Bounded by excess over
-soft limit.
+**Cost when triggered:** charge candidate scanning, eviction maintenance and actual post-eviction repair separately. The soft-limit excess does not bound all generated repair work. See §IDEA M-12.6 and §§THEORY M-A.8.3 and M-A.8.6 for the scoped stopping and cost statements; selected IEEE refolding, evidence maintenance and key comparison add ADR-M-044’s costs.
 
 ---
 
@@ -338,8 +329,7 @@ evicted. By the time its children are evicted, we've already passed
 the parent. So C requires post-order DFS to work, which means
 collecting the entire subtree traversal anyway.
 
-**Option A (DFS tree-order)** is the simplest. It matches the spec's
-pseudocode exactly (§IDEA M-12.6 `scan_for_candidates`):
+**Option A (DFS tree-order)** was the simplest earlier scan proposal. Its pseudocode was:
 
 ```
 function scan_for_candidates(v, depth) → list:
@@ -367,9 +357,7 @@ already evicted. Either way, the parent is not re-visited in this
 pass. If the parent is now terminal \_and* past `D_evict`, it will be
 caught in the next `check_evictions` call.
 
-This matches §IDEA M-12.7 (bottom-up contraction): "each round removes one
-layer of terminal tips." Multiple rounds over successive `observe()`
-calls peel the tree back layer by layer (tides).
+The earlier bottom-up contraction proposal removed one layer of terminal tips per sweep, with later calls revisiting exposed parents. Selected maintenance (§IDEA M-12.7) instead continues current-candidate selection until its target is met.
 
 **Key insight:** within a single DFS pass, siblings at the same
 depth are independent. Evicting sibling A does not affect sibling
@@ -377,7 +365,7 @@ B's eligibility (B's depth is unchanged, B's terminal status is
 unchanged). The only cross-entry effect is on the _parent_, which is
 at a shallower depth and won't be evicted until a future pass.
 
-### Recommendation: Option A
+### Earlier recommendation: Option A
 
 Single pre-order DFS pass. Simple, matches the spec, correct by
 construction. Multi-round contraction handles cascading naturally.
@@ -443,7 +431,7 @@ The public `check_evictions()` method always uses "evict all
 eligible" mode regardless of budget — the user explicitly asked for
 a full pass.
 
-### Recommendation: Option C for budget-triggered, Option A for public API
+### Earlier recommendation: Option C for budget-triggered, Option A for public API
 
 The automatic eviction inside `observe()` (triggered by soft-limit
 guard) uses excess-relative stopping **by default**. A config flag
@@ -563,7 +551,7 @@ if soft_limit_exceeded {
 }
 ```
 
-### Recommendation: Two-phase collect-then-evict with single trailing rebalance
+### Earlier recommendation: Two-phase collect-then-evict with single trailing rebalance
 
 Phase 1 (scan) collects candidates into a `Vec<VSlotPointer>`. Phase 2
 evicts each with re-verification. Violations accumulate during
@@ -605,12 +593,12 @@ start simple and grow.
 
 - `0` → nothing was evictable (can stop calling)
 - `> 0` → entries were removed (may want to call again for
-  multi-round contraction per §IDEA M-12.7)
+  multi-round contraction in the earlier sweep alternative)
 
 The count is also essential for testing: assert that exactly N
 entries were evicted under known conditions.
 
-### Recommendation: Option B
+### Earlier recommendation: Option B
 
 ```rust
 /// Scan the V-Tree and evict all eligible terminal entries
@@ -622,167 +610,12 @@ pub fn check_evictions(&mut self) -> u32
 
 ## Decision
 
-**Q1: Trigger** → **Option E** (soft-limit-guarded automatic +
-public method). Automatic eviction fires inside `observe()` only
-when `soft_limit` is `Some` and `node_count > soft_limit` (ADR-M-018).
-No automatic eviction when `budget` is `None`. Public
-`check_evictions()` is always available for manual use.
+Required maintenance runs when current node count exceeds the derived operating target, including after a lower target is requested through policy setting. It repeatedly selects a current non-root terminal G-node through its V-entry. V-depth provides priority and a fixed geometric rule breaks ties deterministically. Each candidate is revalidated against current topology.
 
-**Q2: Ordering** → **Option A** (single pre-order DFS pass).
-Matches §IDEA M-12.6. Multi-round contraction (§IDEA M-12.7) handles
-cascading across passes.
+After removal, affected repair completes and structural eligibility and ranking are refreshed before the next selection. Restoration is suppressed throughout maintenance, including trailing repair. The operation stops only when current node count is at or below target and required repair is complete. An interrupted operation retains degraded ownership rather than publishing a ready result.
 
-**Q3: Count** → **Option C/A hybrid**. Budget-triggered eviction
-stops after evicting `node_count − soft_limit` entries (early exit)
-if `Config.bounded_eviction` is `true` (the default). When `false`,
-budget-triggered eviction still does a full pass. Public
-`check_evictions()` always evicts all eligible (unbounded).
+The removal count is diagnostic. Zero means no required budget removal in that call; it does not establish a general contraction fixed point. With plain node count, each successful removal decreases count by one, so removal count equals initial excess when maintenance completes without another creation. Selection and repair still consume work; no total `O(excess)` bound follows.
 
-**Q4: Rebalance** → **Two-phase collect-then-evict** with a single
-trailing `rebalance()`. Scan collects candidates into a `Vec`,
-eviction loop processes them with re-verification, violations
-accumulate and are drained in one pass.
+The public contraction request is policy-limit setting. The supported operation has neither a frozen candidate vector nor a separately selectable unbounded scan mode. A static-policy fixed-point theorem describes only a distinct hypothetical operation with its own fixed predicate and complete-scan premises; it is not a bound for required maintenance.
 
-**Q5: Return** → **Option B** (`u32` eviction count).
-
-### The `observe()` pipeline, post-Phase 3
-
-```rust
-pub fn observe<O: Observation<V>>(&mut self, coord: C, delta: O) {
-    let g_id = gtree::route_to_receiver(...);        // 1. Route
-    // 2. Accumulate (G-own + V-entry + propagate V-sums)
-    // 3. Recompute G-sums (ADR-M-012)
-    // 4. Violation check (ancestor walk)
-    split::attempt_split(self, g_id);                 // 5. Split
-    let new = rebalance::rebalance(...);              // 6. Rebalance
-    self.handle_legacy_promotes(&new);                // 6b. Legacy promotes
-
-    // 7. Dynamic depth control (§IDEA M-7.4, ADR-M-017)
-    self.adjust_depth_gates();
-
-    // 8. Eviction (ADR-M-015, ADR-M-018)
-    if let Some(soft_limit) = self.soft_limit {
-        if self.node_count as usize > soft_limit {
-            if self.config.bounded_eviction {
-                self.check_evictions_bounded(
-                    self.node_count as usize - soft_limit,
-                );
-            } else {
-                self.check_evictions();
-            }
-        }
-    }
-
-    self.normalize_plateaus();                        // 9. ADR-M-031
-    self.repair_p_i4();                               // 10. P-I4 repair
-}
-```
-
-### The public `check_evictions()` method
-
-```rust
-/// Evict all eligible terminal entries past `D_evict`.
-/// Always performs a full pass regardless of budget.
-/// Returns the number of entries evicted.
-pub fn check_evictions(&mut self) -> u32 {
-    self.evict_candidates(None)
-}
-
-/// Budget-bounded eviction — stops after `stop_at` evictions.
-/// Called automatically by `observe()` when over soft limit.
-/// `stop_at` is computed as `node_count − soft_limit` (the excess).
-pub(crate) fn check_evictions_bounded(&mut self, stop_at: usize) -> u32 {
-    self.evict_candidates(Some(stop_at))
-}
-
-/// Shared implementation. When `stop_at` is `Some(n)`, the
-/// eviction loop exits early once `n` evictions have been
-/// performed.
-fn evict_candidates(&mut self, stop_at: Option<usize>) -> u32 {
-    let candidates = evict::scan_for_candidates(self);
-    let mut evicted: u32 = 0;
-
-    for v_id in candidates {
-        // Budget-bounded early exit.
-        if let Some(limit) = stop_at {
-            if evicted as usize >= limit {
-                break;
-            }
-        }
-
-        // Re-verify eligibility: the slot may have been
-        // invalidated by a prior eviction in this batch.
-        if !self.vnodes.is_occupied(v_id.index()) { continue; }
-        match &self.vnodes.get(v_id.index()).kind {
-            VKind::Entry { gnode, is_evictable, .. } => {
-                if !is_evictable { continue; }
-                if *gnode == self.g_root { continue; }
-                let depth = vtree::v_depth(&self.vnodes, v_id);
-                if depth <= self.live_depth_evict { continue; }
-            }
-            VKind::Structural { .. } => continue,
-        }
-
-        evict::evict_tip(self, v_id);
-        evicted += 1;
-    }
-
-    if evicted > 0 {
-        let new = rebalance::rebalance(
-            &mut self.vnodes,
-            &mut self.gnodes,
-            &mut self.violations,
-            self.live_depth_evict,
-        );
-        self.handle_legacy_promotes(&new);
-        self.repair_p_i4();
-        self.normalize_plateaus();
-        self.repair_p_i4();
-    }
-    evicted
-}
-```
-
-## Consequences
-
-- **Hot path cost (under soft limit):** O(1) — two comparisons,
-  both well-predicted. Zero scan overhead when tree is within
-  bounds.
-- **Hot path cost (over soft limit):** O(excess + violations) —
-  scan and evict only what's needed, then rebalance once.
-- **No scan when `budget: None`:** users opting out of lifecycle
-  management pay nothing. They can call `check_evictions()` manually
-  when desired.
-- **Two-phase scan avoids tree mutation during DFS:** the candidate
-  list is a snapshot; eviction loop re-verifies before acting.
-- **Single trailing rebalance:** amortizes violation resolution
-  across all evictions in the pass.
-- **Return value enables multi-round contraction:** caller can loop
-  `while check_evictions() > 0 {}` for full contraction if desired
-  (§IDEA M-12.7 tides).
-- **Excess-count early exit is configurable:** automatic eviction
-  from `observe()` defaults to bounded
-  (`check_evictions_bounded(excess)`), doing minimal work. Setting
-  `Config.bounded_eviction = false` makes it perform a full pass
-  instead. The public `check_evictions()` always performs a full
-  pass regardless.
-- **Soft limit, not raw budget, is the trigger:** ADR-M-018's dynamic
-  soft limit ensures that the hard budget `H` is never breached,
-  even under transient overshoot from splits and gate convergence.
-  The eviction scan fires at `soft_limit = H − headroom`, leaving
-  room for the worst-case transient.
-- **Ghost fast path is normative (§IDEA M-12.9.3(G)):** Ghost evictions
-  ($g.\text{sum} = 0$) must skip Steps 3–4 of §IDEA M-12.5 (V-entry
-  intensity update and ancestor violation walk). Without this,
-  ghost evictions inflate total contraction work from
-  $O(|G|_0 \cdot h_V)$ to $O(|G|_0 \cdot h_V^2)$. The
-  `evict_tip` implementation must detect `g.sum == zero` and
-  bypass propagation — see §IDEA M-12.5 Step 2. _(Not yet implemented;
-  current `evict_tip` unconditionally executes Steps 3–4. The
-  optimisation is deferred until contraction benchmarks confirm
-  the quadratic inflation in practice.)_
-- **Phase 2 depth re-verification benefits from caching
-  ([ADR-M-029](029-opportunistic-depth-caching.md)):** each
-  `v_depth()` call walks to the V-root at O(h_V). With cached
-  depth, re-checks drop to O(1), making total Phase 2 cost
-  dominated by eviction proper (absorption + V-propagation).
+The retained `has_evictable` pruning flag avoids subtrees without terminal candidates. The return-count rationale in Q5 still applies: a count is a compact diagnostic and supports direct tests, without imposing a report allocation. The exact-zero numerical fast path skips the receiving parent's scalar update, restoration scan, V-entry propagation and ancestor violation walk while keeping topology and bookkeeping. `zero_child_preserves_parent_scalar_bits` witnesses that the parent's own, sum and V-entry bits stay intact. The shortcut does not prove a conditional contraction estimate or constant-time removal.

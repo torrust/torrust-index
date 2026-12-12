@@ -9,6 +9,7 @@
 
 #[cfg(feature = "dynamic-contour-tracking")]
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 
 use crate::arena::Arena;
@@ -16,10 +17,17 @@ use crate::gnode::GNode;
 use crate::handle::{GNodeId, GSlotPointer, VSlotPointer};
 #[cfg(feature = "dynamic-contour-tracking")]
 use crate::plateau::{BasisEdge, Plateau, PlateauBasis};
-use crate::traits::{Accumulator, Coordinate};
+use crate::traits::consistency::policy_permit;
+use crate::traits::consistency::private::SealedPolicy;
+#[cfg(feature = "dynamic-contour-tracking")]
+use crate::traits::consistency::radius_permit;
+use crate::traits::{Accumulator, Coordinate, ValueDomain};
 use crate::view::Node;
 use crate::vnode::VNode;
-use crate::{required_headroom, structural_headroom};
+
+fn prospective_own_is_valid<V: Accumulator>(value: V) -> bool {
+    value.partial_cmp(&value).is_some() && (V::DOMAIN == ValueDomain::Signed || value >= V::zero())
+}
 
 // ── Surface 1 view type (ADR-M-036 D2) ────────────────────────────
 
@@ -56,21 +64,15 @@ pub struct GNodeChildren {
 /// # Examples
 ///
 /// ```
-/// use torrust_mudlark::{Config, GvGraph, StructuralMutationCounts};
+/// use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+/// use torrust_mudlark::{CheckedConfig, GvGraph, StructuralMutationCounts};
 ///
-/// let cfg = Config {
-///     split_threshold: 5u64,
-///     depth_create: 3,
-///     depth_evict: 6,
-///     budget: None,
-///     alpha_relax: 0.75,
-///     bounded_eviction: true,
-/// };
-/// let mut graph = GvGraph::<u64, u64, 8>::new(cfg);
-/// assert_eq!(graph.structural_mutation_counts(), StructuralMutationCounts::default());
+/// let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+/// let mut graph = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+/// assert_eq!(graph.ready().unwrap().structural_mutation_counts(), StructuralMutationCounts::default());
 ///
-/// graph.observe(42, 6u64);
-/// let counts = graph.structural_mutation_counts();
+/// graph.observe(42, 6u64).unwrap();
+/// let counts = graph.ready().unwrap().structural_mutation_counts();
 /// assert_eq!(counts.splits, 2);
 /// assert_eq!(counts.evictions, 0);
 /// assert_eq!(counts.restorations, 0);
@@ -85,195 +87,65 @@ pub struct StructuralMutationCounts {
     pub restorations: u64,
 }
 
-/// Configure how a [`GvGraph`] grows, splits, and prunes
-///
-/// Groups three concerns into a single value object:
-///
-/// - **Resolution:** [`split_threshold`](Self::split_threshold) sets
-///   the minimum accumulated intensity a cell must exceed before the
-///   index subdivides it into two finer spatial cells.  Lower values
-///   produce finer resolution at the cost of more nodes.
-/// - **Depth gates:** [`depth_create`](Self::depth_create) and
-///   [`depth_evict`](Self::depth_evict) bound where in the V-Tree
-///   nodes may be created or removed.  The gap between them (the
-///   *buffer zone*) gives mid-depth entries time to compete before
-///   eviction.
-/// - **Memory budget:** [`budget`](Self::budget),
-///   [`alpha_relax`](Self::alpha_relax), and
-///   [`bounded_eviction`](Self::bounded_eviction) enable optional
-///   dynamic depth control that keeps the live node count within a
-///   hard ceiling.
-///
-/// All fields are public.  There is no `Default` implementation —
-/// every parameter is domain-dependent.  `N` (the domain bit-width)
-/// is a const generic on [`GvGraph`] itself, not a field here.
-///
-/// # Silver halide analogy
-///
-/// In the crate's photographic metaphor (see crate-level docs and
-/// ADR-M-032), `Config` is the **film stock specification** — ISO
-/// rating, grain-size distribution, dynamic range.  You choose it
-/// at the store; it is baked into the emulsion at manufacture.
-/// Once the roll is loaded ([`GvGraph::new`]), these base
-/// parameters are fixed.  Runtime depth-gate adjustments live on
-/// the graph itself (see [`GvGraph::depth_create`],
-/// [`GvGraph::depth_evict`]).
-///
-/// | Field | Photographic equivalent |
-/// |-------|------------------------|
-/// | [`split_threshold`](Self::split_threshold) | Minimum exposure to form a developable latent image center — controls grain acuity |
-/// | [`depth_create`](Self::depth_create) | Maximum crystal layers the emulsion can grow during manufacture |
-/// | [`depth_evict`](Self::depth_evict) | Depth at which underdeveloped crystals dissolve — Ostwald ripening threshold |
-/// | [`budget`](Self::budget) | Frame count on the roll — hard physical limit on how many grains fit |
-///
-/// # Validation
-///
-/// Validated at construction time ([`GvGraph::new`]) — panics on
-/// violation:
-/// - `depth_create < depth_evict` (the buffer zone must be ≥ 1).
-/// - `depth_create >= 1` (the root must be able to subdivide).
-/// - `alpha_relax ∈ (0.0, 1.0)`.
-/// - When `budget` is `Some`:
-///   `budget > max(3^(buffer+1), 2×(depth_create−1))`.
-///
-/// # Examples
-///
-/// Unbounded configuration — the graph grows without limit:
-///
-/// ```
-/// use torrust_mudlark::{Config, GvGraph};
-///
-/// // Domain [0, 2^8) = [0, 256).  A cell must accumulate more than
-/// // 5 before it subdivides; depth gates allow 3 levels of V-Tree
-/// // creation and a 3-level buffer zone before eviction.
-/// let cfg = Config {
-///     split_threshold: 5u64,
-///     depth_create: 3,
-///     depth_evict: 6,
-///     budget: None,
-///     alpha_relax: 0.75,
-///     bounded_eviction: true,
-/// };
-///
-/// // Fields are public — inspect before handing to the graph.
-/// assert!(cfg.depth_create < cfg.depth_evict);
-/// assert!(cfg.budget.is_none());
-///
-/// let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-/// assert_eq!(g.node_count(), 1); // single root node
-///
-/// // Once intensity exceeds the split threshold the root subdivides.
-/// g.observe(100, 6u64);          // 6 > 5 → split triggered
-/// assert!(g.node_count() > 1);
-/// ```
-///
-/// Budgeted configuration — the graph respects a hard node ceiling:
-///
-/// ```
-/// use torrust_mudlark::{Config, GvGraph};
-///
-/// let cfg = Config {
-///     split_threshold: 10u64,
-///     depth_create: 2,
-///     depth_evict: 5,
-///     budget: Some(128),
-///     alpha_relax: 0.5,
-///     bounded_eviction: true,
-/// };
-///
-/// let g = GvGraph::<u64, u64, 16>::new(cfg);
-///
-/// // With a budget, dynamic depth control is active: the graph
-/// // maintains headroom and a soft limit it uses to trigger
-/// // evictions and depth-gate adjustments automatically.
-/// assert_eq!(g.budget(), Some(128));
-/// assert!(g.soft_limit().is_some());
-/// assert!(g.headroom() > 0);
-/// ```
-#[derive(Debug, Clone, PartialEq)]
-pub struct Config<V: Accumulator> {
-    /// Minimum accumulated intensity a cell must exceed before
-    /// subdividing ($\theta$ in the formal spec).
-    ///
-    /// Lower values produce finer spatial resolution at the cost of
-    /// more nodes; higher values keep the tree coarser.
-    pub split_threshold: V,
-    /// Initial maximum V-Tree depth at which new splits are allowed.
-    ///
-    /// Controls how deep the tree can grow: entries deeper than this
-    /// in the V-Tree cannot create children.  Provides the initial
-    /// value for [`GvGraph::depth_create`]; dynamic depth control
-    /// adjusts the live gate on the graph when a
-    /// [`budget`](Self::budget) is set and node pressure changes.
-    pub depth_create: u32,
-    /// Minimum V-Tree depth at which entries become eligible for eviction
-    ///
-    /// Must be strictly greater than
-    /// [`depth_create`](Self::depth_create) — the gap is the
-    /// *buffer zone*.  Entries in the buffer zone are too deep to
-    /// create children but not yet deep enough to be evicted, giving
-    /// them time to accumulate observations and promote upward.
-    pub depth_evict: u32,
-    /// Optional hard ceiling on live G-node count
-    ///
-    /// When `Some(n)`, enables dynamic depth control: the graph
-    /// adjusts [`depth_create`](Self::depth_create) and
-    /// [`depth_evict`](Self::depth_evict) at runtime to keep the
-    /// node count under `n`.  When `None`, the tree grows without
-    /// limit.
-    pub budget: Option<usize>,
-    /// Relaxation threshold as a fraction of
-    /// [`soft_limit`](crate::GvGraph::soft_limit)
-    ///
-    /// When the live node count drops below `soft_limit × alpha_relax`
-    /// the depth gates widen, allowing the tree to grow again.
-    /// Must be in `(0.0, 1.0)`.  Ignored when
-    /// [`budget`](Self::budget) is `None`.
-    pub alpha_relax: f64,
-    /// Whether budget-triggered eviction should stop early
-    ///
-    /// When `true`, eviction halts as soon as the node count drops
-    /// to the soft limit.  When `false`, every eviction pass runs
-    /// to completion regardless of the current count.
-    pub bounded_eviction: bool,
+impl StructuralMutationCounts {
+    pub(crate) const fn record_split(&mut self, diagnostics: &mut AdmissionDiagnostics) {
+        AdmissionDiagnostics::increment_by(&mut self.splits, 2, &mut diagnostics.count_saturated);
+    }
+
+    pub(crate) const fn record_eviction(&mut self, diagnostics: &mut AdmissionDiagnostics) {
+        AdmissionDiagnostics::increment_by(&mut self.evictions, 1, &mut diagnostics.count_saturated);
+    }
+
+    pub(crate) const fn record_restoration(&mut self, diagnostics: &mut AdmissionDiagnostics) {
+        AdmissionDiagnostics::increment_by(&mut self.restorations, 1, &mut diagnostics.count_saturated);
+    }
 }
 
-impl<V: Accumulator> Config<V> {
-    /// Validate the configuration.
-    ///
-    /// Checks:
-    /// - D-I3: `D_create < D_evict`.
-    /// - `D_create ≥ 1` (root must be able to subdivide).
-    /// - `alpha_relax ∈ (0.0, 1.0)`.
-    fn validate(&self) {
-        assert!(
-            self.depth_create < self.depth_evict,
-            "Config: D_create ({}) must be < D_evict ({}) (idea.md D-I3)",
-            self.depth_create,
-            self.depth_evict
-        );
-        assert!(
-            self.depth_create >= 1,
-            "Config: D_create ({}) must be >= 1",
-            self.depth_create
-        );
-        assert!(
-            self.alpha_relax > 0.0 && self.alpha_relax < 1.0,
-            "Config: alpha_relax ({}) must be in (0.0, 1.0)",
-            self.alpha_relax
-        );
-        if let Some(budget) = self.budget {
-            let buffer = self.depth_evict - self.depth_create;
-            let headroom = structural_headroom(buffer);
-            let convergence_steps = (self.depth_create as usize).saturating_sub(1);
-            let required = required_headroom(headroom, convergence_steps);
-            assert!(
-                budget > required,
-                "Config: budget ({budget}) must be > max(3^(buffer+1), 2*(D_c-1)) \
-                 = {required} (ADR-M-018: budget must exceed required headroom \
-                 for hard ceiling guarantee)"
-            );
+/// Private creation-decision diagnostics; saturation cannot change admission.
+///
+/// Its counters are present in library builds. The private flag also marks
+/// loss of precision in the split, restoration and eviction counts; it never changes a mutation decision
+/// (AC-I1, DC-018-4).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct AdmissionDiagnostics {
+    pub(crate) split_budget_refusals: u64,
+    pub(crate) restoration_budget_refusals: u64,
+    pub(crate) maintenance_suppressions: u64,
+    pub(crate) split_policy_declines: u64,
+    pub(crate) count_saturated: bool,
+}
+
+/// One storage owner for structural and admission diagnostic units.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct MutationDiagnosticsState {
+    pub(crate) structural: StructuralMutationCounts,
+    pub(crate) admission: AdmissionDiagnostics,
+}
+
+impl AdmissionDiagnostics {
+    const fn increment_by(counter: &mut u64, amount: u64, saturated: &mut bool) {
+        if let Some(next) = counter.checked_add(amount) {
+            *counter = next;
+        } else {
+            *counter = u64::MAX;
+            *saturated = true;
         }
+    }
+
+    pub(crate) const fn split_refused(&mut self) {
+        Self::increment_by(&mut self.split_budget_refusals, 1, &mut self.count_saturated);
+    }
+
+    pub(crate) const fn restoration_refused(&mut self) {
+        Self::increment_by(&mut self.restoration_budget_refusals, 1, &mut self.count_saturated);
+    }
+
+    pub(crate) const fn restoration_suppressed(&mut self) {
+        Self::increment_by(&mut self.maintenance_suppressions, 1, &mut self.count_saturated);
+    }
+
+    pub(crate) const fn split_policy_declined(&mut self) {
+        Self::increment_by(&mut self.split_policy_declines, 1, &mut self.count_saturated);
     }
 }
 
@@ -289,20 +161,15 @@ impl<V: Accumulator> Config<V> {
 /// without borrowing the whole `GvGraph` — only needs
 /// `&Arena<GNode<C,V>>`.
 #[allow(dead_code)] // Used by recompute_plateau, invariant checks, and normalize_plateaus.
-pub fn uniform_contour_depth_of<C: Coordinate, V: Accumulator>(
-    gnodes: &Arena<GNode<C, V>>,
-    gid: GSlotPointer,
-    n: u32,
-) -> Option<u32> {
+pub fn uniform_contour_depth_of<C: Coordinate, V: Accumulator>(gnodes: &Arena<GNode<C, V>>, gid: GSlotPointer) -> Option<u32> {
     use crate::gnode::GState;
-    use crate::gtree::gnode_depth_from_interval;
     let g = gnodes.get(gid.index());
     match g.state() {
-        GState::Terminal => Some(gnode_depth_from_interval(g.lo, g.hi, n)),
+        GState::Terminal => Some(g.depth),
         GState::SemiInternal => None,
         GState::Internal => {
-            let ld = g.left.and_then(|l| uniform_contour_depth_of(gnodes, l, n))?;
-            let rd = g.right.and_then(|r| uniform_contour_depth_of(gnodes, r, n))?;
+            let ld = g.left.and_then(|l| uniform_contour_depth_of(gnodes, l))?;
+            let rd = g.right.and_then(|r| uniform_contour_depth_of(gnodes, r))?;
             if ld == rd { Some(ld) } else { None }
         }
     }
@@ -321,14 +188,14 @@ pub fn uniform_contour_depth_of<C: Coordinate, V: Accumulator>(
 ///
 /// # Operational model — undeveloped film, never fixed
 ///
-/// `GvGraph` is **continuously exposed and regressing** — there is
-/// no develop / fix / wash cycle.  The three core mutations map to
+/// The owning handle exposes and regresses a ready `GvGraph` — there is
+/// no develop / fix / wash cycle. The operations map to
 /// the silver halide lifecycle:
 ///
 /// | Method | Phase | Silver halide equivalent |
 /// |--------|-------|--------------------------|
-/// | [`observe()`](Self::observe) | **Expose** | Photon strike — accumulate intensity at a spatial cell; subdivide when the cell exceeds the split threshold |
-/// | [`decay()`](Self::decay) | **Regress** | Latent image regression — attenuate intensity; coarse structure persists, fine detail fades first (requires `V:` [`Attenuatable`](crate::Attenuatable)) |
+/// | [`observe()`](crate::GraphOwner::observe) | **Expose** | Photon strike — accumulate intensity at a spatial cell; subdivide when the cell exceeds the split threshold |
+/// | [`decay()`](crate::GraphOwner::decay) | **Regress** | Latent image regression — attenuate intensity; coarse structure persists, fine detail fades first (requires `V:` [`Attenuatable`](crate::Attenuatable)) |
 /// | [`extract()`](Self::extract) | **Print** | Contact print — produce a detached, significance-ordered [`Pewei`](crate::Pewei) snapshot the caller owns |
 ///
 /// Read-only operations leave the negative unchanged:
@@ -355,75 +222,70 @@ pub fn uniform_contour_depth_of<C: Coordinate, V: Accumulator>(
 /// Create, observe, query, extract — the canonical lifecycle:
 ///
 /// ```
-/// use torrust_mudlark::{Config, GvGraph};
+/// use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+/// use torrust_mudlark::{CheckedConfig, GvGraph};
 ///
 /// // Configure the index over [0, 256).
-/// let cfg = Config {
-///     split_threshold: 5u64,
-///     depth_create: 3,
-///     depth_evict: 6,
-///     budget: None,
-///     alpha_relax: 0.75,
-///     bounded_eviction: true,
-/// };
+/// let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
 ///
 /// // Construct — one root node covers the full domain.
-/// let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-/// assert_eq!(g.node_count(), 1);
+/// let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+/// assert_eq!(g.ready().unwrap().node_count(), 1);
 ///
 /// // Observe: the G-Tree refines as intensity accumulates.
 /// for i in 0..20 {
-///     g.observe(i * 12, 1u64);
+///     g.observe(i * 12, 1u64).unwrap();
 /// }
-/// assert!(g.node_count() > 1, "splits have refined the tree");
+/// assert!(g.ready().unwrap().node_count() > 1, "splits have refined the tree");
 ///
 /// // Point query — which cell owns coordinate 42?
-/// let cell = g.get(42);
-/// assert!(cell.start <= 42 && 42 < cell.end);
+/// let cell = g.ready().unwrap().get(42);
+/// assert!(cell.end.contains_from(cell.start, 42));
 ///
 /// // Spatial contour projection.
-/// let plateaus = g.plateaus();
+/// let plateaus = g.ready().unwrap().plateaus();
 /// assert!(plateaus.len() >= 1);
 ///
 /// // PEWEI extraction (significance-ordered snapshot).
-/// let pewei = g.extract();
+/// let pewei = g.ready().unwrap().extract();
 /// assert!(pewei.layer_count() >= 1);
-/// assert_eq!(g.total_sum(), 20);
+/// assert_eq!(g.ready().unwrap().total_sum(), 20);
 /// ```
 ///
 /// Full expose → regress → print lifecycle:
 ///
 /// ```
-/// use torrust_mudlark::{Config, GvGraph};
+/// use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+/// use torrust_mudlark::{CheckedConfig, GvGraph};
 ///
-/// let cfg = Config {
-///     split_threshold: 5u64,
-///     depth_create: 3,
-///     depth_evict: 6,
-///     budget: None,
-///     alpha_relax: 0.75,
-///     bounded_eviction: true,
-/// };
-/// let mut g = GvGraph::<u64, u64, 8>::new(cfg);
+/// let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+/// let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
 ///
 /// // ① Expose — accumulate observations across the domain.
 /// for i in 0..50 {
-///     g.observe(i * 5, 2u64);
+///     g.observe(i * 5, 2u64).unwrap();
 /// }
-/// let after_expose = g.total_sum();
+/// let after_expose = g.ready().unwrap().total_sum();
 /// assert_eq!(after_expose, 100);
 ///
 /// // ② Regress — uniform half-life decay over the full tree.
-/// let root = g.g_root();
-/// g.decay(root, 0.5, 0.0);
-/// assert!(g.total_sum() < after_expose, "decay reduced intensity");
+/// let root = g.ready().unwrap().g_root();
+/// g.decay(root, 0.5, 0.0).unwrap();
+/// assert!(g.ready().unwrap().total_sum() < after_expose, "decay reduced intensity");
 ///
 /// // ③ Print — detached significance-ordered snapshot.
-/// let pewei = g.extract();
+/// let pewei = g.ready().unwrap().extract();
 /// assert!(pewei.layer_count() >= 1);
 /// ```
+///
+/// Derived `Debug` output includes internal radii and consistency evidence;
+/// it is diagnostic, unstable, and not a format to parse.
 #[derive(Debug, Clone)]
 pub struct GvGraph<C: Coordinate, V: Accumulator, const N: u32> {
+    /// Common interruption state, independent of numerical policy evidence.
+    pub(crate) commit_state: CommitState,
+    /// Policy evidence belongs to the graph, leaving exact node layouts unchanged.
+    pub(crate) consistency_evidence: <<V as Accumulator>::Consistency as SealedPolicy<V>>::Evidence,
     /// G-node arena (spatial nodes).
     pub(crate) gnodes: Arena<GNode<C, V>>,
     /// V-node arena (tournament nodes).
@@ -433,43 +295,33 @@ pub struct GvGraph<C: Coordinate, V: Accumulator, const N: u32> {
     /// V-Tree root — entry or structural; None only if tree is empty
     /// (should not happen after initialization).
     pub(crate) v_root: Option<VSlotPointer>,
-    /// Runtime configuration.
-    pub(crate) config: Config<V>,
+    /// One committed limit state governs every graph.
+    pub(crate) committed_limits: Arc<crate::config::LimitState>,
+    /// Fixed split threshold from checked construction.
+    pub(crate) split_threshold: V,
     /// Violation work queue — scoped to one mutation batch (ADR-M-003).
     /// Built during propagation, drained by `rebalance()`, empty on
     /// return.
     pub(crate) violations: Vec<VSlotPointer>,
-    /// Live G-node count, for dynamic depth control (§IDEA M-7.4).
+    /// Live G-node count, credited at creation and debited at removal.
     pub(crate) node_count: u32,
     /// Live terminal G-node count (nodes with zero G-children).
     /// Maintained incrementally by split (+1 net) and evict (−1 or 0).
     pub(crate) terminal_count: u32,
-    /// Monotonic totals for structural changes made since construction.
-    pub(crate) structural_mutation_counts: StructuralMutationCounts,
-    /// Live `D_evict` — adjusted by `adjust_depth_gates()` (ADR-M-017).
-    /// Initialized to `config.depth_evict`.
-    pub(crate) live_depth_evict: u32,
-    /// Live `D_create` — adjusted by `adjust_depth_gates()` (ADR-M-017).
-    /// Initialized to `config.depth_create`.
+    /// Structural and admission counts share one saturation owner.
+    pub(crate) mutation_diagnostics: MutationDiagnosticsState,
+    /// Fixed maximum V-tree depth for new spatial splits.
     pub(crate) live_depth_create: u32,
-    /// Buffer zone width: `config.depth_evict − config.depth_create`.
-    /// Computed once at construction; preserved across all adjustments.
-    pub(crate) depth_buffer: u32,
-    /// Headroom: `3^(buffer+1)`. Maximum entries immune to eviction
-    /// at the depth floor (ADR-M-018).
-    pub(crate) headroom: usize,
-    /// Internal soft limit: `budget − max(headroom, 2*(D_c−1))`.
-    /// Recomputed dynamically every `adjust_depth_gates()` call so
-    /// that the invariant `S + 2*(D_c−1) ≤ H` always holds, where
-    /// `H = budget` (ADR-M-018).  Panics if the value falls below 1.
-    pub(crate) soft_limit: Option<usize>,
-
     /// Live plateau mirror of the G-Tree contour (ADR-M-026).
     ///
     /// Keyed by `BasisEdge` (P-I1 tiling). Maintained incrementally
     /// by observe, split, evict, and decay. Always up to date.
     #[cfg(feature = "dynamic-contour-tracking")]
     pub(crate) plateaus: BTreeMap<BasisEdge<C>, Plateau<C, V>>,
+
+    /// Private evidence for the public plateau value mirror.
+    #[cfg(feature = "dynamic-contour-tracking")]
+    pub(crate) plateau_radii: <<V as Accumulator>::Consistency as SealedPolicy<V>>::PlateauRadii<C>,
 
     /// Work-list of semi-internal basis elements that may violate
     /// P-I4 (thatch one-hop).  Populated by `place_basis_element`;
@@ -501,7 +353,309 @@ pub struct GvGraph<C: Coordinate, V: Accumulator, const N: u32> {
     pub(crate) plateaus_dirty: bool,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Publication state for the graph's common mutation boundary.
+pub enum CommitState {
+    Ready,
+    Interrupted,
+}
+
+/// Holds exclusive mutation authority from preparation through finalization.
+///
+/// Callers arm immediately before the first graph write and complete only after
+/// all nested structural work and evidence recording have finished.
+enum ScopeStorage<'a, C: Coordinate, V: Accumulator, const N: u32> {
+    #[cfg(test)]
+    Graph(&'a mut GvGraph<C, V, N>),
+    Owner(&'a mut crate::graph_owner::GraphOwner<C, V, N>),
+}
+
+pub struct MutationScope<'a, C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u32> {
+    storage: ScopeStorage<'a, C, V, N>,
+    armed: bool,
+    completed: bool,
+    pub(crate) maintenance_active: bool,
+    governance_guard: Option<crate::traits::consistency::GovernanceGuard>,
+    legacy_invalid_own: Option<V>,
+}
+
+impl<'a, C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u32> MutationScope<'a, C, V, N> {
+    /// Refuse an interrupted owner before preparation can publish a write.
+    #[cfg(test)]
+    pub(crate) fn new(graph: &'a mut GvGraph<C, V, N>) -> Self {
+        Self::try_new(graph).unwrap_or_else(|failure| failure.panic_legacy())
+    }
+
+    /// Retain the pre-write ownership refusal for the owning mutation surface.
+    #[cfg(test)]
+    pub(crate) fn try_new(graph: &'a mut GvGraph<C, V, N>) -> Result<Self, crate::rebalance::RepairFailure> {
+        if graph.commit_state != CommitState::Ready {
+            return Err(crate::rebalance::RepairFailure::AlreadyDegraded);
+        }
+        Ok(Self {
+            storage: ScopeStorage::Graph(graph),
+            armed: false,
+            completed: false,
+            maintenance_active: false,
+            governance_guard: None,
+            legacy_invalid_own: None,
+        })
+    }
+
+    /// Borrow an owning mutation boundary without exposing a mutable ready graph.
+    pub(crate) const fn try_from_owner(
+        owner: &'a mut crate::graph_owner::GraphOwner<C, V, N>,
+    ) -> Result<Self, crate::rebalance::RepairFailure> {
+        if owner.ready().is_none() {
+            return Err(crate::rebalance::RepairFailure::AlreadyDegraded);
+        }
+        Ok(Self {
+            storage: ScopeStorage::Owner(owner),
+            armed: false,
+            completed: false,
+            maintenance_active: false,
+            governance_guard: None,
+            legacy_invalid_own: None,
+        })
+    }
+
+    /// Inspect the owning capability at a test hook before the scope ends.
+    #[cfg(test)]
+    pub(crate) const fn owner_ready_at_hook(&self) -> Option<bool> {
+        match &self.storage {
+            #[cfg(test)]
+            ScopeStorage::Graph(_) => None,
+            ScopeStorage::Owner(owner) => Some(owner.ready().is_some()),
+        }
+    }
+
+    /// Report whether the first graph write has withdrawn ready ownership.
+    pub(crate) const fn is_armed(&self) -> bool {
+        self.armed
+    }
+
+    /// Validate a staged own value without placing it in a typed refusal.
+    pub(crate) fn validate_prospective_own(&mut self, value: V) -> Result<(), crate::rebalance::RepairFailure> {
+        if prospective_own_is_valid(value) {
+            Ok(())
+        } else {
+            self.legacy_invalid_own = Some(value);
+            Err(crate::rebalance::RepairFailure::InvalidOwn)
+        }
+    }
+
+    /// Adapt the value-free refusal at the legacy boundary using the staged value.
+    ///
+    /// # Panics
+    ///
+    /// Always panics with the declared legacy payload for the failure.
+    #[cfg(test)]
+    pub(crate) fn panic_legacy_failure(&self, failure: crate::rebalance::RepairFailure) -> ! {
+        if failure == crate::rebalance::RepairFailure::InvalidOwn
+            && let Some(value) = self.legacy_invalid_own
+        {
+            panic!("stored own value is outside the declared domain: {value:?}");
+        }
+        failure.panic_legacy()
+    }
+
+    /// Publish interruption before the first graph write; nested work shares this scope.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a borrowed test scope is armed after completion.
+    pub(crate) fn arm(&mut self) {
+        assert!(!self.completed, "mutation scope cannot arm after completion");
+        if self.armed {
+            return;
+        }
+        match &mut self.storage {
+            #[cfg(test)]
+            ScopeStorage::Graph(graph) => graph.commit_state = CommitState::Interrupted,
+            ScopeStorage::Owner(owner) => owner.arm_scope(),
+        }
+        self.armed = true;
+        self.governance_guard = <V::Consistency as SealedPolicy<V>>::begin_mutation(policy_permit(), &self.consistency_evidence);
+    }
+
+    /// Publish readiness after all trailing repair and evidence recording.
+    /// An unarmed scope has made no graph write, so completion returns early.
+    /// Production finalization consumes the scope so no later write can use it.
+    pub(crate) fn complete(mut self) {
+        self.finalize();
+    }
+
+    /// Complete a primitive sequence lent by the private test wrapper.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the sequence was already completed.
+    #[cfg(test)]
+    pub(crate) fn complete_borrowed(&mut self) {
+        self.finalize();
+    }
+
+    fn finalize(&mut self) {
+        assert!(!self.completed, "mutation scope cannot complete twice");
+        if !self.armed {
+            return;
+        }
+        if let Some(guard) = self.governance_guard.take() {
+            self.finish_governance(Some(guard));
+        }
+        match &mut self.storage {
+            #[cfg(test)]
+            ScopeStorage::Graph(graph) => graph.commit_state = CommitState::Ready,
+            ScopeStorage::Owner(owner) => {
+                if !owner.complete_scope() {
+                    return;
+                }
+            }
+        }
+        self.completed = true;
+    }
+}
+
+#[cfg(test)]
+impl<C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u32> GvGraph<C, V, N> {
+    /// Run a private primitive sequence under one common owner.
+    pub(crate) fn with_test_mutation<R>(&mut self, f: impl FnOnce(&mut MutationScope<'_, C, V, N>) -> R) -> R {
+        let mut scope = MutationScope::new(self);
+        f(&mut scope)
+    }
+}
+
+impl<C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u32> std::ops::Deref for MutationScope<'_, C, V, N> {
+    type Target = GvGraph<C, V, N>;
+
+    fn deref(&self) -> &Self::Target {
+        match &self.storage {
+            #[cfg(test)]
+            ScopeStorage::Graph(graph) => graph,
+            ScopeStorage::Owner(owner) => owner
+                .ready()
+                .or_else(|| owner.degraded().and_then(|degraded| degraded.live_storage()))
+                .expect("an owning scope retains live storage"),
+        }
+    }
+}
+
+impl<C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u32> std::ops::DerefMut for MutationScope<'_, C, V, N> {
+    /// # Panics
+    ///
+    /// Panics if a borrowed test scope has already published readiness.
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        assert!(
+            !self.completed,
+            "completed mutation scope cannot provide mutable graph access"
+        );
+        match &mut self.storage {
+            #[cfg(test)]
+            ScopeStorage::Graph(graph) => graph,
+            ScopeStorage::Owner(owner) => owner.scope_graph().expect("an owning scope retains live storage"),
+        }
+    }
+}
+
+impl<C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u32> Drop for MutationScope<'_, C, V, N> {
+    fn drop(&mut self) {
+        if self.armed && !self.completed {
+            match &mut self.storage {
+                #[cfg(test)]
+                ScopeStorage::Graph(graph) => graph.commit_state = CommitState::Interrupted,
+                ScopeStorage::Owner(_) => {}
+            }
+        }
+    }
+}
+
 impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
+    /// The committed operating target for the current graph.
+    pub(crate) fn checked_maintenance_target(&self) -> Option<u32> {
+        self.committed_limits.soft_target()
+    }
+
+    /// The arena's occupied population is the creation authority.
+    #[cfg(test)]
+    pub(crate) fn admits_g_growth(&self, growth: u32) -> bool {
+        self.creation_admission(false).permits_growth(&self.gnodes, growth)
+    }
+
+    /// Carry the committed ceiling into repair without reading a delayed count.
+    pub(crate) fn creation_admission(&self, maintenance: bool) -> crate::rebalance::CreationAdmission {
+        crate::rebalance::CreationAdmission::Checked {
+            ceiling: self.committed_limits.effective().map(crate::config::NodeBudget::ceiling),
+            maintenance,
+            budget_trace: Some(crate::graph_budget::BudgetTrace::from_limits(&self.committed_limits)),
+        }
+    }
+
+    /// Keep a checked graph's stored population current at each allocation.
+    #[cfg(not(test))]
+    pub(crate) const fn note_g_creation(&mut self) {
+        self.node_count = self.gnodes.count();
+    }
+
+    /// Keep a checked graph's stored population and test capture current.
+    #[cfg(test)]
+    pub(crate) fn note_g_creation(&mut self) {
+        self.node_count = self.gnodes.count();
+        if crate::graph_extract::CAPTURE_BULK_ITEM.with(std::cell::Cell::get) {
+            crate::graph_extract::BULK_CREATION_COUNTS.with(|counts| counts.borrow_mut().push(self.gnodes.count()));
+        }
+    }
+
+    pub(crate) fn entries_finite(&self) -> bool {
+        <V::Consistency as SealedPolicy<V>>::nonfinite_entries(policy_permit(), &self.consistency_evidence) == Some(0)
+    }
+
+    pub(crate) fn finish_governance(&self, guard: Option<crate::traits::consistency::GovernanceGuard>) {
+        let Some(guard) = guard else { return };
+        let established = V::DOMAIN == crate::traits::ValueDomain::NonNegative
+            && <V::Consistency as SealedPolicy<V>>::governance_eligible(policy_permit(), &self.consistency_evidence)
+            && self.violations.is_empty();
+        #[cfg(debug_assertions)]
+        if established {
+            let actual_nonfinite = self
+                .vnodes
+                .iter_occupied()
+                .filter(|(_, node)| {
+                    matches!(node.kind, crate::vnode::VKind::Entry { .. })
+                        && !<V::Consistency as SealedPolicy<V>>::finite_entry(policy_permit(), node.intensity_value())
+                })
+                .count();
+            let count_matches = u64::try_from(actual_nonfinite).ok()
+                == <V::Consistency as SealedPolicy<V>>::nonfinite_entries(policy_permit(), &self.consistency_evidence);
+            let copies_match = self.vnodes.iter_occupied().all(|(_, node)| match &node.kind {
+                crate::vnode::VKind::Entry { gnode, .. } => {
+                    self.gnodes.is_occupied(gnode.index()) && self.gnodes.get(gnode.index()).own_value() == node.intensity_value()
+                }
+                crate::vnode::VKind::Structural { .. } => true,
+            });
+            debug_assert!(count_matches, "maintained nonfinite entry count differs from the V tree");
+            debug_assert!(copies_match, "G own and V entry copies differ at governance completion");
+            debug_assert!(
+                crate::rebalance::find_violated_nodes(&self.vnodes).is_empty(),
+                "governance completion left a key violation"
+            );
+        }
+        guard.complete(established);
+    }
+
+    /// Withdraw count availability from a non-ready checker snapshot without
+    /// modifying stored evidence. This does not make arbitrary interrupted
+    /// structure safe to traverse or grant a public inspection contract.
+    pub(crate) fn consistency_snapshot(&self) -> <<V as Accumulator>::Consistency as SealedPolicy<V>>::Evidence {
+        let mut evidence = self.consistency_evidence.clone();
+        if self.commit_state != CommitState::Ready {
+            <V::Consistency as SealedPolicy<V>>::withdraw_count(policy_permit(), &mut evidence);
+        }
+        for (_, node) in self.gnodes.iter_occupied() {
+            <V::Consistency as SealedPolicy<V>>::own(policy_permit(), &mut evidence, node.own_value());
+        }
+        evidence
+    }
+
     /// Create a new `GvGraph` with the given configuration.
     ///
     /// Initializes both trees with a single shared G-node covering
@@ -510,51 +664,34 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     /// # Panics
     ///
     /// - If `N > C::BITS` (compile-time domain validation).
-    /// - If `config.depth_create >= config.depth_evict` (D-I3).
+    /// - If the split threshold does not compare strictly above neutral importance.
     ///
     /// # Examples
     ///
     /// ```
-    /// use torrust_mudlark::{GvGraph, Config};
-    /// let cfg = Config {
-    ///     split_threshold: 5u64,
-    ///     depth_create: 3,
-    ///     depth_evict: 6,
-    ///     budget: None,
-    ///     alpha_relax: 0.75,
-    ///     bounded_eviction: true,
-    /// };
-    /// let g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// assert_eq!(g.node_count(), 1);
-    /// assert_eq!(g.terminal_count(), 1);
+    /// use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// use torrust_mudlark::{GvGraph, CheckedConfig};
+    /// let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// let g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// assert_eq!(g.ready().unwrap().node_count(), 1);
+    /// assert_eq!(g.ready().unwrap().terminal_count(), 1);
     /// ```
     #[must_use]
-    pub fn new(config: Config<V>) -> Self {
+    fn initialize_root(threshold: V, creation_depth: u32, limits: crate::config::LimitState) -> Self {
         // Compile-time domain validation (§IDEA M-15.1).
         const { assert!(N <= C::BITS, "N must be <= C::BITS") };
 
-        config.validate();
-
-        let mut gnodes = Arena::new();
+        let mut gnodes = Arena::with_public_handles();
         let mut vnodes = Arena::new();
 
         // Create the root G-node covering [0, 2^N).
-        let root_gnode = GNode {
-            lo: C::zero(),
-            hi: C::domain_max(N),
-            sum: V::zero(),
-            own: V::zero(),
-            left: None,
-            right: None,
-            parent: None,
-            entry: None,
-        };
+        let root_gnode = GNode::root(C::zero());
         let (idx, _generation) = gnodes.alloc(root_gnode);
         let g_root_slot = GSlotPointer::from_index(idx);
 
         // Create the root V-entry for the G-root.
         let root_entry = VNode {
-            intensity: V::zero(),
+            intensity: crate::traits::consistency::Tracked::zero(),
             parent: None,
             cached_depth: AtomicU32::new(0), // Root entry is at depth 0
             kind: crate::vnode::VKind::Entry {
@@ -566,63 +703,58 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
         let v_root_id = VSlotPointer::from_index(vnodes.alloc(root_entry).0);
         gnodes.get_mut(g_root_slot.index()).entry = Some(v_root_id);
 
-        let live_depth_evict = config.depth_evict;
-        let live_depth_create = config.depth_create;
-        let depth_buffer = config.depth_evict - config.depth_create;
-        // This is reachable even when the budget check stands down, so retain
-        // the helper's saturated verdict in the stored headroom.
-        let headroom = structural_headroom(depth_buffer);
-        let convergence_steps = (live_depth_create as usize).saturating_sub(1);
-        let required_headroom = required_headroom(headroom, convergence_steps);
-        let soft_limit = config.budget.map(|b| {
-            // The configuration guard has already refused an insufficient
-            // budget; saturation keeps this second line of defence from
-            // wrapping before its assertion can name the invariant failure.
-            let s = b.saturating_sub(required_headroom);
-            assert!(s >= 1, "soft_limit must be >= 1 (budget={b}, headroom={required_headroom})");
-            s
-        });
-
-        // Plateau mirror: root G-node is the sole terminal, forming
-        // one plateau covering the full domain.
+        // The root begins as the one basis member of a full-domain plateau.
         #[cfg(feature = "dynamic-contour-tracking")]
         let (plateaus, plateau_basis) = {
-            use crate::gtree::gnode_depth_from_interval;
-            let root_key = BasisEdge(C::zero());
-            let root_depth = gnode_depth_from_interval(C::zero(), C::domain_max(N), N);
-            let mut pb = PlateauBasis::new();
-            pb.insert(root_key, g_root_slot);
+            let root_key = BasisEdge(crate::Endpoint::Value(C::zero()));
+            let mut basis = PlateauBasis::new();
+            basis.insert(root_key, g_root_slot);
             let mut map = BTreeMap::new();
             map.insert(
                 root_key,
                 Plateau {
                     basis_edge: root_key,
                     start: C::zero(),
-                    end: C::domain_max(N),
-                    depth: root_depth,
+                    end: C::domain_end(N),
+                    depth: 0,
                     sum: V::zero(),
                 },
             );
-            (map, pb)
+            (map, basis)
         };
 
+        #[cfg(feature = "dynamic-contour-tracking")]
+        let mut plateau_radii: <<V as Accumulator>::Consistency as SealedPolicy<V>>::PlateauRadii<C> =
+            crate::traits::consistency::RadiusMap::empty(radius_permit());
+        #[cfg(feature = "dynamic-contour-tracking")]
+        crate::traits::consistency::RadiusMap::put_radius(
+            &mut plateau_radii,
+            radius_permit(),
+            BasisEdge(crate::Endpoint::Value(C::zero())),
+            crate::traits::consistency::Tracked::<V>::zero().parts().1,
+        );
+
+        let mut consistency_evidence = <V::Consistency as SealedPolicy<V>>::new_evidence(policy_permit());
+        <V::Consistency as SealedPolicy<V>>::initialize_governance(policy_permit(), &mut consistency_evidence);
+
         Self {
+            commit_state: CommitState::Ready,
+            consistency_evidence,
             gnodes,
             vnodes,
             g_root: g_root_slot,
             v_root: Some(v_root_id),
-            config,
+            committed_limits: Arc::new(limits),
+            split_threshold: threshold,
             violations: Vec::new(),
             node_count: 1,
             terminal_count: 1,
-            structural_mutation_counts: StructuralMutationCounts::default(),
-            live_depth_evict,
-            live_depth_create,
-            depth_buffer,
-            headroom,
-            soft_limit,
+            mutation_diagnostics: MutationDiagnosticsState::default(),
+            live_depth_create: creation_depth,
             #[cfg(feature = "dynamic-contour-tracking")]
             plateaus,
+            #[cfg(feature = "dynamic-contour-tracking")]
+            plateau_radii,
             #[cfg(feature = "dynamic-contour-tracking")]
             pending_p_i4: Vec::new(),
             #[cfg(feature = "dynamic-contour-tracking")]
@@ -632,32 +764,32 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
         }
     }
 
+    /// Install checked limits as the creation and maintenance authority.
+    pub(crate) fn new_with_checked_limits(checked: crate::config::CheckedConfig<C, V, N>) -> Self {
+        let (threshold, creation_depth, limits) = checked.into_parts();
+        Self::initialize_root(threshold.value(), creation_depth.value(), limits)
+    }
+
     /// Total number of live G-nodes.
     ///
-    /// Starts at 1 (the root) and increases by 1 for each split.
-    /// Decreases by 1 for each eviction. O(1).
+    /// Starts at 1 (the root), increases by 2 per split and by 1 per
+    /// restoration, and decreases by 1 per eviction. O(1).
     ///
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
     /// // A fresh graph has exactly one node (the root).
-    /// assert_eq!(g.node_count(), 1);
+    /// assert_eq!(g.ready().unwrap().node_count(), 1);
     ///
     /// // After enough observations to trigger a split the count grows.
     /// for _ in 0..10 {
-    ///     g.observe(42, 1u64);
+    ///     g.observe(42, 1u64).unwrap();
     /// }
-    /// assert!(g.node_count() > 1);
+    /// assert!(g.ready().unwrap().node_count() > 1);
     /// ```
     #[must_use]
     #[inline]
@@ -673,24 +805,18 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
     /// // The root is the sole terminal in a fresh graph.
-    /// assert_eq!(g.terminal_count(), 1);
+    /// assert_eq!(g.ready().unwrap().terminal_count(), 1);
     ///
     /// // Splits increase the terminal count.
     /// for _ in 0..10 {
-    ///     g.observe(42, 1u64);
+    ///     g.observe(42, 1u64).unwrap();
     /// }
-    /// assert!(g.terminal_count() >= 2);
+    /// assert!(g.ready().unwrap().terminal_count() >= 2);
     /// ```
     #[must_use]
     #[inline]
@@ -720,18 +846,12 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let g = GvGraph::<u64, u64, 8>::new(cfg);
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
     /// // A fresh graph is a single terminal root, so no node is half subdivided.
-    /// assert_eq!(g.semi_internal_count(), 0);
+    /// assert_eq!(g.ready().unwrap().semi_internal_count(), 0);
     /// ```
     #[must_use]
     pub fn semi_internal_count(&self) -> u32 {
@@ -748,7 +868,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     #[must_use]
     #[inline]
     pub const fn structural_mutation_counts(&self) -> StructuralMutationCounts {
-        self.structural_mutation_counts
+        self.mutation_diagnostics.structural
     }
 
     // Plateau tracking methods (plateaus, build_plateaus, plateau_basis,
@@ -760,76 +880,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     // plateau_after_catalytic_split, plateau_after_legacy_promote,
     // plateau_recompute_sums) live in graph_plateau.rs — see ADR-M-030 Phase B.
 
-    /// Reference to the current configuration.
-    ///
-    /// Returns the [`Config`] supplied at construction time.
-    /// Useful for inspecting thresholds and depth gates from
-    /// generic code that holds only a `&GvGraph`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let config = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let g = GvGraph::<u64, u64, 8>::new(config);
-    /// assert_eq!(g.config().split_threshold, 5u64);
-    /// assert_eq!(g.config().depth_create, 3);
-    /// assert_eq!(g.config().depth_evict, 6);
-    /// ```
-    #[must_use]
-    #[inline]
-    pub const fn config(&self) -> &Config<V> {
-        &self.config
-    }
-
-    /// The configured hard node-count ceiling, or `None` if unbounded.
-    ///
-    /// Shorthand for `self.config().budget`. Useful in generic code
-    /// that only needs to inspect the budget without borrowing the
-    /// full `Config`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// // Unbounded graph.
-    /// # let config = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let g = GvGraph::<u64, u64, 8>::new(config);
-    /// assert_eq!(g.budget(), None);
-    ///
-    /// // Budgeted graph.
-    /// # let config2 = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: Some(500),
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let g2 = GvGraph::<u64, u64, 8>::new(config2);
-    /// assert_eq!(g2.budget(), Some(500));
-    /// ```
-    #[must_use]
-    #[inline]
-    pub const fn budget(&self) -> Option<usize> {
-        self.config.budget
-    }
-
-    // Budget enforcement, depth-gate adjustment, eviction orchestration,
+    // Checked limit publication, current-terminal maintenance, budget tracing,
     // and handle_legacy_promotes live in graph_budget.rs — see ADR-M-030
     // Phase E.
 
@@ -841,17 +892,11 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// let root = g.g_root();
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// let root = g.ready().unwrap().g_root();
     /// // Root is always at index 0.
     /// assert_eq!(root.index(), 0);
     /// ```
@@ -870,13 +915,16 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
 
     /// Resolve a public G-node handle to an internal slot.
     ///
-    /// Returns `None` when the slot is currently not occupied.
+    /// Returns `None` when the slot is unknown or currently not occupied.
     /// Panics when the generation does not match the slot's current
     /// generation (stale-handle detection, ADR-M-040).
     #[must_use]
     #[inline]
     pub(crate) fn resolve_gnode_id(&self, id: GNodeId, context: &str) -> Option<GSlotPointer> {
         let index = id.index();
+        if index >= self.gnodes.slot_len() {
+            return None;
+        }
         let current_generation = self.gnodes.generation(index);
         assert!(
             id.generation() == current_generation,
@@ -894,7 +942,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     /// The V-Tree root handle (diagnostic / testing affordance).
     ///
     /// Always `Some` after construction — the root V-entry is
-    /// created alongside the root G-node by [`GvGraph::new`].
+    /// created alongside the root G-node by checked construction.
     ///
     /// `VSlotPointer` has no public consuming methods — this accessor
     /// exists for diagnostic and crate-level testing only
@@ -913,21 +961,15 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// assert_eq!(g.total_sum(), 0u64);
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// assert_eq!(g.ready().unwrap().total_sum(), 0u64);
     ///
-    /// g.observe(10, 3u64);
-    /// g.observe(20, 7u64);
-    /// assert_eq!(g.total_sum(), 10u64);
+    /// g.observe(10, 3u64).unwrap();
+    /// g.observe(20, 7u64).unwrap();
+    /// assert_eq!(g.ready().unwrap().total_sum(), 10u64);
     /// ```
     // NOTE: not `const fn` because `Arena::get` indexes into a `Vec`,
     // and `Vec::as_slice()` only became const in Rust 1.86.  Promote
@@ -935,7 +977,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     #[must_use]
     #[inline]
     pub fn total_sum(&self) -> V {
-        self.gnodes.get(self.g_root.index()).sum
+        self.gnodes.get(self.g_root.index()).sum_value()
     }
 
     /// Read-only access to the G-node arena.
@@ -960,11 +1002,10 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
 
     /// Whether there are unresolved violations in the work queue.
     ///
-    /// After any public mutation ([`observe`](Self::observe),
-    /// [`decay`](Self::decay), [`check_evictions`](Self::check_evictions))
-    /// returns, the violation queue is always fully drained — so
-    /// this returns `false` in normal use.  It exists for diagnostics
-    /// and invariant assertions.
+    /// After successful owner [`observe`](crate::GraphOwner::observe),
+    /// [`decay`](crate::GraphOwner::decay) or [`maintain`](crate::GraphOwner::maintain),
+    /// the violation queue is fully drained. This is a diagnostic and
+    /// invariant assertion for the ready graph.
     ///
     /// `pub(crate)` — Surface 3 (Emulsion). Test-only.
     #[cfg(test)]
@@ -974,191 +1015,20 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
         !self.violations.is_empty()
     }
 
-    /// Current (dynamic) `D_evict` depth gate
-    ///
-    /// Entries deeper than `D_evict` in the V-Tree are eligible for
-    /// eviction.  Starts at [`Config::depth_evict`] and adjusts
-    /// dynamically when a budget is set (ADR-M-017).
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// assert_eq!(g.depth_evict(), 6);
-    /// ```
-    #[must_use]
-    #[inline]
-    pub const fn depth_evict(&self) -> u32 {
-        self.live_depth_evict
-    }
-
-    /// Current (dynamic) `D_create` depth gate
-    ///
-    /// Splits are only authorized when the target entry's V-depth
-    /// is at most `D_create`.  Starts at [`Config::depth_create`]
-    /// and moves in lockstep with `D_evict` to preserve the buffer
-    /// zone (ADR-M-017).
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// assert_eq!(g.depth_create(), 3);
-    /// assert!(g.depth_create() < g.depth_evict());
-    /// ```
-    #[must_use]
-    #[inline]
-    pub const fn depth_create(&self) -> u32 {
-        self.live_depth_create
-    }
-
-    /// Buffer zone width (`D_evict − D_create`), fixed at construction
-    ///
-    /// The buffer zone separates the creation and eviction gates so
-    /// that newly-split entries have room to prove their significance
-    /// before becoming eviction-eligible.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// // buffer = D_evict − D_create = 6 − 3 = 3.
-    /// assert_eq!(g.depth_buffer(), 3);
-    /// assert_eq!(g.depth_buffer(), g.depth_evict() - g.depth_create());
-    /// ```
-    #[must_use]
-    #[inline]
-    pub const fn depth_buffer(&self) -> u32 {
-        self.depth_buffer
-    }
-
-    /// Headroom: $3^{(\text{buffer}+1)}$ — worst-case entries immune
-    /// to eviction at the depth floor (ADR-M-018)
-    ///
-    /// With V-Tree branching factor up to 3, at most
-    /// $3^{(\text{buffer}+1)}$ entries can reside between the root
-    /// and `D_evict`.  These entries are not evictable, so any
-    /// configured budget must exceed this value.
-    ///
-    /// A depth buffer wide enough to overflow the exponent saturates the
-    /// figure at the top of the range instead of wrapping, so the reading
-    /// stays a ceiling no budget can clear rather than becoming a small
-    /// number a budget could accidentally satisfy.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// // buffer = 3, so headroom = 3^(3+1) = 81.
-    /// assert_eq!(g.headroom(), 81);
-    /// assert_eq!(g.headroom(), 3usize.pow(g.depth_buffer() + 1));
-    /// ```
-    #[must_use]
-    #[inline]
-    pub const fn headroom(&self) -> usize {
-        self.headroom
-    }
-
-    /// Internal soft limit, or `None` if no budget
-    ///
-    #[allow(clippy::doc_markdown)]
-    /// $S = \text{budget} - \max(\text{headroom},\; 2(D_c - 1))$
-    ///
-    /// When `node_count` exceeds the soft limit, depth-gate
-    /// tightening and eviction are triggered.  Recomputed
-    /// dynamically as `D_create` adjusts (ADR-M-018).
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// // Unbounded — no soft limit.
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// assert_eq!(g.soft_limit(), None);
-    ///
-    /// // Budgeted — soft limit is budget minus headroom.
-    /// # let cfg2 = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: Some(500),
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let g2 = GvGraph::<u64, u64, 8>::new(cfg2);
-    /// let s = g2.soft_limit().unwrap();
-    /// assert!(s < 500);
-    /// assert_eq!(s, 500 - g2.headroom()); // headroom = 81 > 2*(3−1)
-    /// ```
-    #[must_use]
-    #[inline]
-    pub const fn soft_limit(&self) -> Option<usize> {
-        self.soft_limit
-    }
-
     // ── Shared helpers (Phase 4) ────────────────────────────────
 
-    /// Compute the G-Tree depth of a node by its interval width.
-    ///
-    /// Thin wrapper around [`gtree::gnode_depth_from_interval`] that
-    /// captures the const-generic `N`.
+    /// Read the stored G-Tree depth of a node.
     #[must_use]
     #[inline]
-    #[allow(dead_code)] // used by Phase 4 steps 3 and 5 (extraction, decay)
     pub(crate) fn gnode_depth(&self, gid: GSlotPointer) -> u32 {
         let g = self.gnodes.get(gid.index());
-        crate::gtree::gnode_depth_from_interval(g.lo, g.hi, N)
+        g.depth
     }
 
     // Sampling, point query, and range query methods live in
     // graph_query.rs — see ADR-M-030 Phase C.
 
-    // PEWEI extraction, layer iteration, from_observations, and Extend
-    // live in graph_extract.rs — see ADR-M-030 Phase D.
+    // PEWEI extraction and layer iteration live in graph_extract.rs.
 
     // ── Sentinel integration API (ADR-M-036) ──────────────────────
 
@@ -1177,23 +1047,17 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     /// # Examples
     ///
     /// ```
-    /// use torrust_mudlark::{Config, GvGraph, GState};
+    /// use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// use torrust_mudlark::{CheckedConfig, GvGraph, GState};
     ///
-    /// let cfg = Config {
-    ///     split_threshold: 5u64,
-    ///     depth_create: 3,
-    ///     depth_evict: 6,
-    ///     budget: None,
-    ///     alpha_relax: 0.75,
-    ///     bounded_eviction: true,
-    /// };
-    /// let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// g.observe(42, 10u64);
+    /// let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// g.observe(42, 10u64).unwrap();
     ///
     /// // Root is always live.
-    /// let info = g.gnode_info(g.g_root()).unwrap();
+    /// let info = g.ready().unwrap().gnode_info(g.ready().unwrap().g_root()).unwrap();
     /// assert_eq!(info.start, 0);
-    /// assert_eq!(info.end, 256);
+    /// assert_eq!(info.end, torrust_mudlark::Endpoint::Value(256));
     /// ```
     #[must_use]
     pub fn gnode_info(&self, id: GNodeId) -> Option<Node<C, V>> {
@@ -1201,10 +1065,10 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
         let g = self.gnodes.get(slot.index());
         Some(Node {
             start: g.lo,
-            end: g.hi,
-            own: g.own,
-            sum: g.sum,
-            depth: crate::gtree::gnode_depth_from_interval(g.lo, g.hi, N),
+            end: g.end(N),
+            own: g.own_value(),
+            sum: g.sum_value(),
+            depth: g.depth,
             state: g.state(),
             gnode_id: id,
             parent: g.parent.map(|parent| self.gnode_id_from_slot(parent)),
@@ -1229,25 +1093,19 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     /// Walk from the root to collect all live G-node handles:
     ///
     /// ```
-    /// use torrust_mudlark::{Config, GvGraph};
+    /// use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// use torrust_mudlark::{CheckedConfig, GvGraph};
     ///
-    /// let cfg = Config {
-    ///     split_threshold: 5u64,
-    ///     depth_create: 3,
-    ///     depth_evict: 6,
-    ///     budget: None,
-    ///     alpha_relax: 0.75,
-    ///     bounded_eviction: true,
-    /// };
-    /// let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// g.observe(42, 10u64);
+    /// let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// g.observe(42, 10u64).unwrap();
     ///
     /// // DFS walk collecting all G-node handles.
-    /// let mut stack = vec![g.g_root()];
+    /// let mut stack = vec![g.ready().unwrap().g_root()];
     /// let mut visited = Vec::new();
     /// while let Some(id) = stack.pop() {
     ///     visited.push(id);
-    ///     if let Some(ch) = g.gnode_children(id) {
+    ///     if let Some(ch) = g.ready().unwrap().gnode_children(id) {
     ///         stack.extend(ch.left);
     ///         stack.extend(ch.right);
     ///     }
@@ -1284,28 +1142,22 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     /// # Examples
     ///
     /// ```
-    /// use torrust_mudlark::{Config, GvGraph};
+    /// use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// use torrust_mudlark::{CheckedConfig, GvGraph};
     ///
-    /// let cfg = Config {
-    ///     split_threshold: 5u64,
-    ///     depth_create: 3,
-    ///     depth_evict: 6,
-    ///     budget: None,
-    ///     alpha_relax: 0.75,
-    ///     bounded_eviction: true,
-    /// };
-    /// let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// g.observe(42, 10u64);
+    /// let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// g.observe(42, 10u64).unwrap();
     ///
-    /// let root = g.g_root();
+    /// let root = g.ready().unwrap().g_root();
     /// // Root is ancestor of every other node.
-    /// for (_layer, node) in g.layers() {
+    /// for (_layer, node) in g.ready().unwrap().layers() {
     ///     if node.gnode_id != root {
-    ///         assert!(g.is_ancestor_of(root, node.gnode_id));
+    ///         assert!(g.ready().unwrap().is_ancestor_of(root, node.gnode_id));
     ///     }
     /// }
     /// // A node is not its own proper ancestor.
-    /// assert!(!g.is_ancestor_of(root, root));
+    /// assert!(!g.ready().unwrap().is_ancestor_of(root, root));
     /// ```
     #[must_use]
     pub fn is_ancestor_of(&self, ancestor: GNodeId, descendant: GNodeId) -> bool {
@@ -1317,7 +1169,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
         };
         let a = self.gnodes.get(ancestor_slot.index());
         let d = self.gnodes.get(descendant_slot.index());
-        a.lo <= d.lo && a.hi >= d.hi && (a.lo != d.lo || a.hi != d.hi)
+        a.depth < d.depth && a.lo <= d.lo && a.end(N) >= d.end(N)
     }
 }
 

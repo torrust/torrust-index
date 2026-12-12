@@ -31,6 +31,8 @@ This is type-honest: the threshold is "number of observations a cell must accumu
 
 ### Hardcoded mudlark-internal knobs · `sec:sentinel:mudlark-internal-knobs`
 
+The table below records the retired direct-`Config` interface. Current checked ownership has no relaxation or bounded-eviction knob; its default hard ceiling and derived target are recorded in the amendment below.
+
 Two `Config<V>` fields are not exposed in `SentinelConfig`:
 
 | Field | Value | Rationale |
@@ -101,3 +103,7 @@ torrust-mudlark = { path = "../mudlark", default-features = false, features = ["
 ### Re-export policy · `sec:sentinel:mudlark-reexport-policy`
 
 Only `GNodeId` is re-exported from mudlark to the sentinel's public API. Users needing other mudlark types (e.g., `GNodeInfo`, `Plateau`) must depend on `torrust-mudlark` directly. This minimises version-coupling — the sentinel can upgrade its internal mudlark dependency without breaking callers who don't use mudlark types in their API surface.
+
+## Checked-ownership amendment · `sec:sentinel:mudlark-checked-ownership-amendment`
+
+The earlier `Config` fields and direct `GvGraph` ownership describe the retired interface; the feature selection and generic parameter choices remain. Sentinel now owns `GraphOwner<C, V, N>`, constructs it from checked Mudlark inputs and reads the graph only through a ready borrow. `SentinelConfig::budget` is the hard live G-node ceiling. Its default remains 100,000, which yields an operating target of 49,999 under the checked controller. `d_evict`, the relaxation coefficient and bounded-eviction mode no longer configure the graph. Sentinel's mutation calls use the owner's fallible operations and convert operational failure to a panic at their existing infallible boundary, as ADR-S-004's amendment states.

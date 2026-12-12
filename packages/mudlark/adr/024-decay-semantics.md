@@ -1,7 +1,11 @@
 # ADR-M-024: Decay Semantics
 
 **Status:** Decided  
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below is implemented: completed decay includes required repair and committed-target maintenance before ready publication.
+
 **Date:** 2026-02-26  
+**Updated:** 2026-12-06
+
 **Phase:** 4 (Output)  
 **Relates to:** [ADR-M-010](010-observation-generics.md) (Observation
 generics), [ADR-M-012](012-g-sum-recomputation.md) (G-sum recomputation),
@@ -138,7 +142,7 @@ Use cases for subtree-targeted decay:
 - **Targeted cleanup.** A noise burst contaminated a specific region.
   Decay it aggressively without disturbing confirmed structure
   elsewhere.
-- **Cost.** Decaying a subtree of size $S$ costs $O(S)$, not $O(G)$.
+- **G traversal cost.** Scaling and refolding the targeted G subtree costs O(S), not O(G); ancestor maintenance, global V refold/scan, actual repair and plateau work remain additional costs of the complete operation.
 
 ### SNR evolution
 
@@ -246,17 +250,13 @@ Then in both cases:
 - Sync V-entry intensities from `g.own` for all entries in the
   subtree: $O(E_S)$.
 - Recompute V-structural intensities (global): $O(V)$.
-- Detect V-I3 violations + rebalance: $O(K \log K)$.
+- Detect violations with a complete applicable scan and charge actual drain work R; an initial violation count alone does not bound subsequent repairs. Exact and selected finite IEEE stopping/cost premises are §§THEORY M-A.8–M-A.8.6.
 
-**Why always rebalance.** Even at $q = 0$, integer truncation from
-`V::from_f64` introduces per-node rounding errors that accumulate
-across repeated decay calls. These can cause cumulative V-I3 drift.
-The implementation always runs `find_violated_nodes` + `rebalance`
-after decay — the scan is $O(V)$ and returns empty when no
-violations exist, so the overhead is negligible when invariants
-hold.
+**Why always rebalance.** Even uniform scaling can alter relative subtree weights through per-entry rounding or truncation. Both non-no-op decay paths run the complete scan and drain. The native scan costs O(V), including when it finds no violations; the selected finite IEEE branch instead pays the key-scan costs in ADR-M-044. An empty result permits an immediate drain return, not skipping the scan.
 
 ### Q3: Decay triggers eviction? (DC-024-3)
+
+The selected 2.0 amendment below supersedes option B for complete owner decay.
 
 | Option | Behaviour                                            |
 | ------ | ---------------------------------------------------- |
@@ -351,21 +351,13 @@ actually does.
   selectivity). No enum, no mode switch — a continuous
   parameterisation of the temporal filter.
 
-- Both $q = 0$ and $q > 0$ use the same two-pass structure:
-  DFS walk to scale `g.own`, then reverse-order (bottom-up)
-  recompute of `g.sum`. The uniform path applies a single factor;
-  the selective path indexes a precomputed per-depth table.
-  Cost: $O(S + V + K \log K)$ in both cases, where $K$ is the
-  number of V-I3 violations (typically zero for uniform decay
-  on float types, small for integer types under truncation drift).
+- Both uniform and selective decay scale and refold the targeted G subtree. Complete cost is $O(S+V+d_r)+C_{\text{scan}}+R+M$: S is target size, V global V size, d_r target depth, C_scan the applicable complete governance scan, R actual drain work and M plateau maintenance. Selective decay also constructs its depth-factor table. Initial violation count alone does not bound repair work, and uniform floating decay need not yield an empty queue.
 
 - Q is invariant under repeated application. $k$ decay steps of
   $(\text{att}, q)$ = one step of $(\text{att}^k, q)$. The
   selectivity is a structural property; only attenuation compounds.
 
-- Subtree targeting is native: `decay(some_node, att, q)` decays
-  only that spatial region at cost $O(S)$.
-  `decay(g_root(), att, q)` is the global case.
+- Subtree targeting restricts the O(S) G scaling/refold traversal to the selected region; it does not localize the global V scan or bound the subsequent repair and plateau work. `decay(g_root(), att, q)` is the full-tree case.
 
 - Eviction is not triggered by `decay()`. Users compose
   `decay()` → `extract()` → `check_evictions()` as needed.
@@ -400,7 +392,17 @@ actually does.
 
 ### Cost summary
 
+**Historical integration difference.** The earlier decay paths left eviction to the caller, while §IDEA M-14.4 showed a depth-gated composite operation. The selected 2.0 amendment below resolves that difference: complete decay includes committed-target maintenance, and the depth-gated `check_evictions()` route is retired.
+
 | Q       | Steps                                                                                                                                                                                                         | Total cost            |
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
-| $q = 0$ | Scale `g.own` uniformly; recompute `g.sum` bottom-up; propagate to G-root; sync V-entries; recompute V-structural sums; detect + rebalance violations; plateau maintenance                                    | $O(S + V + K \log K)$ |
-| $q > 0$ | Precompute per-depth factor table; scale `g.own` per-depth; recompute `g.sum` bottom-up; propagate to G-root; sync V-entries; recompute V-structural sums; detect + rebalance violations; plateau maintenance | $O(S + V + K \log K)$ |
+| $q = 0$ | Scale `g.own` uniformly; recompute `g.sum` bottom-up; propagate to G-root; sync V-entries; recompute V-structural sums; detect + rebalance violations; plateau maintenance                                    | $O(S+V+d_r)+C_{\text{scan}}+R+M$ |
+| $q > 0$ | Precompute per-depth factor table; scale `g.own` per-depth; recompute `g.sum` bottom-up; propagate to G-root; sync V-entries; recompute V-structural sums; detect + rebalance violations; plateau maintenance | $O(S+V+d_r)+C_{\text{scan}}+R+M$ |
+
+Here C_scan is the complete applicable governance scan, R is actual repair work and M includes plateau and committed-target maintenance. No bound on R by the initial violation count is asserted; successful drains require the scoped theorem premises, and structural failure cannot certify completion.
+
+## Selected 2.0 amendment
+
+Decay stages prospective totals before commit, completes affected refolds and required maintenance before ready publication, and reports an owning failure surface after interruption. Scaling alone preserves topology; associated repair or maintenance may change it. “No eviction” therefore describes the scaling primitive, not every complete decay mutation.
+
+**DC-024-3 amendment.** The option B table and its extraction rationale describe the earlier manual-sweep interface. In 2.0, complete owner decay runs required repair and committed-target maintenance before it can return ready ownership. Maintenance removes current terminals if repair leaves the live population above the target. Callers cannot inspect the intermediate scaled state through a ready graph borrow; they can retain an independent pre-decay image if needed. The scaling operation itself does not remove a node.

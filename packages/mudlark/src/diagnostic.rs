@@ -161,7 +161,7 @@ pub fn diagnose_missed_violation<V: Accumulator + Inspectable>(
     context: &EvictionContext,
 ) {
     let v = vnodes.get(violated.index());
-    let v_intensity = v.intensity;
+    let v_intensity = v.intensity_value();
 
     // Get parent and grandparent.
     let Some(parent_id) = v.parent else {
@@ -200,12 +200,12 @@ pub fn diagnose_missed_violation<V: Accumulator + Inspectable>(
         node = violated.index(),
         intensity = v_intensity.to_f64_approx(),
         parent = parent_id.index(),
-        parent_intensity = parent.intensity.to_f64_approx(),
+        parent_intensity = parent.intensity_value().to_f64_approx(),
         grandparent = grandparent_id.index(),
-        grandparent_intensity = grandparent.intensity.to_f64_approx(),
+        grandparent_intensity = grandparent.intensity_value().to_f64_approx(),
         ?uncle_desc,
         max_uncle = max_uncle_intensity,
-        is_violation = v_intensity.to_f64_approx() > max_uncle_intensity,
+        is_violation = crate::rebalance::is_violated(vnodes, violated),
         "MISSED VIOLATION DIAGNOSIS",
     );
 
@@ -278,7 +278,7 @@ pub fn diagnose_missed_violation<V: Accumulator + Inspectable>(
             depth,
             node = current.index(),
             kind,
-            intensity = n.intensity.to_f64_approx(),
+            intensity = n.intensity_value().to_f64_approx(),
             "ancestry",
         );
         match n.parent {
@@ -308,9 +308,9 @@ fn is_ancestor<V: Accumulator>(vnodes: &Arena<VNode<V>>, ancestor: VSlotPointer,
 ///
 /// Shows the arena index, state (T/S/I for Terminal/SemiInternal/Internal),
 /// interval, and accumulated sum.
-pub struct Gn<'a, C: Coordinate, V: Accumulator + Inspectable>(pub &'a Arena<GNode<C, V>>, pub GSlotPointer);
+pub struct Gn<'a, C: Coordinate, V: Accumulator + Inspectable, const N: u32>(pub &'a Arena<GNode<C, V>>, pub GSlotPointer);
 
-impl<C: Coordinate, V: Accumulator + Inspectable> fmt::Display for Gn<'_, C, V> {
+impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> fmt::Display for Gn<'_, C, V, N> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let idx = self.1.index();
         if !self.0.is_occupied(idx) {
@@ -322,12 +322,16 @@ impl<C: Coordinate, V: Accumulator + Inspectable> fmt::Display for Gn<'_, C, V> 
             crate::gnode::GState::SemiInternal => "S",
             crate::gnode::GState::Internal => "I",
         };
+        let end = match g.end(N) {
+            crate::Endpoint::Value(value) => value.to_f64().to_string(),
+            crate::Endpoint::AboveMax => "AboveMax".to_owned(),
+        };
         write!(
             f,
             "G{idx}({state},[{},{}),sum={})",
             g.lo.to_f64(),
-            g.hi.to_f64(),
-            g.sum.to_f64_approx()
+            end,
+            g.sum_value().to_f64_approx()
         )
     }
 }

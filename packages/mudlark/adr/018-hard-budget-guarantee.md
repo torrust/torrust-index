@@ -1,386 +1,282 @@
-# ADR-M-018: Hard Budget Guarantee via Dynamic Soft Limit
+# ADR-M-018: Hard Budget Guarantee by Creation Admission
 
-**Status:** Decided  
-**Date:** 2026-02-25  
-**Updated:** 2026-03-03  
-**Spec:** §§IDEA M-7.4–7.5 (dynamic depth control, hard budget
-guarantee), §IDEA M-12.1.1 (Plateau–Node-Count Bound: $P \leq |G| \leq H$),
-§IDEA M-12.6 (eviction scan — applies the §IDEA M-7.5.1 Semi-Internal Consumption
-Lemma to bound trailing-rebalance promotions), §IDEA M-12.9.3 (finite-time
-contraction bound:
-$O(|G|_0 \cdot h_V)$ total work)  
-**Spec divergence:** Yes — see [below](#spec-divergence)  
-**API:** [§API M-5.1](../docs/api.md#51-configv) (budget validation),
-[§API M-5.2 Accessors](../docs/api.md#accessors) (`headroom`,
-`soft_limit`, hard budget guarantee)  
-**Surface:** 3 (Emulsion)
+**Status:** Implemented for live 2.0 graphs
+
+**Date:** 2026-02-25
+
+**Updated:** 2026-12-06
+
+**Spec:** §§IDEA M-7.2–7.5, §THEORY M-A.11
+
+**Spec divergence:** Admission, complete maintenance and runtime limit publication are integrated for live checked ownership. The depth-gated reserve below is a historical alternative.
+
+**API:** Admission-policy enum, explicit and effective limits, setters, source, binding and admission diagnostics
+
+**Surface:** 3 (Emulsion); limit construction, setting and diagnostics also affect Film
+
+**Relates to:** ADR-M-045, ADR-M-047, ADR-M-048, ADR-M-049
 
 ## Context
 
-ADR-M-017 introduced dynamic depth control: when `node_count` exceeds
-`budget`, the system tightens `D_evict` by 1 per `observe()` and
-evicts newly eligible terminals. The documentation (§§IDEA M-7.4–7.5,
-architecture.md, api.md) describes this budget as a **hard
-ceiling**, but the implementation cannot enforce it as a per-call
-invariant.
+The hard ceiling follows from admission independently of eviction progress. A separate relation reserves room for a complete maintenance interval.
 
-### Spec divergence
+A reserve based on shallow entries and gate-adjustment lag does not establish progress when deeper entries remain structurally ineligible.
 
-§§IDEA M-7.4–7.5 define **two** user-facing parameters: `budget`
-(soft node-count target, triggers depth adjustment) and $H$
-(hard ceiling, $H > \text{budget}$). The hard guarantee is
-achieved via semi-internal count tracking: $|G| + S + 2 \leq H$,
-where $S$ is the live semi-internal G-node count.
+Runtime limits require an additional induction step: publishing a changed ceiling must preserve the bound on the unchanged or already-contracted shape.
 
-This ADR **collapses** `budget` and $H$ into a single
-`Config.budget` that serves as the hard ceiling. The soft trigger
-is derived internally as `soft_limit = budget − required_headroom`.
-The hard guarantee is achieved via structural/convergence headroom
-analysis rather than semi-internal tracking. This simplifies the
-user-facing API (one parameter instead of two) and avoids
-maintaining the semi-internal counter.
+## OPEN-BUDGET-PROGRESS — Retired
 
-Notation: this ADR uses $S$ for the soft limit (not the
-semi-internal count as in §IDEA M-7.5). The $\alpha_{\text{relax}}$
-threshold also tracks the dynamic $S$ (i.e.,
-`node_count < soft_limit × α_relax`) rather than the raw budget
-as in the spec pseudocode.
-
-### The overshoot problem
-
-A single `observe()` can split (+2 nodes) _before_ the eviction
-step fires. Gate tightening proceeds at ±1 level per call. Eviction
-can only remove _terminal_ G-nodes. These three constraints create
-a structural gap between the user-specified budget and the worst-
-case actual node count.
-
-### The V-tree height bound
-
-The V-tree is a 2-3 tree. V-entries can occupy varying depths
-(promotion moves entries to shallower positions), but every entry
-occupies a child slot of a structural node. An entry at depth $d$
-consumes a slot that could otherwise root a subtree holding up to
-$3^{h-d}$ entries at the deepest level. The maximum total entry
-count in a 2-3 subtree of height $h$ is therefore $3^h$, achieved
-when all entries sit at the deepest level.
-
-Eviction requires `depth > D_evict`. When `D_evict` reaches its
-floor (`buffer + 1`), the maximum number of entries that can exist
-at depth $\leq$ floor is bounded by:
-
-$$n_{\max} = 3^{\,\text{buffer} + 1}$$
-
-This is the theoretical hard wall: beyond this count, the V-tree
-must contain entries deeper than the floor, and those become
-eviction-eligible. There is no configuration that avoids this
-structural ceiling.
-
-| `depth_create` | `depth_evict` | buffer | floor | $n_{\max}$ |
-| :------------: | :-----------: | :----: | :---: | :--------: |
-|       1        |       2       |   1    |   2   |   **9**    |
-|       2        |       4       |   2    |   3   |   **27**   |
-|       3        |       6       |   3    |   4   |   **81**   |
-|       4        |       8       |   4    |   5   |  **243**   |
-
-If `budget < n_max`, the system converges to `budget` under
-sustained load with only transient overshoot. If `budget ≥ n_max`,
-there is no overshoot problem.
-
-The danger zone is `budget` values that are small relative to
-`n_max` — for example, `budget = 30` with `buffer = 3` gives
-`n_max = 81`, meaning up to 51 nodes of overshoot while the gates
-converge to the floor.
-
-### What the user expects
-
-A user who writes `budget: Some(50)` expects the library to
-**never** allocate more than 50 G-nodes. The current implementation
-cannot guarantee this because it uses `budget` as both the hard
-ceiling promise and the soft trigger for depth control.
-
-## Analysis
-
-### Separate the hard limit from the soft trigger
-
-The key insight: if we trigger depth tightening and eviction
-_earlier_ — at a count below the user's hard limit — the gates have
-room to converge before the hard wall is reached.
-
-Define:
-
-- **Hard limit** $H$: the user-specified `budget`. Node count must
-  _never_ exceed this value.
-- **Structural headroom** $M = 3^{\text{buffer}+1}$: the worst-case
-  number of entries that can exist while immune to eviction at the
-  floor.
-- **Convergence headroom** $K = 2(D_c^{\text{live}} - 1)$: the
-  worst-case overshoot above the soft limit while the gates tighten
-  from the current $D_c$ to the floor, at one split (+2 nodes)
-  per `observe()` call.
-- **Required headroom** $R = \max(M, K)$: whichever dominates.
-- **Soft limit** $S = H - R$: the internal trigger point for depth
-  tightening and eviction.
-
-### Two sources of overshoot
-
-The soft limit must absorb overshoot from two independent sources:
-
-1. **Structural immunity.** At the depth floor, up to $M$
-   eviction-immune entries can exist (all at V-depth $\leq$ floor).
-   The system cannot evict them regardless of gate position.
-
-2. **Convergence lag.** Gate tightening proceeds at ±1 per call
-   (ADR-M-017 Q2). From $D_c^{\text{live}}$ to the floor takes
-   $D_c - 1$ steps. Each step may admit one split (+2 nodes)
-   before the eviction scan fires: worst-case overshoot above $S$
-   is $2(D_c - 1)$.
-
-A static soft limit using only $M$ (the structural term) works
-when $M \geq K$, which holds for typical configurations where
-`buffer ≈ depth_create`. But ADR-M-017 Q5 decided that $D_c$ has
-**no ceiling** — relaxation can raise $D_c$ above its initial
-value when budget headroom persists. This means $K$ can grow
-unboundedly at runtime, eventually exceeding $M$.
-
-**Example.** $D_c^{\text{init}} = 3$, buffer = 1, $M = 9$. After
-a quiet period, $D_c$ relaxes to 30. $K = 2 \times 29 = 58$.
-A static soft limit $S = H - 9$ leaves only 9 nodes of headroom,
-but convergence could produce 58 nodes of overshoot. The budget
-would be violated.
-
-### The dynamic soft limit
-
-The solution is to recompute $S$ on every `adjust_depth_gates()`
-call, tracking the current $D_c$:
-
-$$S = H - \max\bigl(M,\; 2(D_c^{\text{live}} - 1)\bigr)$$
-
-This is self-consistent because the proof is inductive:
-
-1. At any moment, $S_{\text{now}} = H - \max(M, 2(D_c^{\text{now}} - 1))$.
-2. Maximum further overshoot from this moment $= 2(D_c^{\text{now}} - 1)$.
-3. Peak $\leq S_{\text{now}} + 2(D_c^{\text{now}} - 1) \leq S_{\text{now}} + R_{\text{now}} = H$. $\checkmark$
-
-During tightening, $D_c$ falls → $R$ drops → $S$ rises → the gap
-closes from both sides. The system never needs more headroom than
-it has reserved.
-
-### Worked example
-
-$D_c^{\text{init}} = 3$, buffer = 1, $M = 9$, $H = 100$.
-
-| Phase                 | $D_c^{\text{live}}$ | $K = 2(D_c{-}1)$ | $R = \max(M, K)$ | $S = H - R$ |
-| --------------------- | :-----------------: | :--------------: | :--------------: | :---------: |
-| Startup               |          3          |        4         |        9         |   **91**    |
-| Quiet (relaxes to 10) |         10          |        18        |        18        |   **82**    |
-| Quiet (relaxes to 30) |         30          |        58        |        58        |   **42**    |
-| Burst starts          |         30          |        58        |        58        |   **42**    |
-| Tightening (5 calls)  |         25          |        48        |        48        |   **52**    |
-| Near floor            |          3          |        4         |        9         |   **91**    |
-
-At the burst onset, tightening triggers at 42. Worst-case peak:
-$42 + 58 = 100 = H$. Hard limit held. As $D_c$ drops during
-convergence, $S$ rises — the system recovers effective capacity
-as the threat recedes.
-
-### Why this works
-
-1. **Tightening starts early.** When `node_count` crosses $S$, the
-   gates start dropping. The tree begins contracting with $R$
-   nodes of headroom remaining.
-
-2. **The headroom matches both threats.** The required headroom
-   $R = \max(M, K)$ covers whichever term dominates at the current
-   gate position. Since $S + R = H$, the total never exceeds $H$.
-
-3. **No behavioral change for typical configs.** When
-   $M \geq 2(D_c - 1)$ (the common case: buffer is comparable to
-   $D_c$), the convergence term never dominates and $S$ stays at
-   $H - M$ — identical to a static soft limit.
-
-4. **Preserves unbounded relaxation.** ADR-M-017 Q5 allows $D_c$ to
-   grow without a ceiling. The dynamic soft limit accommodates this
-   without restricting adaptivity: deep relaxation simply lowers
-   $S$ to reserve more headroom. The tree _can_ use the deeper
-   resolution, but starts tightening earlier to ensure it can
-   converge in time.
-
-5. **No split guard needed.** Because $S$ is always set to ensure
-   $S + 2(D_c - 1) \leq H$, the soft limit mechanism alone is
-   sufficient. There is no configuration where transient overshoot
-   from splits can breach $H$. The guarantee is purely structural
-   — no per-split check required.
-
-6. **Validation: $H > R_{\text{init}}$.** At construction,
-   $R_{\text{init}} = \max(M, 2(D_c^{\text{init}} - 1))$.
-   `Config::validate()` rejects budgets that cannot accommodate the
-   initial required headroom.
-
-### Impact on α_relax
-
-The relaxation threshold tracks the dynamic $S$: relax fires when
-`node_count < S × α_relax`. After deep relaxation, $S$ is lower,
-so the relaxation zone narrows. This is the correct behaviour: when
-the system has committed to deep resolution (large $D_c$), it needs
-more reserved headroom and should be more conservative about
-relaxing further. When $D_c$ tightens back down, $S$ rises and the
-relaxation zone widens again.
-
-### After deep relaxation the tree operates in a smaller range
-
-When $D_c$ has relaxed far above its initial value, $S$ drops
-significantly (e.g., from 91 to 42 in the worked example). The
-tree's effective operating range shrinks to `[0, S]`. This is the
-inherent trade-off of unbounded relaxation: deeper resolution
-requires reserving more headroom to ensure safe convergence. Under
-the alternative of capping $D_c$ at its initial value, $S$ would
-remain static — but the tree could never discover finer resolution
-than the initial config intended. The dynamic soft limit makes this
-trade-off explicit and automatic.
-
-### Implementation
-
-`adjust_depth_gates()` recomputes $S$ on every call:
-
-```rust
-fn adjust_depth_gates(&mut self) {
-    let Some(budget) = self.config.budget else {
-        return;
-    };
-    let count = self.node_count as usize;
-
-    // Dynamic headroom: max(structural ceiling, convergence bound).
-    // ADR-M-018: ensures S + 2(D_c − 1) ≤ H at every step.
-    let convergence_bound =
-        2 * (self.live_depth_create as usize).saturating_sub(1);
-    let required_headroom = self.headroom.max(convergence_bound);
-    let soft_limit = budget - required_headroom;
-    assert!(
-        soft_limit >= 1,
-        "soft_limit must be >= 1 (budget={budget}, \
-         headroom={required_headroom}, \
-         D_c={}, buffer={})",
-        self.live_depth_create,
-        self.depth_buffer
-    );
-    self.soft_limit = Some(soft_limit);
-
-    if count > soft_limit {
-        // Tighten: lower D_evict by 1, floor at buffer + 1.
-        let floor = self.depth_buffer + 1;
-        if self.live_depth_evict > floor {
-            self.live_depth_evict -= 1;
-            self.live_depth_create =
-                self.live_depth_evict - self.depth_buffer;
-        }
-    } else {
-        let threshold = soft_limit as f64 * self.config.alpha_relax;
-        let count_f = count as f64;
-        if count_f < threshold {
-            // Relax: raise D_evict by 1 (no ceiling).
-            self.live_depth_evict += 1;
-            self.live_depth_create =
-                self.live_depth_evict - self.depth_buffer;
-        }
-    }
-}
-```
-
-The structural headroom `M = 3^(buffer+1)` is still computed once
-in `GvGraph::new()` and stored as `self.headroom`. The soft limit
-is recomputed each call — O(1) additional cost (one subtraction,
-one comparison).
+The depth-protected progress question does not govern this realization. Terminal maintenance has no protected floor and restores its valid target under BM-I1–BM-I2’s premises. Retention of useful refinement remains a separate limitation; admission establishes the hard ceiling independently of either claim.
 
 ## Decision
 
-**Introduce a dynamic soft limit
-$S = H - \max(M, 2(D_c^{\text{live}} - 1))$, recomputed on every
-`adjust_depth_gates()` call.**
+**DC-018-1 — Admission.** Use plain G-node count, `μ=n`, with unrestricted restoration outside maintenance. Enforce D-I5 at both split paths and every restoration site. Check construction separately. Account for earlier creation in the same mutation.
 
-1. `Config::validate()` rejects
-   `budget ≤ max(3^(buffer+1), 2*(depth_create - 1))` when
-   `budget` is `Some`.
+Admission uses the committed effective hard limit `H`, also denoted `A` in the interval argument. If an explicit hard-limit input `E` is present, `H=E`. Otherwise a present policy limit supplies `H=2Q+1`. With neither input, there is no budget-admission comparison; addressability checks still apply.
 
-2. `GvGraph::new()` computes `headroom = 3^(buffer+1)` and the
-   initial soft limit using the initial `depth_create`.
+Admission does not branch on the source of an equal effective ceiling.
 
-3. `adjust_depth_gates()` recomputes
-   `soft_limit = budget - max(headroom, 2*(D_c_live - 1))`
-   on every call, then triggers tightening or relaxation based
-   on `node_count` vs `soft_limit`.
+A refused split leaves the terminal accumulating. A suppressed or budget-refused restoration resolves through skip promotion. Neither refusal, by itself, refuses the public observation.
 
-4. The budget guard in `observe()` step 8 triggers on
-   `node_count > soft_limit`.
+If a primitive passes through a larger-count structural state, admission covers that peak; otherwise the primitive must satisfy the stated indivisible-step model.
 
-5. The `Config.budget` doc comment remains "hard ceiling on live
-   G-node count" — because it now _is_ a hard ceiling.
+“Unrestricted restoration” means no restoration quota or depth-based suppression outside maintenance. It does not remove structural preconditions, D-I5, addressability checks or maintenance suppression.
 
-6. A public accessor `soft_limit() -> Option<usize>` is provided
-   for observability. The returned value may differ between
-   consecutive `observe()` calls as $D_c$ changes.
+**DC-018-2 — Node-count bookkeeping.** Maintain current G-node count at structural creation and removal, not when a drain later reports its created nodes.
 
-7. **No split guard.** The dynamic headroom reservation is
-   provably sufficient: $S + 2(D_c - 1) \leq H$ holds at every
-   step by construction. No per-split budget check is needed in
-   `attempt_split()`.
+Admission requires no semi-internal counter, no `Φ` bookkeeping and no restoration-quota counter. Existing terminal counts and other counts needed for unrelated functions remain subject to their own contracts.
+
+All admission calculations use checked or sufficiently wide arithmetic.
+
+**DC-018-3 — Derived operating limit.** The host supplies optional checked explicit-hard and policy inputs. The effective hard limit and soft limit are derived by LM-I1; the soft limit is not set directly.
+
+The hard limit is represented by a non-exhaustive enum carrying its admission policy and checked ceiling. Its sole 2.0 case is plain node count with unrestricted restoration outside maintenance:
+
+$$
+2L+1\le H,\qquad
+f(H)=\left\lfloor\frac{H-1}{2}\right\rfloor.
+$$
+
+With a policy limit, `L=min(f(H),Q)`; with an explicit hard limit alone, `L=f(H)`. With policy alone, `H=2Q+1` and therefore `L=Q`.
+
+A present effective hard limit must be at least three. A present policy limit must be at least one. All arithmetic and capacity checks precede acceptance.
+
+A policy-derived pair whose exact `2Q+1` is unrepresentable or unaddressable is refused. It is not accepted with a smaller hidden ceiling.
+
+The API associates the relation with the enum case. Other cases and runtime changes between admission policies are future work.
+
+## AC-I1 — Admission outcome accounting
+
+A recorded budget refusal means that an otherwise eligible creation reached budget admission and failed its prospective-measure test against the active admission ceiling. A policy decline is recorded separately.
+
+A suppressed restoration, failed threshold test, geometric finality, creation-controller decline or churn-policy decline is not a budget refusal. Diagnostic counter exhaustion is observable and does not change mutation behavior.
+
+**Argument.** Classifying outcomes at the branch that determines them separates the ceiling mechanism from policy. Marking counter exhaustion prevents a saturated count from appearing exact.
+
+**Falsifiers.** Counting maintenance suppression as budget refusal; omitting an executed admission refusal; or treating a saturated counter as complete evidence.
+
+**DC-018-4 — Outcome diagnostics.** Implement AC-I1 using the existing mutation/admission diagnostics owner.
+
+Expose budget refusals separately from policy declines. Distinguish split and restoration outcomes sufficiently to test the interval guarantee and measure churn. Report diagnostic saturation or loss of count validity.
+
+Policy rejection before admission is not a budget refusal. A read-only capacity probe is not a creation attempt. Refusal of a limit-setting request is a separate operation result.
+
+These are ready-state diagnostics. Degraded serialization may preserve their raw stored fields, but 2.0 offers no diagnostic graph-read interface through the degraded object.
+
+**DC-018-5 — Runtime limit publication.** Implement LM-I1 and LM-I2.
+
+For a meaningful explicit-hard-limit setting or removal, require a present `Q` that binds both before and after:
+
+$$
+\mathop{\mathrm{policy\char95 binds}}(H,Q)
+\iff Q\text{ present and }
+Q\le\left\lfloor\frac{H-1}{2}\right\rfloor.
+$$
+
+The old and prospective `H` are effective ceilings, irrespective of source. Equality is accepted.
+
+Installing the first explicit hard limit at runtime requires the policy limit first. The policy already supplies an effective `H=2Q+1`; installation is an ordinary move from that ceiling. A prospective explicit ceiling smaller than `2Q+1` fails the binding test. Construction may instead establish a valid initial explicit-hard-only state.
+
+Removing an explicit hard limit is accepted only while policy binds. The prospective state has no explicit input but has effective hard limit `2Q+1`, derived from policy. Validate the pair before publication. Removing the explicit input does not remove budget enforcement.
+
+Reject unless the binding predicate holds for both old and prospective states. All validation and arithmetic precede commit. Rejection from ready changes neither limits, graph state nor ready ownership.
+
+An accepted hard-limit move or removal preserves `L=Q`, performs no eviction and publishes only the validated limit state. It does not change the admission policy.
+
+A policy limit above `f(H)` under an explicit hard limit is accepted and stored as nonbinding. The hard relation sets `L`. A later meaningful hard-limit move or removal is rejected until policy is lowered to bind.
+
+Policy-limit setting stages its validated prospective inputs and derived limits, performs any required removal-only maintenance, and then publishes the entire new limit state. Changing `Q` also changes `H=2Q+1` in derived mode. This is a policy-setting transition, with its contraction/publication contract, rather than a separate hard-setting operation. Interruption follows ADR-M-047; the setter cannot be resumed on a degraded object in 2.0.
+
+The reporting and removal interface is:
+
+- a request that leaves the complete limit state unchanged reports an unchanged no-op;
+- removing a policy limit is allowed when the resulting pair is valid;
+- setters report typed pre-write refusal and changed/unchanged outcomes;
+- binding at equality is reported as “Both.”
+
+Equality of numeric ceilings alone does not mean the complete state is unchanged. Installing explicit `E=2Q+1` in a derived state changes the source; removing that explicit input changes it back. The report distinguishes an unchanged numeric ceiling from a changed source. Both source transitions obey the binding rule and perform no eviction.
+
+If no explicit input exists, another request to remove it leaves the derived ceiling in force. It reports unchanged; it does not remove the effective ceiling. To reach a state with neither input, the policy input must also be removed under its operation contract.
+
+Removing policy while an explicit ceiling remains leaves an explicit-hard-only state. Every meaningful hard-limit move or removal then refuses until policy is set again.
+
+Typed refusal reasons distinguish invalid value or pair, unaddressable derived ceiling, missing policy and nonbinding-before/after conditions. A post-write failure is degradation, not an unchanged validation rejection.
+
+## Alternatives considered
+
+| Measure and restoration policy | Interval growth | Required relation | Reserve at maximal valid `L` | Cost and disposition |
+|---|---:|---:|---:|---|
+| `Φ=n+S`; unrestricted outside maintenance | `2` | `L+2≤H` | `2` measure units | One-child nodes cost two units; restoration is measure-neutral. Not selected. |
+| Plain `n`; restoration always held back | `2` | `L+2≤H` | `2` nodes | Missing-half restoration unavailable; skip path used. Not selected. |
+| Plain `n`; at most `r` restorations per interval | `2+r` | `L+2+r≤H` | `2+r` nodes | Interval quota and policy declines. Not selected. |
+| **Plain `n`; unrestricted outside maintenance** | **`L+1`** | **`2L+1≤H`** | **`H−⌊(H−1)/2⌋` nodes** | **Selected. No restoration quota; larger conservative reserve.** |
+
+The selection keeps the operating measure equal to host-visible node count and leaves restoration unrestricted outside maintenance. It pays with reserve rather than additional admission bookkeeping or restoration-policy declines.
+
+## Argument
+
+Let `n0` and `S0` be the G-node and semi-internal counts immediately after a successful maintenance boundary.
+
+Before the next maintenance:
+
+1. An observation attempts at most one split.
+2. A split adds two terminal children to a terminal parent and does not increase `S`.
+3. Each restoration adds one terminal child and consumes one semi-internal parent.
+4. Contraction and standard or skip promotion change only the V-tree.
+5. No G-node removal occurs before maintenance; once removal starts, restoration is suppressed through trailing repair.
+
+Thus at most `S0` restorations occur, even across several drains within the scope:
+
+$$
+n_t\le n_0+S_0+2.
+$$
+
+Every nonempty finite G-tree has a terminal, so `S0≤n0−1`. Starting from `n0≤L` gives
+
+$$
+n_t\le2n_0+1\le2L+1,\qquad
+n_t-n_0\le S_0+2\le L+1.
+$$
+
+`S0` is a mathematical quantity; production admission need not store it.
+
+Without a split, omit the two-node contribution. Decay and other restoration-producing, nonsplitting mutations satisfy that smaller bound when they start from the same boundary premise.
+
+During maintenance no creation occurs. The relation `2L+1≤H` covers the whole interval for either source of effective ceiling.
+
+**Bulk insertion.** Each inner observation completes repair and maintenance before the outer scope advances. Each therefore starts at `n≤L` and has its own `L+1` allowance. Bulk size does not multiply the reserve. The outer ready capability remains withdrawn across those boundaries.
+
+An unwind performs no maintenance. Once commit began, the owner remains degraded and no subsequent ordinary interval is available in 2.0.
+
+**Policy-limit setting.** The setter performs non-writing validation, stages its target and any recomputed effective hard limit, and runs removal-only maintenance if needed. No split or restoration occurs in its scope, including trailing repair. Its creation growth is zero.
+
+A policy decrease may require more than `Lnew+1` removals because the graph began under a larger target. BM-I2 supplies termination. Publication establishes `n≤Lnew` before the new effective ceiling applies.
+
+**Moving limits.** Between publications, creations obey the current `H`; other structural steps do not increase `n`. At publication, LM-I2 supplies `n≤Hnew`. This extends the ceiling induction.
+
+While a policy decrease is pending, the old committed `H` remains active, including when it was derived from the old `Q`. Publication occurs after `n≤Lnew≤Hnew`. If no ceiling was previously active, the bound begins at publication.
+
+For an explicit-hard-limit move or removal, readiness gives `n≤Lold`; policy binding gives `Lold=Lnew=Q`, and the relation gives `Q≤Hnew`. No removal is required.
+
+In derived mode, `f(2Q+1)=Q`, so the binding test is satisfied at equality. Installing an explicit ceiling uses that existing state as its starting point. Removing a binding explicit ceiling yields the same derived state. These transitions need no special admission exception.
+
+These relations are sufficient, not necessary. Absence of budget refusal also needs BM-I3’s remaining premises.
+
+## Shrink and grow sequences
+
+To shrink an explicitly limited graph, lower the policy limit and complete maintenance, then move the explicit hard limit to a value whose implied maximum still admits that policy limit.
+
+To grow it, move the explicit hard limit while the policy limit still binds, then raise the policy limit. Raising either limit does not itself create resolution.
+
+For example, `E=100,Q=49,H=100,L=49` can become `Q=24`, contracting to `n≤24`, then `E=50,H=50` without eviction. Reverse by setting `E=100` while `Q=24` still binds, then `Q=49`.
+
+With `Q=10` and no explicit input, the readout is `H=21`, source **DerivedFromPolicy**, `L=10`, binding **Both**. Installing `E=20` is rejected; installing `E=21` or a larger valid ceiling passes the moving rule. Installing `E=21` changes the source without changing the numeric ceiling or soft limit. Removing that explicit input returns to derived `H=21`.
+
+In derived mode, lowering `Q` contracts to its new target before publishing both the new `Q` and `H=2Q+1`. Raising `Q` raises the derived ceiling and target after validation. With an explicit input, policy changes leave that input fixed. The source therefore describes a real policy distinction, not merely a display label.
+
+## Alternative considered: a depth-gated reserve
+
+For creation depth `Dc` and buffer `b`:
+
+$$
+R=\max(3^{b+1},\thinspace2(D_c-1)).
+$$
+
+The first term counts shallow entries, not every structurally ineligible entry. The second reserves for a gate’s one-level-per-call adjustment. Neither supplies terminal-removal progress.
+
+At buffer one, the expression equals nine only when the convergence term is no larger.
+
+## Worked comparisons
+
+A lower policy limit lowers the effective soft limit and leaves additional reserve.
+
+For `H=1000`, `b=1`, `Dc=1`:
+
+| Alternative | Maximal `L` | Reserve |
+|---|---:|---:|
+| Depth-gated expression | 991 | 9 |
+| `Φ` | 998 | 2 measure units |
+| Plain count, no restorations | 998 | 2 nodes |
+| Plain count, quota `r` | `998−r` | `2+r` nodes |
+| **Plain count, unrestricted — selected** | **499** | **501 nodes** |
+
+For `H=100`, `b=3`, `Dc=1`:
+
+| Alternative | Maximal `L` | Reserve |
+|---|---:|---:|
+| Depth-gated expression | 19 | 81 |
+| `Φ` | 98 | 2 measure units |
+| Plain count, no restorations | 98 | 2 nodes |
+| Plain count, quota `r` | `98−r` | `2+r` nodes |
+| **Plain count, unrestricted — selected** | **49** | **51 nodes** |
+
+Quota rows require a nonnegative quota and valid root-state limit. Reserve alone does not compare retained resolution.
+
+On every G-shape,
+
+$$
+n\le\Phi\le2n-1.
+$$
+
+A boundary promise `Φ≤L` belongs only to a `Φ`-limited realization. It is not the selected plain-count promise; a plain-count boundary may have `n=L` and `Φ>L`.
+
+The identity
+
+$$
+S=(n-T)-(T-1)
+$$
+
+and the worked admissibility proof for `Φ` remain mathematical results, not requirements for a semi-internal admission counter.
+
+## Observable limit state
+
+A ready reader can obtain one coherent snapshot containing:
+
+- explicit hard-limit input `E`, or absence;
+- effective hard-limit enum value `H`, or absence;
+- hard-limit source: **Explicit**, **DerivedFromPolicy**, or **None**;
+- policy limit `Q`, or absence;
+- derived soft limit `L`, or absence;
+- binding source;
+- the admission ceiling, if separately exposed, equal to `H`.
+
+| State | Effective hard limit and source | Binding source |
+|---|---|---|
+| Explicit hard only | `H=E`, Explicit | Hard relation |
+| Policy only | `H=2Q+1`, DerivedFromPolicy | Both |
+| Explicit hard and `Q<f(H)` | `H=E`, Explicit | Policy |
+| Explicit hard and `Q=f(H)` | `H=E`, Explicit | Both |
+| Explicit hard and `Q>f(H)` | `H=E`, Explicit | Hard relation |
+| Neither input | Absent, None | None |
+
+The explicit-hard-only row describes the state permitted by construction or policy removal; it does not authorize runtime installation without a policy limit.
+
+The derived mode is reported as having an effective hard limit. It is not reported as having an explicit host input that was never supplied.
+
+A degraded object offers no limit accessor in 2.0. Its archive preserves recorded fields as unverified data; an archive is not a successful soft-bound certificate.
 
 ## Consequences
 
-- **Budget is a true hard ceiling.** `node_count` will never
-  exceed `budget` under any observation sequence, proven by
-  induction on the dynamic headroom invariant.
+The ceiling does not depend on a protected depth floor, gate lag or eviction-progress conjecture. The soft bound depends on complete maintenance.
 
-- **Plateau count bounded by the hard ceiling (§IDEA M-12.1.1).** The
-  Plateau–Node-Count Bound $P \leq |G| \leq H$ is a direct
-  corollary: the hard budget limits not only node count but also
-  the maximum number of plateaus — and therefore structural
-  complexity — under all conditions.
-
-- **Minimum budget validation.** Users must set `budget >
-max(3^(buffer+1), 2*(depth_create - 1))`. For example, with
-  buffer=3 and depth_create=3, the minimum budget is 82 (the
-  structural term dominates). This is documented and enforced at
-  construction time.
-
-- **Earlier tightening under deep relaxation.** When $D_c$ has
-  relaxed well above its initial value, the soft limit drops to
-  reserve convergence headroom. The tree triggers tightening
-  sooner, giving it room to converge before hitting $H$. This
-  is the cost of unbounded relaxation — deeper resolution requires
-  more reserved headroom.
-
-- **No behavioral change for typical configs.** When the buffer
-  is comparable to $D_c$ (the common case), $M$ dominates $K$ and
-  the soft limit is effectively static at $H - M$.
-
-- **Clean proof of correctness.** The hard guarantee follows from
-  a single inductive step: $S_{\text{now}} + 2(D_c^{\text{now}} - 1) \leq H$.
-  No split guard, no per-call emergency check. The budget contract
-  is upheld by the feedback loop's own headroom reservation.
-
-- **No API change.** The user-facing `Config` is unchanged. The
-  dynamic soft limit is an internal implementation detail.
-
-- **Split semantics preserved.** Because the hard guarantee is
-  structural (not enforced by refusing splits), the V-tree's
-  competitive tournament governs all splits. No region is
-  artificially suppressed at the budget boundary. This avoids
-  benchmark inflation from suppressed splits and preserves normal
-  §IDEA M-13.5 compounding dynamics.
-
-- **Test updates.** Tests that set very small budgets (e.g.,
-  `budget: Some(3)`) will need to ensure the budget exceeds the
-  minimum. Integration tests should verify `node_count ≤ budget`
-  as a hard invariant after every `observe()`.
-
-## References
-
-- §§IDEA M-7.4–7.5 (dynamic depth control, hard budget guarantee,
-  semi-internal tracking — this ADR diverges on mechanism;
-  see [Spec divergence](#spec-divergence))
-- §IDEA M-19 (spray resistance — §IDEA M-19.3 relies on the hard
-  budget from §IDEA M-7.5 for the resource bound)
-- ADR-M-017 (depth gate mechanics, ±1 rate, floor, buffer,
-  unbounded relaxation)
-- ADR-M-015 (eviction scan design, budget guard)
-- §IDEA M-13.5 (benchmark compounding, self-dampening)
+**To support an operating target of `N` G-nodes, the effective hard limit must be at least `2N+1`.** About half is transient reserve. It buys the absence of a restoration quota or outside-maintenance restoration restriction; it does not promise attainment or retained resolution.

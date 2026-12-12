@@ -23,6 +23,7 @@
 use crate::gnode::GState;
 use crate::handle::GNodeId;
 use crate::traits::{Accumulator, Coordinate};
+use crate::{Endpoint, Extent};
 
 // ── Span ─────────────────────────────────────────────────────────────
 
@@ -42,18 +43,12 @@ use crate::traits::{Accumulator, Coordinate};
 /// Obtain a `Span` from a point-query result:
 ///
 /// ```
-/// # use torrust_mudlark::{Config, GvGraph, Cell};
-/// # let cfg = Config {
-/// #     split_threshold: 5u64,
-/// #     depth_create: 3,
-/// #     depth_evict: 6,
-/// #     budget: None,
-/// #     alpha_relax: 0.75,
-/// #     bounded_eviction: true,
-/// # };
-/// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-/// # g.observe(42, 10u64);
-/// let cell = g.get(42);
+/// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+/// # use torrust_mudlark::{CheckedConfig, GvGraph, Cell};
+/// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+/// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+/// # g.observe(42, 10u64).unwrap();
+/// let cell = g.ready().unwrap().get(42);
 /// let span = cell.to_span();
 ///
 /// // All fields transfer unchanged.
@@ -68,7 +63,7 @@ pub struct Span<C: Coordinate, V: Accumulator> {
     /// Lower bound of the dyadic range (inclusive).
     pub start: C,
     /// Upper bound of the dyadic range (exclusive).
-    pub end: C,
+    pub end: Endpoint<C>,
     /// Intensity value for this interval.
     pub intensity: V,
     /// G-Tree depth at which this interval lives.
@@ -81,23 +76,17 @@ impl<C: Coordinate, V: Accumulator> Span<C, V> {
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// # g.observe(42, 10u64);
-    /// let span = g.get(42).to_span();
-    /// assert_eq!(span.width(), span.end - span.start);
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// # g.observe(42, 10u64).unwrap();
+    /// let span = g.ready().unwrap().get(42).to_span();
+    /// assert_eq!(span.width(), torrust_mudlark::Extent::Value(span.end.value().unwrap() - span.start));
     /// ```
     #[inline]
     #[must_use]
-    pub fn width(&self) -> C {
+    pub fn width(&self) -> Extent<C> {
         C::width(self.start, self.end)
     }
 }
@@ -139,21 +128,15 @@ impl<C: Coordinate, V: Accumulator> Span<C, V> {
 /// # Examples
 ///
 /// ```
-/// # use torrust_mudlark::{Config, GvGraph};
-/// # let cfg = Config {
-/// #     split_threshold: 5u64,
-/// #     depth_create: 3,
-/// #     depth_evict: 6,
-/// #     budget: None,
-/// #     alpha_relax: 0.75,
-/// #     bounded_eviction: true,
-/// # };
-/// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-/// g.observe(42, 10u64);
+/// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+/// # use torrust_mudlark::{CheckedConfig, GvGraph};
+/// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+/// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+/// g.observe(42, 10u64).unwrap();
 ///
 /// // `get` always returns the contour cell containing the coordinate.
-/// let cell = g.get(42);
-/// assert!(cell.start <= 42 && 42 < cell.end);
+/// let cell = g.ready().unwrap().get(42);
+/// assert!(cell.end.contains_from(cell.start, 42));
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -161,7 +144,7 @@ pub struct Cell<C: Coordinate, V: Accumulator> {
     /// Lower bound of the dyadic range (inclusive).
     pub start: C,
     /// Upper bound of the dyadic range (exclusive).
-    pub end: C,
+    pub end: Endpoint<C>,
     /// Intensity: `g.own`. Equals `g.sum` for terminals; for
     /// semi-internal uncovered halves this is the node's direct
     /// accumulation only.
@@ -176,18 +159,12 @@ impl<C: Coordinate, V: Accumulator> Cell<C, V> {
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph, Span};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// # g.observe(42, 10u64);
-    /// let cell = g.get(42);
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph, Span};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// # g.observe(42, 10u64).unwrap();
+    /// let cell = g.ready().unwrap().get(42);
     /// let span = cell.to_span();
     /// assert_eq!(span.start, cell.start);
     /// assert_eq!(span.intensity, cell.intensity);
@@ -208,23 +185,17 @@ impl<C: Coordinate, V: Accumulator> Cell<C, V> {
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// # g.observe(42, 10u64);
-    /// let cell = g.get(42);
-    /// assert_eq!(cell.width(), cell.end - cell.start);
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// # g.observe(42, 10u64).unwrap();
+    /// let cell = g.ready().unwrap().get(42);
+    /// assert_eq!(cell.width(), torrust_mudlark::Extent::Value(cell.end.value().unwrap() - cell.start));
     /// ```
     #[inline]
     #[must_use]
-    pub fn width(&self) -> C {
+    pub fn width(&self) -> Extent<C> {
         C::width(self.start, self.end)
     }
 
@@ -233,33 +204,32 @@ impl<C: Coordinate, V: Accumulator> Cell<C, V> {
     ///
     /// A "final" cell covers a single unit interval and cannot be
     /// subdivided further. For integer coordinates in an 8-bit domain
-    /// (`N = 8`) that means `width() == 1` — a single point in
+    /// (`N = 8`) that means `width() == Extent::Value(1)` — a single point in
     /// `[0, 256)`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the cell depth exceeds the domain resolution.
     ///
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// g.observe(42, 10u64);
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// g.observe(42, 10u64).unwrap();
     ///
     /// // After a single observation with depth_create=3, the cell
     /// // is still much wider than a unit interval — not final.
-    /// let cell = g.get(42);
+    /// let cell = g.ready().unwrap().get(42);
     /// assert!(!cell.is_final(8));
     /// ```
     #[inline]
     #[must_use]
     pub fn is_final(&self, n: u32) -> bool {
-        C::is_final(self.start, self.end, self.depth, n)
+        assert!(self.depth <= n, "cell depth exceeds domain resolution");
+        self.depth == n
     }
 }
 
@@ -277,22 +247,16 @@ impl<C: Coordinate, V: Accumulator> Cell<C, V> {
 /// # Examples
 ///
 /// ```
-/// # use torrust_mudlark::{Config, GvGraph, GState};
-/// # let cfg = Config {
-/// #     split_threshold: 5u64,
-/// #     depth_create: 3,
-/// #     depth_evict: 6,
-/// #     budget: None,
-/// #     alpha_relax: 0.75,
-/// #     bounded_eviction: true,
-/// # };
-/// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-/// # g.observe(42, 10u64);
+/// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+/// # use torrust_mudlark::{CheckedConfig, GvGraph, GState};
+/// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+/// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+/// # g.observe(42, 10u64).unwrap();
 /// // `layers()` yields nodes in V-Tree order (highest energy first).
-/// let (_layer_index, node) = g.layers().next().unwrap();
+/// let (_layer_index, node) = g.ready().unwrap().layers().next().unwrap();
 ///
 /// // Every node covers a non-empty dyadic interval.
-/// assert!(node.start < node.end);
+/// assert!(node.end.contains_from(node.start, node.start));
 /// // `sum` is always >= `own` (sum includes children's contributions).
 /// assert!(node.sum >= node.own);
 /// ```
@@ -302,7 +266,7 @@ pub struct Node<C: Coordinate, V: Accumulator> {
     /// Lower bound of the dyadic range (inclusive).
     pub start: C,
     /// Upper bound of the dyadic range (exclusive).
-    pub end: C,
+    pub end: Endpoint<C>,
     /// Direct accumulation at this node.
     pub own: V,
     /// Total value: `own + children.sum`.
@@ -329,18 +293,12 @@ impl<C: Coordinate, V: Accumulator> Node<C, V> {
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// # g.observe(42, 10u64);
-    /// let (_layer, node) = g.layers().next().unwrap();
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// # g.observe(42, 10u64).unwrap();
+    /// let (_layer, node) = g.ready().unwrap().layers().next().unwrap();
     /// let span = node.to_span();
     /// assert_eq!(span.start, node.start);
     /// assert_eq!(span.intensity, node.sum);
@@ -362,18 +320,12 @@ impl<C: Coordinate, V: Accumulator> Node<C, V> {
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph, GState};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// # g.observe(42, 10u64);
-    /// let (_layer, node) = g.layers().next().unwrap();
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph, GState};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// # g.observe(42, 10u64).unwrap();
+    /// let (_layer, node) = g.ready().unwrap().layers().next().unwrap();
     /// if node.state == GState::Terminal {
     ///     let cell = node.to_cell().unwrap();
     ///     assert_eq!(cell.intensity, node.own);
@@ -401,18 +353,12 @@ impl<C: Coordinate, V: Accumulator> Node<C, V> {
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph, GState};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// # g.observe(42, 10u64);
-    /// let (_layer, node) = g.layers().next().unwrap();
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph, GState};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// # g.observe(42, 10u64).unwrap();
+    /// let (_layer, node) = g.ready().unwrap().layers().next().unwrap();
     /// assert_eq!(node.is_terminal(), node.state == GState::Terminal);
     /// ```
     #[inline]
@@ -421,29 +367,26 @@ impl<C: Coordinate, V: Accumulator> Node<C, V> {
         self.state == GState::Terminal
     }
 
-    /// Refinement energy: `sum - own`
+    /// Refinement energy derived from this detached view as `sum - own`.
     ///
     /// Quantifies how much energy in this node's region comes from
     /// child nodes rather than direct accumulation. For terminal
     /// nodes (no children) this is always zero; for internal or
     /// semi-internal nodes it reveals how much spatial detail exists
     /// beneath this level of the tree.
+    /// The view does not carry child operands. Graph extraction folds the
+    /// current child sums directly, so rounded refinement bits can differ
+    /// from this subtraction.
     ///
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph, GState};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// # g.observe(42, 10u64);
-    /// for (_layer, node) in g.layers() {
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph, GState};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// # g.observe(42, 10u64).unwrap();
+    /// for (_layer, node) in g.ready().unwrap().layers() {
     ///     if node.is_terminal() {
     ///         // Leaves have no children, so refinement is zero.
     ///         assert_eq!(node.refinement(), 0);
@@ -463,18 +406,12 @@ impl<C: Coordinate, V: Accumulator> Node<C, V> {
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// # g.observe(42, 10u64);
-    /// let (_layer, node) = g.layers().next().unwrap();
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// # g.observe(42, 10u64).unwrap();
+    /// let (_layer, node) = g.ready().unwrap().layers().next().unwrap();
     /// assert_eq!(node.is_root(), node.parent.is_none());
     /// ```
     #[inline]
@@ -488,23 +425,17 @@ impl<C: Coordinate, V: Accumulator> Node<C, V> {
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// # g.observe(42, 10u64);
-    /// let (_layer, node) = g.layers().next().unwrap();
-    /// assert_eq!(node.width(), node.end - node.start);
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// # g.observe(42, 10u64).unwrap();
+    /// let (_layer, node) = g.ready().unwrap().layers().next().unwrap();
+    /// assert_eq!(node.width(), torrust_mudlark::Extent::Value(node.end.value().unwrap() - node.start));
     /// ```
     #[inline]
     #[must_use]
-    pub fn width(&self) -> C {
+    pub fn width(&self) -> Extent<C> {
         C::width(self.start, self.end)
     }
 }

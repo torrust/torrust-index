@@ -1,5 +1,15 @@
 # Mudlark — Public API Reference
 
+**Current 2.0 surface.** `CheckedConfig<C, V, N>` validates the split threshold, creation depth and optional hard and policy inputs. `GraphOwner::from_checked` installs that configuration and owns the ready graph. Observation, decay, ordered bulk insertion, maintenance, hard-limit changes and policy-limit changes mutate through `GraphOwner`; `ready()` grants only an immutable graph borrow. `ready_limits()` and `ready_diagnostics()` report coherent committed values at a ready boundary. `degrade()` consumes the owner and retains storage without ready graph capabilities.
+
+A refusal before the first graph write leaves the owner ready. Once the common scope begins committing, a returned failure or unwind leaves it degraded; no graph read, mutation or recovery operation is available on that state. Bulk insertion has one outer boundary while each item completes its repair and maintenance before the next item is read. A required G, V or plateau fold whose performed arithmetic cannot be represented refuses explicitly in every build profile. Earlier committed writes are not rolled back. An on-demand plateau rebuild can also refuse without mutating ready storage.
+
+`NodeBudget::explicit` reports its requested and effective hard ceilings and any addressability clamp before installation. A policy input $Q$ without an explicit hard input derives $H=2Q+1$ and target $L=Q$. The ready snapshot distinguishes explicit and derived sources even when the numeric ceilings agree. A meaningful hard move validates both binding predicates and performs no eviction. A lower policy target completes current-terminal maintenance under the old committed tuple before the new tuple is published. Terminal removal has no depth floor; V-depth ranks current candidates.
+
+The immutable ready graph supplies point, range, contour, sampling and extraction queries. Query-local `ExactOverlapCarrier` and `RoundedOverlapCarrier` providers compute contour overlap fields without changing ledger energy. Integer reconstruction conserves represented mass for additive-consistent images with representable totals by assigning an odd remainder to the geometric right half. Validation checks both-visible total identity under declared exact addition; other carriers receive no exact-total certificate. Degraded ownership can encode its retained records and decode a supported archive within explicit resource limits. Decoding grants no ready graph capability.
+
+`NonnegativeOrder`, `ExactRealisedAddition`, `ExactDifference` and `BoundedShare` refine existing value operations without changing their base contracts. Addition and difference properties derive from sealed law associations; unsigned built-ins declare both exact laws. Observation plateau replacement requires both exact declarations, while retaining unchanged enclosing structural sums requires exact addition alone. The sealed consistency policy controls numerical evidence, and sampling depends on weight capability separately.
+
 The definitive specification for the public surface of the `torrust-mudlark` crate.
 Everything listed here is intentionally public. Everything else is
 `pub(crate)` or private — implementation detail, subject to change
@@ -19,9 +29,8 @@ Modelled on `std::collections` conventions where reasonable.
    dual-tree internals.
 4. **Composable queries.** The plateau `BTreeMap` exposes standard
    `BTreeMap` iteration and range methods via `std`.
-5. **No `Default` where it lies.** Neither `Config<V>` nor `GvGraph`
-   implements `Default` — `split_threshold`, `depth_create`, and
-   `depth_evict` are domain-dependent.
+5. **No `Default` where it lies.** `CheckedConfig<C, V, N>` and `GvGraph`
+   have no default: the split threshold and creation depth require a domain choice.
 
 ---
 
@@ -45,8 +54,9 @@ giving each public type exactly one canonical path.
 1. **Print → Film.** Film methods _return_ Prints. A Print never holds
    a `&mut` back into the Film.
 2. **Film → Emulsion.** Every Film method is a thin façade that
-   delegates to Emulsion functions. Public signatures mention only
-   Surface 1 and 2 types.
+   delegates to Emulsion functions. Public signatures may use Prints,
+   Film types, and the shared boundary and error types of §4.7;
+   Emulsion types stay private.
 3. **Emulsion → Print.** Emulsion code _constructs_ Prints internally
    via struct literals (`pub` fields). The `parent` field is read from
    the G-node's immutable parent pointer, set once at split time.
@@ -66,12 +76,30 @@ pub use pewei::{Layer, Pewei, Terminal, Transition};
 pub use plateau::{BasisEdge, Plateau};
 pub use view::{Cell, Node, Span};
 
+// Shared boundary and error types.
+pub use endpoint::Endpoint;
+pub use extent::Extent;
+pub use geometry_error::GeometryError;
+pub use pewei::ReconstructionError;
+
 // Surface 2 — Film (opaque operational types).
-pub use graph::{Config, GvGraph, StructuralMutationCounts};
-pub use traits::{Accumulator, Attenuatable, Coordinate, Inspectable,
-                 Observation, Proratable, Rng, ScalableObservation,
-                 SpatialRead, SpatialWrite, TemporalDecay, Weighable,
-                 WeightedSampler};
+pub use config::{AddressableCapacity, BindingSource, CapacitySource, CheckedConfig,
+                 CheckedNodeCeiling, ClampReport, ConfigError, CreationDepth, LimitSource,
+                 NodeBudget, PolicyLimit, SplitThreshold};
+pub use graph::{GvGraph, StructuralMutationCounts};
+pub use degraded::{DegradationCause, DegradedGraph};
+pub use persistence::{CodecAllowance, CodecError, CodecLimits};
+pub use graph_owner::{GraphOwner, LimitChangeReport, MutationDiagnostics,
+                      OwnerMutationError, ReadyLimitSnapshot};
+pub use rebalance::RepairFailure;
+pub use traits::{Accumulator, AdditionLaw, Attenuatable, BoundedShare, Coordinate,
+                 DifferenceLaw, ExactCancellativeAddition, ExactDifference,
+                 ExactOverlapCarrier, ExactRealisedAddition, ExactRepresentedDifference,
+                 F64Overlap, I128Overlap, IeeeF32, IeeeF64, Inspectable, NonnegativeOrder,
+                 Observation, Opaque, Proratable, Rng, RoundedOverlapCarrier,
+                 ScalableObservation, SignedF32, SignedF64, SpatialRead, SpatialWrite,
+                 TemporalDecay, Unspecified, ValueDomain, Weighable, WeightedSampler};
+pub use invariants::{ConsistencyFinding, ConsistencyOutcome, InvariantReport};
 
 // #[doc(hidden)] — available but not part of the primary API surface.
 // pub use graph::GNodeChildren;
@@ -84,7 +112,8 @@ pub use traits::{Accumulator, Attenuatable, Coordinate, Inspectable,
 Lightweight, read-only **view types** — stable, self-contained records
 detached from the negative. None borrow the graph. Most are `Copy`;
 `Pewei`, `Layer`, and `ContourRange` are `Clone`-only because they own
-`Vec`s. All carry `Debug`.
+`Vec`s. All carry `Debug`. The boundary and error types in §4.7 are
+shared support types, not Prints.
 
 ### 4.1 Spot readings
 
@@ -92,19 +121,21 @@ Single-region measurements from the negative.
 
 #### `Span<C, V>` — `Copy`
 
-Owned dyadic interval + single intensity. Purely geometric — no node
-identity or tree state.
+Owned interval + single intensity. A cell-derived span is dyadic;
+clipped queries and plateau conversions can describe a larger or
+partial interval with their backing depth. No node identity or tree
+state is carried.
 
 ```rust
 pub struct Span<C: Coordinate, V: Accumulator> {
     pub start: C,       // [start, end)
-    pub end: C,
+    pub end: Endpoint<C>,
     pub intensity: V,
     pub depth: u32,
 }
 ```
 
-Methods: `width() -> C`.
+Methods: `width() -> Extent<C>`.
 
 #### `Cell<C, V>` — `Copy`
 
@@ -139,7 +170,7 @@ its frozen `g.own` weight.
 ```rust
 pub struct Cell<C: Coordinate, V: Accumulator> {
     pub start: C,
-    pub end: C,
+    pub end: Endpoint<C>,
     pub intensity: V,  // g.own
     pub depth: u32,
 }
@@ -154,7 +185,7 @@ pub struct Cell<C: Coordinate, V: Accumulator> {
 > contour cell's direct accumulation, not the plateau's thatched
 > energy.
 
-Methods: `to_span() -> Span`, `width() -> C`, `is_final(n: u32) -> bool`.
+Methods: `to_span() -> Span`, `width() -> Extent<C>`, `is_final(n: u32) -> bool`.
 
 > **Naming seam: `Cell.intensity` vs `Node.own` / `Node.sum`.**
 >
@@ -272,7 +303,7 @@ Snapshot of any G-node — carries `own`, `sum`, `state`, and lineage.
 ```rust
 pub struct Node<C: Coordinate, V: Accumulator> {
     pub start: C,
-    pub end: C,
+    pub end: Endpoint<C>,
     pub own: V,
     pub sum: V,
     pub depth: u32,
@@ -283,7 +314,7 @@ pub struct Node<C: Coordinate, V: Accumulator> {
 ```
 
 Methods: `to_span() -> Span` (uses `sum`), `to_cell() -> Option<Cell>`,
-`is_terminal() -> bool`, `refinement() -> V` (`sum - own`), `width() -> C`,
+`is_terminal() -> bool`, `refinement() -> V` (`sum - own`), `width() -> Extent<C>`,
 `is_root() -> bool` (`parent.is_none()`).
 
 `to_cell()` returns `Some` only for `Terminal` nodes; `SemiInternal`
@@ -325,7 +356,9 @@ back to the graph.
 ```rust
 pub struct Pewei<C: Coordinate, V: Accumulator> {
     pub domain_start: C,
-    pub domain_end: C,
+    pub domain_end: Endpoint<C>,
+    pub domain_bits: u32,
+    pub geometry_version: u32,
     pub layers: Vec<Layer<C, V>>,
     /// `None` = full extraction; `Some(k)` = depth-limited to BFS depth ≤ k.
     pub v_depth_limit: Option<u32>,
@@ -334,9 +367,13 @@ pub struct Pewei<C: Coordinate, V: Accumulator> {
 
 Methods: `layer_count() -> usize` ($O(1)$),
 `node_count() -> usize` ($O(L)$ where $L$ = `layer_count()`),
-`total_energy() -> V` ($O(n)$ where $n$ = `node_count()`).
+`try_total_energy() -> Result<V, ReconstructionError>` and
+`total_energy() -> V` ($O(n)$ where $n$ = `node_count()`), and
+`validate() -> Result<(), GeometryError>` (checks the entire image).
 For a depth-limited extraction (`v_depth_limit.is_some()`),
-`total_energy()` returns only the energy of the visible layers.
+both total-energy methods fold only the visible layers. The fallible
+method reports an unrepresentable performed addition; `total_energy()`
+delegates to it and panics with `Pewei::total_energy(): unrepresentable detached addition` on refusal.
 
 > **Design note — `total_energy()` is $O(n)$, not $O(1)$.**
 > Most `Pewei` accessors are $O(1)$; `total_energy()` (and
@@ -356,7 +393,7 @@ For a depth-limited extraction (`v_depth_limit.is_some()`),
 >    field must either be kept in sync (error-prone with public
 >    construction) or hidden behind a constructor that recomputes it
 >    — adding API surface for no current consumer.
-> 3. **Derived `Eq`.** The struct derives `PartialEq` + `Eq`. A
+> 3. **Derived equality.** The struct derives `PartialEq`, and `Eq` when its values support it. A
 >    cached energy field would either participate in equality
 >    (redundant — it's a function of `layers`) or require a manual
 >    `PartialEq` impl to exclude it. Both are worse than the status
@@ -373,10 +410,41 @@ For a depth-limited extraction (`v_depth_limit.is_some()`),
 > and pass it through, not to complicate the struct.
 
 Methods (require `V: Proratable`):
-`reconstruct(max_layer: usize) -> Vec<Span<C, V>>` (energy-conserving
-partitioning of the domain; cost: $O(n \log n + K)$ where
+`try_reconstruct(max_layer: usize) -> Result<Vec<Span<C, V>>, ReconstructionError>`;
+`reconstruct(max_layer: usize) -> Vec<Span<C, V>>` delegates and panics
+on refusal. A scalar image has no arithmetic certificate, so a negative
+nonnegative-domain rounded residual is refused. `GvGraph::try_reconstruct(max_layer)`
+builds an internal bound snapshot and applies the same layer truncation.
+The internal graph-backed reconstruction check retains `GraphNeedsRevalidation` for an interrupted graph, before extraction or traversal. The compatibility name does not provide a recovery operation. Public callers can borrow a `GvGraph` only while its owner is ready; degraded ownership exposes no graph-backed reconstruction method or 2.0 restoration transition.
+It silently clamps a negative residual only within its certified bound
+and refuses one beyond that bound; exact nonnegative values are never
+clamped. Signed residuals remain computed, including negative values,
+even without numerical evidence. Integer subdivision uses complementary
+geometric halves; floating subdivision retains rounded halves and private
+evidence. A failed selected partition reports `UnrepresentablePartition`.
+Performed image totals, reconstruction additions and extraction child folds
+use checked arithmetic. Floating arithmetic may round at each step.
+Reconstruction partitions the domain; cost: $O(n \log n + K)$ where
 $n$ = visible PEWEI nodes at layers $\leq$ `max_layer` and
-$K$ = output span count).
+$K$ = output span count). Validation independently checks subtraction of
+each visible child from the post-baseline remainder, as well as both
+children together. An unavailable step refuses the image through
+`GeometryError`. For declared exact addition, validation also compares
+checked baseline and child contributions with each both-visible stored
+total; an unavailable fold refuses validation. Other carriers receive no
+exact-total certificate. Validation does not certify arithmetic history.
+A serde round trip preserves
+the scalar fields but cannot recreate the graph's private certificate.
+Hosts storing positional payloads dispatch on an outer format version
+before decoding `Pewei`; `geometry_version = 2` is required within the
+new payload. There is no exact graph continuation image API.
+Graph geometry checking confirms root and child occupancy and canonical
+start, depth, and parent identity before deriving midpoints or traversing
+descendants. Rejected geometry returns findings plus an explicit
+withheld-check marker. All later structural and numerical checks are skipped;
+absent assessments do not certify sums. Float `Coordinate::midpoint` and `cell_end` reject
+negative-zero cell starts in every profile, including final cells, while
+generated starts use canonical positive zero.
 
 > **Reconstruction is additive, not replacement.** Each output
 > `Span` carries the **fully-summed** intensity at that region:
@@ -387,8 +455,7 @@ $K$ = output span count).
 > refinements — it is _supplemented_, not _overwritten_.
 >
 > A consumer that stamps the parent's `total` and then overwrites
-> with children's values loses the baseline energy and breaks
-> conservation. You don't need to do this: `reconstruct()` handles
+> with children's values loses the baseline energy. Reconstruction handles
 > the additive bookkeeping internally. Each span's `intensity` is
 > the final answer for that region — just read and use it.
 >
@@ -413,58 +480,58 @@ Phase-transition node — a region with confirmed finer spatial structure.
 ```rust
 pub struct Transition<C: Coordinate, V: Accumulator> {
     pub start: C,
-    pub end: C,
+    pub end: Endpoint<C>,
     pub baseline: V,     // g.own
     pub total: V,        // g.sum
-    pub refinement: V,   // total − baseline
+    pub refinement: V,   // folded current child contribution in a graph extraction
     pub depth: u32,      // G-Tree depth
     pub v_depth: u32,    // V-Tree depth at extraction time
 }
 ```
 
 Methods (require `V: Weighable`): `snr() -> Option<f64>`
-(`refinement / baseline`, `None` when baseline is zero), `width() -> C`.
+(`refinement / baseline`, `None` when baseline is zero), `width() -> Extent<C>`.
 
 > **`Transition.refinement` — stored vs. derived (§THEORY M-8.2).**
 >
-> The theory defines refinement as _derived_: $R = S - B$. The struct
-> stores it as a field. This is an intentional denormalisation
-> (DC-021-2 Option C) for ergonomics and self-documenting serialisation.
+> In exact arithmetic, refinement is the child contribution $R=S-B$.
+> The struct stores it as a field (DC-021-2 Option C). Graph extraction
+> folds the current child sums for the scalar refinement. The image does
+> not carry that fold's evidence. Rounded `total − baseline` can have
+> different scalar bits.
 >
 > **`baseline` and `total` are authoritative.** The PEWEI reconstruction
 > code (`descend`) reads only those two fields; it never touches
 > `refinement`. The sole consumer of the stored `refinement` is
-> `snr()`, which trusts the field without re-deriving. If the invariant
-> `refinement == total − baseline` is violated, `snr()` silently
-> returns an incorrect ratio, but reconstruction is unaffected.
+> `snr()`, which trusts the field without re-deriving. A caller-built
+> field that does not represent its intended child contribution can
+> therefore give an incorrect ratio without affecting reconstruction.
 >
 > **Consistency is a caller obligation.** The struct has all-`pub`
 > fields and (with the `serde` feature) a derived `Deserialize` impl,
 > so nothing prevents constructing an inconsistent value via struct
-> literal or deserialisation. This is the same contract as, say,
-> `std::ops::Range` — the library documents the invariant rather than
-> enforcing it at the type level. The trade-off is justified by three
+> literal or deserialisation. The library cannot infer the original child
+> fold from `baseline` and `total` alone. The trade-off is justified by three
 > facts:
 >
 > 1. `Transition` is `Copy` — once constructed it cannot be mutated
 >    field-by-field, so inconsistency can only arise at creation time,
 >    never by incremental drift.
-> 2. The only production construction site (`graph_extract`) computes
->    the field correctly via `V::sub(g.sum, g.own)`.
+> 2. The graph extraction site computes the field from authoritative
+>    current child sums, without reconstructing missing operands by subtraction.
 > 3. Adding a private-fields-plus-constructor pattern would sacrifice
 >    destructuring, pattern matching, and the lightweight data-record
 >    ergonomics that make the PEWEI output pleasant to consume.
 >
-> Compare the live-tree path: `NodeView::refinement()` is a _method_
-> that derives the same quantity on the fly. The difference is
-> appropriate — `NodeView` borrows into a mutable graph where values
-> change between calls, so caching would be unsound. `Transition` is
-> a frozen snapshot where caching is safe.
+> Compare the detached `NodeView::refinement()` method: its value holds
+> only `own` and `sum`, so it still subtracts them. The rounded result
+> can differ from a graph-extracted transition's child fold.
 >
 > **Practical guidance for downstream code.** If you construct
 > `Transition` values by hand (tests, synthetic benchmarks, custom
-> deserialisation), always set `refinement` to `V::sub(total, baseline)`.
-> A `debug_assert_eq!` in test harnesses is cheap insurance.
+> deserialisation), set `refinement` to the intended child contribution.
+> When only `total` and `baseline` are known, subtraction is a detached
+> approximation and can be unrepresentable for a custom carrier.
 
 #### `Terminal<C, V>` — `Copy`
 
@@ -473,14 +540,14 @@ Leaf node — no further subdivision exists.
 ```rust
 pub struct Terminal<C: Coordinate, V: Accumulator> {
     pub start: C,
-    pub end: C,
+    pub end: Endpoint<C>,
     pub intensity: V,
     pub depth: u32,
     pub v_depth: u32,
 }
 ```
 
-Methods: `width() -> C`.
+Methods: `width() -> Extent<C>`.
 
 ### 4.3 Densitometry
 
@@ -491,11 +558,12 @@ those zones.
 #### `BasisEdge<C>` — `Copy`
 
 ```rust
-pub struct BasisEdge<C: Coordinate>(pub C);
+pub struct BasisEdge<C: Coordinate>(pub Endpoint<C>);
 ```
 
-`Ord`-providing newtype for `BTreeMap` keys. Delegates to
-`Coordinate::total_cmp` for total ordering (including floats).
+`Ord`-providing newtype for `BTreeMap` keys. Finite values delegate to
+`Coordinate::total_cmp`; `AboveMax` sorts after them. This is the
+domain-end sentinel for a full-width unsigned plateau map.
 
 #### `Plateau<C, V>` — `Copy`
 
@@ -505,13 +573,13 @@ One plateau — a contiguous region of uniform contour depth.
 pub struct Plateau<C: Coordinate, V: Accumulator> {
     pub basis_edge: BasisEdge<C>,
     pub start: C,       // thatched range start
-    pub end: C,         // thatched range end
+    pub end: Endpoint<C>,         // thatched range end
     pub depth: u32,     // contour depth
     pub sum: V,         // Σ R.sum over basis elements
 }
 ```
 
-Methods: `width() -> C`, `to_span() -> Span` (uses `sum` as intensity).
+Methods: `width() -> Extent<C>`, `to_span() -> Span` (uses `sum` as intensity).
 
 > **Duplicate `BasisEdge` in `Plateau`.**
 > The `basis_edge` field always equals the `BTreeMap` key it is stored
@@ -539,7 +607,7 @@ flagged by `is_boundary_thatch`.
 pub struct BasisElement<C: Coordinate, V: Accumulator> {
     pub gnode_id: GNodeId,
     pub start: C,
-    pub end: C,
+    pub end: Endpoint<C>,
     pub own: V,
     pub sum: V,
     pub depth: u32,
@@ -547,20 +615,20 @@ pub struct BasisElement<C: Coordinate, V: Accumulator> {
 }
 ```
 
-#### `ContourRange<C, V>` — `Clone`
+#### `ContourRange<C, V, E = ()>` — conditional `Clone`
 
 Full basis-set decomposition of a lattice-aligned half-open interval,
 plus pre-computed energy fields (§CR.6, §CR.10.4, §CR.13).
 
 ```rust
-pub struct ContourRange<C: Coordinate, V: Accumulator> {
+pub struct ContourRange<C: Coordinate, V: Accumulator, E = ()> {
     pub start: C,
-    pub end: C,
+    pub end: Endpoint<C>,
     pub basis: Vec<BasisElement<C, V>>,
     pub energy: V,
     pub exact_energy: V,
-    pub plateau_energy: V,
-    pub cross_plateau_energy: V,
+    pub plateau_energy: E,
+    pub cross_plateau_energy: E,
     pub plateau_count: usize,
 }
 ```
@@ -572,29 +640,33 @@ pub struct ContourRange<C: Coordinate, V: Accumulator> {
 | `basis`                | Basis set: minimal G-node cover of `[start, end)` (§CR.2)                                                                                                                                                                                                                                                            |
 | `energy`               | Contour range energy (§CR.6): `Σ basis[i].sum`. Includes boundary thatching; does not double-count interior thatching (resolved by basis consolidation)                                                                                                                                                              |
 | `exact_energy`         | Exact energy (§CR.13): `range_sum(start..end)`. Pro-rates boundary G-nodes under the uniform-within-cell assumption. Not generally ordered relative to `energy` (§CR.13.6)                                                                                                                                           |
-| `plateau_energy`       | Sum of individual plateau energies within the range (§CR.10.4): `Σ P_j.sum` for every plateau whose basis edge lies in `[start, end)`. Each plateau's `.sum` is the energy of its own leaf-level basis, computed independently — it does not include ancestor `.own` energy or thatching from neighbouring plateaus  |
-| `cross_plateau_energy` | Cross-plateau energy (§CR.10.4): `energy − plateau_energy`. Captures the net effect of basis consolidation (ancestor `.own` energy gained when the multi-plateau decomposition selects spanning nodes) minus interior thatching resolved by that consolidation. Sign is **indeterminate** under non-negative `g.own` |
+| `plateau_energy`       | With a provider: sum of each selected plateau's energy after embedding into `E`. Without one: `()`, meaning not computed. A plateau's `.sum` is computed from its own leaf-level basis, independently of neighbours. |
+| `cross_plateau_energy` | With a provider: carrier subtraction `embed(energy) − plateau_energy`; this can be negative or undefined. Without one: `()`, meaning not computed. |
 | `plateau_count`        | Number of plateaus whose basis edge lies in `[start, end)` — i.e. `plateaus.range(start..end).count()`. Every plateau fully contained in the range is counted; boundary semantics follow the half-open interval (start-inclusive, end-exclusive)                                                                     |
 
-The identity `energy = plateau_energy + cross_plateau_energy` holds
-by construction.
+`cross_plateau_energy` is computed by subtraction in the selected carrier from embedded `energy`.
+The corresponding additive identity is exact only where the value
+arithmetic supports it; IEEE rounding and nonfinite values can prevent
+native scalar equality. The name `exact_energy` refers to the requested
+spatial interval rather than exact arithmetic: boundary pro-rating can
+truncate or round.
 
-#### `ContourRangeEnergy<V>` — `Copy`
+#### `ContourRangeEnergy<V, E = ()>` — conditional `Copy`
 
 Energy-only result — lightweight alternative to `ContourRange` that
 carries only the scalar energy fields, no basis set.
 
 ```rust
-pub struct ContourRangeEnergy<V: Accumulator> {
+pub struct ContourRangeEnergy<V: Accumulator, E = ()> {
     pub energy: V,
     pub exact_energy: V,
-    pub plateau_energy: V,
-    pub cross_plateau_energy: V,
+    pub plateau_energy: E,
+    pub cross_plateau_energy: E,
     pub plateau_count: usize,
 }
 ```
 
-Field semantics are identical to `ContourRange` — see the table above.
+Field semantics are identical to `ContourRange` — see the table above. `Clone`, `Copy`, equality and serde implementations require the corresponding capabilities on the carrier; a custom provider need not offer them to perform a query.
 
 ### 4.4 Structural snapshot
 
@@ -638,11 +710,15 @@ parameter), `g_root()`, `gnode_info()`, `gnode_children()`,
 and `BasisElement.gnode_id`.
 
 The generation counter detects stale handles after arena slot reuse.
+The public G-node arena retires a slot after its final generation is removed,
+so no previously issued slot generation recurs. The internal V-node arena
+continues to reuse slots. An out-of-range public slot follows the consuming
+method's non-live-handle result without consulting a fabricated generation.
 Any consuming method panics with a diagnostic message if the
 generation does not match the slot's current generation.
 
-**Size:** 8 bytes. `Option<GNodeId>` is 12 bytes (no niche
-optimisation on `generation`). The internal hot paths use the
+**Size:** 8 bytes. `Option<GNodeId>` is also 8 bytes, using the
+`NonZeroU32` index niche. The internal hot paths use the
 4-byte `GSlotPointer` (`pub(crate)`) — `GNodeId` exists only at
 the API boundary.
 
@@ -671,8 +747,9 @@ Neither is re-exported from the crate root.
 > an arbitrary index could mint a handle that bypasses validation — is
 > real but already mitigated: every consuming method (`gnode_info`,
 > `is_ancestor_of`, `decay`) validates the handle against the arena's
-> generation counter and occupancy bitmap, panicking on stale or
-> fabricated handles. The handle is an opaque index + generation, not
+> generation counter and occupancy bitmap, panicking on a stale generation
+> while following each consuming method's non-live-handle contract for an
+> unknown slot. The handle is an opaque index + generation, not
 > a capability token. Refusing to serialize it would force callers to
 > use the `#[doc(hidden)]` `from_parts()`/`index()`/`generation()`
 > triple manually — strictly worse ergonomics for the same trust
@@ -694,12 +771,64 @@ Neither is re-exported from the crate root.
 
 Every Print is `Debug` and carries no mutable reference into the
 graph. Most are `Copy`; `Pewei`, `Layer`, and `ContourRange` are
-`Clone`-only because they own `Vec`s. All Surface 1 types — including
-handles — carry
+`Clone`-only because they own `Vec`s. All Prints — including handles — carry
 `#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]`.
 Handles serialize their opaque arena index; a deserialized handle
 is only valid against the graph instance that produced it (see
-§4.5 resolution note).
+§4.5 resolution note). The shared `Endpoint` and `Extent` also have
+conditional serde derives; `GeometryError` and `ReconstructionError`
+do not.
+
+### 4.7 Tagged boundaries and reconstruction errors
+
+#### `Endpoint<C>`
+
+`Endpoint<C>` is an exclusive boundary: `Value(C)` stores a representable
+coordinate and `AboveMax` lies just beyond the largest unsigned coordinate.
+`value(self) -> Option<C>` returns `None` for `AboveMax`.
+`contains_from(self, start: C, x: C) -> bool` requires `C: Coordinate`
+and tests `start <= x < end`;
+an incomparable coordinate is outside the interval. `AboveMax` is not a
+valid float-domain end. `Endpoint<C>` is `Copy`, `Clone`, `Debug` and
+`PartialEq` when `C` supports the corresponding trait; it supports
+`Eq`, `Ord` and `Hash` when `C` supports the corresponding trait,
+`PartialOrd` when `C: PartialOrd`, and `Display`
+when `C: Display`. The `serde` feature enables serialization.
+
+#### `Extent<C>`
+
+`Extent<C>` is an exact width: `Value(C)` stores a representable width
+and `Full` denotes the entire unsigned coordinate domain.
+`value(self) -> Option<C>` returns `None` for `Full`.
+`to_f64(self) -> f64` projects the width and may round wide integers;
+it panics if `C::BITS` exceeds the exponent range of `i32`.
+`Extent<C>` is `Copy`, `Clone`, `Debug` and `PartialEq` when `C` supports
+each trait; it supports `Eq` and `Hash` when `C` does, and `Display` when `C: Display`.
+The `serde` feature enables serialization.
+
+#### `GeometryError`
+
+`GeometryError` is the opaque error from `Pewei::validate` and the
+payload of `ReconstructionError::InvalidGeometry`. It has no
+public constructor or fields. It implements `Debug`, `Clone`, `PartialEq`,
+`Eq`, `Display` and `std::error::Error`; its text is diagnostic, not a
+format to parse.
+
+#### `ReconstructionError`
+
+`ReconstructionError` is the non-exhaustive error from fallible
+reconstruction. `GraphNeedsRevalidation` refuses graph-backed reconstruction for an interrupted graph under every policy. Its compatibility name does not imply a recovery operation or authorize inspection of the selected degraded owner.
+`InvalidGeometry(GeometryError)` carries image validation
+failure or an internal reconstructed span depth that cannot fit `u32`;
+`UnrepresentableSubtraction` denotes a checked subtraction that
+cannot be represented; `UnrepresentablePartition` denotes an unavailable
+selected half-partition; `UnrepresentableAddition` denotes a performed
+detached addition that cannot be represented. `NegativeExact`, `NegativeBeyondBound` and
+`NegativeWithoutEvidence` distinguish the three nonnegative-domain
+refusals; `InvalidEvidenceBinding` guards the private graph-backed image
+against a mismatched snapshot. Match with a wildcard arm for future
+variants. The enum implements `Debug`, `Clone`, `PartialEq`, `Eq`,
+`Display` and `std::error::Error`. Its text is diagnostic.
 
 ---
 
@@ -708,52 +837,19 @@ is only valid against the graph instance that produced it (see
 The **opaque operational types** through which users expose, measure,
 and attenuate the medium.
 
-### 5.1 `Config<V>`
+### 5.1 Checked construction and committed limits
 
-Film stock specification — fixed before loading.
+`CheckedConfig<C, V, N>` holds a `SplitThreshold<V>` above neutral importance, a validated `CreationDepth`, and optional checked `NodeBudget` and `PolicyLimit` inputs. `GraphOwner::from_checked(config)` constructs the ready graph. There is no public configuration struct literal, default graph constructor or mutable graph constructor.
 
-```rust
-#[derive(Debug, Clone, PartialEq)]
-pub struct Config<V: Accumulator> {
-    pub split_threshold: V,       // θ — minimum intensity to split
-    pub depth_create: u32,        // D_create — max V-depth for split
-    pub depth_evict: u32,         // D_evict — min V-depth for eviction
-    pub budget: Option<usize>,    // hard node-count ceiling
-    pub alpha_relax: f64,         // α_relax — depth-gate hysteresis ∈ (0, 1)
-    pub bounded_eviction: bool,   // stop early once under budget
-}
-```
+`NodeBudget::explicit(requested, capacity)` returns a clamp report containing the requested and effective hard ceiling. A present ceiling is at least three. `PolicyLimit::new(q)` requires a positive target. A policy without an explicit ceiling derives $H=2q+1$ and $L=q$; an explicit ceiling with a policy derives `L = min(q, (H - 1) / 2)`. The ready snapshot names the effective ceiling, its source, the binding relation, the target and the live G-node count.
 
-`alpha_relax` controls the **hysteresis band** for dynamic depth-gate
-adjustment (§IDEA M-7.4). When a `budget` is set, the system tightens
-both gates in lockstep (lowering `D_evict` and `D_create` by 1)
-whenever the node count exceeds the soft limit, but only _relaxes_ them
-(raising both by 1) once the count drops below
-`soft_limit × alpha_relax`. The buffer `D_evict − D_create` is invariant
-(ADR-M-017). The gap between those two thresholds is a dead
-zone where the depth gates hold steady, preventing oscillation. Values
-near 0 make the system very reluctant to relax — once tightened it stays
-coarse until the tree is nearly empty; values near 1 narrow the dead
-zone so the system re-expands almost immediately after shedding nodes,
-maximising detail retention at the cost of more frequent gate changes.
-A typical default is 0.75.
+Only `GraphOwner` changes limits. A meaningful explicit hard move validates the complete prospective pair and both binding predicates before writing, performs no eviction and publishes one new tuple. A policy contraction removes current terminals under the old committed tuple, finishes repair, then publishes the new tuple. A request that changes nothing performs no evidence write. A refusal before the first write leaves ready ownership; a failure after an earlier removal leaves degraded storage.
 
-`Config` records the **initial** depth gates. After construction,
-dynamic adjustments modify the live values on `GvGraph` itself —
-accessible via `depth_create()` and `depth_evict()` — while
-`config().depth_create` and `config().depth_evict` retain their
-construction-time values.
+### 5.2 `GvGraph<C, V, N>` and owning mutation
 
-No `Default` impl. Validated at construction:
+`GvGraph` is available only as an immutable ready borrow from `GraphOwner`. It provides graph queries and snapshots; it has no public construction or mutation route. `GraphOwner` supplies `observe`, `decay`, `extend_observations`, `maintain`, `set_hard_limit` and `set_policy_limit`. A degraded owner exposes neither ready queries nor mutation. The read methods below are called through an immutable ready borrow; mutation remains on `GraphOwner`.
 
-- `depth_create < depth_evict` (D-I3).
-- `depth_create >= 1`.
-- `alpha_relax ∈ (0.0, 1.0)`.
-- When `budget` is `Some`: budget > max(3^(buffer+1), 2\*(D_create−1)).
-
-### 5.2 `GvGraph<C, V, N>` — the negative
-
-The live dual-tree index. Continuously exposed and regressing.
+`DegradedGraph::encode_bytes(CodecLimits)` borrows retained storage and returns owned archive bytes or `CodecError`. `DegradedGraph::decode_bytes(bytes, CodecLimits)` validates a supported archive and returns degraded storage only. `CodecLimits::new(bytes, records, nesting, allocation)` supplies four independent allowances with no preset; zero is a valid allowance that refuses an operation needing that resource. This format needs a nesting allowance of at least 3. A decoder needs byte allowance at least its input length and allocation allowance approximately its input length plus the fixed section inventory; counted items cannot exceed one per four input bytes. `CodecError::ResourceLimit { allowance }` names the exhausted `CodecAllowance` so a caller can raise that allowance. The decoder accepts stored contour shape independently of local contour tracking and preserves it on re-encoding. Stored graph links, counts, numerical evidence and limit relations remain unverified. Supported scalar encodings are the built-in unsigned integers and floating values, with signed floating values in the value role; a custom coordinate or value carrier returns `UnsupportedEncoding`. This archive is separate from detached snapshot Serde and cannot resume mutation or produce a ready graph.
 
 ```rust
 pub struct GvGraph<C: Coordinate, V: Accumulator, const N: u32> { /* opaque */ }
@@ -765,86 +861,44 @@ pub struct GvGraph<C: Coordinate, V: Accumulator, const N: u32> { /* opaque */ }
 
 All fields are `pub(crate)`. The struct is opaque to external consumers.
 
-**Method index** — grouped by category, with trait-bound and
-asymptotic cost at a glance.
+**Method index** — `GraphOwner` owns writes and `GvGraph` supplies immutable ready reads.
 
-| Method                        | Bound         | Category           | Cost                                                           | One-liner                                                                                                        |
-| ----------------------------- | ------------- | ------------------ | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `new`                         | —             | Construction       | $O(1)$                                                         | Single root covering $[0, 2^N)$                                                                                  |
-| `from_observations`           | `Insp`        | Construction       | $n \times$ observe                                             | `new` + `extend`                                                                                                 |
-| `observe`                     | `Insp`        | Spatial mutation   | $O(d + h_V)$ amort.^[1]^                                       | Route → accumulate → split → rebalance                                                                           |
-| `decay`                       | `Att + Insp`  | Temporal transform | $O(\lvert G_{\text{sub}}\rvert + \lvert V\rvert + K h_V)$^[2]^ | Subband-adaptive scaling of G-subtree                                                                            |
-| `check_evictions`             | `Insp`        | Maintenance        | $O(E_t + E \cdot h_V)$^[3]^                                    | Evict all eligible tips                                                                                          |
-| `get`                         | —             | Point query        | $O(d)$                                                         | Cell at coordinate                                                                                               |
-| `plateaus`                    | `Insp`        | Projection         | $O(1)$ / $O(G)$^[4]^                                           | Bottom-contour `BTreeMap`                                                                                        |
-| `range_sum`                   | `Pror`        | Projection         | $O(N)$                                                         | Pro-rated sum over arbitrary range                                                                               |
-| `contour_range`               | `Pror + Insp` | Projection         | $O(N)$                                                         | Basis decomposition of lattice interval                                                                          |
-| `contour_range_energy`        | `Pror + Insp` | Projection         | $O(N)$                                                         | Energy-only variant                                                                                              |
-| `select_plateaus`             | `Insp`        | Projection support | $O(\log P)$                                                    | Snap coordinates to lattice endpoints                                                                            |
-| `sample`                      | `Weigh`       | Stochastic         | $\leq 1.44H + 1$ exp.                                          | Weighted random cell                                                                                             |
-| `extract`                     | `Insp`        | Snapshot           | $O(\lvert V\rvert)$                                            | Full PEWEI                                                                                                       |
-| `layers`                      | `Insp`        | Iteration          | $O(\lvert V\rvert)$ total                                      | Lazy BFS yielding `(layer, Node)`                                                                                |
-| `gnode_info`                  | —             | Introspection      | $O(1)$                                                         | `Node` snapshot by handle                                                                                        |
-| `is_ancestor_of`              | —             | Introspection      | $O(1)$                                                         | Proper ancestor test (interval containment)                                                                      |
-| `gnode_children`^[5]^         | —             | Introspection      | $O(1)$                                                         | Current child handles                                                                                            |
-| `build_plateaus`^[5]^         | `Insp`        | Diagnostic         | $O(G + B\log B)$                                               | Full plateau rebuild via DFS                                                                                     |
-| `debug_plateau_basis`^[5][7]^ | `Insp`        | Diagnostic         | $O(B)$                                                         | Per-plateau basis bookkeeping                                                                                    |
-| Accessors (13)                | —             | Accessor           | $O(1)$ / $O(G_{\max})$^[8]^                                    | `node_count`, `terminal_count`, `semi_internal_count`, `structural_mutation_counts`, `budget`, `total_sum`, `config`, `g_root`, depth gates, `headroom`, `soft_limit` |
+| Receiver and method | Bound | Category | Description |
+| --- | --- | --- | --- |
+| `GraphOwner::from_checked` | `Accumulator` | Construction | Install checked inputs and create a ready root |
+| `GraphOwner::observe` | `Inspectable` | Mutation | Route, accumulate, split, repair and maintain |
+| `GraphOwner::extend_observations` | `Inspectable` | Bulk mutation | Ordered observations under one outer boundary |
+| `GraphOwner::decay` | `Attenuatable + Inspectable` | Mutation | Scale a subtree and finish repair and maintenance |
+| `GraphOwner::maintain` | `Inspectable` | Maintenance | Remove current terminal candidates to the committed target |
+| `GraphOwner::set_hard_limit`, `set_policy_limit` | `Inspectable` | Limits | Validate and publish one committed tuple |
+| `GraphOwner::ready_limits`, `ready_diagnostics` | `Accumulator` | Readout | Coherent committed limits and mutation diagnostics |
+| `GvGraph::get`, `gnode_info`, `is_ancestor_of` | `Accumulator` | Read | Point and handle queries |
+| `GvGraph::plateaus`, `select_plateaus` | `Inspectable` | Projection | Contour basis access |
+| `GvGraph::range_sum` | `Proratable` | Projection | Pro-rated sum over an arbitrary range |
+| `GvGraph::contour_range`, `contour_range_energy` | `Proratable + Inspectable` | Projection | Ledger decomposition without overlap fields |
+| `GvGraph::contour_range_with_exact`, `contour_range_with_rounded` and energy counterparts | `Proratable + Inspectable` | Projection | Query-selected overlap carrier |
+| `GvGraph::sample` | `Weighable` | Sampling | Weighted random cell |
+| `GvGraph::extract`, `layers` | `Inspectable` | Snapshot | Detached image and lazy layer walk |
+| `GvGraph::node_count`, `terminal_count`, `semi_internal_count`, `structural_mutation_counts`, `total_sum`, `g_root` | `Accumulator` | Readout | Ready graph population, history, aggregate and root |
 
-1. Core cost per call; budget-guarded eviction, when triggered, adds amortised $O(h_V)$ per eviction (§PERF M-3, §PERF M-7.1).
-2. $K$ = V-I3 violations created by scaling. Uniform decay on floats ($q = 0$): $K = 0$, cost simplifies to $O(\lvert G\rvert)$. Non-uniform or integer types: $K$ may be non-zero (§THEORY M-7.4).
-3. Per-eviction cost is $O(h_V + d_{\text{geo}} + \log P)$, giving full per-call cost $O(E_t + E \cdot (h_V + d_{\text{geo}} + \log P))$ where $E_t$ = scan pool and $E \leq E_t$ = actually evicted. Convergence (repeated calls): $O(\lvert G_0\rvert \cdot h_V)$ with P4 (§THEORY M-A.7).
-4. $O(1)$ with `dynamic-contour-tracking` (default); $O(G + B\log B)$ rebuild without.
-5. `#[doc(hidden)]` — available but not part of the stable surface.
-6. Requires `dynamic-contour-tracking` feature (enabled by default).
-7. **Bound abbreviations:** `Insp` = `Inspectable`, `Att` = `Attenuatable`, `Pror` = `Proratable`, `Weigh` = `Weighable`. All methods additionally require the struct-level `V: Accumulator` bound.
-8. $O(G_{\max})$ applies to `semi_internal_count` alone: it scans the G-node arena instead of reading a maintained counter, because the transitions that create and destroy a semi-internal node are spread across splitting, eviction and legacy promotion. The scan visits every slot the arena has allocated and filters on occupancy, and freed slots are kept on a free list for reuse rather than released, so $G_{\max}$ is the arena's slot length — the high-water mark of the live G-node count — and not the current population: a graph that has shrunk through eviction still pays for its peak. A configured `budget` is a ceiling on the live count at every step, so it bounds that peak too; without one neither is bounded. Every other accessor is a field or counter read in $O(1)$.
+Observation cost includes routing, propagation, actual repair work and plateau maintenance. A contraction also charges each current-terminal selection and removal; candidate selection can scan the current tree after every removal, so no height-only or fixed-work claim follows from the target. `semi_internal_count` scans occupied arena slots; retired public-handle slots can make physical storage larger than live population. Other listed scalar accessors read maintained state. Without live contour tracking, `plateaus()` rebuilds the contour on demand.
 
 #### Construction
 
 ```rust
-pub fn new(config: Config<V>) -> Self;
+use torrust_mudlark::{CheckedConfig, CreationDepth, GraphOwner, SplitThreshold};
+let checked = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+let mut owner = GraphOwner::from_checked(checked);
+owner.observe(42, 1u64).unwrap();
 ```
 
-Requires only `V: Accumulator`. Initialises both trees with a single
-shared G-node covering `[0, 2^N)`. Panics (compile-time) if
-`N > C::BITS`, or at runtime if config validation fails.
+Construction validates the coordinate domain, threshold and prospective limit relation before installing the graph. The ready graph begins with one root covering the full domain. There is no public graph constructor or mutable graph accessor. Explicit hard inputs are built with `NodeBudget::explicit`, which returns a clamp report.
 
-Available when `V: Inspectable`:
+#### Observation (owning mutation)
 
-```rust
-pub fn from_observations<O, I>(config: Config<V>, iter: I) -> Self
-where
-    O: Observation<V>,
-    I: IntoIterator<Item = (C, O)>;
-```
+`GraphOwner::observe(coord, delta) -> Result<(), OwnerMutationError>` routes and accumulates one observation, then completes split, repair, plateau work and current-target maintenance before ready publication. A typed pre-write refusal returns `Refused`; a typed failure after arming returns `Interrupted` and retains degraded storage. A required fold or user arithmetic panic unwinds without a result and follows the same first-write ownership boundary. Cost includes routing, propagation, actual repair-drain work and plateau maintenance; a new required current-basis fold can add work proportional to the affected basis population.
 
-`from_observations` is `new` + `extend` — replaces `FromIterator`
-(which would require a fictitious `Config::default()`).
-Because each element runs the full `observe()` pipeline, the
-iteration order of the `IntoIterator` matters structurally — see
-[`Extend<(C, O)>` semantics](#extendc-o-semantics) for the full
-discussion.
-
-Cost: $n \times$ `observe` cost (see below).
-
-#### Observation (mutation)
-
-Available when `V: Inspectable`.
-
-```rust
-pub fn observe<O: Observation<V>>(&mut self, coord: C, delta: O);
-```
-
-Pipeline: route → accumulate → propagate → violation check → split →
-rebalance → depth control → budget-guarded eviction.
-
-Cost: $O(d_{\text{geo}} + h_V)$ per call — G-Tree routing
-($O(d_{\text{geo}})$) plus V-Tree propagation & rebalance ($O(h_V)$).
-This is the **core observation cost** without eviction; budget-guarded
-eviction (step 8), when triggered, adds amortised overhead that can
-dominate under sustained budget pressure
-(see §PERF M-3, §PERF M-7.1).
+`GraphOwner::extend_observations(iter)` applies observations in order under one outer interruption boundary. Each inner item finishes repair and maintenance before the next item is read; the iterator is destroyed before ready ownership returns. A later refusal or iterator panic after a committed prefix retains degraded storage.
 
 #### Point query
 
@@ -875,7 +929,7 @@ Cost: $O(\text{depth})$ — equivalently $O(d_{\text{geo}})$, at most $O(N)$.
 > returning a `Cell` — observation-level truth at $O(d_{\text{geo}})$.
 > The **plateau point query** is a floor-key lookup on the `BTreeMap`
 > returned by `plateaus()`:
-> `plateaus.range(..=BasisEdge(coord)).next_back()` — structural
+> `plateaus.range(..=BasisEdge(Endpoint::Value(coord))).next_back()` — structural
 > truth returning a `Plateau` at $O(\log P)$. The two have different
 > costs, return types, and semantics; see §IDEA M-5.6.7 for the full
 > distinction.
@@ -897,7 +951,7 @@ The standard `BTreeMap` query surface is available directly:
 - **Range query:** `plateaus.range(a..b)`
 - **Iteration:** `for (_, p) in &*plateaus`
 - **Length:** `plateaus.len()`
-- **Floor-key lookup:** `plateaus.range(..=BasisEdge(coord)).next_back()`
+- **Floor-key lookup:** `plateaus.range(..=BasisEdge(Endpoint::Value(coord))).next_back()`
 
 #### Range sum
 
@@ -908,8 +962,13 @@ pub fn range_sum<R: RangeBounds<C>>(&self, range: R) -> V;
 ```
 
 Recursive G-Tree descent with pro-rated `g.own` at partial overlaps.
+For nonnegative values, a partial contribution is capped at `g.own`
+when floating conversion would round it above the stored value.
 Accepts `a..b`, `a..=b`, `..b`, `a..`, `..`. Out-of-domain bounds are
-clamped. Empty ranges return `V::zero()`. NaN bounds panic.
+clamped. Empty ranges return `V::zero()`. NaN bounds panic. A required
+partial-range addition that is unavailable panics in every profile with
+`range_sum(): unrepresentable query addition`. This is a read failure and
+does not change graph readiness.
 
 Cost: $O(N)$.
 
@@ -923,13 +982,13 @@ sentinel $2^N$).
 
 $0$ is **always** in the endpoint lattice. The G-root covers
 $[0, 2^N)$ and can never be evicted; the leftmost basis element in
-the DFS therefore always has `BasisEdge(0)`. A freshly constructed
-graph has a single root plateau at `BasisEdge(0)`, and no sequence
+the DFS therefore always has `BasisEdge(Endpoint::Value(0))`. A freshly constructed
+graph has a single root plateau at `BasisEdge(Endpoint::Value(0))`, and no sequence
 of splits or evictions can remove it: splits only add children (whose
 leftmost terminal still starts at $0$), and the merge pass in
-`build_plateaus` preserves `BasisEdge(0)` as the first key since
+`build_plateaus` preserves `BasisEdge(Endpoint::Value(0))` as the first key since
 there is never a left neighbour to absorb it into. Consequently,
-`contour_range(BasisEdge(0), BasisEdge(domain_max))` always
+`contour_range(BasisEdge(Endpoint::Value(0)), BasisEdge(Coordinate::domain_end(N)))` always
 succeeds (full-domain query).
 
 ```rust
@@ -946,13 +1005,49 @@ lattice — the set of plateau basis edges plus the domain sentinel
 `2^N`. Returns `None` if either endpoint is not in the lattice or
 `start >= end`.
 
-The result contains the basis set (§CR.2) plus pre-computed energy
-fields: contour range energy (§CR.6, `Σ basis.sum`), exact energy
-(§CR.13, `range_sum`), plateau energy (`Σ P_j.sum` over constituent
-plateaus, §CR.10.4), and cross-plateau energy (`energy − plateau_energy`,
-§CR.10.4). See the `ContourRange` field table above for full definitions.
+The result contains the basis set (§CR.2), ledger contour energy
+(§CR.6, `Σ basis.sum`) and ledger exact energy (§CR.13, `range_sum`).
+Its overlap fields are `()` because no provider was selected. See the
+`ContourRange` field table above for their provider-enabled meanings.
 
-Cost: $O(N)$ — segment-tree decomposition plus one `range_sum()` pass.
+The ledger basis fold uses checked addition and panics in every profile
+with `contour_range(): unrepresentable basis addition` if a required
+intermediate is unavailable. The exact-energy `range_sum` pass can also
+panic with `range_sum(): unrepresentable query addition`. Without dynamic
+contour tracking, acquiring plateaus can independently refuse an
+unrepresentable on-demand fold. These are read failures; they do not
+change graph readiness. A carrier-free call performs no overlap embedding,
+addition or subtraction.
+
+Cost: $O(N + P)$ for the depth-bounded decomposition and the selected
+plateau range of $P$ entries, plus on-demand plateau rebuild when tracking
+is disabled.
+
+Provider-enabled full calls have these signatures:
+
+```rust
+pub fn contour_range_with_exact<P: ExactOverlapCarrier<V>>(
+    &self, start: BasisEdge<C>, end: BasisEdge<C>, provider: &P,
+) -> Option<ContourRange<C, V, P::Carrier>>
+where V: ExactRealisedAddition;
+pub fn contour_range_with_rounded<P: RoundedOverlapCarrier<V>>(
+    &self, start: BasisEdge<C>, end: BasisEdge<C>, provider: &P,
+) -> Option<ContourRange<C, V, P::Carrier>>;
+```
+
+They embed every selected plateau sum before checked carrier addition,
+then embed the completed ledger energy and subtract in the carrier.
+An unavailable required step panics respectively with
+`contour_range(): unrepresentable overlap embedding`,
+`contour_range(): unrepresentable plateau overlap addition`, or
+`contour_range(): unrepresentable cross overlap subtraction`.
+These are read refusals and leave graph readiness unchanged. `I128Overlap`
+supports unsigned ledgers through `u64`; `F64Overlap` supports built-in
+and signed-wrapper floats. Rounded `F64Overlap` returns NaN for an undefined
+derived result, including infinity minus infinity. A custom rounded provider
+may report unavailability through the same declared failure path. Neither
+an undefined overlap nor an unavailable independent replay implies corrupt
+stored graph state.
 
 ```rust
 pub fn contour_range_energy(
@@ -962,12 +1057,18 @@ pub fn contour_range_energy(
 ) -> Option<ContourRangeEnergy<V>>;
 ```
 
-Energy-only variant — same lattice-endpoint requirement, same $O(N)$
-cost. Returns only the scalar energy fields; the basis set is
+Energy-only variant — same lattice-endpoint requirement, same $O(N + P)$
+cost and delegated arithmetic refusal. Returns only the scalar energy fields; the basis set is
 computed but not exposed. (A dedicated fast path that skips the
 allocation is a natural future optimisation.)
 
-Cost: $O(N)$.
+Cost: $O(N + P)$, plus on-demand plateau rebuild when tracking is disabled.
+
+The corresponding `contour_range_energy_with_exact` and
+`contour_range_energy_with_rounded` methods accept the same provider
+reference and return `Option<ContourRangeEnergy<V, P::Carrier>>`.
+Each delegates to its provider-enabled full call and has the same arithmetic
+failure and undefined-result behavior.
 
 #### Plateau selection
 
@@ -1014,7 +1115,7 @@ semi-internal or internal (with frozen pre-split intensity — see
   `intensity = g.own` (frozen baseline from before the split).
   Both halves have children, so no narrowing occurs.
 
-Expected cost: $\leq 1.44\,H + O(1)$ node visits, where $H$ is the
+Expected cost: $\leq 1.44\thinspace H + O(1)$ node visits, where $H$ is the
 Shannon entropy of the weight distribution. See §THEORY M-4.3 for
 the tight bound and §IDEA M-18.1 for the Fibonacci overhead analysis.
 
@@ -1037,7 +1138,9 @@ emitted.
 `extract_to(K)` limits the BFS to V-Tree depths `0..=K` — layers
 beyond `K` are absent. The resulting `Pewei` carries
 `v_depth_limit: Some(K)` when truncation occurred, `None` otherwise.
-(ADR-M-041, DC-041-1/DC-041-2.)
+(ADR-M-041, DC-041-1/DC-041-2.) An unavailable transition-child fold
+panics with `GvGraph::extract_to(): unrepresentable detached addition`
+through either scalar extraction method.
 
 Cost: $O(L_K + S_K)$ where $L_K$ and $S_K$ are V-entries and
 V-structural nodes at depths $\leq K$. For `extract()`,
@@ -1061,123 +1164,11 @@ wasted structural expansion below the cutoff (ADR-M-041, DC-041-3).
 
 Cost: $O(L_K + S_K)$ total, amortised across `next()` calls.
 
-#### Temporal decay
+#### Temporal decay and maintenance
 
-Available when `V: Attenuatable + Inspectable`.
+`GraphOwner::decay(root, attenuation, q) -> Result<(), OwnerMutationError>` applies subband-adaptive decay to a live G-subtree. `attenuation` is nonnegative, including infinity; `q` is in `[0, 1]`. At zero attenuation, the per-depth factor follows the $0^0 = 1$ convention: with `q = 1`, the subtree root survives while finer values are zeroed (§THEORY M-7.3). The owner completes repair and current-target maintenance before publishing readiness. An invalid parameter returns a typed pre-write refusal; a stale root remains a programmer-error panic before writing (ADR-M-040 D4). An unavailable required fold after arming leaves the owner degraded. The ready graph can be read through `owner.ready()` before choosing a root handle.
 
-```rust
-pub fn decay(&mut self, root: GNodeId, attenuation: f64, q: f64);
-```
-
-Subband-adaptive temporal decay. `root` specifies the G-subtree
-(use `g_root()` for the entire tree).
-
-- `attenuation` — base factor in `[0, ∞]`. Values in `(0, 1)` cause
-  exponential decay, `1.0` is a no-op, values above `1.0` amplify,
-  `0.0` is annihilation (§THEORY M-7.3), `∞` is infinite
-  amplification (mirror of annihilation).
-- `q` — selectivity in `[0, 1]`:
-  - $q = 0$: uniform — all subbands decay at the same rate.
-  - $q > 0$: selective — coarse persists, fine fades faster.
-  - $q = 1$: maximum selectivity.
-
-Per-depth factor (for $\text{att} > 0$):
-
-$$\ln\lambda(d) = \ln(\text{att}) \cdot (1 + q \cdot (2d_\text{local}/D - 1))$$
-
-**Annihilation** ($\text{att} = 0$): the per-depth factor is
-$0^{\text{exponent}}$, using the convention $0^0 = 1$. At $q < 1$
-every exponent is positive, so the entire subtree is zeroed. At
-$q = 1$ the subtree root's exponent is $1 - q = 0$, giving
-$0^0 = 1$ — the root is preserved while all descendants are zeroed.
-This is the _detail flush_ (§THEORY M-7.3): the coarsest codeword
-survives; all refinement must be re-earned.
-
-**Infinite amplification** ($\text{att} = \infty$): the per-depth
-factor is $\infty^{\text{exponent}}$, using the convention
-$\infty^0 = 1$. Mirror of annihilation: at $q < 1$ every exponent is
-positive, so the entire subtree receives $\infty$. At $q = 1$ the
-subtree root's exponent is $1 - q = 0$, giving $\infty^0 = 1$ — the
-root is preserved while all descendants receive $\infty$. The actual
-effect on accumulator values is determined by the `V: Attenuatable`
-implementation (e.g. built-in integers saturate via `as` cast).
-
-Panics if `root` is not live (freed by eviction), `attenuation` is
-negative or NaN, or `q` outside `[0, 1]` or NaN. Does not trigger
-eviction. Invariants (G-I1, V-I1, V-I3) are restored via trailing
-rebalance.
-
-> **Stale-handle panic — rationale and caveats.**
->
-> `decay()` panics on a stale `root`; `gnode_info()` and
-> `is_ancestor_of()` return `None` / `false`. The asymmetry is
-> intentional. `gnode_info()` is a _query_ — asking "does this node
-> still exist?" is a reasonable question with a reasonable answer.
-> `decay()` is a _mutation_ that walks a subtree, recomputes sums,
-> and fixes V-I3 violations across the graph. Decaying a freed
-> subtree is structurally incoherent — there is no meaningful
-> partial result or graceful degradation, so the alternatives are
-> `panic!` or `Result`. Since the caller chose which subtree to
-> decay, a dead root signals a contract violation, and the panic
-> message names the exact stale index to aid diagnosis.
->
-> **Staleness is not always a logic error.** A `GNodeId` obtained
-> from `gnode_info()`, `layers()`, or `BasisElement.gnode_id` can
-> become stale after any mutating call — budget-guarded eviction
-> inside `observe()` (step 8) or an explicit `check_evictions()`
-> can remove the backing G-node while the caller still holds the
-> handle. This is normal operation, not a bug in the caller's logic.
->
-> Certain handles are **structurally safe**:
->
-> - `g_root()` — the root covers $[0, 2^N)$ and can never be
->   evicted. This is the common case for global decay.
-> - `Node.parent` — Shield 3 (structural immunity) guarantees the
->   parent is eviction-immune while any child exists, so a parent
->   handle obtained from a live child is safe until that child is
->   itself evicted.
->
-> Handles to arbitrary deep leaves or subtree roots obtained via
-> introspection carry **no structural guarantee** across mutation
-> boundaries. The recommended defensive pattern:
->
-> ```rust
-> // Liveness check before subtree decay.
-> if graph.gnode_info(subtree_root).is_some() {
->     graph.decay(subtree_root, att, q);
-> }
-> ```
->
-> The check and the decay are not atomic — in principle a concurrent
-> mutation could evict the node between the two calls. However,
-> mutating methods take `&mut self`, so within a single exclusive
-> borrow the check-then-decay sequence is safe — no concurrent
-> mutation can interleave. In architectures where the graph is
-> behind a `Mutex` or `RwLock`, the write-guard must span both calls.
-
-Cost: $O(|G_{\text{subtree}}| + |V| + K \cdot h_V)$ — DFS walk
-to scale own-values ($|G_{\text{subtree}}|$), bottom-up G-sum
-recomputation, V-sum recomputation ($|V|$), and trailing rebalance
-for $K$ violations. For global uniform decay on float types, $K = 0$
-and the cost simplifies to $O(|G|)$; under non-uniform scaling or
-integer types, $K$ may be non-zero (§THEORY M-7.4).
-
-#### Manual eviction
-
-Available when `V: Inspectable`.
-
-```rust
-pub fn check_evictions(&mut self) -> u32;
-```
-
-Evict all eligible candidates (unbounded). Returns the number evicted.
-Trailing rebalance restores V-I3.
-
-Cost per call: $O(E_t + E \cdot (h_V + d_{\text{geo}} + \log P))$
-where $E_t$ is the scan pool (entries past $D_{\text{evict}}$) and
-$E \leq E_t$ is the number actually evicted. Total convergence cost
-(repeated calls until quiescent): $O(|G_0| \cdot h_V)$ with P4
-(§THEORY M-A.7); $O(|G_0| \cdot h_V^2)$ without P4.
+`GraphOwner::maintain() -> Result<u32, OwnerMutationError>` removes current terminal candidates until the committed operating target holds, returning the removal count. Each candidate is selected from the current tree after the preceding removal and repair. Absorption removes its terminal V leaf before depositing its checked value in the G parent; an interruption after a committed removal retains degraded storage. Candidate selection may scan the current tree for every removal, so no fixed-work bound follows from the target. §THEORY M-A.7 leaves the linear-cascade hypothesis open.
 
 #### G-node introspection (ADR-M-036)
 
@@ -1230,7 +1221,10 @@ Rebuilds the full plateau map from scratch via a DFS walk of the
 G-Tree. Returns an owned `BTreeMap`. This is the fallback used by
 `plateaus()` when `dynamic-contour-tracking` is disabled, and is
 also useful for diagnostics and invariant checking against the live
-mirror.
+mirror. An unrepresentable required fold panics with the plateau-build
+payload; the on-demand read does not change graph state. With live
+tracking, an unavailable independent mirror sum is indeterminate;
+independently detected key and geometry mismatches remain violations.
 
 Cost: $O(G + B \log B)$ where $G$ = total G-nodes, $B$ = basis size.
 
@@ -1249,10 +1243,9 @@ Only available with `dynamic-contour-tracking`.
 #### Accessors
 
 ```rust
-// Size and capacity — all O(1) maintained counters.
+// Ready population — maintained counters.
 pub const fn node_count(&self) -> u32;         // total G-nodes
 pub const fn terminal_count(&self) -> u32;     // leaf cells only
-pub const fn budget(&self) -> Option<usize>;   // shorthand for config().budget
 pub fn total_sum(&self) -> V;                  // G-root sum (aggregate of all observations)
 
 // Population by G-node state — scanned, not maintained.
@@ -1261,29 +1254,13 @@ pub fn semi_internal_count(&self) -> u32;      // nodes carrying exactly one G-c
 // Structural history — monotonic totals since construction.
 pub const fn structural_mutation_counts(&self) -> StructuralMutationCounts;
 
-// Configuration.
-pub const fn config(&self) -> &Config<V>;
-
 // Tree handles.
 pub fn g_root(&self) -> GNodeId;
-pub(crate) const fn v_root(&self) -> Option<VSlotPointer>;
 ```
 
-```rust
-// Dynamic depth control.
-pub const fn depth_evict(&self) -> u32;
-pub const fn depth_create(&self) -> u32;
-pub const fn depth_buffer(&self) -> u32;       // D_evict − D_create (fixed)
-pub const fn headroom(&self) -> usize;         // 3^(buffer+1)
-pub const fn soft_limit(&self) -> Option<usize>; // budget − max(headroom, 2(D_c−1)); dynamic (ADR-M-018)
-```
+Committed hard and policy inputs, their effective ceiling, source, binding and current target are read through `GraphOwner::ready_limits()`. It returns `None` when the owner is degraded. The creation depth is validated by `CheckedConfig` before construction and does not change afterward.
 
-`depth_evict` and `depth_create` return the **current** dynamic gate
-values, which start at their `Config` counterparts and may diverge
-after budget-driven depth-gate adjustment (§IDEA M-7.4).
-`depth_buffer` is invariant — fixed at construction.
-
-`semi_internal_count` returns the number of G-nodes carrying exactly one G-child. These are the half-subdivided cells of the observation-receiving contour: the half that was never subdivided still accumulates locally, so the node is a cell in its own right as well as an ancestor. It is the one accessor that scans rather than reads, because splitting, eviction and legacy promotion all move nodes into and out of that state and a counter threaded through every one of those sites would have to be correct at all of them to be trustworthy at any. The scan visits every slot the G-node arena has allocated and filters on occupancy, and freed slots are kept on a free list for reuse rather than released, so it is linear in the arena's slot length — the high-water mark of the live node count — and not in the current population: a graph that has shrunk through eviction still pays for its peak. A configured `budget` is a ceiling on the live count at every step, so it bounds that peak too; without one neither is bounded.
+`semi_internal_count` returns the number of G-nodes carrying exactly one G-child. These are the half-subdivided cells of the observation-receiving contour: the half that was never subdivided still accumulates locally, so the node is a cell in its own right as well as an ancestor. The scan visits every physical G-node slot and filters on occupancy. Reusable slots remain on a free list; retired public-handle slots remain physical and may make the arena's slot length exceed the high-water mark of the live node count. A live-node ceiling alone cannot bound cumulative retirement.
 
 `structural_mutation_counts` returns the monotonic totals specified immediately below. A fresh graph starts at zero, so replacing a graph opens a new counter epoch — callers that report interval deltas snapshot the value right after construction or replacement, otherwise the replacement itself reads as a collapse to zero.
 
@@ -1302,7 +1279,7 @@ pub struct StructuralMutationCounts {
 | Field          | Counts                             | Incremented by                                                                    |
 | -------------- | ---------------------------------- | --------------------------------------------------------------------------------- |
 | `splits`       | child G-nodes created by bisection | every bootstrap or catalytic split, two per bisection                             |
-| `evictions`    | terminal child G-nodes removed     | every tip eviction, budget-guarded inside `observe` or swept by `check_evictions` |
+| `evictions`    | terminal child G-nodes removed     | every terminal removal, including current-target maintenance |
 | `restorations` | missing child G-nodes recreated    | every legacy promotion performed during rebalance, one per recreated child        |
 
 A split is counted per child created rather than per parent bisection, so a bisection that creates both children adds two. Counting the individual structural changes is what makes the totals composable across operations: a caller can add the effect of two calls without reconstructing events from node-state deltas. Restoration is not a bisection — legacy promotion recreates a single missing child and adds one restoration, leaving `splits` untouched.
@@ -1339,12 +1316,12 @@ and observation types are compatible.
 pub trait Coordinate: Copy + PartialOrd + Debug + Default + Send + Sync + 'static {
     const BITS: u32;
     fn zero() -> Self;
-    fn domain_max(n: u32) -> Self;
-    fn midpoint(a: Self, b: Self) -> Self;
-    fn width(start: Self, end: Self) -> Self;
-    fn is_final(start: Self, end: Self, depth: u32, n: u32) -> bool;
+    fn domain_end(n: u32) -> Endpoint<Self>;
+    fn midpoint(lo: Self, depth: u32, n: u32) -> Option<Self>;
+    fn cell_end(lo: Self, depth: u32, n: u32) -> Endpoint<Self>;
+    fn width(start: Self, end: Endpoint<Self>) -> Extent<Self>;
     fn from_u64(v: u64) -> Self;
-    fn next_value(self) -> Self;
+    fn next_value(self) -> Endpoint<Self>;
     fn to_f64(self) -> f64;
     fn is_nan(self) -> bool;
     fn total_cmp(&self, other: &Self) -> std::cmp::Ordering;
@@ -1352,29 +1329,115 @@ pub trait Coordinate: Copy + PartialOrd + Debug + Default + Send + Sync + 'stati
 ```
 
 Provided for `u8`, `u16`, `u32`, `u64`, `u128`, `f32`, `f64`.
-Integer finality: `end − start == 1`. Float finality: `depth == n`.
+`BITS` is storage width for unsigned types and exact dyadic resolution
+for floats (24 for `f32`, 53 for `f64`). A cell is identified by its
+aligned start and geometric depth; finality is `depth == n` for both
+families. `Endpoint::AboveMax` represents the finite exclusive boundary
+above an unsigned maximum, and `Extent::Full` represents its full-domain
+width. Neither tag is valid for a float domain. A full-width unsigned
+graph therefore includes `MAX` as an ordinary coordinate; it is not an
+end sentinel. Float graphs stop at unit cells, even where finer
+floating subdivision would be representable.
 
 #### `Accumulator`
 
-The core bound on `GvGraph<C, V, N>`. Encodes the [Standard property
-profile](idea.md#27-recommended-configurations) (P0–P5, ADR-M-033):
-`zero()` is both the additive identity (P4) and the minimum (P2) of
-the type's non-negative range.
+The core bound on `GvGraph<C, V, N>`. The [Standard property
+profile](idea.md#27-recommended-configurations) (P0–P5, ADR-M-033)
+applies when its nonnegative and exact mathematical premises hold; the
+base trait does not assert those optional laws. IEEE addition is not exactly associative.
+Signed float wrappers admit negative own values but do not inherit
+nonnegative sampling or governance guarantees.
 
 ```rust
 pub trait Accumulator: Copy + PartialOrd + Debug + Default + Send + Sync + 'static {
+    type Consistency: ConsistencyPolicy<Self>;
+    type Addition: AdditionLaw;
+    type Difference: DifferenceLaw;
+    const DOMAIN: ValueDomain;
     fn zero() -> Self;
     fn add(self, other: Self) -> Self;
+    fn checked_add(self, other: Self) -> Option<Self>;
     fn sub(self, other: Self) -> Self;
+    fn checked_sub(self, other: Self) -> Option<Self>;
 }
 ```
 
-Provided for `u8`..`u128`, `f32`, `f64`. Same-type only — cross-type
+Provided for `u8`..`u128`, `f32`, `f64`, `SignedF32` and `SignedF64`.
+Unsigned values select `Exact` and both exact arithmetic laws; primitive floats select their IEEE
+policy and `NonNegative`; signed wrappers select their IEEE policy and
+`Signed`. Both floating families declare `Unspecified` for addition and difference. A custom `Eq` value may select `Exact`; a rounded custom
+value without `Eq` may select `Opaque`, which checks copies but does
+not certify sums. `checked_add` and `checked_sub` must agree with their
+ordinary counterparts whenever they return a value. Cross-type
 arithmetic is handled by `Observation<V>`.
 
-Additional capabilities are gated behind independent sub-traits
-(ADR-M-009 Addendum 3, ADR-M-033). All built-in types implement all
-four sub-traits.
+Every carrier must make equality at zero compatible with addition: whenever a represented `x == V::zero()`, adding `x` to a represented `a` compares equal to `a` when that sum is representable. Terminal eviction uses that equality for its zero-child shortcut. A custom equality that groups a non-identity value with zero violates this value-trait contract.
+
+Every custom accumulator names `Addition` and `Difference` separately. `Unspecified` makes no optional assertion; `ExactCancellativeAddition` asserts the exact-addition law, and `ExactRepresentedDifference` asserts represented difference under that law's premise. `AdditionLaw` and `DifferenceLaw` are sealed library traits; callers choose the provided law types rather than implementing new ones. A carrier may declare exact addition and leave difference unspecified, or make neither declaration. A difference declaration alone does not qualify a stored replacement. Unchanged enclosing structural aggregates may retain their current value under exact addition alone; new aggregates and changed parts require checked current-child folds. Observation plateaus use checked replacement from captured old and current contributions when both laws are declared and all required arithmetic succeeds; otherwise each affected key is freshly folded from its current basis. A successful replacement establishes the mathematical current aggregate even if a different fold order has an unrepresentable intermediate. A required fallback fold can itself refuse and cannot publish a partial aggregate. Numerical consistency policy owns comparison and certificates, not this arithmetic selection.
+
+| Custom carrier | `Consistency` | `Addition` | `Difference` | Present property bounds |
+|---|---|---|---|---|
+| General rounded carrier | `Opaque` | `Unspecified` | `Unspecified` | Neither exact property |
+| Exact addition only | `Opaque` | `ExactCancellativeAddition` | `Unspecified` | `ExactRealisedAddition` only |
+| Exact represented arithmetic | `Opaque` | `ExactCancellativeAddition` | `ExactRepresentedDifference` | Both derived exact properties |
+
+These are independent declarations: choosing `Opaque` does not prevent an exact arithmetic law, and choosing `Exact` as a consistency policy does not supply one. A custom type must justify the full mathematical law it declares, including behavior at its finite boundary.
+
+`ConsistencyPolicy<V>` is sealed and has no public methods. `Exact`,
+`IeeeF32`, `IeeeF64` and `Opaque` are its library selections.
+`ValueDomain` is `NonNegative` or `Signed`. `SignedF32(pub f32)` and
+`SignedF64(pub f64)` are transparent value carriers; signed graphs do
+not acquire the Standard nonnegative governance guarantees.
+
+The checker returns `InvariantReport { violations: Vec<String>,
+assessments: Vec<ConsistencyFinding> }`. Each finding has a predicate
+`site`, arithmetic `context` and `ConsistencyOutcome`: `Equal`,
+`WithinBound`, `Mismatch` or `Indeterminate(String)`. The enum is non-exhaustive, so external matches require a wildcard arm. An unavailable intermediate in an independent reference fold yields an `Indeterminate` finding with its site and arithmetic reason, without adding a violation solely for that failure; it is not a successful certificate. A completed wrong-total comparison or structural or copy failure retains its failure assessment. C11 replays the ledger basis fold; C12 replays checked embedding and subtraction in the selected overlap carrier. Unavailable or undefined carrier reference arithmetic is indeterminate; a completed assessable mismatch is a violation. Callers must inspect both fields. The
+signature is:
+
+```rust
+pub fn check_all_invariants<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
+    graph: &GvGraph<C, V, N>,
+) -> InvariantReport;
+```
+
+`assert_invariants` still returns unit and panics on established
+violations; it prints indeterminate assessments without treating them
+as failures. Count evidence assumes a completed graph mutation;
+same-thread callback mutations use separate count frames. After a caught
+committed mutation panic, partial writes are not rolled back. The owning API moves storage into degraded ownership before its first commit write under every policy. A pre-write refusal preserves ready ownership; a post-write failure retains degraded storage and returns `OwnerMutationError::Interrupted`. An actual unwind returns no result and follows the same ownership boundary. Infallible graph reads, including extraction and layer iteration, require a ready borrow. Retained count data cannot certify a non-ready checker snapshot; the snapshot omits count availability while a commit is armed. A degraded owner exposes neither graph reads nor a restoration operation in 2.0.
+
+A nonnegative repair drain without a stopping theorem refuses at its defensive iteration ceiling with `graph repair refused: incomplete nonnegative repair`; a broken post-contraction parent link refuses with `graph repair refused: structural failure: no grandparent after g-contraction`. The owning caller returns the corresponding typed failure, classified by whether the scope has been armed. A refusal after arming keeps the graph interrupted and its candidate pending. Under exact nonnegative or finite nonnegative IEEE stopping premises, the ceiling is diagnostic and repair continues; signed drains may stop at the ceiling with pending work as a diagnostic, without claiming nonnegative governance. An admitted infinite leaf does not gain the finite stopping theorem. Required structural G and V folds refuse an unavailable intermediate explicitly. Absorption also checks its receiving deposit before writing and returns `RepairFailure::Arithmetic("absorption deposit is not representable")` on an unavailable result; the owner remains ready if no outer operation has committed its first write. An unavailable required G refold after the transfer leaves an armed graph interrupted. A custom exact-law carrier with representation gaps must provide a truthful checked addition; required repair folds and the absorption deposit do not use a wrapping or saturating `add` to bypass that check. Observation stores the value returned by `Observation::accumulate`, which for a same-type observation uses `add`; the prospective whole total is checked separately.
+
+An addressability or arena-capacity refusal reaches the owner as `RepairFailure::Allocation`, distinct from a budget-declined creation. Public mutation paths arm before allocating, so a refused allocation returns an interrupted owning failure with any earlier writes retained. The internal panic adapter uses `graph allocation refused: <reason>`.
+
+A required current G refold checks each child-before-own addition, including the zero operands of absent children, before publishing that node's value and evidence. A required V fold checks current children before publishing the structural node's sum and child cache; newly assembled nodes are initialized before publication. An unavailable required G fold reaches the owning caller as `RepairFailure::Arithmetic`: `Refused` before the first write or `Interrupted` afterward. An unavailable required V or plateau fold instead panics with its declared `graph repair refused: …` payload and returns no result. Earlier armed writes remain in degraded storage. Prospective whole-total validation does not certify every later performed intermediate.
+
+NaN own values and nonnegative-domain copy corruption are violations;
+matching NaN stored aggregates arising from admitted mixed-sign infinite
+arithmetic in a signed graph remain indeterminate. A NaN versus finite
+aggregate copy is a mismatch.
+
+For IEEE values the graph keeps per-derived-value error radii and the
+checked operation count with its history flags. The radius encloses the
+exact combination of currently represented leaves, not the original
+observation stream. Count evidence remains an independent companion;
+its premise may fail or its count may exhaust while a fresh radius still
+supports an assessment. Derived G/V values use private paired storage;
+cached child values and radii occupy private parallel arrays. Plateau
+value and evidence updates use one owner, while the public plateau and
+image shapes remain scalar-valued. `WithinBound` means the compared
+intervals overlap under applicable evidence, not exact scalar equality. Missing,
+unsupported or nonfinite evidence yields `Indeterminate`, never a
+numerical success. Signed cancellation can make an otherwise finite
+bound too broad to certify a useful relation. Exact policies retain
+native checked equality; `Opaque` does not certify sums. Radii and
+evidence storage are internal capabilities: no public bound reader,
+constructor or image extension exposes them. `Debug` and finding text
+may show evidence for diagnosis but are unstable and must not be parsed.
+
+Additional operation capabilities are gated behind independent sub-traits
+(ADR-M-009 Addendum 3, ADR-M-033). Built-in unsigned integers and floats implement all four operation sub-traits. Optional arithmetic properties are separate assertions. The addition and difference traits are derived from declarations, while `NonnegativeOrder` and `BoundedShare` remain direct implementations. Numerical policy never implies an arithmetic law.
 
 #### `Attenuatable`
 
@@ -1407,17 +1470,25 @@ Fractional subdivision — required by `range_sum()`,
 ```rust
 pub trait Proratable: Accumulator {
     fn prorate(self, portion: u64, total: u64) -> Self;
+    fn checked_partition_half(self) -> Option<(Self, Self)>; // provided
     fn scale_by(self, ratio: f64) -> Self;
 }
 ```
 
+`checked_partition_half` returns geometric left and right parts. Its provided form computes `left = prorate(1, 2)` and obtains `right` by checked subtraction. Built-in unsigned values therefore preserve odd units on the right; floats and signed float wrappers return two copies of their existing rounded half. Exact custom overrides return a pair whose realised sum equals the input, with nonnegative parts in a nonnegative domain. Rounded overrides document their subdivision. `None` means the selected operation cannot represent both parts, without ruling out another mathematical partition. No optional arithmetic declaration or consistency policy selects this operation; user arithmetic panics are not caught.
+
+#### Overlap providers
+
+`ExactOverlapCarrier<V>` and `RoundedOverlapCarrier<V>` are public query-local capabilities. They supply a carrier, zero, embedding, checked addition and checked subtraction without a graph-wide association on `Accumulator`. The exact provider requires declared exact realised ledger addition and a carrier sufficient for every admitted plateau and cross-plateau energy. `I128Overlap` serves unsigned ledgers through `u64`; `F64Overlap` serves `f32`, `f64`, `SignedF32` and `SignedF64`. A built-in `u128` ledger can use a sufficiently wide provider implemented on a local type. Provider-enabled contour calls return overlap fields in that carrier; carrier-free calls return `()` in those fields.
+
 #### `Inspectable`
 
 Diagnostic `f64` projection — required by `observe()`, `extract()`,
-`layers()`, `check_evictions()`, `contour_range()`,
-`contour_range_energy()`, and invariant checking. Semantically
+`layers()`, `GraphOwner::maintain()`, `contour_range()`,
+`contour_range_energy()`, and invariant diagnostics. Semantically
 distinct from `Weighable::weight` — this is for human-readable output
-and debug assertions, not correctness-critical sampling weights.
+and value synthesis, not correctness-critical sampling weights or
+consistency comparison.
 
 ```rust
 pub trait Inspectable: Accumulator {
@@ -1426,10 +1497,43 @@ pub trait Inspectable: Accumulator {
 }
 ```
 
+#### `NonnegativeOrder`
+
+An optional assertion that the mathematical domain has a total, addition-compatible order satisfying P0, P2, P4 and P5, every admitted represented value is nonnegative, and realised comparison agrees with that order. The represented set need not be closed under addition. Unsigned built-ins implement it; numerical consistency policy alone does not establish it.
+
+```rust
+pub trait NonnegativeOrder: Accumulator {}
+```
+
+#### `ExactDifference`
+
+Under exact realised addition, `b.checked_sub(a)` returns the unique represented `d` satisfying `a + d = b`, or `None` when no represented solution exists. This property does not add a method or change the `Accumulator` operation. It is derived from `Accumulator::Difference = ExactRepresentedDifference`; a manual implementation is not accepted. The exact-addition premise is separately declared for a replacement operation.
+
+```rust
+pub trait ExactDifference: Accumulator<Difference = ExactRepresentedDifference> {}
+```
+
+#### `ExactRealisedAddition`
+
+The mathematical operation is associative, commutative and cancellative, and `zero()` is its identity even outside the represented set. Realised addition gives the exact mathematical result when representable; checked addition reports other results as unavailable rather than rounding, saturating or wrapping. Regrouped finite folds agree when their required intermediates fit. This property does not assert represented closure, sign, order, a represented difference, exact sharing or current stored aggregates; a fallback fold can still fail. A successful checked replacement requires the separately declared represented-difference law and does not prove that every refold order executes. It is derived from `Accumulator::Addition = ExactCancellativeAddition` and cannot be implemented by hand.
+
+```rust
+pub trait ExactRealisedAddition: Accumulator<Addition = ExactCancellativeAddition> {}
+```
+
+#### `BoundedShare`
+
+For finite nonnegative `x`, `0 <= portion <= total` and `total > 0`, `x.prorate(portion, total)` stays between zero and `x`; so does `x.scale_by(ratio)` for a ratio in `[0, 1]`. This property assumes `NonnegativeOrder` and does not change `Proratable`.
+
+```rust
+pub trait BoundedShare: Proratable + NonnegativeOrder {}
+```
+
 #### `Observation<V>`
 
 ```rust
 pub trait Observation<V: Accumulator>: Copy + Debug + Send + Sync {
+    const ROUNDING_STAGES: Option<u32> = None;
     fn accumulate(current: V, delta: Self) -> V;
 }
 ```
@@ -1437,6 +1541,29 @@ pub trait Observation<V: Accumulator>: Copy + Debug + Send + Sync {
 Blanket impl: every `V: Accumulator` is `Observation<V>` (same-type,
 via `Accumulator::add`). Cross-type impls provided for `f32`/`f64` →
 integer types.
+
+The former `represented_float_increment` hook is removed. Plateau maintenance uses actual stored contributions; rounded or otherwise unqualified observations fold the current basis, so an additive-bridge marker no longer authorizes an incremental radius translation.
+
+For IEEE targets, a declared stage count must cover every additive
+rounding and narrowing stage. Under-declaring it can yield a false
+within-bound assessment. Unknown work withdraws the count-history
+certificate for plateau sums; a current-basis refold may independently
+provide a valid radius without restoring that count history.
+
+`observe()` refuses a negative or unordered prospective own value in
+a nonnegative graph before any write, in every build profile. It also
+checks the prospective whole G total in production fold order and
+refuses an unrepresentable result before the first write, even if the
+receiving own value fits. V entries copy the same represented own
+values; there is no separate V importance carrier to validate. Ordered
+infinity is admitted, but infinity-dependent sum assessments are
+indeterminate. Infinite decay of mixed-sign signed own values can
+produce NaN stored sums; a copy check involving such a sum is likewise
+indeterminate, not an established violation. A signed graph admits
+negative own values and retains negative reconstructed residuals.
+The separate fallible reconstruction
+path for nonnegative rounded spans will refuse uncertified negative
+outputs and silently clamp only certified rounding noise.
 
 #### `ScalableObservation<V>`
 
@@ -1466,24 +1593,33 @@ blanket impl covers all `rand_core::Rng` types.
 
 ### 5.4 Instruments
 
-Four traits partition the API by permission level (ADR-M-009
-Addendum 3):
+The read and mutation instruments are separate capabilities (ADR-M-009 and
+ADR-M-047). `SpatialRead` and `WeightedSampler` are implemented on an
+immutable ready `GvGraph` borrow. `SpatialWrite` and `TemporalDecay` are
+implemented on `GraphOwner`; neither mutation trait inherits `SpatialRead`.
+Their methods return `Result<_, OwnerMutationError>`, so a caller retains the
+owner and checks the ready or degraded state after a failure.
 
-```rust
+```rust,ignore
 pub trait SpatialRead {
     type Coord: Coordinate;
     type Accum: Accumulator;
-
     fn plateaus(&self) -> Cow<'_, BTreeMap<BasisEdge<Self::Coord>, Plateau<Self::Coord, Self::Accum>>>;
     fn get(&self, coord: Self::Coord) -> Cell<Self::Coord, Self::Accum>;
 }
 
-pub trait SpatialWrite: SpatialRead {
-    fn observe<O: Observation<Self::Accum>>(&mut self, coord: Self::Coord, delta: O);
+pub trait SpatialWrite {
+    type Coord: Coordinate;
+    type Accum: Accumulator;
+    fn observe<O: Observation<Self::Accum>>(
+        &mut self, coord: Self::Coord, delta: O,
+    ) -> Result<(), OwnerMutationError>;
 }
 
-pub trait TemporalDecay: SpatialRead {
-    fn decay(&mut self, root: GNodeId, attenuation: f64, q: f64);
+pub trait TemporalDecay {
+    type Accum: Accumulator + Attenuatable;
+    fn decay(&mut self, root: GNodeId, attenuation: f64, q: f64)
+        -> Result<(), OwnerMutationError>;
 }
 
 pub trait WeightedSampler: SpatialRead {
@@ -1491,105 +1627,43 @@ pub trait WeightedSampler: SpatialRead {
 }
 ```
 
-`decay()` was split from `SpatialWrite` into its own `TemporalDecay`
-trait (ADR-M-009 Addendum 3) because it requires `V: Attenuatable` — a
-sub-trait that not all accumulators implement.
+The signatures above summarize the source traits; the generic `SpatialWrite`
+and `WeightedSampler` methods are not object-safe. Decay is a separate trait
+because it requires `Attenuatable`. The owning methods also provide fallible
+ordered bulk insertion, maintenance, and checked limit changes.
 
-`SpatialRead` and `TemporalDecay` are object-safe — every method
-takes only concrete types. `SpatialWrite` and `WeightedSampler` are
-not (generic / `impl Trait` method parameters) — intended for static
-dispatch and capability bounding, not trait objects.
+### 5.5 Trait implementations and bounds
 
-### 5.5 Trait implementations on `GvGraph`
+| Type | Trait | Value bound | Purpose |
+| --- | --- | --- | --- |
+| `GvGraph<C, V, N>` | `SpatialRead` | `Accumulator + Inspectable` | Immutable point and plateau reads |
+| `GvGraph<C, V, N>` | `WeightedSampler` | `Accumulator + Inspectable + Weighable` | Immutable weighted sample |
+| `GraphOwner<C, V, N>` | `SpatialWrite` | `Accumulator + Inspectable` | Fallible observation |
+| `GraphOwner<C, V, N>` | `TemporalDecay` | `Accumulator + Attenuatable + Inspectable` | Fallible decay with attenuation and selectivity |
 
-| Trait             | Bounds on `V`                              | Behaviour                                             |
-| ----------------- | ------------------------------------------ | ----------------------------------------------------- |
-| `Debug`           | `Accumulator`                              | Derived                                               |
-| `Clone`           | `Accumulator`                              | Deep clone of both trees                              |
-| `Extend<(C, O)>`  | `Accumulator + Inspectable`                | `(coord, delta)` pairs — `O: Observation<V>`          |
-| `Send + Sync`     | `Accumulator`                              | By construction — no interior mutability, no `unsafe` |
-| `SpatialRead`     | `Accumulator + Inspectable`                | Delegates to concrete methods                         |
-| `SpatialWrite`    | `Accumulator + Inspectable`                | Delegates to concrete methods                         |
-| `TemporalDecay`   | `Accumulator + Attenuatable + Inspectable` | Delegates to concrete methods                         |
-| `WeightedSampler` | `Accumulator + Inspectable + Weighable`    | Delegates to concrete methods                         |
+Inherent `GvGraph::get` needs only `Accumulator`, and inherent sampling
+needs `Accumulator + Weighable`; the read trait implementations require
+`Inspectable` because their grouped methods include plateau diagnostics.
+Callers needing only a narrower read bound may use the inherent method on a
+ready immutable borrow. Mutation is never available through that borrow.
 
-#### Inherent vs. trait bounds
+#### Ordered bulk observation
 
-The concrete (inherent) methods on `GvGraph` carry **minimal**
-bounds — `get()` needs only `Accumulator`, `sample()` needs
-`Accumulator + Weighable` — while the trait impls carry the
-**union** of their methods' bounds. This creates a visible gap:
+`GraphOwner::extend_observations()` consumes an iterator of `(coord, delta)` pairs in order. Each inner observation completes repair and current-target maintenance before the next item is read. The first commit arms one outer interruption boundary; later refusals, iterator failures and destructor panics retain degraded storage after any committed prefix. A refusal before the first write leaves ready storage intact. The iterator is destroyed before readiness is published. There is no `Extend` implementation or public `from_observations` constructor.
 
-| Method      | Inherent bound              | Trait impl bound                                            | Extra         |
-| ----------- | --------------------------- | ----------------------------------------------------------- | ------------- |
-| `get()`     | `Accumulator`               | `Accumulator + Inspectable` (`SpatialRead`)                 | `Inspectable` |
-| `sample()`  | `Accumulator + Weighable`   | `Accumulator + Inspectable + Weighable` (`WeightedSampler`) | `Inspectable` |
-| `observe()` | `Accumulator + Inspectable` | `Accumulator + Inspectable` (`SpatialWrite`)                | —             |
+Each observation can change routing and terminal candidates, so bulk insertion charges the actual work of each inner operation (§IDEA M-8.3).
 
-The gap is a Rust language constraint, not a design choice.
-A trait impl block must satisfy every method in the trait
-simultaneously; since `SpatialRead` groups `get()` (needs only
-`Accumulator`) with `plateaus()` (needs `Inspectable` for
-diagnostic assertions in the plateau mirror), the impl must carry
-`Inspectable` for both. Splitting `SpatialRead` into `PointQuery`
-
-- `PlateauRead` would narrow the bounds but fragment the capability
-  model — one read capability is cleaner than two micro-traits.
-
-**Practical impact is small.** `Inspectable` is implemented by every
-built-in type (`u8`–`u128`, `f32`, `f64`), and any graph that calls
-`observe()` already requires it. The gap only surfaces for custom
-accumulator types used through read-only or sample-only trait bounds.
-
-**Escape hatch.** Callers who need only `get()` or `sample()` and
-want to avoid pulling in `Inspectable` should call the inherent
-methods directly on `GvGraph<C, V, N>` rather than going through
-trait bounds. This preserves the minimal per-method bounds shown
-in the method index.
-
-> **Implementation note.** The `Inspectable` requirement on
-> `plateaus()` is itself an implementation-level restriction — the
-> dynamic-contour-tracking mirror's debug-assertion path calls
-> `to_f64_approx()` for consistency checks and tracing output; the
-> core accessor (`Cow::Borrowed(&self.plateaus)`) does not need it.
-> A future refactoring that conditions the diagnostic path on a
-> separate bound could close this gap at source, making
-> `SpatialRead`'s impl require only `Accumulator`.
-
-#### `Extend<(C, O)>` semantics
-
-`Extend` is exactly equivalent to calling `observe()` for each
-`(coord, delta)` pair in iterator order — the implementation is a
-plain `for` loop with no deferred or batched structural work. Each
-observation runs the full `observe()` pipeline (accumulate →
-propagate → split → rebalance → evict → plateau normalise), so the
-graph's invariants hold after every element, not just at the end.
-
-No batch optimisation is feasible here: every `observe()` may trigger
-splits that change routing boundaries, rebalances that reshape the
-V-Tree, or evictions that remove nodes entirely. A deferred-work
-scheme would need to route subsequent observations through stale
-receivers — violating §IDEA M-8's per-observation guarantees. The
-cost is therefore $O(n)$ calls to `observe()` with their full
-per-call amortised cost (§IDEA M-8.3), not a cheaper bulk insert.
-
-**Ordering matters structurally, not algebraically.** Because
-`Accumulator::add` is commutative (P0), aggregate values like
-`total_sum()` are permutation-invariant — the same multiset of
-observations always produces the same total. Internal _structure_,
-however, is order-dependent: the sequence determines when thresholds
-are crossed, which nodes split first, which rebalance rotations
-fire, and which eviction candidates are spared (see §IDEA M-12.4
-on sibling-sparing order dependence). Two permutations of the same
-data yield observationally equivalent graphs (same plateaus, same
-`get()` answers) in the common case, but the V-Tree's shape may
-differ — an intentional consequence of the online, adaptive design.
+**Ordering matters.** The sequence determines when thresholds are crossed,
+which nodes split, which rebalances run and which terminal candidates are
+removed (see §IDEA M-12.4). The structure and, for rounded or undeclared
+arithmetic, stored aggregate centers can differ between permutations. No
+permutation-invariant result or identical plateau layout is promised.
 
 **Not implemented:**
 
-- `FromIterator` — would require `Config::default()`.
+- `FromIterator` — construction requires checked configuration.
 - `IntoIterator` — iterate via `plateaus()` instead.
-- `Default` on `Config<V>` or `GvGraph` — domain-dependent parameters.
+- `Default` on `GvGraph` — construction requires checked configuration.
 
 ---
 
@@ -1607,11 +1681,11 @@ these. Listed here for completeness — not part of the public API.
 | `vtree`         | V-Tree insert, remove, depth, propagation                                              |
 | `rebalance`     | Violation detection, promote, contract, resolve                                        |
 | `split`         | `attempt_split` — subdivision logic                                                    |
-| `evict`         | `evict_tip`, `scan_for_candidates`                                                     |
+| `evict`         | `evict_tip`, current-terminal removal                                                     |
 | `observe`       | `observe()` hot-path implementation                                                    |
-| `decay`         | `decay()` implementation                                                               |
+| `decay` | `decay()` implementation |
 | `diagnostic`    | Consolidated audit functions (ADR-M-028)                                               |
-| `graph_budget`  | Budget enforcement, depth-gate adjustment (ADR-M-030)                                  |
+| `graph_budget`  | Checked limit publication and current-terminal maintenance (ADR-M-030)                |
 | `graph_extract` | PEWEI extraction, layer iteration (ADR-M-030)                                          |
 | `graph_plateau` | Plateau mirror maintenance                                                             |
 | `graph_query`   | Sampling, point query, range sum, contour range decomposition (ADR-M-030, ADR-M-037)   |
@@ -1631,10 +1705,15 @@ Two modules are **`pub`** + `#[doc(hidden)]` as testing affordances
 
 ### 7.1 Error handling
 
-Follows `std::collections`: panics for programmer errors (NaN
-coordinates, invalid config), domain clamping for out-of-range
-coordinates, `Option` for empty-tree queries (`sample` returns
-`None` when total intensity is zero). No `Result` types.
+Checked construction returns `ConfigError` for invalid configuration.
+Owning mutation returns `OwnerMutationError`: a refusal before the first
+write keeps ready ownership, while a failure after arming retains degraded
+storage. A true panic or unwind returns no result and likewise cannot
+restore ready ownership after arming. Some required V and plateau folds
+panic with declared payloads in every profile. Read queries use their
+documented `Option`, `Result` or panic contract; for example, `sample`
+returns `None` when total intensity is zero. Out-of-domain point queries
+retain their documented clamping behavior.
 
 ### 7.2 Thread safety
 

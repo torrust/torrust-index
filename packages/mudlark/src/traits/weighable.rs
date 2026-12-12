@@ -19,7 +19,7 @@ use super::Accumulator;
 /// [`Inspectable::to_f64_approx`](super::Inspectable::to_f64_approx)
 /// — `weight()` is a *correctness-critical* projection used for
 /// probability computation, while `to_f64_approx` is a *diagnostic*
-/// projection used for display and debug assertions.
+/// projection used for display.
 ///
 /// # Analogy
 ///
@@ -59,18 +59,12 @@ use super::Accumulator;
 /// `GvGraph`:
 ///
 /// ```
-/// # use torrust_mudlark::{Config, GvGraph, Rng};
-/// # let cfg = Config {
-/// #     split_threshold: 5u64,
-/// #     depth_create: 3,
-/// #     depth_evict: 6,
-/// #     budget: None,
-/// #     alpha_relax: 0.75,
-/// #     bounded_eviction: true,
-/// # };
-/// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-/// g.observe(42, 10u64);
-/// g.observe(200, 5u64);
+/// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+/// # use torrust_mudlark::{CheckedConfig, GvGraph, Rng};
+/// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+/// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+/// g.observe(42, 10u64).unwrap();
+/// g.observe(200, 5u64).unwrap();
 ///
 /// # struct SimpleRng(u64);
 /// # impl Rng for SimpleRng {
@@ -80,7 +74,7 @@ use super::Accumulator;
 /// #     }
 /// # }
 /// let mut rng = SimpleRng(12345);
-/// let cell = g.sample(&mut rng).unwrap();
+/// let cell = g.ready().unwrap().sample(&mut rng).unwrap();
 /// assert!(cell.intensity > 0);
 /// ```
 ///

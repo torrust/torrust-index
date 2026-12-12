@@ -1,8 +1,19 @@
 # ADR-M-006: Generic Parameters
 
+**2.0 qualification:** ADR-M-042 supersedes saturation at a full-width
+unsigned domain end and any inference of geometric depth from width.
+Cells store aligned start and depth; `Endpoint::AboveMax` represents the
+exclusive boundary above `MAX`. ADR-M-043 adds required accumulator
+policy, checked addition and sign-domain declarations.
+
 **Status:** Decided  
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected 2.0 amendment below is implemented; earlier mechanism descriptions are historical.
+
 **Date:** 2026-02-24  
-**Updated:** 2026-03-04  
+**Prior update:** 2026-03-04
+
+**Updated:** 2026-12-06
+
 **Relates to:** [ADR-M-009](009-trait-decomposition.md) (trait
 decomposition, accumulator sub-traits),
 [ADR-M-010](010-observation-generics.md) (Observation generics),
@@ -13,10 +24,8 @@ decomposition, accumulator sub-traits),
 [ADR-M-024](024-decay-semantics.md) (decay semantics),
 [ADR-M-025](025-public-api-surface.md) (public API surface),
 [ADR-M-033](033-v-generic-importance-properties.md) (V generic bounds)  
-**Spec:** §IDEA M-2 (Importance Interface — property hierarchy),
-§IDEA M-3 (Domain), §IDEA M-4.1 (G-Node), §IDEA M-8 (observation flow),
-§IDEA M-8.6 (accumulation configurations), §IDEA M-10.4 (violation-free catalytic
-splits), §IDEA M-12.9.3 (finite-time bound)  
+**Spec:** §IDEA M-2 (Importance Interface — property hierarchy), §IDEA M-3 (Domain), §IDEA M-4.1 (G-Node), §IDEA M-8 (observation flow), §IDEA M-8.6 (accumulation configurations), §IDEA M-10.4 (violation-free catalytic splits), §IDEA M-12.9.2 (scoped fixed-point theorem), §IDEA M-12.9.3 (finite event bound and conditional height estimates)
+
 **API:** [§API M-5.2](../docs/api.md#52-gvgraphc-v-n--the-negative)
 (GvGraph), [§API M-5.1](../docs/api.md#51-configv) (Config),
 [§API M-5.3](../docs/api.md#53-chemistry-contracts) (traits)  
@@ -288,10 +297,7 @@ every `GvGraph<C, V, N>` unconditionally has:
    never produce V-I3 violations — `zero()` is the bottom element
    by construction (§IDEA M-10.4).
 
-2. **Ghost fast path** [P4]. A V-node with `importance == V::zero()`
-   is a ghost; eviction absorption is a no-op ($\nu \oplus a = a$),
-   skipping Steps 3–4 of §IDEA M-12.5. Per-ghost eviction cost is $O(1)$
-   instead of $O(h_V)$ (§IDEA M-12.9.3(B)).
+2. **Ghost numerical fast path** [P4]. A proven zero-identity absorption leaves the receiving value unchanged, allowing the redundant update and numerical ancestor walk to be skipped (§IDEA M-12.9.3(G.1)). This saves numerical work; it does not make the entire eviction O(1), suppress structural coverage or establish a contraction bound. The selected IEEE exact-zero condition is specified in ADR-M-044.
 
 3. **Observe + structural operations.** `observe()`, split,
    rebalance, G-sum propagation, and violation detection all require
@@ -533,8 +539,8 @@ pub struct Config<V: Accumulator> {
 `alpha_relax` and `bounded_eviction` were introduced by
 [ADR-M-017](017-dynamic-depth-control.md) (dynamic depth control) and
 [ADR-M-018](018-hard-budget-guarantee.md) /
-[ADR-M-015](015-eviction-scan-design.md) (hard budget / early-stop
-eviction) respectively. See [§API M-5.1](../docs/api.md#51-configv)
+[ADR-M-015](015-eviction-scan-design.md) (the earlier bounded scan,
+superseded by required maintenance) respectively. See [§API M-5.1](../docs/api.md#51-configv)
 for validation rules.
 
 ## Examples
@@ -603,3 +609,7 @@ tree.decay(tree.g_root(), 0.9, 0.0);  // uniform decay at 0.9×
 - **Observation is a mapping, not an algebra:** `O: Observation<V>`
   has no formal axioms. Users who need different narrowing policies
   implement the trait on newtype wrappers (see ADR-M-011).
+
+## Selected 2.0 amendment
+
+Configuration construction checks the hard-limit kind and policy values before graph allocation. Runtime policy and explicit-hard inputs yield an effective ceiling, its source and a derived operating target. The target API removes `depth_evict`, `alpha_relax` and `bounded_eviction`, replaces unchecked `budget: Option<usize>` and struct literals, and provides checked setters and effective-source readout. Domain validation remains.

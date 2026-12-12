@@ -11,29 +11,52 @@
 
 #[cfg(feature = "dynamic-contour-tracking")]
 use crate::gnode::GState;
-use crate::graph::GvGraph;
+use crate::graph::{GvGraph, MutationScope};
 use crate::handle::VSlotPointer;
-use crate::traits::{Accumulator, Coordinate, Inspectable};
+use crate::traits::consistency::policy_permit;
+use crate::traits::consistency::private::SealedPolicy;
+use crate::traits::{Accumulator, Coordinate, Inspectable, exact_addition_declared};
 use crate::vnode::VKind;
 use crate::{rebalance, vtree};
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static PANIC_AFTER_V_REMOVAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 /// Evict a single terminal G-node via its V-entry (ADR-M-014).
 ///
 /// Performs:
-/// 1. Absorption: `parent.own += child.sum`.
-/// 2. Unlink child from parent (`left = None` or `right = None`).
-/// 3. Update parent's V-entry intensity; propagate V-sums.
-/// 4. Ancestor-walk violation check (ADR-M-003 push pattern).
-/// 5. Update `is_exposed` → propagate `has_evictable`.
-/// 6. Remove V-entry via `vtree_remove_leaf()`.
-/// 7. Deallocate G-node; decrement `node_count`.
+/// 1. Validate both membership identities and capture the old removal path.
+/// 2. Remove the child's V-entry and refold its removal path.
+/// 3. Unlink the G-child and deposit its value into the parent together.
+/// 4. Refresh G sums, then raise the receiving V-entry and its path.
+/// 5. Enqueue receiving and removal dependencies and update flags.
+/// 6. Deallocate the G-child and finish affected plateau maintenance.
+///
+/// The enclosing mutation owns the repair drain and final publication.
 ///
 /// # Panics
 ///
-/// - If the V-entry is not backed by a terminal G-node.
+/// - If the V-entry is not backed by a terminal G-node with matching links.
 /// - If the G-node has no parent (G-root eviction is forbidden).
+/// - If the receiving deposit cannot be represented, before this eviction's
+///   first write. A prior write in an outer batch still leaves it interrupted.
+/// - If a required current G, V or plateau fold cannot be represented after
+///   the transfer begins; the graph remains interrupted.
+#[cfg(test)]
+pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
+    scope: &mut MutationScope<'_, C, V, N>,
+    v_id: VSlotPointer,
+) {
+    try_evict_tip(scope, v_id).unwrap_or_else(|failure| scope.panic_legacy_failure(failure));
+}
+
 #[allow(clippy::too_many_lines)] // Plateau maintenance adds ~40 lines.
-pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(graph: &mut GvGraph<C, V, N>, v_id: VSlotPointer) {
+pub fn try_evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
+    scope: &mut MutationScope<'_, C, V, N>,
+    v_id: VSlotPointer,
+) -> Result<(), rebalance::RepairFailure> {
     let span = tracing::debug_span!(
         "evict_tip",
         v_id = v_id.index(),
@@ -41,16 +64,15 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(grap
         parent = tracing::field::Empty,
     )
     .entered();
+    let graph = &**scope;
 
     // Read the backing G-node from the V-entry.
     let gnode_id = match &graph.vnodes.get(v_id.index()).kind {
-        VKind::Entry { gnode, is_evictable, .. } => {
-            debug_assert!(*is_evictable, "evict_tip: V-entry {} is not evictable", v_id.index());
-            *gnode
-        }
+        VKind::Entry { gnode, .. } => *gnode,
         VKind::Structural { .. } => panic!("evict_tip: V-node {} is structural, not an entry", v_id.index()),
     };
     span.record("gnode", gnode_id.index());
+    let old_repair_candidates = rebalance::snapshot_local_repair_candidates(&graph.vnodes, v_id);
 
     // Safety: G-root must never be evicted.
     assert_ne!(gnode_id, graph.g_root, "evict_tip: cannot evict the G-root");
@@ -61,63 +83,172 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(grap
         .parent
         .expect("evict_tip: terminal G-node must have a parent");
     span.record("parent", parent_id.index());
+    let child = graph.gnodes.get(gnode_id.index());
+    assert!(child.is_terminal(), "evict_tip: backing G-node is not terminal");
+    assert_eq!(child.entry, Some(v_id), "evict_tip: G-node and V-entry identities differ");
+    let parent = graph.gnodes.get(parent_id.index());
+    let child_is_left = if parent.left == Some(gnode_id) {
+        true
+    } else if parent.right == Some(gnode_id) {
+        false
+    } else {
+        panic!(
+            "evict_tip: G-node {} is not a child of parent {}",
+            gnode_id.index(),
+            parent_id.index()
+        );
+    };
+    let parent_entry = parent.entry.expect("evict_tip: parent must have V-entry (has dependents)");
+    assert!(
+        matches!(&graph.vnodes.get(parent_entry.index()).kind, VKind::Entry { gnode, .. } if *gnode == parent_id),
+        "evict_tip: parent G-node and V-entry identities differ"
+    );
 
     // ── 1. Absorption: parent.own += child.sum (ADR-M-014) ────────
-    let child_sum = graph.gnodes.get(gnode_id.index()).sum;
-    let parent_sum_before = graph.gnodes.get(parent_id.index()).sum;
+    let child_pair = graph.gnodes.get(gnode_id.index()).sum_pair();
+    let child_sum = child_pair.parts().0;
+    let old_parent_own = graph.gnodes.get(parent_id.index()).own_value();
+    let parent_pair_before = graph.gnodes.get(parent_id.index()).sum_pair();
+    // A terminal zero is a represented leaf identity. Keep unchanged
+    // parent values, including their IEEE zero sign.
+    let zero_child = child.is_terminal() && child.own_value() == V::zero() && child_sum == V::zero();
+    #[cfg(feature = "dynamic-contour-tracking")]
+    let prior_plateaus = if zero_child || !<V::Consistency as SealedPolicy<V>>::needs_restoration_scan(policy_permit()) {
+        Vec::new()
+    } else {
+        graph.snapshot_absorption_plateaus(parent_id)
+    };
+    let new_parent_own = if zero_child {
+        None
+    } else {
+        let value = old_parent_own
+            .checked_add(child_sum)
+            .ok_or(rebalance::RepairFailure::Arithmetic(
+                "absorption deposit is not representable",
+            ))?;
+        Some(value)
+    };
+    // Capture the removal neighborhood while every old V identity is live.
+    let v_parent = graph.vnodes.get(v_id.index()).parent;
+    let (child_count, change_point, collapse_sibling) = v_parent.map_or((0, None, None), |p| {
+        let count = match &graph.vnodes.get(p.index()).kind {
+            VKind::Structural { children, .. } => children.len(),
+            VKind::Entry { .. } => 0,
+        };
+        match count {
+            3 => (3, Some(p), None),
+            2 => {
+                let sibling = match &graph.vnodes.get(p.index()).kind {
+                    VKind::Structural { children, .. } => {
+                        let (c0, _) = children.get(0);
+                        let (c1, _) = children.get(1);
+                        Some(if c0 == v_id { c1 } else { c0 })
+                    }
+                    VKind::Entry { .. } => None,
+                };
+                (2, graph.vnodes.get(p.index()).parent, sibling)
+            }
+            _ => (count, None, None),
+        }
+    });
+    if let Some(value) = new_parent_own {
+        scope.validate_prospective_own(value)?;
+    }
+    scope.arm();
+    let graph = &mut **scope;
 
-    graph.gnodes.get_mut(parent_id.index()).own = V::add(graph.gnodes.get(parent_id.index()).own, child_sum);
+    // Withdraw the child copy and physically remove its V leaf before
+    // depositing the same value at the receiver. The removal refolds its
+    // old V path in the topology that will receive the parent update.
+    let removed_entry = graph.vnodes.get(v_id.index()).intensity_value();
+    <V::Consistency as SealedPolicy<V>>::entry_change(
+        policy_permit(),
+        &mut graph.consistency_evidence,
+        Some(removed_entry),
+        None,
+    );
+    graph.v_root = vtree::try_vtree_remove_leaf(&mut graph.vnodes, &mut graph.gnodes, v_id, graph.v_root)?;
+    #[cfg(test)]
+    PANIC_AFTER_V_REMOVAL.with(|flag| {
+        if flag.replace(false) {
+            assert!(
+                graph.gnodes.get(parent_id.index()).own_value() == old_parent_own,
+                "receiving own changed before source removal completed"
+            );
+            panic!("interrupted between absorption transfer phases");
+        }
+    });
 
-    // ── 2. Unlink child from parent ─────────────────────────────
+    // Unlink and deposit are adjacent: no designated fold observes both
+    // the source G leaf and its replacement in the parent's own slot.
     {
         let p = graph.gnodes.get_mut(parent_id.index());
-        if p.left == Some(gnode_id) {
+        if child_is_left {
             p.left = None;
-        } else if p.right == Some(gnode_id) {
-            p.right = None;
         } else {
-            panic!(
-                "evict_tip: G-node {} is not a child of parent {}",
-                gnode_id.index(),
-                parent_id.index()
-            );
+            p.right = None;
         }
     }
-
-    // Verify G-sum invariant: parent.sum should be unchanged (ADR-M-014 proof).
-    // Recompute to assert: sum = own_new + remaining_child.sum
-    {
-        let p = graph.gnodes.get(parent_id.index());
-        let left_sum = p.left.map_or_else(V::zero, |l| graph.gnodes.get(l.index()).sum);
-        let right_sum = p.right.map_or_else(V::zero, |r| graph.gnodes.get(r.index()).sum);
-        let recomputed = V::add(p.own, V::add(left_sum, right_sum));
-        debug_assert!(
-            (recomputed.to_f64_approx() - parent_sum_before.to_f64_approx()).abs() < 1e-9,
-            "evict_tip: G-sum invariant violation after absorption: \
-             recomputed={}, expected={}",
-            recomputed.to_f64_approx(),
-            parent_sum_before.to_f64_approx()
-        );
-        // Write it back to ensure exact bit-level correctness.
-        graph.gnodes.get_mut(parent_id.index()).sum = recomputed;
+    if let Some(new_parent_own) = new_parent_own {
+        graph.gnodes.get_mut(parent_id.index()).set_own_value(new_parent_own);
+        // The checked transfer is still one performed addition. Record it
+        // after publication, separately from the paused C07 reference fold.
+        <V::Consistency as SealedPolicy<V>>::record_production_add(policy_permit());
+        <V::Consistency as SealedPolicy<V>>::own(policy_permit(), &mut graph.consistency_evidence, new_parent_own);
     }
 
-    // ── 3. Update parent's V-entry intensity ────────────────────
-    let p_entry_id = graph
-        .gnodes
-        .get(parent_id.index())
-        .entry
-        .expect("evict_tip: parent must have V-entry (has dependents)");
-    {
-        let p_own = graph.gnodes.get(parent_id.index()).own;
-        graph.vnodes.get_mut(p_entry_id.index()).intensity = p_own;
-        vtree::update_parent_cached_intensity(&mut graph.vnodes, p_entry_id, p_own);
-        vtree::propagate_v_sums(&mut graph.vnodes, p_entry_id);
+    // Assess the old aggregate against an independent current-operand order.
+    // An unavailable diagnostic fold cannot invalidate a lawful retention.
+    if !zero_child {
+        let p = graph.gnodes.get(parent_id.index());
+        let tracked = |id: Option<crate::handle::GSlotPointer>| {
+            id.map_or_else(
+                || crate::traits::consistency::Tracked::zero(),
+                |id| graph.gnodes.get(id.index()).sum_pair(),
+            )
+        };
+        let actual = parent_pair_before.after_absorption(old_parent_own, child_pair, p.own_value());
+        let mut report = crate::invariants::InvariantReport::default();
+        crate::invariants::assess_tracked_fold(
+            "C07",
+            [tracked(p.left), tracked(p.right), p.own_pair()],
+            actual,
+            &graph.consistency_evidence,
+            crate::traits::consistency::RelationKind::Absorption,
+            &mut report,
+        );
+        let emit = match report.assessments.last().map(|finding| &finding.outcome) {
+            Some(crate::invariants::ConsistencyOutcome::Equal | crate::invariants::ConsistencyOutcome::WithinBound) => false,
+            Some(crate::invariants::ConsistencyOutcome::Mismatch | crate::invariants::ConsistencyOutcome::Indeterminate(_))
+            | None => true,
+        };
+        if emit || tracing::enabled!(tracing::Level::DEBUG) {
+            crate::invariants::emit_mutation_report(&report, "evict tip");
+        }
+    }
+    if !zero_child && !exact_addition_declared::<V>() {
+        crate::gtree::recompute_g_sums(&mut graph.gnodes, parent_id)?;
+    }
 
-        // ── 4. Ancestor-walk violation check (ADR-M-003 pattern) ──
-        let mut check_id = Some(p_entry_id);
+    // ── Update the receiving V-entry in the resulting topology ──
+    if !zero_child {
+        let p_own = graph.gnodes.get(parent_id.index()).own_value();
+        let old_entry = graph.vnodes.get(parent_entry.index()).intensity_value();
+        <V::Consistency as SealedPolicy<V>>::entry_change(
+            policy_permit(),
+            &mut graph.consistency_evidence,
+            Some(old_entry),
+            Some(p_own),
+        );
+        let parent_own_pair = graph.gnodes.get(parent_id.index()).own_pair();
+        graph.vnodes.get_mut(parent_entry.index()).set_intensity_pair(parent_own_pair);
+        vtree::update_parent_cached_intensity(&mut graph.vnodes, parent_entry, p_own);
+        vtree::propagate_v_sums(&mut graph.vnodes, parent_entry);
+
+        // The receiving path may have stronger entries than before.
+        let mut check_id = Some(parent_entry);
         while let Some(id) = check_id {
-            if rebalance::is_violated(&graph.vnodes, id) {
+            if rebalance::may_need_repair(&graph.vnodes, id) {
                 graph.violations.push(id);
             }
             check_id = graph.vnodes.get(id.index()).parent;
@@ -128,7 +259,7 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(grap
     // Parent may transition Internal → SemiInternal or Terminal.
     {
         let p = graph.gnodes.get(parent_id.index());
-        let parent_is_exposed = p.uncovered_range().is_some();
+        let parent_is_exposed = p.state() != crate::gnode::GState::Internal;
         let parent_is_evictable = p.is_terminal();
         let p_entry_id = p.entry.expect("evict_tip: parent must have V-entry (has dependents)");
         if let VKind::Entry {
@@ -143,44 +274,10 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(grap
         vtree::propagate_evictable_flags(&mut graph.vnodes, p_entry_id);
     }
 
-    // ── 6. Remove V-entry via vtree_remove_leaf() ───────────────
-    // Save the structural change point before removal: the parent
-    // survives in the 3→2 case; in the 2-node collapse case the
-    // parent is destroyed and the grandparent becomes the change point.
-    //
-    // Also capture the surviving sibling in the 2-node collapse case
-    // for source-7 violation checking (§IDEA M-11.11.3).
-    let v_parent = graph.vnodes.get(v_id.index()).parent;
-    let (child_count, change_point, collapse_sibling) = v_parent.map_or((0, None, None), |p| {
-        let count = match &graph.vnodes.get(p.index()).kind {
-            VKind::Structural { children, .. } => children.len(),
-            VKind::Entry { .. } => 0,
-        };
-        match count {
-            3 => (3, Some(p), None), // 3→2: parent survives
-            2 => {
-                // 2-node collapse: find the surviving sibling.
-                let sibling = match &graph.vnodes.get(p.index()).kind {
-                    VKind::Structural { children, .. } => {
-                        // Find the child that is NOT v_id.
-                        let (c0, _) = children.get(0);
-                        let (c1, _) = children.get(1);
-                        if c0 == v_id { Some(c1) } else { Some(c0) }
-                    }
-                    VKind::Entry { .. } => None,
-                };
-                (2, graph.vnodes.get(p.index()).parent, sibling) // collapse: grandparent
-            }
-            _ => (count, None, None),
-        }
-    });
-
-    graph.v_root = vtree::vtree_remove_leaf(&mut graph.vnodes, &mut graph.gnodes, v_id, graph.v_root);
-
     // ── 6b. Leaf-removal violation walk (§IDEA M-11.11.3, source 6) ─────
-    // The intensity decrease propagates to all ancestors; at each
-    // level the decreased ancestor may be a weaker uncle.  Walk
-    // from the change point to the root, checking siblings' children.
+    // The child's intensity was withdrawn before the parent's update.
+    // After structural removal, walk from the change point to the root:
+    // a decreased ancestor may be a weaker uncle to siblings' children.
     if let Some(start) = change_point {
         rebalance::push_leaf_removal_violations(&graph.vnodes, start, &mut graph.violations);
     }
@@ -236,6 +333,10 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(grap
         _ => {}
     }
 
+    if let Some(old) = &old_repair_candidates {
+        rebalance::enqueue_local_repair_candidates(&graph.vnodes, old, &mut graph.violations);
+    }
+
     // ── 6d. Violation source diagnosis ──────────────────────────
     // For any missed violations, analyze exactly why they became
     // violated to identify the missing source.
@@ -259,12 +360,15 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(grap
     #[cfg(feature = "dynamic-contour-tracking")]
     let parent_snapshot = {
         let pg = graph.gnodes.get(parent_id.index());
-        (pg.state(), pg.lo, pg.hi)
+        (pg.state(), pg.lo, pg.end(N))
     };
 
-    graph.gnodes.dealloc(gnode_id.index());
+    graph.gnodes.try_dealloc(gnode_id.index())?;
     graph.node_count -= 1;
-    graph.structural_mutation_counts.evictions = graph.structural_mutation_counts.evictions.saturating_add(1);
+    graph
+        .mutation_diagnostics
+        .structural
+        .record_eviction(&mut graph.mutation_diagnostics.admission);
     // The evicted node was a terminal: −1.
     // If the parent is now terminal (both children gone): +1 → net 0.
     graph.terminal_count -= 1;
@@ -278,6 +382,18 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(grap
         let (parent_state_after, parent_lo, parent_hi) = parent_snapshot;
         plateau_after_evict(graph, gnode_id, parent_id, parent_state_after, parent_lo, parent_hi);
 
+        // The repaired G path can contribute to several plateau keys.
+        // After membership settles, rebuild each surviving key touched
+        // by a path basis member against the fresh G pairs.
+        if !zero_child {
+            if <V::Consistency as SealedPolicy<V>>::needs_restoration_scan(policy_permit()) {
+                let new_own = graph.gnodes.get(parent_id.index()).own_value();
+                graph.reconcile_absorption_plateaus(prior_plateaus, parent_id, old_parent_own, child_pair, new_own);
+            } else if !exact_addition_declared::<V>() {
+                graph.plateau_recompute_sums("POST-EVICT");
+            }
+        }
+
         if tracing::enabled!(tracing::Level::DEBUG) {
             crate::diagnostic::audit_plateau_consistency(
                 graph,
@@ -289,6 +405,18 @@ pub fn evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(grap
             );
         }
     }
+    #[cfg(test)]
+    rebalance::assert_producer_queue_coverage(&graph.vnodes, &graph.violations);
+    #[cfg(test)]
+    {
+        rebalance::note_queue_event(if zero_child { "zero absorption" } else { "nonzero absorption" });
+        rebalance::note_queue_event(if child_count == 3 {
+            "three-to-two removal"
+        } else {
+            "two-child collapse"
+        });
+    }
+    Ok(())
 }
 
 /// Plateau maintenance after evicting a terminal G-node.
@@ -321,7 +449,7 @@ fn plateau_after_evict<C: Coordinate, V: Accumulator + Inspectable, const N: u32
     parent_id: crate::handle::GSlotPointer,
     parent_state_after: GState,
     parent_lo: C,
-    parent_hi: C,
+    parent_hi: crate::Endpoint<C>,
 ) {
     let _span = tracing::debug_span!(
         "plateau_after_evict",
@@ -371,7 +499,7 @@ fn plateau_after_evict<C: Coordinate, V: Accumulator + Inspectable, const N: u32
         // The parent's plateau key (where it wants to live).
         let parent_key = {
             let pg = graph.gnodes.get(parent_id.index());
-            crate::plateau::basis_edge_of(pg)
+            crate::plateau::basis_edge_of(pg, N)
         };
 
         while let Some(anc) = cur {
@@ -460,14 +588,13 @@ fn plateau_after_evict<C: Coordinate, V: Accumulator + Inspectable, const N: u32
     // (which belong *between* them) have been placed — producing a
     // plateau that `build_plateaus`'s strict sorted sweep would
     // never create.
-    let parent_depth = match parent_state_after {
-        GState::Terminal | GState::SemiInternal => crate::gtree::gnode_depth_from_interval(parent_lo, parent_hi, N),
-        GState::Internal => {
-            unreachable!("evict_tip: parent cannot remain Internal after eviction")
-        }
-    };
+    assert!(
+        parent_state_after != GState::Internal,
+        "evicted parent cannot remain internal"
+    );
+    let parent_depth = graph.gnodes.get(parent_id.index()).depth;
 
-    let parent_be = crate::plateau::BasisEdge(parent_lo);
+    let parent_be = crate::plateau::BasisEdge(crate::Endpoint::Value(parent_lo));
 
     // Evacuate right-adjacent same-depth plateaus that could be
     // incorrectly merged with the parent during sorted placement.
@@ -477,7 +604,7 @@ fn plateau_after_evict<C: Coordinate, V: Accumulator + Inspectable, const N: u32
         let right_keys: Vec<crate::plateau::BasisEdge<C>> = graph
             .plateaus
             .range(crate::plateau::BasisEdge(parent_hi)..)
-            .take_while(|(_, p)| p.start.total_cmp(&parent_hi) != std::cmp::Ordering::Greater)
+            .take_while(|(_, p)| crate::Endpoint::Value(p.start).total_cmp(&parent_hi) != std::cmp::Ordering::Greater)
             .filter(|(_, p)| p.depth == parent_depth)
             .map(|(&k, _)| k)
             .collect();
@@ -493,7 +620,7 @@ fn plateau_after_evict<C: Coordinate, V: Accumulator + Inspectable, const N: u32
                 for &m in &members {
                     graph.plateau_basis.remove(m);
                 }
-                graph.plateaus.remove(&rk);
+                graph.remove_plateau_pair(rk);
                 for &m in &members {
                     graph.collect_subtree_basis_elements(m, &mut displaced_extra);
                 }
@@ -505,7 +632,7 @@ fn plateau_after_evict<C: Coordinate, V: Accumulator + Inspectable, const N: u32
             .plateaus
             .range(..parent_be)
             .rev()
-            .take_while(|(_, p)| p.end.total_cmp(&parent_lo) != std::cmp::Ordering::Less)
+            .take_while(|(_, p)| p.end.total_cmp(&crate::Endpoint::Value(parent_lo)) != std::cmp::Ordering::Less)
             .filter(|(_, p)| p.depth == parent_depth)
             .map(|(&k, _)| k)
             .collect();
@@ -521,7 +648,7 @@ fn plateau_after_evict<C: Coordinate, V: Accumulator + Inspectable, const N: u32
                 for &m in &members {
                     graph.plateau_basis.remove(m);
                 }
-                graph.plateaus.remove(&lk);
+                graph.remove_plateau_pair(lk);
                 for &m in &members {
                     graph.collect_subtree_basis_elements(m, &mut displaced_extra);
                 }
@@ -538,47 +665,48 @@ fn plateau_after_evict<C: Coordinate, V: Accumulator + Inspectable, const N: u32
     graph.place_sorted(&mut to_place);
 }
 
-/// Scan the V-Tree for eviction candidates (ADR-M-013, ADR-M-015).
+/// Find the current non-root terminal by greatest V-depth, then ascending cell
+/// start, then shallower geometric depth. The last key defines a complete tie
+/// rule, although distinct terminals at one V-depth cannot share a cell start
+/// in a coherent tree, so it cannot decide a current selection.
 ///
-/// Pre-order DFS from the V-root. Prunes subtrees where
-/// `has_evictable == false`. Collects eligible `VSlotPointer`s:
-/// entries with `depth_V > D_evict`, `is_evictable == true`,
-/// and backing G-node ≠ G-root.
-///
-/// Returns a `Vec<VSlotPointer>` of candidates (Phase 1 of the
-/// two-phase collect-then-evict pattern).
-pub fn scan_for_candidates<C: Coordinate, V: Accumulator, const N: u32>(graph: &GvGraph<C, V, N>) -> Vec<VSlotPointer> {
-    let _span = tracing::trace_span!("scan_for_candidates").entered();
-    let mut candidates = Vec::new();
-    if let Some(v_root) = graph.v_root {
-        scan_dfs(graph, v_root, 0, &mut candidates);
-    }
-    tracing::trace!(candidates = candidates.len(), "scan complete");
-    candidates
+/// The walk carries V-depth instead of populating the depth cache: selection
+/// can refuse before the enclosing mutation's first write (DC-047-1).
+pub fn current_terminal<C: Coordinate, V: Accumulator, const N: u32>(graph: &GvGraph<C, V, N>) -> Option<VSlotPointer> {
+    let root = graph.v_root?;
+    let mut best: Option<(VSlotPointer, u32, C, u32)> = None;
+    current_terminal_dfs(graph, root, 0, &mut best);
+    best.map(|(entry, _, _, _)| entry)
 }
 
-/// Internal DFS worker for `scan_for_candidates`.
-fn scan_dfs<C: Coordinate, V: Accumulator, const N: u32>(
+fn current_terminal_dfs<C: Coordinate, V: Accumulator, const N: u32>(
     graph: &GvGraph<C, V, N>,
-    v_id: VSlotPointer,
+    entry: VSlotPointer,
     depth: u32,
-    candidates: &mut Vec<VSlotPointer>,
+    best: &mut Option<(VSlotPointer, u32, C, u32)>,
 ) {
-    let node = graph.vnodes.get(v_id.index());
-    match &node.kind {
-        VKind::Entry { gnode, is_evictable, .. } => {
-            if depth > graph.live_depth_evict && *is_evictable && *gnode != graph.g_root {
-                candidates.push(v_id);
-            }
-        }
-        VKind::Structural { children, has_evictable } => {
-            // Prune: no evictable entries in this subtree.
-            if !has_evictable {
+    match &graph.vnodes.get(entry.index()).kind {
+        VKind::Entry { gnode, .. } => {
+            if *gnode == graph.g_root {
                 return;
             }
-            for i in 0..children.len() {
-                let (child_id, _) = children.get(i);
-                scan_dfs(graph, child_id, depth + 1, candidates);
+            let node = graph.gnodes.get(gnode.index());
+            if !node.is_terminal() {
+                return;
+            }
+            let preferable = best.as_ref().is_none_or(|(_, prior_depth, prior_start, prior_geom)| {
+                depth > *prior_depth
+                    || (depth == *prior_depth
+                        && (node.lo.total_cmp(prior_start).is_lt()
+                            || (node.lo.total_cmp(prior_start).is_eq() && node.depth < *prior_geom)))
+            });
+            if preferable {
+                *best = Some((entry, depth, node.lo, node.depth));
+            }
+        }
+        VKind::Structural { children, .. } => {
+            for (child, _) in children.iter() {
+                current_terminal_dfs(graph, child, depth + 1, best);
             }
         }
     }

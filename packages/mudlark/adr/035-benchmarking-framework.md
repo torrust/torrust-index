@@ -1,7 +1,11 @@
 # ADR-M-035: Benchmarking Framework
 
 **Status:** Decided  
+**Spec divergence:** Earlier sections preserve implementation and decision context. Workload construction and benchmark runners use checked inputs and owning mutation; the selected budget sizing relation governs current presets.
+
 **Date:** 2026-03-04  
+**Updated:** 2026-12-06
+
 **Relates to:** [ADR-M-018](018-hard-budget-guarantee.md) (hard budget
 guarantee), [ADR-M-019](019-sampling-semantics.md) (sampling semantics),
 [ADR-M-032](032-three-surface-model.md) (three-surface model),
@@ -24,7 +28,7 @@ costs for every public operation:
 | ------------- | -------------------------------- | ---------------------- |
 | `get()`       | $O(\text{depth})$                | §API M-5.2             |
 | `range_sum()` | $O(N)$                           | §API M-5.2             |
-| `sample()`    | $O(1.44\,H + 1.67)$              | §API M-5.2, §IDEA M-18 |
+| `sample()`    | $O(1.44\thinspace H + 1.67)$              | §API M-5.2, §IDEA M-18 |
 | `extract()`   | $O(L + S)$                       | §API M-5.2             |
 | `plateaus()`  | $O(1)$ borrowed / $O(G)$ rebuilt | §API M-5.2             |
 | `observe()`   | $O(\text{depth})$ amortised      | §IDEA M-8              |
@@ -35,7 +39,7 @@ empirically. Without benchmarks we cannot:
 
 1. **Detect regressions.** A refactor that preserves correctness
    (all tests pass) may silently degrade throughput.
-2. **Validate theoretical claims.** The $O(1.44\,H)$ sampling bound
+2. **Validate theoretical claims.** The $O(1.44\thinspace H)$ sampling bound
    and the Fibonacci-rate decay bound are central selling points —
    they should be demonstrated, not just asserted.
 3. **Characterise pathological workloads.** The specification
@@ -201,7 +205,7 @@ eviction.
 
 | Benchmark                     | Plan                 | Config               | Sweep parameter                               |
 | ----------------------------- | -------------------- | -------------------- | --------------------------------------------- |
-| `observe/spread/{n}`          | `.spread(256, 6, n)` | `default_config()`   | $n \in \{100, 1\rm{K}, 10\rm{K}, 100\rm{K}\}$ |
+| `observe/spread/{n}`          | `.spread(256, 6, n)` | `default_config()`   | $n \in \lbrace 100, 1\rm{K}, 10\rm{K}, 100\rm{K}\rbrace$ |
 | `observe/spread_budgeted/{n}` | `.spread(256, 6, n)` | `budget_config(500)` | same                                          |
 | `observe/skewed/{n}`          | `.skewed(256, n)`    | `default_config()`   | same                                          |
 | `observe/deep/{n}`            | `.sweep(256, n)`     | `deep_config()`      | same                                          |
@@ -230,7 +234,7 @@ a known state, then measures the query operation itself.
 
 - `BenchmarkGroup` comparing uniform / skewed / hotspot sampling
   → violin plots directly visualise the entropy-optimal
-  $O(1.44\,H)$ claim (hotspot = low $H$ = fast; uniform = high
+  $O(1.44\thinspace H)$ claim (hotspot = low $H$ = fast; uniform = high
   $H$ = slower).
 - `iter_batched` where fresh graphs are needed per iteration.
 - Per-group `measurement_time` / `sample_size` tuning (queries
@@ -246,7 +250,7 @@ a known state, then measures the query operation itself.
 
 **Criterion features used:**
 
-- `bench_with_input` size sweep $\{100, 1\rm{K}, 10\rm{K}\}$.
+- `bench_with_input` size sweep $\lbrace 100, 1\rm{K}, 10\rm{K}\rbrace$.
 - `extract` vs `layers`: same group, showing allocation overhead.
 
 #### Family 4 — Lifecycle (decay + eviction)
@@ -258,7 +262,7 @@ Each iteration mutates the graph, so `iter_batched` is mandatory.
 | `lifecycle/decay/{size}`        | `.spread(256, 6, size)` | `decay(g_root, 0.95, 0.5)`      | $O(G)$ decay                                             |
 | `lifecycle/eviction/{size}`     | `.spread(256, 6, size)` | `check_evictions()`             | Eviction scan cost                                       |
 | `lifecycle/decay_evict/{size}`  | `.spread(256, 6, size)` | `decay()` + `check_evictions()` | Combined cycle                                           |
-| `lifecycle/decay_selective/{q}` | `.spread(256, 6, 5K)`   | `decay(g_root, 0.95, q)`        | Selectivity sweep: $q \in \{0.0, 0.25, 0.5, 0.75, 1.0\}$ |
+| `lifecycle/decay_selective/{q}` | `.spread(256, 6, 5K)`   | `decay(g_root, 0.95, q)`        | Selectivity sweep: $q \in \lbrace 0.0, 0.25, 0.5, 0.75, 1.0\rbrace$ |
 
 **Criterion features used:**
 
@@ -276,7 +280,7 @@ torrents. Uses the new `random_spray` builder.
 | `spray/cold_start/{n}`     | Fresh graph, `n` random observations, measure total throughput           | Growth-phase: splits dominate, no eviction         |
 | `spray/steady_state/{n}`   | Pre-load to budget (10K warmup), then `n` more random observations       | Steady-state ops/sec at capacity — eviction active |
 | `spray/interleave/{n}`     | Alternating `observe()` + `sample()` at steady state                     | Query latency under mutation pressure              |
-| `spray/scaling/budget/{b}` | Fixed spray (5K), varying budget $b \in \{200, 500, 2\rm{K}, 10\rm{K}\}$ | How tree size affects per-observation cost         |
+| `spray/scaling/budget/{b}` | Fixed spray (5K), varying budget $b \in \lbrace 200, 500, 2\rm{K}, 10\rm{K}\rbrace$ | How tree size affects per-observation cost         |
 
 **Criterion features used:**
 
@@ -495,3 +499,7 @@ RNG stubs are available. No special CI configuration is needed.
   immediate visual feedback without external tooling.
 - Theoretical cost claims in api.md are now empirically verifiable
   and regression-protected.
+
+## Selected 2.0 amendment
+
+Budgeted workloads size an operating target of `N` nodes with a hard limit of at least `2N+1` and distinguish automatic maintenance from an explicit policy contraction. Presets do not depend on a minimum gate gap or a relaxation factor; runners handle owning outcomes.

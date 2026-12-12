@@ -731,7 +731,7 @@ fn everything_combined_n8_aggressive() {
 fn run_across_configs<const N: u32>(plan: &Plan<u64, u64>) {
     use torrust_mudlark::testing::default_config;
 
-    let configs: Vec<(&str, torrust_mudlark::Config<u64>)> = vec![
+    let configs = vec![
         ("default", default_config()),
         ("low_threshold", low_threshold_config()),
         ("cascade", cascade_config()),

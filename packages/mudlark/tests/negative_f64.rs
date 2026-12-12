@@ -3,7 +3,7 @@
 
 #![allow(clippy::print_stderr)]
 
-//! Integration tests for negative `f64` observations.
+//! Domain refusal and signed floating graph behavior.
 //!
 //! `f64` implements `Accumulator` with `zero() = 0.0`, which
 //! satisfies the Standard property profile (P0–P5) only for
@@ -20,116 +20,107 @@
 //! - **Ghost detection** — a node at `intensity = -3.0` is less
 //!   important than `zero()` but is not detected as a ghost.
 //!
-//! # Debug vs release behaviour
+//! # Profile behavior
 //!
-//! `observe()` contains a `debug_assert!` that catches negative
-//! accumulations in debug builds (ADR-M-033).  In debug mode the
-//! tests verify the guard fires; in release mode the guard is
-//! stripped and the tests exercise the downstream semantic breakage
-//! that results from unchecked negative values.
+//! Primitive `f64` refuses a negative prospective own value before any
+//! write in every profile. `SignedF64` admits it, while governance
+//! behavior tests remain release-only because debug assertions can
+//! reject signed tree shapes.
 //!
 //! # Test index
 //!
-//! ## Debug-mode (P2 guard)
+//! ## All-profile domain refusal and debug cancellation
 //!
 //! | Test | Focus |
 //! |------|-------|
-//! | [`debug_first_observation_negative_panics`] | P2 guard fires on negative cold-start observation |
-//! | [`debug_observe_negative_panics_with_p2_message`] | P2 guard fires when accumulation goes negative |
-//! | [`debug_negative_after_splits_panics_before_rebalance`] | P2 guard fires even in a structured tree |
+//! | [`nonnegative_first_observation_refused_before_write`] | Cold-start refusal preserves graph state |
+//! | [`nonnegative_accumulation_refused_before_write`] | Negative prospective own leaves prior value intact |
+//! | [`nonnegative_structured_observation_refused_before_write`] | Structured graph refusal precedes mutation |
+//! | [`nonnegative_nan_refused_before_write`] | NaN own is refused before mutation |
 //! | [`debug_exact_cancellation_to_zero_does_not_panic`] | Exact cancellation to zero is NOT a P2 violation |
 //!
-//! ## Release-mode (downstream breakage)
+//! ## Release-mode signed behavior
 //!
 //! | Test | Focus |
 //! |------|-------|
 //! | [`release_first_observation_negative_goes_below_zero`] | Cold-start negative drives total below zero |
 //! | [`release_observe_negative_delta_goes_below_zero`] | Negative delta after positive drives below zero |
 //! | [`release_exact_cancellation_to_zero`] | Exact cancellation yields zero total |
-//! | [`release_negative_delta_causes_irresolvable_violations`] | Irresolvable V-I3 violations from negative intensity |
+//! | [`signed_negative_delta_keeps_audits_diagnostic`] | Signed negative intensity leaves sum audits diagnostic in both profiles |
 //! | [`release_sample_with_mixed_sign_children`] | Sampling from incoherent probability weights |
 //! | [`release_negative_intensity_not_detected_as_ghost`] | Below-ground intensity not flagged as ghost |
 //! | [`release_catalytic_split_not_violation_free_with_negative_entries`] | Splits not violation-free with negative entries |
 //! | [`release_g_i1_summation_holds_with_negative_deltas`] | G-I1 (algebraic summation) holds regardless of sign |
 //! | [`release_total_sum_is_algebraic_sum_of_deltas`] | `total_sum()` tracks algebraic sum of all deltas |
+//! | [`release_infinite_signed_decay_has_indeterminate_sums`] | Mixed-sign infinities yield indeterminate NaN sums |
 
 mod support;
 
+#[cfg(not(debug_assertions))]
 use std::panic;
 
 #[cfg(not(debug_assertions))]
 use support::FixedRng;
-#[cfg(not(debug_assertions))]
-use torrust_mudlark::Config;
-use torrust_mudlark::GvGraph;
-#[cfg(not(debug_assertions))]
 use torrust_mudlark::invariants::check_all_invariants;
-use torrust_mudlark::testing::f64_default_config;
+use torrust_mudlark::{OwnerMutationError, RepairFailure, SignedF64};
 
-/// Extract a panic payload as a `&str` (covers both `String` and `&str`).
-fn panic_message(payload: &Box<dyn std::any::Any + Send>) -> &str {
-    payload
-        .downcast_ref::<String>()
-        .map(String::as_str)
-        .or_else(|| payload.downcast_ref::<&str>().copied())
-        .unwrap_or("")
+fn signed_owner() -> torrust_mudlark::GraphOwner<u64, SignedF64, 8> {
+    support::checked_owner::<u64, SignedF64, 8>(SignedF64(5.0), 3, None)
 }
 
 // ═══════════════════════════════════════════════════════════════
 // Debug-mode tests: verify the P2 guard fires
 // ═══════════════════════════════════════════════════════════════
 
-/// The `debug_assert!` in `observe()` catches a negative
-/// accumulation when the very first delta is negative (cold start).
+/// A negative cold-start own value is refused before a write.
 #[test]
-#[cfg(debug_assertions)]
-fn debug_first_observation_negative_panics() {
-    let result = panic::catch_unwind(|| {
-        let mut g: GvGraph<u64, f64, 8> = GvGraph::new(f64_default_config());
-        g.observe(42u64, -1.0_f64);
-    });
-
-    let err = result.expect_err("should panic in debug mode");
-    assert!(panic_message(&err).contains("P2 violation"));
+fn nonnegative_first_observation_refused_before_write() {
+    let mut g = support::checked_owner::<u64, f64, 8>(5.0, 3, None);
+    let before = support::ready(&g).total_sum();
+    let before_own = support::ready(&g).get(42u64).intensity;
+    let err = g.observe(42u64, -1.0_f64).expect_err("negative own must be refused");
+    assert_eq!(err, OwnerMutationError::Refused(RepairFailure::InvalidOwn));
+    assert_eq!(support::ready(&g).total_sum(), before);
+    assert_eq!(support::ready(&g).get(42u64).intensity, before_own);
 }
 
-/// The `debug_assert!` in `observe()` catches a negative
-/// accumulation and panics with a "P2 violation" message.
+/// An existing own value remains intact after a refused delta.
 #[test]
-#[cfg(debug_assertions)]
-fn debug_observe_negative_panics_with_p2_message() {
-    let result = panic::catch_unwind(|| {
-        let mut g: GvGraph<u64, f64, 8> = GvGraph::new(f64_default_config());
-        g.observe(42u64, 10.0_f64);
-        // This drives own to -5.0 → P2 violation.
-        g.observe(42u64, -15.0_f64);
-    });
-
-    let err = result.expect_err("should panic in debug mode");
-    let msg = panic_message(&err);
-    assert!(
-        msg.contains("P2 violation"),
-        "expected 'P2 violation' in panic message, got: {msg}",
-    );
+fn nonnegative_accumulation_refused_before_write() {
+    let mut g = support::checked_owner::<u64, f64, 8>(5.0, 3, None);
+    g.observe(42u64, 10.0_f64).expect("signed observation");
+    let before = support::ready(&g).total_sum();
+    let before_own = support::ready(&g).get(42u64).intensity;
+    let err = g.observe(42u64, -15.0_f64).expect_err("negative own must be refused");
+    assert_eq!(err, OwnerMutationError::Refused(RepairFailure::InvalidOwn));
+    assert_eq!(support::ready(&g).total_sum(), before);
+    assert_eq!(support::ready(&g).get(42u64).intensity, before_own);
 }
 
-/// The guard fires even in a structured tree — the rebalancer
-/// never gets a chance to see the negative intensity.
+/// A structured tree refuses a negative own before mutation.
 #[test]
-#[cfg(debug_assertions)]
-fn debug_negative_after_splits_panics_before_rebalance() {
-    let result = panic::catch_unwind(|| {
-        let mut g: GvGraph<u64, f64, 8> = GvGraph::new(f64_default_config());
-        for _ in 0..20 {
-            g.observe(42u64, 10.0_f64);
-        }
-        g.observe(200u64, 1.0_f64);
-        // Drives coord 200 to -4.0 → guard fires.
-        g.observe(200u64, -5.0_f64);
-    });
+fn nonnegative_structured_observation_refused_before_write() {
+    let mut g = support::checked_owner::<u64, f64, 8>(5.0, 3, None);
+    for _ in 0..20 {
+        g.observe(42u64, 10.0_f64).expect("signed observation");
+    }
+    g.observe(200u64, 1.0_f64).expect("signed observation");
+    let before = support::ready(&g).total_sum();
+    let before_own = support::ready(&g).get(200u64).intensity;
+    let err = g.observe(200u64, -5.0_f64).expect_err("negative own must be refused");
+    assert_eq!(err, OwnerMutationError::Refused(RepairFailure::InvalidOwn));
+    assert_eq!(support::ready(&g).total_sum(), before);
+    assert_eq!(support::ready(&g).get(200u64).intensity, before_own);
+}
 
-    let err = result.expect_err("should panic in debug mode");
-    assert!(panic_message(&err).contains("P2 violation"));
+#[test]
+fn nonnegative_nan_refused_before_write() {
+    let mut g = support::checked_owner::<u64, f64, 8>(5.0, 3, None);
+    let before_own = support::ready(&g).get(42u64).intensity;
+    let err = g.observe(42u64, f64::NAN).expect_err("NaN own must be refused");
+    assert_eq!(err, OwnerMutationError::Refused(RepairFailure::InvalidOwn));
+    assert_eq!(support::ready(&g).total_sum(), 0.0);
+    assert_eq!(support::ready(&g).get(42u64).intensity, before_own);
 }
 
 /// Exact cancellation to zero is NOT a P2 violation:
@@ -140,11 +131,11 @@ fn debug_negative_after_splits_panics_before_rebalance() {
 #[test]
 #[cfg(debug_assertions)]
 fn debug_exact_cancellation_to_zero_does_not_panic() {
-    let mut g: GvGraph<u64, f64, 8> = GvGraph::new(f64_default_config());
-    g.observe(42u64, 4.0_f64);
-    g.observe(42u64, -4.0_f64);
+    let mut g = support::checked_owner::<u64, f64, 8>(5.0, 3, None);
+    g.observe(42u64, 4.0_f64).expect("signed observation");
+    g.observe(42u64, -4.0_f64).expect("signed observation");
 
-    let cell = g.get(42u64);
+    let cell = support::ready(&g).get(42u64);
     assert!(
         cell.intensity.abs() < f64::EPSILON,
         "intensity should be ~0.0, got: {}",
@@ -153,8 +144,7 @@ fn debug_exact_cancellation_to_zero_does_not_panic() {
 }
 
 // ═══════════════════════════════════════════════════════════════
-// Release-mode tests: the guard is stripped — exercise downstream
-// semantic breakage
+// Release-mode tests of admitted signed values and governance limits.
 // ═══════════════════════════════════════════════════════════════
 
 /// Cold start: the very first observation is negative, driving
@@ -162,78 +152,71 @@ fn debug_exact_cancellation_to_zero_does_not_panic() {
 #[test]
 #[cfg(not(debug_assertions))]
 fn release_first_observation_negative_goes_below_zero() {
-    let mut g: GvGraph<u64, f64, 8> = GvGraph::new(f64_default_config());
-    g.observe(42u64, -5.0_f64);
+    let mut g = signed_owner();
+    g.observe(42u64, SignedF64(-5.0)).expect("signed observation");
 
-    assert!(g.total_sum() < 0.0, "total_sum should be negative: {}", g.total_sum());
-    let cell = g.get(42u64);
-    assert!(cell.intensity < 0.0, "intensity should be negative: {}", cell.intensity);
+    assert!(
+        support::ready(&g).total_sum().0 < 0.0,
+        "total_sum should be negative: {:?}",
+        support::ready(&g).total_sum()
+    );
+    let cell = support::ready(&g).get(42u64);
+    assert!(cell.intensity.0 < 0.0, "intensity should be negative: {:?}", cell.intensity);
 }
 
 /// Negative delta drives the accumulator below zero.
 #[test]
 #[cfg(not(debug_assertions))]
 fn release_observe_negative_delta_goes_below_zero() {
-    let mut g: GvGraph<u64, f64, 8> = GvGraph::new(f64_default_config());
+    let mut g = signed_owner();
 
-    g.observe(42u64, 10.0_f64);
-    assert!((g.total_sum() - 10.0).abs() < f64::EPSILON);
+    g.observe(42u64, SignedF64(10.0)).expect("signed observation");
+    assert!((support::ready(&g).total_sum().0 - 10.0).abs() < f64::EPSILON);
 
-    g.observe(42u64, -15.0_f64);
-    assert!(g.total_sum() < 0.0, "total_sum should be negative: {}", g.total_sum());
+    g.observe(42u64, SignedF64(-15.0)).expect("signed observation");
+    assert!(
+        support::ready(&g).total_sum().0 < 0.0,
+        "total_sum should be negative: {:?}",
+        support::ready(&g).total_sum()
+    );
 }
 
 /// Exact cancellation: positive then equal negate yields zero.
 #[test]
 #[cfg(not(debug_assertions))]
 fn release_exact_cancellation_to_zero() {
-    let mut g: GvGraph<u64, f64, 8> = GvGraph::new(f64_default_config());
-    g.observe(42u64, 10.0_f64);
-    g.observe(42u64, -10.0_f64);
+    let mut g = signed_owner();
+    g.observe(42u64, SignedF64(10.0)).expect("signed observation");
+    g.observe(42u64, SignedF64(-10.0)).expect("signed observation");
 
     assert!(
-        g.total_sum().abs() < f64::EPSILON,
+        support::ready(&g).total_sum().0.abs() < f64::EPSILON,
         "total_sum should be ~0.0 after exact cancellation: {}",
-        g.total_sum()
+        support::ready(&g).total_sum().0
     );
 }
 
-/// After building structure, a negative delta can create
-/// irresolvable V-I3 violations — the rebalancer's safety net
-/// panics with "residual violations".
+/// A negative delta after building structure leaves signed sum audits
+/// diagnostic in both profiles, even when repair removes every ordering residual.
 #[test]
-#[cfg(not(debug_assertions))]
-fn release_negative_delta_causes_irresolvable_violations() {
-    let result = panic::catch_unwind(|| {
-        let mut g: GvGraph<u64, f64, 8> = GvGraph::new(f64_default_config());
-        for _ in 0..20 {
-            g.observe(42u64, 10.0_f64);
-        }
-        g.observe(200u64, 1.0_f64);
-        g.observe(200u64, -5.0_f64);
-        g
-    });
-
-    match result {
-        Err(payload) => {
-            assert!(
-                panic_message(&payload).contains("residual violations"),
-                "unexpected panic: {}",
-                panic_message(&payload)
-            );
-        }
-        Ok(g) => {
-            let errors = check_all_invariants(&g);
-            if !errors.is_empty() {
-                let has_v_i3 = errors.iter().any(|e| e.contains("V-I3"));
-                eprintln!(
-                    "Invariant violations (expected): {} total, \
-                     V-I3 present: {has_v_i3}",
-                    errors.len()
-                );
-            }
-        }
+fn signed_negative_delta_keeps_audits_diagnostic() {
+    let mut g = signed_owner();
+    for _ in 0..20 {
+        g.observe(42u64, SignedF64(10.0)).expect("signed observation");
     }
+    g.observe(200u64, SignedF64(1.0)).expect("signed observation");
+    g.observe(200u64, SignedF64(-5.0)).expect("signed observation");
+    let report = check_all_invariants(support::ready(&g));
+    assert!(
+        report.assessments.iter().any(|finding| {
+            finding.site == "C01" && matches!(finding.outcome, torrust_mudlark::ConsistencyOutcome::Indeterminate(_))
+        }),
+        "signed sum assessment must remain diagnostic: {report:?}"
+    );
+    assert!(
+        report.violations.iter().all(|violation| !violation.starts_with("C01:")),
+        "signed sum assessment must not claim a violation: {report:?}"
+    );
 }
 
 /// Negative deltas can cause the rebalancer to panic, or — if the
@@ -242,21 +225,15 @@ fn release_negative_delta_causes_irresolvable_violations() {
 #[test]
 #[cfg(not(debug_assertions))]
 fn release_sample_with_mixed_sign_children() {
-    let cfg = Config {
-        split_threshold: 2.0_f64,
-        depth_create: 3,
-        depth_evict: 6,
-        budget: None,
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    };
+    let threshold = SignedF64(2.0);
+    let depth = 3;
 
     let result = panic::catch_unwind(|| {
-        let mut g: GvGraph<u64, f64, 8> = GvGraph::new(cfg);
+        let mut g = support::checked_owner::<u64, SignedF64, 8>(threshold, depth, None);
         for i in 0..30 {
-            g.observe(i * 8, 5.0_f64);
+            g.observe(i * 8, SignedF64(5.0)).expect("signed observation");
         }
-        g.observe(0u64, -100.0_f64);
+        g.observe(0u64, SignedF64(-100.0)).expect("signed observation");
         g
     });
 
@@ -265,16 +242,16 @@ fn release_sample_with_mixed_sign_children() {
             // Rebalancer panicked — expected.
         }
         Ok(g) => {
-            let total = g.total_sum();
-            if total > 0.0 {
-                let cell = g.sample(&mut FixedRng(0.5));
+            let total = support::ready(&g).total_sum();
+            if total.0 > 0.0 {
+                let cell = support::ready(&g).sample(&mut FixedRng(0.5));
                 assert!(cell.is_some(), "sample should return Some when total > 0");
-            } else if total == 0.0 {
-                assert!(g.sample(&mut FixedRng(0.5)).is_none());
+            } else if total.0 == 0.0 {
+                assert!(support::ready(&g).sample(&mut FixedRng(0.5)).is_none());
             } else {
                 // Negative total — sample() only checks `== zero()`,
                 // not `< zero()`.  It may run without panicking.
-                let _ = g.sample(&mut FixedRng(0.5));
+                let _ = support::ready(&g).sample(&mut FixedRng(0.5));
             }
         }
     }
@@ -285,14 +262,14 @@ fn release_sample_with_mixed_sign_children() {
 #[test]
 #[cfg(not(debug_assertions))]
 fn release_negative_intensity_not_detected_as_ghost() {
-    let mut g: GvGraph<u64, f64, 8> = GvGraph::new(f64_default_config());
+    let mut g = signed_owner();
 
-    g.observe(42u64, 3.0_f64);
-    g.observe(42u64, -6.0_f64);
+    g.observe(42u64, SignedF64(3.0)).expect("signed observation");
+    g.observe(42u64, SignedF64(-6.0)).expect("signed observation");
 
-    let cell = g.get(42u64);
-    assert!(cell.intensity < 0.0);
-    assert!(g.total_sum() < 0.0);
+    let cell = support::ready(&g).get(42u64);
+    assert!(cell.intensity.0 < 0.0);
+    assert!(support::ready(&g).total_sum().0 < 0.0);
 }
 
 /// New `zero()` entries from splits can outrank existing negative
@@ -300,33 +277,27 @@ fn release_negative_intensity_not_detected_as_ghost() {
 #[test]
 #[cfg(not(debug_assertions))]
 fn release_catalytic_split_not_violation_free_with_negative_entries() {
-    let cfg = Config {
-        split_threshold: 3.0_f64,
-        depth_create: 4,
-        depth_evict: 8,
-        budget: None,
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    };
-    let mut g: GvGraph<u64, f64, 8> = GvGraph::new(cfg);
+    let threshold = SignedF64(3.0);
+    let depth = 4;
+    let mut g = support::checked_owner::<u64, SignedF64, 8>(threshold, depth, None);
 
     for i in 0..20 {
-        g.observe(i * 12, 4.0_f64);
+        g.observe(i * 12, SignedF64(4.0)).expect("signed observation");
     }
     for i in 0..5 {
-        g.observe(i * 12, -10.0_f64);
+        g.observe(i * 12, SignedF64(-10.0)).expect("signed observation");
     }
     for _ in 0..10 {
-        g.observe(250u64, 5.0_f64);
+        g.observe(250u64, SignedF64(5.0)).expect("signed observation");
     }
 
-    let errors = check_all_invariants(&g);
-    if !errors.is_empty() {
-        let v_i3_count = errors.iter().filter(|e| e.contains("V-I3")).count();
+    let errors = check_all_invariants(support::ready(&g));
+    if !errors.violations.is_empty() {
+        let v_i3_count = errors.violations.iter().filter(|e| e.contains("V-I3")).count();
         eprintln!(
             "Invariant violations after negative-then-split: {} total, \
              {v_i3_count} V-I3",
-            errors.len()
+            errors.violations.len()
         );
     }
 }
@@ -337,34 +308,54 @@ fn release_catalytic_split_not_violation_free_with_negative_entries() {
 #[test]
 #[cfg(not(debug_assertions))]
 fn release_g_i1_summation_holds_with_negative_deltas() {
-    let mut g: GvGraph<u64, f64, 8> = GvGraph::new(f64_default_config());
+    let mut g = signed_owner();
 
     for i in 0..50 {
         let delta = if i % 3 == 0 { -2.0_f64 } else { 3.0_f64 };
-        g.observe((i * 5) % 256, delta);
+        g.observe((i * 5) % 256, SignedF64(delta)).expect("signed observation");
     }
 
-    let errors = check_all_invariants(&g);
-    let g_i1_errors: Vec<_> = errors.iter().filter(|e| e.contains("G-I1")).collect();
-    assert!(g_i1_errors.is_empty(), "G-I1 should hold regardless of sign: {g_i1_errors:?}");
+    let errors = check_all_invariants(support::ready(&g));
+    let mut g_i1 = errors.assessments.iter().filter(|finding| finding.site == "C01");
+    assert!(g_i1.clone().next().is_some(), "expected a C01 assessment");
+    assert!(g_i1.all(|finding| matches!(finding.outcome, torrust_mudlark::ConsistencyOutcome::Indeterminate(_))));
 }
 
 /// Total sum tracks the algebraic sum of all deltas.
 #[test]
 #[cfg(not(debug_assertions))]
 fn release_total_sum_is_algebraic_sum_of_deltas() {
-    let mut g: GvGraph<u64, f64, 8> = GvGraph::new(f64_default_config());
+    let mut g = signed_owner();
 
     let deltas = [10.0, -3.0, 7.0, -15.0, 1.0, 4.0, -2.0];
     let expected: f64 = deltas.iter().sum();
 
     for (i, &d) in deltas.iter().enumerate() {
-        g.observe((i as u64) * 30, d);
+        g.observe((i as u64) * 30, SignedF64(d)).expect("signed observation");
     }
 
     assert!(
-        (g.total_sum() - expected).abs() < 1e-9,
-        "total_sum {} != expected {expected}",
-        g.total_sum()
+        (support::ready(&g).total_sum().0 - expected).abs() < 1e-9,
+        "total_sum {:?} != expected {expected}",
+        support::ready(&g).total_sum()
     );
+}
+
+#[test]
+#[cfg(not(debug_assertions))]
+fn release_infinite_signed_decay_has_indeterminate_sums() {
+    let mut g = support::checked_owner::<u64, SignedF64, 8>(SignedF64(0.5), 3, None);
+    g.observe(10, SignedF64(1.0)).expect("signed observation");
+    g.observe(200, SignedF64(-1.0)).expect("signed observation");
+    g.decay(support::ready(&g).g_root(), f64::INFINITY, 0.0)
+        .expect("signed decay");
+    let report = check_all_invariants(support::ready(&g));
+    assert!(
+        report
+            .assessments
+            .iter()
+            .any(|finding| finding.site == "C01"
+                && matches!(finding.outcome, torrust_mudlark::ConsistencyOutcome::Indeterminate(_)))
+    );
+    assert!(!report.violations.iter().any(|violation| violation.contains("C01")));
 }

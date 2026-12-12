@@ -55,8 +55,8 @@ use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use torrust_mudlark::invariants::assert_invariants;
-use torrust_mudlark::testing::{default_config, plan_range_tree, range_tree_config, run};
-use torrust_mudlark::{Config, GNodeId, GState, GvGraph};
+use torrust_mudlark::testing::{plan_range_tree, range_tree_config, run};
+use torrust_mudlark::{GNodeId, GState, GvGraph};
 
 // ── Helpers ─────────────────────────────────────────────────────
 
@@ -67,42 +67,34 @@ fn build_range_tree() -> GvGraph<u64, u64, 8> {
 
 /// Build a split tree: low split threshold to force internal nodes.
 fn build_split_tree() -> GvGraph<u64, u64, 8> {
-    let mut g = GvGraph::<u64, u64, 8>::new(range_tree_config());
+    let mut owner = support::checked_owner::<u64, u64, 8>(1, 3, None);
     // Spread observations to create several splits.
     for coord in [16u64, 48, 80, 112, 144, 176, 208, 240] {
-        g.observe(coord, 10u64);
-        g.observe(coord, 10u64);
+        owner.observe(coord, 10u64).expect("observation succeeds");
+        owner.observe(coord, 10u64).expect("observation succeeds");
     }
-    assert_invariants(&g);
-    g
-}
-
-/// Config for dead-handle / stale-handle tests: θ=1, budget=100.
-const fn dead_handle_config() -> Config<u64> {
-    Config {
-        budget: Some(100),
-        ..range_tree_config()
-    }
+    assert_invariants(support::ready(&owner));
+    support::ready(&owner).clone()
 }
 
 /// Build a graph with some initial nodes, then force evictions so
 /// that some of the initial handles become dead.  Returns the graph
 /// and the set of initially-captured `GNodeId`s.
 fn build_with_dead_handles() -> (GvGraph<u64, u64, 8>, Vec<GNodeId>) {
-    let mut g = GvGraph::<u64, u64, 8>::new(dead_handle_config());
+    let mut owner = support::checked_owner::<u64, u64, 8>(1, 3, Some(100));
 
     // Create initial structure.
-    g.observe(42u64, 10u64);
-    g.observe(42u64, 10u64);
-    let initial_ids: Vec<GNodeId> = g.layers().map(|(_, n)| n.gnode_id).collect();
+    owner.observe(42u64, 10u64).expect("observation succeeds");
+    owner.observe(42u64, 10u64).expect("observation succeeds");
+    let initial_ids: Vec<GNodeId> = support::ready(&owner).layers().map(|(_, n)| n.gnode_id).collect();
 
     // Hammer a different area to force evictions.
     for i in 0..50u64 {
-        g.observe(200 + (i % 4), 5u64);
+        owner.observe(200 + (i % 4), 5u64).expect("observation succeeds");
     }
-    assert_invariants(&g);
+    assert_invariants(support::ready(&owner));
 
-    (g, initial_ids)
+    (support::ready(&owner).clone(), initial_ids)
 }
 
 // ── D1: Node.gnode_id ───────────────────────────────────────────
@@ -129,7 +121,8 @@ fn node_carries_gnode_id() {
 
 #[test]
 fn node_gnode_id_empty_tree() {
-    let g = GvGraph::<u64, u64, 8>::new(default_config());
+    let owner = support::checked_owner::<u64, u64, 8>(5, 3, None);
+    let g = support::ready(&owner);
     let entries: Vec<_> = g.layers().collect();
     assert_eq!(entries.len(), 1);
     let (_layer, node) = &entries[0];
@@ -146,7 +139,7 @@ fn gnode_info_live_node() {
 
     let info = g.gnode_info(root).expect("root should be live");
     assert_eq!(info.start, 0);
-    assert_eq!(info.end, 256); // 2^8
+    assert_eq!(info.end, torrust_mudlark::Endpoint::Value(256)); // 2^8
     assert_eq!(info.depth, 0);
 }
 
@@ -164,7 +157,7 @@ fn gnode_info_children_consistent() {
     for (_layer, node) in g.layers() {
         let info = g.gnode_info(node.gnode_id).unwrap();
         let children = g.gnode_children(node.gnode_id).unwrap();
-        let midpoint = u64::midpoint(info.start, info.end);
+        let midpoint = <u64 as torrust_mudlark::Coordinate>::midpoint(info.start, info.depth, 8);
 
         // If there's a left child, its parent should point back.
         if let Some(left_id) = children.left {
@@ -178,7 +171,10 @@ fn gnode_info_children_consistent() {
             );
             // Left child's interval should be [start, midpoint).
             assert_eq!(left_info.start, info.start);
-            assert_eq!(left_info.end, midpoint);
+            assert_eq!(
+                left_info.end,
+                torrust_mudlark::Endpoint::Value(midpoint.expect("parent has a midpoint"))
+            );
         }
 
         // If there's a right child, its parent should point back.
@@ -192,7 +188,7 @@ fn gnode_info_children_consistent() {
                 right_info.parent,
             );
             // Right child's interval should be [midpoint, end).
-            assert_eq!(right_info.start, midpoint);
+            assert_eq!(right_info.start, midpoint.expect("parent has a midpoint"));
             assert_eq!(right_info.end, info.end);
         }
 

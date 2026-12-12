@@ -59,16 +59,16 @@ fn assert_clean_rebalance(
     violations: &mut Vec<crate::handle::VSlotPointer>,
 ) {
     let mut gnodes = make_dummy_gnodes();
-    let root_intensity_before = vnodes.get(root.index()).intensity;
+    let root_intensity_before = vnodes.get(root.index()).intensity_value();
 
-    rebalance(vnodes, &mut gnodes, violations, u32::MAX);
+    rebalance(vnodes, &mut gnodes, violations, u32::MAX, 8);
 
     assert!(
         find_violated_nodes(vnodes).is_empty(),
         "all violations should be resolved after rebalance",
     );
     assert_eq!(
-        vnodes.get(root.index()).intensity,
+        vnodes.get(root.index()).intensity_value(),
         root_intensity_before,
         "root intensity must be preserved across rebalance",
     );

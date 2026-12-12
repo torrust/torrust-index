@@ -7,7 +7,7 @@ use torrust_mudlark::invariants::assert_invariants;
 use torrust_mudlark::testing::*;
 
 use crate::init_tracing;
-use crate::support::TestRng;
+use crate::support::{self, TestRng};
 
 #[test]
 fn mirror_spray_cold_start() {
@@ -23,11 +23,12 @@ fn mirror_spray_steady_state() {
 
     let warmup = Plan::<u64, u64>::new().random_spray(42, 256, 6, 750);
     let spray = Plan::<u64, u64>::new().random_spray(99, 256, 6, 750);
-    let mut g = run_checked::<u64, u64, 8>(budget_config(500), &warmup, 75);
+    let mut g = support::checked_owner::<u64, u64, 8>(5, 3, Some(500));
+    g.extend_observations(warmup.observations).expect("spray warmup");
     for &(coord, delta) in &spray.observations {
-        g.observe(coord, delta);
+        g.observe(coord, delta).expect("spray observation");
     }
-    assert_invariants(&g);
+    assert_invariants(support::ready(&g));
 }
 
 #[test]
@@ -36,13 +37,14 @@ fn mirror_spray_interleave() {
 
     let warmup = Plan::<u64, u64>::new().random_spray(42, 256, 6, 750);
     let spray = Plan::<u64, u64>::new().random_spray(99, 256, 6, 750);
-    let mut g = run_checked::<u64, u64, 8>(budget_config(500), &warmup, 75);
+    let mut g = support::checked_owner::<u64, u64, 8>(5, 3, Some(500));
+    g.extend_observations(warmup.observations).expect("spray warmup");
     let mut rng = TestRng(123);
     for &(coord, delta) in &spray.observations {
-        g.observe(coord, delta);
-        let _ = g.sample(&mut rng);
+        g.observe(coord, delta).expect("spray observation");
+        let _ = support::ready(&g).sample(&mut rng);
     }
-    assert_invariants(&g);
+    assert_invariants(support::ready(&g));
 }
 
 #[test]

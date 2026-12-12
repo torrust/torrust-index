@@ -1,14 +1,21 @@
 # ADR-M-013: Eviction Eligibility & Scan Pruning
 
-**Status:** Decided  
-**Date:** 2026-02-25  
-**Updated:** 2026-03-03  
+**Status:** Decided
+
+**Date:** 2026-02-25
+
+**Prior update:** 2026-03-03
+
+**Updated:** 2026-12-06
+
+**Spec divergence:** Earlier scan sections retain the retired 1.x eviction-depth gate as history. Current maintenance selects non-root terminals by current V-Tree priority without an eviction-depth floor.
+
 **Amended by:** [ADR-M-027](027-observation-receiving-reframe.md) (flag
 rename: `is_geo_terminal` → `is_exposed` / `is_evictable`,
-`has_geo_terminal` → `has_evictable`)  
-**API:** [§API M-5.2](../docs/api.md#manual-eviction)
-(`check_evictions`), [§API M-5.2](../docs/api.md#accessors)
-(size metrics)  
+`has_geo_terminal` → `has_evictable`)
+
+**API:** §API M-5.2 (`GraphOwner::maintain` and ready population readouts)
+
 **Surface:** 3 (Emulsion)
 
 **Related ADRs:**
@@ -19,10 +26,8 @@ rename: `is_geo_terminal` → `is_exposed` / `is_evictable`,
   batching, trailing rebalance
 - [ADR-M-016](016-semi-internal-state.md): semi-internal state
   representation (computed from `left`/`right`, no stored field)
-- [ADR-M-017](017-dynamic-depth-control.md): dynamic `D_evict`
-  adjustment under budget pressure
-- [ADR-M-018](018-hard-budget-guarantee.md): dynamic soft limit
-  (`soft_limit = budget − headroom`) as eviction trigger
+- [ADR-M-017](017-dynamic-depth-control.md): independent creation-depth policy
+- [ADR-M-018](018-hard-budget-guarantee.md): hard ceiling and derived operating target
 - [ADR-M-027](027-observation-receiving-reframe.md): `is_exposed` vs
   `is_evictable` flag split — semi-internal nodes are exposed but
   not evictable
@@ -48,40 +53,24 @@ and complex. The spec avoids this entirely.
 **Spec references:** §IDEA M-4.1 (node state table — terminal-only
 reasoning), §IDEA M-4.2 (`is_exposed` flag on V-Entry, `is_evictable`
 cache), §IDEA M-4.3 (`has_evictable` flag on V-Structural), §IDEA M-6.2 (V-I6,
-V-I6b, V-I7 invariants), §IDEA M-7.2 (D-I2 — the formal eligibility
-invariant), §IDEA M-7.4 (`adjust_depth_gates`), §IDEA M-9.3 (evictable flag
+V-I6b, V-I7 invariants), §IDEA M-7.2 (retired D-I2 and creation admission), §IDEA M-7.4 (derived limits), §IDEA M-9.3 (evictable flag
 propagation), §IDEA M-12.3 (eligibility), §IDEA M-12.5 (the eviction operation),
-§IDEA M-12.6 (the eviction scan).
+§IDEA M-12.6 (maintenance selection).
 
 ## Decision
 
 ### Eligibility rule
 
-A V-entry is eligible for eviction when **all three** conditions hold
-(D-I2, §IDEA M-7.2; elaborated in §IDEA M-12.3):
-
-$$\text{evict}(v) \iff \text{depth}_V(v) > D_{\text{evict}} \;\wedge\; \neg\,\text{has\_dependents}(v.\text{gnode}) \;\wedge\; v.\text{gnode} \neq G_{\text{root}}$$
+A budget-maintenance candidate is exactly a V-entry whose backing G-node is terminal and is not the G-root. V-depth ranks candidates; it does not exempt terminals.
 
 The implementation checks `v.is_evictable` — a cached form of
 `¬has_dependents(v.gnode)` stored on V-Entry (V-I6b, §IDEA M-4.2).
 
-- **Depth condition (`depth_V(v) > D_evict`):** the entry has sunk
-  deep in the V-Tree's competitive tournament, meaning its intensity
-  is globally insignificant relative to the rest of the tree.
-  `D_evict` is dynamically adjusted under budget pressure
-  ([ADR-M-017](017-dynamic-depth-control.md)); the effective trigger
-  uses `soft_limit = budget − headroom` rather than the raw budget
-  ([ADR-M-018](018-hard-budget-guarantee.md)).
 - **Dependents condition (`¬has_dependents`, cached as
   `is_evictable`):** the backing G-node has zero G-children (§IDEA M-4.2,
   V-I6b). Removing it cannot orphan any descendant.
 
-All three conditions are necessary. Depth alone would remove
-structurally load-bearing nodes. The dependents check alone would
-remove significant contour cells. The root exemption guarantees the
-V-Tree is never empty (V-I0). Together they select exactly the
-globally insignificant, structurally exposed, non-root tips
-(§IDEA M-12.3).
+The root exemption guarantees the V-Tree is never empty (V-I0). The terminal condition prevents orphaning; required maintenance may select any non-root terminal to restore its target (§IDEA M-12.3).
 
 ### Terminal-only eviction (no cascade)
 
@@ -91,21 +80,16 @@ structural guarantee:
 - **No orphans.** A terminal node has no G-children. Removing it
   leaves the G-Tree well-formed.
 - **No deferred cleanup.** There are no ghost entries to sweep.
-- **Sampling safety.** The V-Tree and G-Tree remain consistent at
-  all times — every span in the V-Tree maps to a live G-node.
+- **Sampling safety.** At a successful ready boundary, every V-entry maps to a live G-node; an interrupted mutation has no ordinary graph-read capability.
 
-Internal and semi-internal G-nodes are **eviction-immune** regardless
-of their V-depth (§IDEA M-12.3). Their entries may sit past `D_evict`
-indefinitely as frozen benchmarks. This is harmless: each frozen
-entry occupies O(1) space and carries negligible sampling weight (it
-is deep in the V-Tree, so it is rarely sampled).
+Internal and semi-internal G-nodes are **eviction-immune** regardless of their V-depth (§IDEA M-12.3). Their entries remain until their descendants are removed; constant per-entry space does not establish a bound on a retained chain.
 
 Semi-internal entries resolve naturally (§IDEA M-12.3):
 
 - **Hot path.** The uncovered half receives traffic, the entry
   grows, legacy promotion (§IDEA M-11.6) fires — the contour regrows at
   that point. The rebalance dispatcher (§IDEA M-11.9) checks
-  `is_semi_internal(c.gnode)` and `depth_V(c) ≤ D_evict` to
+  `is_semi_internal(c.gnode)` to
   dispatch to `legacy_promote` vs `skip_promote`
   ([ADR-M-027](027-observation-receiving-reframe.md)).
 - **Cold path.** The surviving child's subtree erodes from its own
@@ -133,21 +117,19 @@ The G-root's entry is **always exempt** from eviction. Under typical
 operation it is the heaviest entry (near the V-root). Even in
 degenerate cases, it is a single entry — O(1) space.
 
-Enforcement: the scan filters the G-root from candidates, and
-`evict_tip` asserts the precondition:
+Enforcement: selection filters the G-root from candidates, and removal asserts the precondition:
 
 ```rust
-// scan_dfs: skip the G-root during collection
-if depth > graph.live_depth_evict && *is_evictable && *gnode != graph.g_root {
+// Candidate selection skips the G-root.
+if *is_evictable && *gnode != graph.g_root {
     candidates.push(v_id);
 }
 
-// evict_tip: hard assert (belt-and-suspenders)
+// Removal repeats the root exclusion.
 assert_ne!(gnode_id, graph.g_root, "evict_tip: cannot evict the G-root");
 ```
 
-The G-root's entry should rarely (if ever) sink past `D_evict`,
-but the double guard prevents pathological cases.
+The root exclusion is independent of value priority and creation depth.
 
 ### Scan pruning via `has_evictable`
 
@@ -168,11 +150,7 @@ structural children. It piggy-backs on operations that already
 traverse the V-Tree for sum propagation, and early-terminates
 when the flag is unchanged — O(1) typical, O(h_V) worst case.
 
-This transforms the scan from O(V-nodes) to O(E_t + S_t) in
-the common case, where E_t is evictable entries past `D_evict` and
-S_t is the structural nodes on paths to them (§IDEA M-12.6, Cost analysis).
-In a cooled-down region (no terminal entries), the scanner never
-descends.
+The flag prunes a subtree with no terminal candidates. Selection and repair still require work; no total bound proportional only to initial excess follows. In a cooled-down region with no terminal entries, traversal does not descend.
 
 ## Consequences
 
@@ -183,8 +161,7 @@ descends.
 - Semi-internal entries resolve through either the hot path (legacy
   promotion, §IDEA M-11.6) or the cold path (tip erosion), both of which
   converge without special-casing.
-- The pruned scan is efficient: proportional to the number of
-  evictable entries, not the total tree size.
+- The pruning flag avoids descending into subtrees without eligible terminals.
 - The G-root exemption is explicit and cheap (one comparison).
 - The `has_evictable` flag, already maintained during core
   V-Tree operations (split, eviction, legacy promotion), now pays

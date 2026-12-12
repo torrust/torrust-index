@@ -144,7 +144,6 @@ fn advanced_config() -> SentinelConfig<u64> {
         clip_pressure_decay: 0.95,
         split_threshold: 8,
         d_create: 3,
-        d_evict: 6,
         budget: 100_000,
         noise_schedule: NoiseSchedule::Explicit(vec![6]),
         noise_batch_size: 4,
@@ -281,7 +280,10 @@ fn assert_sample_score(sample: &SampleScore) {
 }
 
 fn assert_member_score(member: &MemberScore<u128>) {
-    assert!(member.cell_start < member.cell_end, "member cell interval is non-empty");
+    assert!(
+        member.cell_end.contains_from(member.cell_start, member.cell_start),
+        "member cell interval is non-empty"
+    );
     for (name, value) in [
         ("novelty", member.novelty),
         ("displacement", member.displacement),
@@ -363,7 +365,7 @@ fn assert_inspection_matches_report(sentinel: &Sentinel128, report: &CellReport<
 }
 
 fn assert_coordination_report(coordination: &CoordinationReport<u128>, config: &SentinelConfig<u64>) {
-    assert!(coordination.start < coordination.end);
+    assert!(coordination.end.contains_from(coordination.start, coordination.start));
     assert!(coordination.cells_reporting >= 2);
     assert_eq!(coordination.geometry.dim, 4);
     assert_eq!(coordination.geometry.cap, config.max_rank.min(4));
@@ -491,7 +493,7 @@ fn step_1_analysis_set_anatomy(sentinel: &Sentinel128, report: &BatchReport<u128
         while let Some(gnode) = current {
             assert!(
                 analysis.contains(gnode),
-                "ancestor closure missing GNode {:?} for competitive [{:#034x}, {:#034x})",
+                "ancestor closure missing GNode {:?} for competitive [{:?}, {:?})",
                 gnode,
                 entry.start,
                 entry.end,
@@ -510,7 +512,7 @@ fn step_1_analysis_set_anatomy(sentinel: &Sentinel128, report: &BatchReport<u128
     subheading("Competitive cells");
     for entry in analysis.competitive() {
         println!(
-            "  [{:#034x}, {:#034x}) depth={} v_depth={} importance={}",
+            "  [{:?}, {:?}) depth={} v_depth={} importance={}",
             entry.start, entry.end, entry.depth, entry.v_depth, entry.importance,
         );
     }
@@ -671,7 +673,7 @@ fn step_5_coordination_read_surface(sentinel: &Sentinel128, report: &BatchReport
     subheading("Coordination contexts");
     for coordination in &report.coordination_reports {
         println!(
-            "  [{:#034x}, {:#034x}) depth={} cells={} rank={} novelty_mean={:.6}",
+            "  [{:?}, {:?}) depth={} cells={} rank={} novelty_mean={:.6}",
             coordination.start,
             coordination.end,
             coordination.depth,

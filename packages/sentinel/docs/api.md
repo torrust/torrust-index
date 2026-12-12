@@ -72,8 +72,8 @@ See §ALGO S-1.4–1.5 for the full architecture specification.
 pub type Sentinel128 = SpectralSentinel<u128, u64, 128>;
 pub type Sentinel64 = SpectralSentinel<u64, u64, 64>;
 
-// Re-exported from mudlark for decay_subtree() handles.
-pub use torrust_mudlark::GNodeId;
+// Re-exported from mudlark for decay_subtree() handles and report boundaries.
+pub use torrust_mudlark::{Endpoint, GNodeId};
 
 // Modules are crate-private.
 pub(crate) mod analysis_set;
@@ -167,7 +167,7 @@ Statistics for a single analysis cell after processing one batch.
 pub struct CellReport<C: Copy + Debug> {
     pub gnode_id: GNodeId,
     pub start: C,
-    pub end: C,
+    pub end: Endpoint<C>,
     pub depth: u32,
     pub analysis_width: usize,
     pub is_competitive: bool,
@@ -185,7 +185,7 @@ pub struct CellReport<C: Copy + Debug> {
 | Field               | Content                                              |
 | ------------------- | ---------------------------------------------------- |
 | `gnode_id`          | Arena handle of the backing G-node                   |
-| `start`, `end`      | Dyadic interval `[start, end)`; `end` belongs to the cell only when it is the domain's last value, which is the case for a coordinate type that cannot represent `2^N` at its full width and so names its domain maximum as the bound. A type that can represent `2^N` excludes `end` at every width |
+| `start`, `end`      | Dyadic interval `[start, end)` with tagged exclusive `Endpoint<C>` end. `AboveMax` is the finite boundary above an unsigned maximum, so `MAX` belongs to the rightmost full-width cell; `Value(MAX)` excludes it. |
 | `depth`             | G-tree depth of this cell                            |
 | `analysis_width`    | Suffix width: `N - depth`                            |
 | `is_competitive`    | `true` if competitively selected                     |
@@ -210,7 +210,7 @@ The coordination tracker operates at $w = 4$, consuming running-mean-centred cel
 pub struct CoordinationReport<C: Copy + Debug> {
     pub gnode_id: GNodeId,
     pub start: C,
-    pub end: C,
+    pub end: Endpoint<C>,
     pub depth: u32,
     pub cells_reporting: usize,
     pub rank: usize,
@@ -480,7 +480,7 @@ Detailed snapshot of a cell's tracker state. Returned by `SpectralSentinel::insp
 pub struct CellInspection<C: Copy + Debug> {
     pub gnode_id: GNodeId,
     pub start: C,
-    pub end: C,
+    pub end: Endpoint<C>,
     pub depth: u32,
     pub analysis_width: usize,
     pub is_competitive: bool,
@@ -539,7 +539,6 @@ pub struct SentinelConfig<V: Accumulator> {
     // ── G-V Graph passthrough ───────────────────────────
     pub split_threshold: V,           // Default: 100
     pub d_create: u32,                // Default: 3
-    pub d_evict: u32,                 // Default: 6
     pub budget: usize,                // Default: 100_000
 
     // ── Noise injection ─────────────────────────────────
@@ -572,8 +571,7 @@ pub struct SentinelConfig<V: Accumulator> {
 **G-V Graph passthrough** (§ALGO S-13.3):
 - `split_threshold`: Observations before cell subdivision.
 - `d_create`: Maximum V-Tree depth for new splits.
-- `d_evict`: Minimum V-Tree depth for eviction eligibility.
-- `budget`: Hard ceiling on live G-nodes.
+- `budget`: Hard ceiling on live G-nodes; the default 100,000 derives an operating target of 49,999.
 
 **Noise injection** (§ALGO S-11, ADR-S-015):
 - `noise_schedule`: Depth-tiered warm-up schedule.
@@ -623,17 +621,17 @@ where
 | ------------------------- | ------------- | --------------------- | ------------------------------------------- |
 | `new`                     | Construction  | $O(w)$ noise          | Validated config → warmed root tracker      |
 | `ingest`                  | Observation   | $O(n × \text{cells})$ | Batch processing, returns `BatchReport`     |
-| `decay`                   | Temporal      | $O(\|G\|)$            | Global importance attenuation               |
-| `decay_subtree`           | Temporal      | $O(\|G_{sub}\|)$      | Subtree importance attenuation              |
+| `decay`                   | Temporal      | $O(\Vert G\Vert)$            | Global importance attenuation               |
+| `decay_subtree`           | Temporal      | $O(\Vert G_{sub}\Vert)$      | Subtree importance attenuation              |
 | `reset`                   | Lifecycle     | $O(w)$                | Re-initialise to fresh state                |
-| `health`                  | Diagnostic    | $O(\|cells\|)$        | Operational health snapshot                 |
+| `health`                  | Diagnostic    | $O(\Vert cells\Vert)$        | Operational health snapshot                 |
 | `config`                  | Accessor      | $O(1)$                | Read-only config reference                  |
 | `graph`                   | Accessor      | $O(1)$                | Read-only G-V Graph reference               |
 | `analysis_set`            | Accessor      | $O(1)$                | Current analysis set                        |
 | `cells_tracked`           | Accessor      | $O(1)$                | Number of active trackers                   |
 | `lifetime_observations`   | Accessor      | $O(1)$                | Total real observations                     |
 | `degenerate_cells_skipped`| Accessor      | $O(1)$                | Cells excluded for width < 2                |
-| `cell_gnodes`             | Accessor      | $O(\|cells\|)$        | List all tracked cell handles               |
+| `cell_gnodes`             | Accessor      | $O(\Vert cells\Vert)$        | List all tracked cell handles               |
 | `inspect_cell`            | Diagnostic    | $O(1)$                | Detailed cell state snapshot                |
 
 #### `new(config: SentinelConfig<V>) -> Result<Self, ConfigErrors>` · `sec:sentinel:api-spectral-sentinel-new`
@@ -696,7 +694,7 @@ pub struct AnalysisEntry<C: Coordinate, V: Accumulator> {
     pub v_depth: usize,
     pub importance: V,
     pub start: C,
-    pub end: C,
+    pub end: Endpoint<C>,
     pub is_competitive: bool,
 }
 ```
@@ -820,14 +818,12 @@ These modules implement the internal machinery. Their interfaces may change with
 | `ClipPressureDecayOutOfRange`        | `clip_pressure_decay` must be in `(0.0, 1.0)`                                                                                                                    |
 | `SplitThresholdNotPositive`          | `split_threshold` must be positive, judged on its `f64` reading                                                                                                  |
 | `DCreateZero`                        | `d_create` must be ≥ 1                                                                                                                                           |
-| `DEvictNotGreaterThanDCreate`        | `d_evict` must be > `d_create`                                                                                                                                   |
 | `BudgetZero`                         | `budget` must be ≥ 1                                                                                                                                             |
-| `BudgetTooSmall`                     | `budget` must exceed the headroom the depth pair implies — three raised to the gap between the depths plus one, or twice the creation depth less one, whichever is larger. Checked only where `budget` is non-zero and `d_evict` exceeds `d_create`, since otherwise the pair is already refused above |
+| `BudgetBelowThree`                   | a positive `budget` below three cannot hold the root and a split pair                                                                                           |
 | `NoiseBatchSizeZero`                 | `noise_batch_size` must be ≥ 1 while the noise schedule is enabled; a disabled schedule leaves the field unchecked                                                |
 | `NoiseBatchSizeTooLarge`             | with noise enabled, the matrices one warm-up batch allocates must be representable — the bound either overflows or exceeds what the address space permits          |
 | `NoiseScheduleDecayOutOfRange`       | a `Geometric` schedule's `decay` must be in `(0.0, 1.0]`; the upper bound is included, unlike the decay fields above                                              |
 | `NoiseScheduleRootZero`              | a `Geometric` schedule's `root` must be non-zero where its `min` is above zero                                                                                    |
-| `DepthBufferTooLarge`                | the headroom the depth pair implies is too large to represent at all, so no `budget` can satisfy it; checked under the same guard as `BudgetTooSmall`             |
 | `TrackerDimensionTooSmall`           | the coordinate width `N` must be at least the narrowest width a tracker can model. Judged at construction rather than by `validate()`: the width is a parameter of the type, which the configuration alone cannot see |
 | `TrackerDimensionTooLarge`           | the coordinate width `N` must not exceed the widest width a centred bit vector can carry. Judged at construction, for the same reason                              |
 | `BackgroundWarmingThreadUnavailable` | not a constraint violation: `background_warming` was asked for and the operating system refused the thread. Raised where the thread is asked for, and returned alone rather than alongside the violations above |

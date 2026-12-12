@@ -1,7 +1,11 @@
 # ADR-M-032: Three-Surface Visibility Model
 
 **Status:** Decided
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below is implemented for live checked ownership, query-selected overlap carriers and the degraded archive; imported archive sections remain inert.
+
 **Date:** 2026-03-03
+**Updated:** 2026-12-06
+
 **Relates to:** [ADR-M-025](025-public-api-surface.md) (public API surface),
 [ADR-M-030](030-graph-module-decomposition.md) (graph module decomposition)
 **API:** [§API M-2](../docs/api.md#2-three-surface-visibility-model)
@@ -77,8 +81,9 @@ crate root, giving each public type exactly one canonical path.
    a `&mut` back into the Film.
 
 2. **Film → Emulsion.** Every Film method is a thin façade that
-   delegates to Emulsion functions. The public signature mentions only
-   Print and Film types.
+   delegates to Emulsion functions. Public signatures may use Prints,
+   Film types, and shared boundary and error types; Emulsion types
+   stay private.
 
 3. **Emulsion → Print.** Emulsion code _constructs_ Prints internally
    via struct literals (e.g.
@@ -459,8 +464,7 @@ partial-overlap artefact, not an optical phenomenon.
 
 #### `ContourRange<C, V>` — `Clone`
 
-Full basis-set decomposition plus pre-computed energy fields
-(§CR.6, §CR.13).
+Full basis-set decomposition plus pre-computed energy fields (§CR.6, §CR.13). The following scalar layout describes the earlier code; the live query surface uses the distinct overlap carrier selected by DC-037-7 for plateau and cross-plateau fields.
 
 ```rust
 pub struct ContourRange<C: Coordinate, V: Accumulator> {
@@ -481,7 +485,7 @@ fields.
 
 #### `ContourRangeEnergy<V>` — `Copy`
 
-Energy-only result — lightweight alternative without the basis set.
+Energy-only result — lightweight alternative without the basis set. Its selected result form makes the same ledger-versus-overlap distinction as the full result.
 
 ```rust
 pub struct ContourRangeEnergy<V: Accumulator> {
@@ -543,7 +547,7 @@ meter with, and the chemistry contracts that constrain compatibility.
 
 ### 2.1 Film stock — `Config<V>`
 
-Manufacturing specification — fixed before loading.
+Manufacturing specification. The literal below describes the earlier code; checked configuration and runtime limit setters now implement ADR-M-045 and ADR-M-018.
 
 ```rust
 #[derive(Debug, Clone)]
@@ -557,12 +561,12 @@ pub struct Config<V: Accumulator> {
 }
 ```
 
-No `Default` impl. Validated at construction (D-I3, range checks).
+No `Default` impl. The earlier constructor performed range checks; retired D-I3 is not validation of the checked configuration. The live surface uses checked `SplitThreshold<V>`, `NodeBudget` and `PolicyLimit` values, plus validated independent creation parameters. It removes `depth_evict`, `alpha_relax` and `bounded_eviction`; the operating target derives from effective limits rather than a stored soft-limit field.
 
 _Analog (illustrative):_ **Film stock specification.** ISO rating,
 grain-size distribution, reciprocity — chosen at the store, baked
 at manufacture. The mapping holds for threshold and depth parameters.
-`budget` and `bounded_eviction` are computational resource constraints
+The earlier `budget` and `bounded_eviction` fields were computational resource constraints
 with no physical counterpart; film does not have a "maximum number of
 grains."
 
@@ -638,8 +642,7 @@ of the emulsion surface.
 
 #### `Accumulator`
 
-The core bound on `GvGraph<C, V, N>`. Encodes the standard property
-profile (P0–P5, §theory 3.2).
+The core bound on `GvGraph<C, V, N>`. Operations are available through this carrier; named algebraic properties refine their guarantees without changing an existing operation contract. The profile (P0–P5, §THEORY M-3.2) describes additional premises, not trait membership.
 
 ```rust
 pub trait Accumulator: Copy + PartialOrd + Debug + Default + Send + Sync + 'static {
@@ -655,7 +658,7 @@ _Analog (load-bearing):_ **Emulsion chemistry.** AgBr, AgCl, AgI —
 different crystals have different sensitivity profiles and combination
 rules. The `Accumulator` impl _is_ the choice of crystal.
 
-Additional capabilities are gated behind independent sub-traits.
+Additional operations are gated behind independent sub-traits. A numerical consistency policy is a separate choice from those operations and from the properties a carrier satisfies.
 All built-in types implement all four:
 
 | Sub-trait      | What it gates                                                                  | Fidelity         | Analog                                                                                                                                                                  |
@@ -764,15 +767,15 @@ not (generic / `impl Trait` method parameters).
 | Concept                               | Fidelity         | Analog                                                                                                |
 | ------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------- |
 | `GvGraph`                             | **Load-bearing** | Undeveloped film — perpetually latent, never fixed                                                    |
-| `Config` (threshold, depth gates)     | **Illustrative** | Film stock specification. `budget` / `bounded_eviction` have no physical counterpart.                 |
-| `Accumulator` trait                   | **Load-bearing** | Emulsion chemistry — different crystals, different combination rules                                  |
+| Earlier `Config` (checked threshold and limits in live construction) | **Illustrative** | Film stock specification; node limits have no physical counterpart. |
+| `Accumulator` operations and named properties | **Load-bearing** | Emulsion chemistry; named laws refine operation guarantees, while numerical consistency policy is separate. |
 | `Observation` / `ScalableObservation` | **Illustrative** | Photon characteristics. `accumulate` maps well; `ScalableObservation::scale` has no photon analog.    |
 | `Coordinate`                          | **Load-bearing** | Position on the film plane                                                                            |
 | G-node spatial cells                  | **Illustrative** | Individual grains accumulating silver                                                                 |
 | `GState`                              | **Illustrative** | Crystal structure class. `SemiInternal` (one child) has no crystallographic meaning — see §breaks.    |
 | `Arena<T>` (slab allocator)           | **Illustrative** | Gelatin matrix — the transparent substrate holding crystals in position                               |
 | View types (`Span`, `Cell`, `Node`)   | **Load-bearing** | Loupe readings — lightweight, informational, detached                                                 |
-| Contour range decomposition           | **Illustrative** | Microdensitometer strip analysis                                                                      |
+| Contour range decomposition and overlap carrier | **Illustrative** | Microdensitometer strip analysis; the selected overlap arithmetic has a carrier distinct from ledger energy. |
 | Subtree-scoped `decay(root, ...)`     | **Illustrative** | Localised regression via masked heating (IR laser through a mask)                                     |
 | G-Tree depth = resolution             | **Load-bearing** | Grain size = acuity (Velvia 50 vs. HP5 at 3200)                                                       |
 | `rebalance` / `promote` / `contract`  | **Illustrative** | Ostwald ripening during emulsion manufacture                                                          |
@@ -866,7 +869,7 @@ would make the ADR's reasoning harder to follow:
   hand-wave adequately. `SemiInternal` has no crystallographic
   meaning — crystals do not have exactly one sub-crystal. The state
   is a tree property (child-pointer count), not a material property.
-- **`Config.budget` / `bounded_eviction`.** Computational resource
+- **Earlier `Config.budget` / `bounded_eviction`; live checked limits.** Computational resource
   constraints with no physical counterpart. Film does not have a
   "maximum grain count."
 
@@ -968,3 +971,7 @@ in their body text.
   with a required `scale` method, following the split-trait pattern
   used for `Accumulator`. `Observation` itself carries only
   `accumulate`.
+
+## Selected 2.0 amendment
+
+The target surface separates checked configuration, operation-refining properties and the contour overlap carrier. A ready Film owner is graph capability; a degraded owner is retained state and its archive is inert data. Detached snapshot Serde is not raw graph persistence.

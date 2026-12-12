@@ -10,10 +10,19 @@
 //! coordinate spaces (`C`), intensity types (`V`), and observation
 //! types are compatible with `GvGraph<C, V, N>`.
 //!
-//! Blanket implementations cover all standard integer (`u8`–`u128`)
-//! and float (`f32`, `f64`) primitives — **most users never implement
-//! these traits**, they just pick a concrete type like `u64` and all
-//! capabilities are available immediately.
+//! The declarations below describe the current API. [`NonnegativeOrder`],
+//! [`ExactRealisedAddition`], [`ExactDifference`] and [`BoundedShare`] are available as optional
+//! refinements of existing operations; declaring a property does not change
+//! an operation's base contract. Numerical consistency policy controls
+//! evidence and diagnostics, while sampling uses its own weight capability.
+//! Overlap arithmetic providers and public ready/degraded ownership are
+//! available through the checked owner surface.
+//!
+//! Built-in unsigned integers and floats implement the operation capabilities
+//! listed here. Optional arithmetic properties are separate assertions with
+//! per-type implementations. Unsigned built-ins assert [`NonnegativeOrder`],
+//! [`ExactRealisedAddition`], [`ExactDifference`] and [`BoundedShare`]; this does not imply that floats
+//! or signed wrappers assert them.
 //!
 //! # Analogy
 //!
@@ -44,7 +53,13 @@
 //! | [`Attenuatable`] | Thermal sensitivity | How a crystal's latent image responds to scaling — regression, intensification, or annihilation |
 //! | [`Weighable`] | Developability measure | Scalar weight projection (`f64`) for proportional sampling |
 //! | [`Proratable`] | Partial-grain densitometry | Fractional subdivision for range-query overlap |
-//! | [`Inspectable`] | Lab densitometer calibration | Diagnostic `f64` projection for logging and invariant checks |
+//! | [`NonnegativeOrder`] | Ordered nonnegative chemistry | Mathematical order and realised comparison laws |
+//! | [`ExactRealisedAddition`] | Exact combination | Represented addition under cancellative mathematical addition |
+//! | [`ExactDifference`] | Exact material difference | Represented subtraction under exact addition |
+//! | [`BoundedShare`] | Bounded portion | Nonamplifying pro-ration and scaling |
+//! | [`ExactOverlapCarrier`] | Exact overlap developer | Query-local signed contour arithmetic |
+//! | [`RoundedOverlapCarrier`] | Rounded overlap developer | Query-local floating contour arithmetic |
+//! | [`Inspectable`] | Lab densitometer calibration | Diagnostic `f64` projection for logging and synthesis |
 //! | [`Observation`] | Photon characteristics (wavelength, energy) | How a single event affects the accumulator |
 //! | [`ScalableObservation`] | Photon attenuation characteristics | How an observation can scale (multiply) the accumulator — cross-type only |
 //! | [`Rng`] | Developer diffusion — thermal Brownian motion | Randomness source for proportional sampling |
@@ -87,10 +102,11 @@
 //!
 //! # Which traits do I need?
 //!
-//! All built-in types (`u8`–`u128`, `f32`, `f64`) implement every
-//! sub-trait, so if you use one of those you get all operations for
-//! free.  For **custom accumulator types**, implement only what you
-//! need:
+//! Built-in unsigned integers and floats implement the operation sub-traits,
+//! so they provide the listed operations. The optional arithmetic properties
+//! are separate assertions; unsigned built-ins declare the two exact laws and
+//! directly implement the nonnegative and bounded-share properties. For
+//! **custom accumulator types**, implement only what you need:
 //!
 //! | I want to…                                       | Required bounds on `V`                    |
 //! |--------------------------------------------------|-------------------------------------------|
@@ -100,7 +116,11 @@
 //! | …plus `range_sum()` / `reconstruct()`            | + [`Proratable`]                          |
 //! | All operations                                   | All four (any built-in type satisfies all) |
 //!
-//! Only [`Rng`] and [`Observation`] are designed for user extension.
+//! [`Rng`], [`Observation`] and the optional arithmetic-property traits
+//! support user extensions. The addition and difference traits are derived
+//! from [`Accumulator`] law associations and cannot be implemented by hand;
+//! [`NonnegativeOrder`] and [`BoundedShare`] remain direct assertions. None
+//! changes the underlying operation contract.
 //!
 //! # Examples
 //!
@@ -108,32 +128,26 @@
 //! read, sample, decay, range query, and extract:
 //!
 //! ```
-//! use torrust_mudlark::{Config, GvGraph, Rng};
+//! use torrust_mudlark::{AddressableCapacity, CheckedConfig, CreationDepth, GraphOwner, NodeBudget, Rng, SplitThreshold};
 //!
-//! let config = Config {
-//!     split_threshold: 10u64,
-//!     depth_create: 2,
-//!     depth_evict: 5,
-//!     budget: Some(128),
-//!     alpha_relax: 0.5,
-//!     bounded_eviction: true,
-//! };
-//! let mut g = GvGraph::<u64, u64, 16>::new(config);
+//! let hard = NodeBudget::explicit(128, AddressableCapacity::for_graph::<u64, u64>()).unwrap().budget();
+//! let config = CheckedConfig::<u64, u64, 16>::new(SplitThreshold::new(10u64).unwrap(), CreationDepth::new(2), Some(hard), None).unwrap();
+//! let mut g = GraphOwner::<u64, u64, 16>::from_checked(config);
 //!
 //! // SpatialWrite::observe — photon strike on the emulsion.
-//! g.observe(100, 5u64);
-//! g.observe(200, 3u64);
+//! g.observe(100, 5u64).unwrap();
+//! g.observe(200, 3u64).unwrap();
 //!
 //! // SpatialRead::get — spot densitometer reading.
-//! let cell = g.get(100);
+//! let cell = g.ready().unwrap().get(100);
 //! assert!(cell.intensity >= 5);
 //!
 //! // SpatialRead::plateaus — isodensity contour map.
-//! let plateaus = g.plateaus();
+//! let plateaus = g.ready().unwrap().plateaus();
 //! assert!(!plateaus.is_empty());
 //!
 //! // Proratable: range_sum over the full domain.
-//! let total = g.range_sum(..);
+//! let total = g.ready().unwrap().range_sum(..);
 //! assert_eq!(total, 8);
 //!
 //! // WeightedSampler::sample — random grain probe.
@@ -145,16 +159,16 @@
 //!     }
 //! }
 //! let mut rng = DemoRng(42);
-//! let sampled = g.sample(&mut rng).unwrap();
+//! let sampled = g.ready().unwrap().sample(&mut rng).unwrap();
 //! assert!(sampled.intensity > 0);
 //!
 //! // TemporalDecay::decay — thermal regression at 50%.
-//! let root = g.g_root();
-//! g.decay(root, 0.5, 0.0);
-//! assert!(g.total_sum() < 8);
+//! let root = g.ready().unwrap().g_root();
+//! g.decay(root, 0.5, 0.0).unwrap();
+//! assert!(g.ready().unwrap().total_sum() < 8);
 //!
 //! // Inspectable powers extract() — contact print from the negative.
-//! let pewei = g.extract();
+//! let pewei = g.ready().unwrap().extract();
 //! assert!(pewei.layer_count() > 0);
 //! ```
 //!
@@ -172,6 +186,19 @@ pub use coordinate::Coordinate;
 mod accumulator;
 pub use accumulator::Accumulator;
 
+mod laws;
+#[cfg(any(test, feature = "dynamic-contour-tracking"))]
+pub use laws::checked_replacement;
+pub use laws::{
+    AdditionLaw, DifferenceLaw, ExactCancellativeAddition, ExactRepresentedDifference, Unspecified, exact_addition_declared,
+};
+
+pub mod consistency;
+pub use consistency::{ConsistencyPolicy, Exact, IeeeF32, IeeeF64, Opaque, ValueDomain};
+
+mod signed;
+pub use signed::{SignedF32, SignedF64};
+
 mod attenuatable;
 pub use attenuatable::Attenuatable;
 
@@ -180,6 +207,12 @@ pub use weighable::Weighable;
 
 mod proratable;
 pub use proratable::Proratable;
+
+mod properties;
+pub use properties::{BoundedShare, ExactDifference, ExactRealisedAddition, NonnegativeOrder};
+
+mod overlap;
+pub use overlap::{ExactOverlapCarrier, F64Overlap, I128Overlap, RoundedOverlapCarrier};
 
 mod inspectable;
 pub use inspectable::Inspectable;

@@ -2,6 +2,8 @@
 
 **Status:** Decided  
 **Date:** 2026-02-24  
+**Updated:** 2026-12-06
+
 **Relates to:** [ADR-M-002](002-vtree-node-enum.md) (V-Tree node
 representation — determines the two-arena topology),
 [ADR-M-029](029-opportunistic-depth-caching.md) (adds `cached_depth`
@@ -89,7 +91,7 @@ The bitset provides an O(1) `is_occupied(index)` check that returns
 whether a slot currently holds a live object. This implements the
 `slot_occupied` liveness guard described in §IDEA M-4.4: stale
 handles may persist in work queues — the rebalance loop (§IDEA M-11.8) and
-the eviction scan (§IDEA M-12.6, Phase 2 re-verification) both check
+the current-code eviction scan and selected maintenance selection (§IDEA M-12.6) both check
 `is_occupied` before accessing a queued node. With bitset-tracked
 allocation, this is a single word-read + bit-test — no generation
 counter comparison needed.

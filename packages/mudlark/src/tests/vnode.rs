@@ -80,7 +80,7 @@ use crate::vnode::{DEPTH_STALE, PackedChildren, VKind, VNode};
 
 // ── Test-only PackedChildren methods ────────────────────────────────
 
-impl<V: Copy + Default + PartialOrd> PackedChildren<V> {
+impl<V: crate::traits::Accumulator> PackedChildren<V> {
     /// Index of the child with the lowest intensity.
     /// Ties broken by leftmost (index 0) wins.
     #[must_use]
@@ -88,7 +88,7 @@ impl<V: Copy + Default + PartialOrd> PackedChildren<V> {
         let mut min_idx = 0;
         for i in 1..self.len() {
             // Strict less-than: leftmost wins ties.
-            if self.intensities[i] < self.intensities[min_idx] {
+            if self.intensity_value(i) < self.intensity_value(min_idx) {
                 min_idx = i;
             }
         }
@@ -116,7 +116,7 @@ fn vnode_size() {
 #[test]
 fn vnode_default_fields() {
     let node = VNode::<u64>::default();
-    assert_eq!(node.intensity, 0);
+    assert_eq!(node.intensity_value(), 0);
     assert_eq!(node.parent, None);
     assert_eq!(node.cached_depth.load(Ordering::Relaxed), DEPTH_STALE);
     match &node.kind {
@@ -136,7 +136,10 @@ fn vnode_default_fields() {
 #[test]
 fn vnode_clone_preserves_all_fields() {
     let node = VNode {
-        intensity: 42u64,
+        intensity: crate::traits::consistency::Tracked::stored_for_test(
+            42u64,
+            crate::traits::consistency::unavailable_radius::<u64>(),
+        ),
         parent: Some(VSlotPointer::from_index(7)),
         cached_depth: std::sync::atomic::AtomicU32::new(3),
         kind: VKind::Entry {
@@ -147,7 +150,7 @@ fn vnode_clone_preserves_all_fields() {
     };
     #[allow(clippy::redundant_clone)]
     let cloned = node.clone();
-    assert_eq!(cloned.intensity, 42);
+    assert_eq!(cloned.intensity_value(), 42);
     assert_eq!(cloned.parent, Some(VSlotPointer::from_index(7)));
     // AtomicU32 round-trips through the manual Clone impl.
     assert_eq!(cloned.cached_depth.load(Ordering::Relaxed), 3);

@@ -1,7 +1,11 @@
 # ADR-M-031: Sorted Placement Order — `normalize_plateaus` Elimination
 
 **Status:** Implemented  
+**Spec divergence:** The C09 retirement in the 2.0 amendment is implemented. Normalization, consolidation and the remaining independent checks are retained. Earlier sections preserve implementation and decision context.
+
 **Date:** 2026-03-03  
+**Updated:** 2026-12-06
+
 **Phase:** 6 (Hardening)  
 **Relates to:** [ADR-M-026](026-point-query-and-plateau-semantics.md) (plateau semantics),
 [ADR-M-030](030-graph-module-decomposition.md) (graph module decomposition)  
@@ -536,3 +540,7 @@ size.
 - `observe.rs` — `observe()` pipeline (implementation steps 1–10)
 - `decay.rs` — `decay_uniform`, `decay_selective`
 - `graph.rs` — `GvGraph` struct (dirty flag field), `handle_legacy_promotes`
+
+## Selected 2.0 amendment
+
+C09 has no active consistency site: its operands are fresh builds over unchanged G values. The remaining independent structural, copy and numerical safety checks stay in place.

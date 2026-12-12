@@ -50,6 +50,7 @@
 //! |------|-------|
 //! | [`decay_selective_subtree_preserves_invariants`] | invariants hold for selective subtree decay |
 //! | [`decay_selective_subtree_leaves_other_half_unchanged`] | sibling subtree energy unaffected |
+//! | [`decay_refuses_unrepresentable_whole_total_before_write`] | both paths check a fitting subtree against its unaffected sibling |
 //!
 //! ## Composition
 //!
@@ -88,6 +89,7 @@
 //! |------|-------|
 //! | [`decay_amplification_above_one`] | uniform amplification increases energy |
 //! | [`decay_amplification_selective`] | selective amplification increases energy |
+//! | [`f32_amplification_and_zero_attenuation`] | finite own becomes infinity, then represented zero |
 //!
 //! ## Extract after decay
 //!
@@ -136,7 +138,7 @@
 //! | Test | Focus |
 //! |------|-------|
 //! | [`decay_then_observe_still_works`] | observe succeeds after decay |
-//! | [`decay_on_budgeted_graph_preserves_node_count`] | decay does not trigger eviction (DC-024-3) |
+//! | [`decay_on_budgeted_graph_preserves_node_count`] | uniform integer decay of this workload restores no node, so maintenance removes none |
 //!
 //! ## Decay targeting a leaf
 //!
@@ -154,10 +156,55 @@
 //! | [`decay_infinite_selective_f64_sum_recomputation`] | root `sum` is ∞ after infinite selective decay |
 //! | [`decay_infinite_single_node_f64`] | single-node `∞` decay: `own` and `sum` both ∞ |
 
-use crate::graph::{Config, GvGraph};
+use crate::graph::GvGraph;
 use crate::invariants::assert_invariants;
 use crate::testing::{Plan, budget_config, decay_config, f64_default_config, run};
 use crate::traits::Inspectable;
+
+#[test]
+fn decay_refuses_unrepresentable_whole_total_before_write() {
+    for q in [0.0, 0.5] {
+        let mut g = crate::tests::checked_fixture::<u8, u8, 8>(1, 1, None);
+        g.observe(0, 100u8);
+        g.observe(128, 100u8);
+        assert_eq!(g.total_sum(), 200);
+        let right = g.gnodes.get(g.g_root.index()).right.expect("right child after split");
+        let right_id = g.gnode_id_from_slot(right);
+        let before_own = g.gnodes.get(right.index()).own_value();
+        let before_queue = g.violations.clone();
+
+        let typed = g.with_test_mutation(|scope| scope.try_decay_inner(right_id, 2.0, q));
+        assert_eq!(
+            typed,
+            Err(crate::rebalance::RepairFailure::Validation {
+                operation: "decay",
+                reason: "prospective total is not representable",
+            })
+        );
+        assert_eq!(
+            g.commit_state,
+            crate::graph::CommitState::Ready,
+            "typed refusal wrote before arming"
+        );
+        assert_eq!(g.gnodes.get(right.index()).own_value(), before_own);
+
+        let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| g.decay(right_id, 2.0, q)));
+        let payload = refused.expect_err("whole-total refusal");
+        let message = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied());
+        assert_eq!(message, Some("decay: prospective total is not representable"));
+        assert_eq!(g.commit_state, crate::graph::CommitState::Ready);
+        assert_eq!(g.gnodes.get(right.index()).own_value(), before_own);
+        assert_eq!(g.total_sum(), 200);
+        assert_eq!(g.violations, before_queue);
+        assert_invariants(&g);
+
+        g.decay(right_id, 0.5, q);
+        assert_invariants(&g);
+    }
+}
 
 /// Build a `GvGraph<u64, u64, 4>` (domain `[0, 16)`) and populate
 /// it with known observations to create a multi-depth tree.
@@ -181,7 +228,7 @@ fn make_subtree_graph() -> GvGraph<u64, u64, 4> {
 
 /// Helper: total energy = `g_root.sum`.
 fn total_energy(g: &GvGraph<u64, u64, 4>) -> f64 {
-    g.gnodes().get(g.g_root().index()).sum.to_f64_approx()
+    g.gnodes().get(g.g_root().index()).sum_value().to_f64_approx()
 }
 
 // ── Uniform global ──────────────────────────────────────────
@@ -233,13 +280,13 @@ fn decay_uniform_global_all_own_scaled() {
     let before_owns: Vec<(usize, f64)> = g
         .gnodes()
         .iter_occupied()
-        .map(|(i, gn)| (i, gn.own.to_f64_approx()))
+        .map(|(i, gn)| (i, gn.own_value().to_f64_approx()))
         .collect();
 
     g.decay(g.g_root(), 0.8, 0.0);
 
     for (i, old_own) in &before_owns {
-        let new_own = g.gnodes().get(*i).own.to_f64_approx();
+        let new_own = g.gnodes().get(*i).own_value().to_f64_approx();
         let expected = (*old_own * 0.8).floor(); // u64 truncation
         // Allow ±1 for integer rounding.
         assert!(
@@ -264,12 +311,12 @@ fn decay_uniform_subtree_scales_only_target() {
 
     // Snapshot right subtree energy.
     let right_child = g.gnodes().get(g_root.index()).right.unwrap();
-    let right_before = g.gnodes().get(right_child.index()).sum.to_f64_approx();
+    let right_before = g.gnodes().get(right_child.index()).sum_value().to_f64_approx();
 
     g.decay(g.gnode_id_from_slot(left_child), 0.5, 0.0);
 
     // Right subtree unchanged.
-    let right_after = g.gnodes().get(right_child.index()).sum.to_f64_approx();
+    let right_after = g.gnodes().get(right_child.index()).sum_value().to_f64_approx();
     assert!(
         (right_before - right_after).abs() < f64::EPSILON,
         "right subtree should be unaffected"
@@ -342,11 +389,11 @@ fn decay_selective_q1_root_undecayed() {
     // At q=1.0, the subtree root's own (d_local=0) gets att^(1-1) = 1.0.
     let mut g = make_populated_graph();
     let root = g.g_root();
-    let root_own_before = g.gnodes().get(root.index()).own.to_f64_approx();
+    let root_own_before = g.gnodes().get(root.index()).own_value().to_f64_approx();
 
     g.decay(root, 0.5, 1.0);
 
-    let root_own_after = g.gnodes().get(root.index()).own.to_f64_approx();
+    let root_own_after = g.gnodes().get(root.index()).own_value().to_f64_approx();
     assert!(
         (root_own_before - root_own_after).abs() < f64::EPSILON,
         "at q=1.0, subtree root own should be unchanged"
@@ -380,12 +427,12 @@ fn decay_composition_k_steps() {
             continue;
         }
         let gb = g_b.gnodes().get(i);
-        let diff = (ga.own.to_f64_approx() - gb.own.to_f64_approx()).abs();
+        let diff = (ga.own_value().to_f64_approx() - gb.own_value().to_f64_approx()).abs();
         assert!(
             diff <= f64::from(k),
             "G-node {i}: own mismatch after composition: {} vs {} (diff {diff})",
-            ga.own.to_f64_approx(),
-            gb.own.to_f64_approx(),
+            ga.own_value().to_f64_approx(),
+            gb.own_value().to_f64_approx(),
         );
     }
     assert_invariants(&g_a);
@@ -434,8 +481,8 @@ fn decay_energy_conservation_selective() {
         .gnodes()
         .iter_occupied()
         .map(|(_, gn)| {
-            let depth = crate::gtree::gnode_depth_from_interval(gn.lo, gn.hi, 4);
-            gn.own.to_f64_approx() * factor(depth)
+            let depth = gn.depth;
+            gn.own_value().to_f64_approx() * factor(depth)
         })
         .sum();
 
@@ -488,10 +535,15 @@ fn decay_annihilation_selective_mid_q() {
 // ── Panics ──────────────────────────────────────────────────
 
 #[test]
-#[should_panic(expected = "attenuation must be >= 0")]
 fn decay_panics_negative_attenuation() {
     let mut g = make_populated_graph();
-    g.decay(g.g_root(), -0.5, 0.0);
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| g.decay(g.g_root(), -0.5, 0.0)));
+    let payload = refused.expect_err("negative attenuation must refuse");
+    let message = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied());
+    assert_eq!(message, Some("decay: attenuation must be >= 0 and not NaN, got -0.5"));
 }
 
 #[test]
@@ -502,10 +554,15 @@ fn decay_panics_nan_attenuation() {
 }
 
 #[test]
-#[should_panic(expected = "q must be in")]
 fn decay_panics_negative_q() {
     let mut g = make_populated_graph();
-    g.decay(g.g_root(), 0.5, -0.1);
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| g.decay(g.g_root(), 0.5, -0.1)));
+    let payload = refused.expect_err("negative selectivity must refuse");
+    let message = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied());
+    assert_eq!(message, Some("decay: q must be in [0.0, 1.0] and not NaN, got -0.1"));
 }
 
 #[test]
@@ -553,9 +610,9 @@ fn decay_f64_tree() {
     let plan: Plan<f64, f64> = (0..10).fold(Plan::new(), |p, _| p.observe(2.0, 10.0).observe(10.0, 5.0));
     let mut g: GvGraph<f64, f64, 4> = run(f64_default_config(), &plan);
     assert_invariants(&g);
-    let before = g.gnodes().get(g.g_root().index()).sum;
+    let before = g.gnodes().get(g.g_root().index()).sum_value();
     g.decay(g.g_root(), 0.5, 0.0);
-    let after = g.gnodes().get(g.g_root().index()).sum;
+    let after = g.gnodes().get(g.g_root().index()).sum_value();
     #[allow(clippy::suboptimal_flops)] // clarity: (after - before*0.5) is the intended expression
     let diff = (after - before * 0.5).abs();
     assert!(diff < 1.0);
@@ -577,11 +634,11 @@ fn decay_selective_subtree_leaves_other_half_unchanged() {
     let mut g = make_subtree_graph();
     let left_child = g.gnodes().get(g.g_root().index()).left.unwrap();
     let right_child = g.gnodes().get(g.g_root().index()).right.unwrap();
-    let right_before = g.gnodes().get(right_child.index()).sum.to_f64_approx();
+    let right_before = g.gnodes().get(right_child.index()).sum_value().to_f64_approx();
 
     g.decay(g.gnode_id_from_slot(left_child), 0.5, 0.5);
 
-    let right_after = g.gnodes().get(right_child.index()).sum.to_f64_approx();
+    let right_after = g.gnodes().get(right_child.index()).sum_value().to_f64_approx();
     assert!((right_before - right_after).abs() < f64::EPSILON);
     assert_invariants(&g);
 }
@@ -590,26 +647,20 @@ fn decay_selective_subtree_leaves_other_half_unchanged() {
 
 #[test]
 fn decay_single_node_tree() {
-    let no_split = Config {
-        split_threshold: 1000,
-        ..decay_config()
-    };
+    let no_split = crate::tests::checked_config(1000, 3, None);
     let mut g: GvGraph<u64, u64, 4> = run(no_split, &Plan::new().observe(5, 100));
     assert_invariants(&g);
     assert_eq!(g.node_count(), 1);
 
     g.decay(g.g_root(), 0.5, 0.0);
-    assert_eq!(g.gnodes().get(g.g_root().index()).own, 50);
-    assert_eq!(g.gnodes().get(g.g_root().index()).sum, 50);
+    assert_eq!(g.gnodes().get(g.g_root().index()).own_value(), 50);
+    assert_eq!(g.gnodes().get(g.g_root().index()).sum_value(), 50);
     assert_invariants(&g);
 }
 
 #[test]
 fn decay_single_node_selective() {
-    let no_split = Config {
-        split_threshold: 1000,
-        ..decay_config()
-    };
+    let no_split = crate::tests::checked_config(1000, 3, None);
     let mut g: GvGraph<u64, u64, 4> = run(no_split, &Plan::new().observe(5, 100));
     assert_invariants(&g);
 
@@ -619,7 +670,7 @@ fn decay_single_node_selective() {
     g.decay(g.g_root(), 0.5, 0.8);
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let expected = (100.0 * 0.5_f64) as u64; // att^1.0 = 0.5
-    assert_eq!(g.gnodes().get(g.g_root().index()).own, expected);
+    assert_eq!(g.gnodes().get(g.g_root().index()).own_value(), expected);
     assert_invariants(&g);
 }
 
@@ -683,10 +734,7 @@ fn decay_preserves_plateau_structure() {
 #[test]
 fn decay_selective_per_node_values_hand_computed() {
     // Build a small tree with known structure — high threshold prevents splits.
-    let no_split = Config {
-        split_threshold: 1000,
-        ..decay_config()
-    };
+    let no_split = crate::tests::checked_config(1000, 3, None);
     let mut g: GvGraph<u64, u64, 4> = run(no_split, &Plan::new().observe(5, 1000));
     assert_eq!(g.node_count(), 1);
     assert_invariants(&g);
@@ -701,7 +749,7 @@ fn decay_selective_per_node_values_hand_computed() {
     let expected_own = (1000.0 * att) as u64; // 600
 
     g.decay(g.g_root(), att, q);
-    let actual_own = g.gnodes().get(g.g_root().index()).own;
+    let actual_own = g.gnodes().get(g.g_root().index()).own_value();
     assert_eq!(
         actual_own, expected_own,
         "single-node selective decay: expected own={expected_own}, got {actual_own}"
@@ -723,12 +771,7 @@ fn decay_selective_two_level_per_depth() {
 
     // Compute expected factors per local depth.
     let d_root = 0u32;
-    let max_depth: u32 = g
-        .gnodes()
-        .iter_occupied()
-        .map(|(_, gn)| crate::gtree::gnode_depth_from_interval(gn.lo, gn.hi, 4))
-        .max()
-        .unwrap();
+    let max_depth: u32 = g.gnodes().iter_occupied().map(|(_, gn)| gn.depth).max().unwrap();
     let depth_range = max_depth - d_root;
     let ln_att = att.ln();
 
@@ -746,8 +789,8 @@ fn decay_selective_two_level_per_depth() {
         .gnodes()
         .iter_occupied()
         .map(|(idx, gn)| {
-            let d = crate::gtree::gnode_depth_from_interval(gn.lo, gn.hi, 4);
-            (idx, d, gn.own)
+            let d = gn.depth;
+            (idx, d, gn.own_value())
         })
         .collect();
 
@@ -763,7 +806,7 @@ fn decay_selective_two_level_per_depth() {
         let f = factor(d_local);
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
         let expected = (*own_before as f64 * f) as u64;
-        let actual = g.gnodes().get(*idx).own;
+        let actual = g.gnodes().get(*idx).own_value();
         let diff = actual.abs_diff(expected);
         assert!(
             diff <= 1,
@@ -799,8 +842,8 @@ fn decay_uniform_vs_selective_at_q0() {
 
     // Compare total energies — should be nearly identical.
     // Integer truncation across many nodes can cause small differences.
-    let e_uniform = g_uniform.gnodes().get(g_uniform.g_root().index()).sum;
-    let e_selective = g_selective.gnodes().get(g_selective.g_root().index()).sum;
+    let e_uniform = g_uniform.gnodes().get(g_uniform.g_root().index()).sum_value();
+    let e_selective = g_selective.gnodes().get(g_selective.g_root().index()).sum_value();
     let diff = e_uniform.abs_diff(e_selective);
     let tolerance = u64::from(g_uniform.node_count());
     assert!(
@@ -813,8 +856,8 @@ fn decay_uniform_vs_selective_at_q0() {
         if !g_selective.gnodes().is_occupied(idx) {
             continue;
         }
-        let own_u = gn.own;
-        let own_s = g_selective.gnodes().get(idx).own;
+        let own_u = gn.own_value();
+        let own_s = g_selective.gnodes().get(idx).own_value();
         let d = own_u.abs_diff(own_s);
         assert!(d <= 1, "G-node {idx}: uniform own={own_u}, selective own={own_s} (diff {d})");
     }
@@ -833,10 +876,10 @@ fn decay_selective_coarse_preserved_more_than_fine_per_node() {
     let pre_data: Vec<(usize, u32, f64)> = g
         .gnodes()
         .iter_occupied()
-        .filter(|(_, gn)| gn.own > 0)
+        .filter(|(_, gn)| gn.own_value() > 0)
         .map(|(idx, gn)| {
-            let d = crate::gtree::gnode_depth_from_interval(gn.lo, gn.hi, 4);
-            (idx, d, gn.own.to_f64_approx())
+            let d = gn.depth;
+            (idx, d, gn.own_value().to_f64_approx())
         })
         .collect();
 
@@ -849,7 +892,7 @@ fn decay_selective_coarse_preserved_more_than_fine_per_node() {
         .iter()
         .filter(|(idx, _, _)| g.gnodes().is_occupied(*idx))
         .map(|(idx, d, pre)| {
-            let post = g.gnodes().get(*idx).own.to_f64_approx();
+            let post = g.gnodes().get(*idx).own_value().to_f64_approx();
             (*idx, *d, *pre, post)
         })
         .filter(|(_, _, pre, _)| *pre > 0.0)
@@ -909,7 +952,7 @@ fn decay_on_budgeted_graph_preserves_node_count() {
     assert_invariants(&g);
     let count_before = g.node_count();
 
-    // DC-024-3: decay must not trigger eviction.
+    // Uniform decay restores no node in this workload, so maintenance removes none.
     g.decay(g.g_root(), 0.5, 0.0);
     assert_eq!(g.node_count(), count_before, "decay should not change node count");
     assert_invariants(&g);
@@ -963,6 +1006,29 @@ fn decay_selective_on_leaf_within_tree() {
     assert_invariants(&g);
 }
 
+// ── Binary32 amplification and zero reset ─────────────────────
+
+#[test]
+fn f32_amplification_and_zero_attenuation() {
+    let mut graph: GvGraph<u64, f32, 8> = crate::tests::checked_fixture(f32::MAX, 3, None);
+    let root = graph.g_root();
+    graph.observe(1, f32::MAX);
+    assert_eq!(graph.node_count(), 1);
+    let entry = graph.gnodes().get(root.index()).entry.expect("root must have an entry");
+
+    graph.decay(root, 2.0, 0.0);
+    assert!(graph.gnodes().get(root.index()).own_value().is_infinite());
+    assert!(graph.vnodes().get(entry.index()).intensity_value().is_infinite());
+    assert_eq!(graph.consistency_evidence.nonfinite_entries, Some(1));
+    assert!(!graph.consistency_evidence.domain_ok);
+
+    graph.decay(root, 0.0, 0.0);
+    assert_eq!(graph.gnodes().get(root.index()).own_value().to_bits(), 0);
+    assert_eq!(graph.vnodes().get(entry.index()).intensity_value().to_bits(), 0);
+    assert_eq!(graph.consistency_evidence.nonfinite_entries, Some(0));
+    assert!(!graph.consistency_evidence.domain_ok);
+}
+
 // ── Infinite amplification (f64) ────────────────────────────
 //
 // The `att.is_infinite()` branch in `decay_selective` computes
@@ -979,13 +1045,13 @@ fn decay_infinite_uniform_f64_per_node_own() {
     assert_invariants(&g);
 
     // Snapshot pre-decay own values.
-    let pre_owns: Vec<(usize, f64)> = g.gnodes().iter_occupied().map(|(i, gn)| (i, gn.own)).collect();
+    let pre_owns: Vec<(usize, f64)> = g.gnodes().iter_occupied().map(|(i, gn)| (i, gn.own_value())).collect();
 
     g.decay(g.g_root(), f64::INFINITY, 0.0);
 
     // Uniform ∞: every nonzero own → ∞, zero own → 0.
     for (i, old_own) in &pre_owns {
-        let new_own = g.gnodes().get(*i).own;
+        let new_own = g.gnodes().get(*i).own_value();
         if *old_own == 0.0 {
             assert_eq!(new_own, 0.0, "G-node {i}: zero own should stay zero");
         } else {
@@ -1006,28 +1072,26 @@ fn decay_infinite_selective_q1_f64_factor_table() {
     assert!(g.node_count() >= 3, "need at least one split");
 
     let root = g.g_root();
-    let root_own_before = g.gnodes().get(root.index()).own;
+    let root_own_before = g.gnodes().get(root.index()).own_value();
 
     g.decay(root, f64::INFINITY, 1.0);
 
     // Root (d_local = 0): factor = 1.0 → own unchanged.
-    let root_own_after = g.gnodes().get(root.index()).own;
+    let root_own_after = g.gnodes().get(root.index()).own_value();
     assert_eq!(root_own_before, root_own_after, "root own preserved at q=1 (∞^0 = 1)");
 
     // Deepest nodes: factor = ∞ → nonzero own becomes ∞.
     let d_root = 0u32;
-    let max_depth: u32 = g
-        .gnodes()
-        .iter_occupied()
-        .map(|(_, gn)| crate::gtree::gnode_depth_from_interval(gn.lo, gn.hi, 4))
-        .max()
-        .unwrap();
+    let max_depth: u32 = g.gnodes().iter_occupied().map(|(_, gn)| gn.depth).max().unwrap();
     for (i, gn) in g.gnodes().iter_occupied() {
-        let d = crate::gtree::gnode_depth_from_interval(gn.lo, gn.hi, 4);
+        let d = gn.depth;
         if d == max_depth && d > d_root {
             // Deep node: exponent > 0 → ∞.
-            if gn.own != 0.0 {
-                assert!(gn.own.is_infinite(), "G-node {i} at max depth: nonzero own should be ∞");
+            if gn.own_value() != 0.0 {
+                assert!(
+                    gn.own_value().is_infinite(),
+                    "G-node {i} at max depth: nonzero own should be ∞"
+                );
             }
         }
     }
@@ -1043,7 +1107,7 @@ fn decay_infinite_selective_f64_sum_recomputation() {
     g.decay(g.g_root(), f64::INFINITY, 0.5);
 
     // Root sum should be ∞ (at least one descendant got ∞).
-    let root_sum = g.gnodes().get(g.g_root().index()).sum;
+    let root_sum = g.gnodes().get(g.g_root().index()).sum_value();
     assert!(root_sum.is_infinite(), "root sum should be ∞ after infinite selective decay");
     assert_invariants(&g);
 }
@@ -1051,16 +1115,13 @@ fn decay_infinite_selective_f64_sum_recomputation() {
 #[test]
 fn decay_infinite_single_node_f64() {
     // Single node: depth_range = 0, so factor = ∞^1 = ∞.
-    let no_split = Config {
-        split_threshold: 1000.0,
-        ..f64_default_config()
-    };
+    let no_split = crate::tests::checked_config(1000.0, 3, None);
     let mut g: GvGraph<f64, f64, 4> = run(no_split, &Plan::new().observe(5.0, 100.0));
     assert_eq!(g.node_count(), 1);
 
     g.decay(g.g_root(), f64::INFINITY, 0.5);
 
-    assert!(g.gnodes().get(g.g_root().index()).own.is_infinite());
-    assert!(g.gnodes().get(g.g_root().index()).sum.is_infinite());
+    assert!(g.gnodes().get(g.g_root().index()).own_value().is_infinite());
+    assert!(g.gnodes().get(g.g_root().index()).sum_value().is_infinite());
     assert_invariants(&g);
 }

@@ -1,11 +1,15 @@
 # ADR-M-012: G-Sum Propagation via Recomputation
 
 **Status:** Decided  
+**Spec divergence:** Earlier sections preserve implementation and decision context. Prospective and required current G folds use checked arithmetic; absorption checks its deposit and retains unchanged exact-law totals or refolds the current G path.
+
 **Date:** 2026-02-24  
+**Updated:** 2026-12-06
+
 **Relates to:** [ADR-M-010](010-observation-generics.md) (cross-type
 observations — the motivating problem),
-[ADR-M-014](014-value-absorption.md) (absorption bypasses
-G-sum propagation entirely),
+[ADR-M-014](014-value-absorption.md) (law-selected absorption
+retention or current G refolding),
 [ADR-M-023](023-pewei-reconstruction.md) (`Accumulator::sub` added
 for reconstruction, not observe),
 [ADR-M-024](024-decay-semantics.md) (decay uses recomputation)  
@@ -208,3 +212,9 @@ arithmetic (`f32`, `f64`), recomputation is strictly more accurate.
   must implement `sub` (required by ADR-M-023 for reconstruction),
   but the observe hot path never invokes it.
 - `f32`/`f64` accumulators benefit from self-healing sum recomputation.
+
+## Selected 2.0 amendment
+
+Publication computes prospective folds with checked operations where available. Exact difference is an optional property, not a requirement on every accumulator. Absorption can require G propagation and IEEE refolds even when exact-value total conservation holds.
+
+Required current G folds now check each addition in child-before-own order, preserving the coupled value and evidence only after the fold completes. A later unrepresentable intermediate refuses the armed mutation even if its prospective whole total was representable.

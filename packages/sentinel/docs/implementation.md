@@ -193,9 +193,9 @@ All four axes satisfy the polarity invariant: **higher = more anomalous** (§ALG
 
 | Axis         | Formula                              | Bounds        | Specification |
 | ------------ | ------------------------------------ | ------------- | ------------- |
-| Novelty      | $\|r\|^2 / (d - k)$                  | $[0, \infty)$ | §ALGO S-5.2   |
-| Displacement | $\|z\|^2 / (k + \|z\|^2)$            | $[0, 1)$      | §ALGO S-5.3   |
-| Surprise     | diagonal Mahalanobis $/\, k$         | $[0, \infty)$ | §ALGO S-5.4   |
+| Novelty      | $\Vert r\Vert^2 / (d - k)$                  | $[0, \infty)$ | §ALGO S-5.2   |
+| Displacement | $\Vert z\Vert^2 / (k + \Vert z\Vert^2)$            | $[0, 1)$      | §ALGO S-5.3   |
+| Surprise     | diagonal Mahalanobis $/\thinspace k$         | $[0, \infty)$ | §ALGO S-5.4   |
 | Coherence    | pairwise cross-correlation deviation | $[0, \infty)$ | §ALGO S-5.5   |
 
 Each raw score is transformed into a z-score via:
@@ -380,8 +380,7 @@ All parameters from the algorithm spec (§ALGO S-13) are represented in `Sentine
 | ----------------- | ------- | ---------------------------------------------------- |
 | `split_threshold` | 100     | Minimum volume before subdivision                    |
 | `d_create`        | 3       | Maximum V-depth for new splits ($D_{\text{create}}$) |
-| `d_evict`         | 6       | Minimum V-depth for eviction ($D_{\text{evict}}$)    |
-| `budget`          | 100,000 | Hard ceiling on live G-nodes ($G_{\max}$)            |
+| `budget`          | 100,000 | Hard ceiling on live G-nodes ($G_{\max}$); operating target 49,999 |
 
 ### 10.4 Noise Injection (§ALGO S-13.5) · `sec:sentinel:implementation-configuration-noise-injection`
 
@@ -394,7 +393,7 @@ All parameters from the algorithm spec (§ALGO S-13) are represented in `Sentine
 
 ### 10.5 Validation · `sec:sentinel:implementation-configuration-validation`
 
-`SentinelConfig::validate()` checks all constraints (ranges, inter-parameter relationships, mudlark headroom) before construction. Invalid configs produce `ConfigErrors` — the sentinel never panics on bad config ([ADR-S-004](../adr/004-config-validation-over-panic.md)).
+`SentinelConfig::validate()` checks ranges, inter-parameter relationships and the hard ceiling minimum before construction. Invalid configs produce `ConfigErrors` — the sentinel never panics on bad config ([ADR-S-004](../adr/004-config-validation-over-panic.md)).
 
 ---
 

@@ -38,22 +38,35 @@
 //! | `DEBUG` | Tree operations (contract, promote, resolve)          |
 //! | `TRACE` | Guard skips, violation-queue bookkeeping              |
 //! | `WARN`  | Unexpected tree states (defensive checks)             |
-//! | `ERROR` | Infinite-loop safety net (should never fire)          |
+//! | `ERROR` | Repair ceiling and residual failure diagnostics       |
 //!
 //! See ADR-M-003 for the eager violation tracking strategy.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::arena::Arena;
 use crate::gnode::GNode;
 use crate::handle::{GSlotPointer, VSlotPointer};
-use crate::traits::{Accumulator, Coordinate, Inspectable};
+use crate::traits::consistency::policy_permit;
+use crate::traits::consistency::private::SealedPolicy;
+use crate::traits::{Accumulator, Coordinate, Inspectable, ValueDomain, exact_addition_declared};
 use crate::vnode::{DEPTH_STALE, PackedChildren, VKind, VNode};
 use crate::vtree::{
-    invalidate_depth_subtree, propagate_evictable_flags, recompute_structural_intensity, replace_child_in_parent,
+    invalidate_depth_subtree, propagate_evictable_flags, recompute_structural_intensity, refold_to_root, replace_child_in_parent,
     update_parent_cached_intensity, v_depth,
 };
+
+#[cfg(test)]
+thread_local! {
+    static LAST_REPAIR_SCAN_VISITS: std::cell::RefCell<Vec<VSlotPointer>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+pub fn take_repair_scan_visits() -> Vec<VSlotPointer> {
+    LAST_REPAIR_SCAN_VISITS.with(|visits| std::mem::take(&mut *visits.borrow_mut()))
+}
 
 // ── Violation Source Configuration ──────────────────────────────────
 //
@@ -125,9 +138,9 @@ impl<V: Accumulator> fmt::Display for Nd<'_, V> {
         }
         let n = self.0.get(idx);
         match &n.kind {
-            VKind::Entry { .. } => write!(f, "v{idx}(E,{:?})", n.intensity),
+            VKind::Entry { .. } => write!(f, "v{idx}(E,{:?})", n.intensity_value()),
             VKind::Structural { children, .. } => {
-                write!(f, "v{idx}(S{},{:?})", children.len(), n.intensity)
+                write!(f, "v{idx}(S{},{:?})", children.len(), n.intensity_value())
             }
         }
     }
@@ -206,14 +219,181 @@ pub fn max_uncle_intensity<V: Accumulator>(vnodes: &Arena<VNode<V>>, c: VSlotPoi
     }
 }
 
+fn finite_reference_regime<V: Accumulator>() -> bool {
+    <V::Consistency as SealedPolicy<V>>::needs_restoration_scan(policy_permit()) && V::DOMAIN == ValueDomain::NonNegative
+}
+
+fn all_entries_finite<V: Accumulator>(vnodes: &Arena<VNode<V>>) -> bool {
+    vnodes.iter_occupied().all(|(_, node)| {
+        !matches!(node.kind, VKind::Entry { .. }) || crate::traits::consistency::exact_leaf(node.intensity_value()).is_some()
+    })
+}
+
+fn finite_drain<V: Accumulator>(vnodes: &Arena<VNode<V>>, finite_hint: Option<bool>) -> bool {
+    if !finite_reference_regime::<V>() {
+        return false;
+    }
+    #[cfg(debug_assertions)]
+    if finite_hint == Some(true) {
+        debug_assert!(
+            all_entries_finite(vnodes),
+            "maintained entry finiteness differs from the V tree"
+        );
+    }
+    finite_hint.unwrap_or_else(|| all_entries_finite(vnodes))
+}
+
+fn compare_keys<V: Accumulator>(vnodes: &Arena<VNode<V>>, left: VSlotPointer, right: VSlotPointer) -> Option<std::cmp::Ordering> {
+    if finite_reference_regime::<V>() {
+        let left_node = vnodes.get(left.index());
+        let right_node = vnodes.get(right.index());
+        let (left_value, left_radius) = left_node.intensity_pair().parts();
+        let (right_value, right_radius) = right_node.intensity_pair().parts();
+        if let Some(order) = crate::traits::consistency::compare_radius(left_value, left_radius, right_value, right_radius) {
+            return Some(order);
+        }
+        match crate::exact_reference::compare_subtrees(vnodes, left, right) {
+            Ok(Some(order)) => return Some(order),
+            Ok(None) => {}
+            Err(()) => panic!("represented-leaf comparison failed"),
+        }
+    }
+    vnodes
+        .get(left.index())
+        .intensity_value()
+        .partial_cmp(&vnodes.get(right.index()).intensity_value())
+}
+
+fn heaviest_child_index<V: Accumulator>(vnodes: &Arena<VNode<V>>, children: &PackedChildren<V>) -> usize {
+    if !finite_reference_regime::<V>() {
+        return children.heaviest_child_index();
+    }
+    let mut heaviest = 0;
+    for i in 1..children.len() {
+        if compare_keys(vnodes, children.get(i).0, children.get(heaviest).0) == Some(std::cmp::Ordering::Greater) {
+            heaviest = i;
+        }
+    }
+    heaviest
+}
+
 /// Whether node `c` violates the max-uncle constraint (V-I3).
 ///
 /// A node is violated when `c.int > max { u.int : u ∈ uncles(c) }`.
 /// Returns false if `c` has no grandparent (no uncle relationship).
 #[must_use]
 pub fn is_violated<V: Accumulator>(vnodes: &Arena<VNode<V>>, c: VSlotPointer) -> bool {
-    let c_int = vnodes.get(c.index()).intensity;
-    max_uncle_intensity(vnodes, c).is_some_and(|max_uncle| c_int > max_uncle)
+    if !finite_reference_regime::<V>() {
+        let c_int = vnodes.get(c.index()).intensity_value();
+        return max_uncle_intensity(vnodes, c).is_some_and(|max_uncle| c_int > max_uncle);
+    }
+    let Some(parent) = vnodes.get(c.index()).parent else {
+        return false;
+    };
+    let Some(grandparent) = vnodes.get(parent.index()).parent else {
+        return false;
+    };
+    let VKind::Structural { children, .. } = &vnodes.get(grandparent.index()).kind else {
+        return false;
+    };
+    let mut has_uncle = false;
+    for i in 0..children.len() {
+        let uncle = children.get(i).0;
+        if uncle != parent {
+            has_uncle = true;
+            if compare_keys(vnodes, c, uncle) != Some(std::cmp::Ordering::Greater) {
+                return false;
+            }
+        }
+    }
+    has_uncle
+}
+
+/// Inspect governance independently of cached numerical certificates.
+pub fn check_key_violation<V: Accumulator>(vnodes: &Arena<VNode<V>>, c: VSlotPointer) -> Result<bool, ()> {
+    let Some(parent) = vnodes.get(c.index()).parent else {
+        return Ok(false);
+    };
+    let Some(grandparent) = vnodes.get(parent.index()).parent else {
+        return Ok(false);
+    };
+    let VKind::Structural { children, .. } = &vnodes.get(grandparent.index()).kind else {
+        return Err(());
+    };
+    let mut has_uncle = false;
+    for (uncle, _) in children.iter() {
+        if uncle == parent {
+            continue;
+        }
+        has_uncle = true;
+        let order = if finite_reference_regime::<V>() {
+            crate::exact_reference::compare_subtrees(vnodes, c, uncle)?.or_else(|| {
+                vnodes
+                    .get(c.index())
+                    .intensity_value()
+                    .partial_cmp(&vnodes.get(uncle.index()).intensity_value())
+            })
+        } else {
+            vnodes
+                .get(c.index())
+                .intensity_value()
+                .partial_cmp(&vnodes.get(uncle.index()).intensity_value())
+        };
+        if order != Some(std::cmp::Ordering::Greater) {
+            return Ok(false);
+        }
+    }
+    Ok(has_uncle)
+}
+
+/// A producer may skip a candidate only after one uncle certifies satisfaction.
+pub fn may_need_repair<V: Accumulator>(vnodes: &Arena<VNode<V>>, c: VSlotPointer) -> bool {
+    if !finite_reference_regime::<V>() {
+        return is_violated(vnodes, c);
+    }
+    let Some(parent) = vnodes.get(c.index()).parent else {
+        return false;
+    };
+    let Some(grandparent) = vnodes.get(parent.index()).parent else {
+        return false;
+    };
+    let VKind::Structural { children, .. } = &vnodes.get(grandparent.index()).kind else {
+        return false;
+    };
+    let node = vnodes.get(c.index());
+    let mut has_uncle = false;
+    for (uncle, _) in children.iter() {
+        if uncle == parent {
+            continue;
+        }
+        has_uncle = true;
+        let other = vnodes.get(uncle.index());
+        let (node_value, node_radius) = node.intensity_pair().parts();
+        let (other_value, other_radius) = other.intensity_pair().parts();
+        if matches!(
+            crate::traits::consistency::compare_radius(node_value, node_radius, other_value, other_radius),
+            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+        ) {
+            return false;
+        }
+    }
+    has_uncle
+}
+
+/// Queue a changed entry and each enclosing node that may violate its uncle rule.
+pub fn push_changed_path_violations<V: Accumulator>(
+    vnodes: &Arena<VNode<V>>,
+    entry: VSlotPointer,
+    violations: &mut Vec<VSlotPointer>,
+) {
+    let mut cursor = Some(entry);
+    while let Some(id) = cursor {
+        if may_need_repair(vnodes, id) {
+            tracing::debug!(violated = %Nd(vnodes, id), entry = entry.index(), "enqueuing violated ancestor");
+            violations.push(id);
+        }
+        cursor = vnodes.get(id.index()).parent;
+    }
 }
 
 // ── Contraction (§IDEA M-11.3) ──────────────────────────────────────
@@ -229,7 +409,13 @@ pub fn is_violated<V: Accumulator>(vnodes: &Arena<VNode<V>>, c: VSlotPointer) ->
 /// # Panics
 ///
 /// Panics if `p` is not a structural 3-node.
+#[cfg(test)]
 pub fn contract<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlotPointer) -> VSlotPointer {
+    try_contract(vnodes, p).unwrap_or_else(|failure| failure.panic_legacy())
+}
+
+/// Contract a structural node while retaining an allocation refusal.
+pub fn try_contract<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlotPointer) -> Result<VSlotPointer, RepairFailure> {
     let _span = tracing::debug_span!(
         "contract",
         p = %Nd(vnodes, p),
@@ -245,7 +431,7 @@ pub fn contract<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlotPointer) -
             VKind::Entry { .. } => panic!("contract: p must be structural"),
         };
         assert!(children.len() == 3, "contract: p must be a 3-node");
-        let h = children.heaviest_child_index();
+        let h = heaviest_child_index(vnodes, children);
         let data: [(VSlotPointer, V); 3] = [children.get(0), children.get(1), children.get(2)];
         (h, data)
     };
@@ -258,8 +444,8 @@ pub fn contract<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlotPointer) -
             merge.push(child);
         }
     }
-    let (a_id, a_int) = merge[0];
-    let (b_id, b_int) = merge[1];
+    let (a_id, _) = merge[0];
+    let (b_id, _) = merge[1];
 
     // Compute has_evictable for the merged node.
     let a_terminal = node_has_evictable(vnodes, a_id);
@@ -270,16 +456,20 @@ pub fn contract<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlotPointer) -
     let m_depth = if p_depth == DEPTH_STALE { DEPTH_STALE } else { p_depth + 1 };
 
     // Create the merged structural node.
-    let merged = VNode {
-        intensity: V::add(a_int, b_int),
+    let mut merged = VNode {
+        intensity: crate::traits::consistency::Tracked::zero(),
         parent: Some(p),
         cached_depth: AtomicU32::new(m_depth),
         kind: VKind::Structural {
-            children: PackedChildren::new_2((a_id, a_int), (b_id, b_int)),
+            children: PackedChildren::new_2_pairs(
+                (a_id, vnodes.get(a_id.index()).intensity_pair()),
+                (b_id, vnodes.get(b_id.index()).intensity_pair()),
+            ),
             has_evictable: a_terminal || b_terminal,
         },
     };
-    let m_id = VSlotPointer::from_index(vnodes.alloc(merged).0);
+    crate::vtree::initialize_structural_radius(vnodes, &mut merged);
+    let m_id = VSlotPointer::from_index(vnodes.try_alloc(merged)?.0);
 
     // Re-parent a and b.
     vnodes.get_mut(a_id.index()).parent = Some(m_id);
@@ -290,25 +480,27 @@ pub fn contract<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlotPointer) -
     invalidate_depth_subtree(vnodes, b_id);
 
     // Rewrite p as a 2-node: [isolate, merged].
-    let merged_int = V::add(a_int, b_int);
     let iso_terminal = node_has_evictable(vnodes, isolate.0);
     let m_terminal = a_terminal || b_terminal;
+    let isolate_pair = vnodes.get(isolate.0.index()).intensity_pair();
+    let merged_pair = vnodes.get(m_id.index()).intensity_pair();
 
     let p_node = vnodes.get_mut(p.index());
     if let VKind::Structural { children, has_evictable } = &mut p_node.kind {
-        *children = PackedChildren::new_2(isolate, (m_id, merged_int));
+        *children = PackedChildren::new_2_pairs((isolate.0, isolate_pair), (m_id, merged_pair));
         *has_evictable = iso_terminal || m_terminal;
     }
 
     // Propagate terminal flags upward from p.
     propagate_evictable_flags(vnodes, p);
+    refold_to_root(vnodes, p);
 
     tracing::debug!(
         merged = %Nd(vnodes, m_id),
         result = %Ch(vnodes, p),
         "complete",
     );
-    m_id
+    Ok(m_id)
 }
 
 // ── Standard Promote (§IDEA M-11.4) ─────────────────────────────────
@@ -324,7 +516,13 @@ pub fn contract<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlotPointer) -
 /// # Panics
 ///
 /// Panics if `c` is not a structural 2-node, or if `c` has no parent.
+#[cfg(test)]
 pub fn standard_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, c: VSlotPointer) {
+    try_standard_promote(vnodes, c).unwrap_or_else(|failure| failure.panic_legacy());
+}
+
+/// Promote a structural node while retaining a deallocation refusal.
+pub fn try_standard_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, c: VSlotPointer) -> Result<(), RepairFailure> {
     let p = vnodes.get(c.index()).parent.expect("standard_promote: c must have a parent");
     let _span = tracing::debug_span!(
         "standard_promote",
@@ -334,7 +532,7 @@ pub fn standard_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, c: VSlotPo
     .entered();
 
     // Read c's two children.
-    let (c1_id, c1_int, c2_id, c2_int) = {
+    let (c1_id, _, c2_id, _) = {
         let node = vnodes.get(c.index());
         match &node.kind {
             VKind::Structural { children, .. } => {
@@ -370,10 +568,13 @@ pub fn standard_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, c: VSlotPo
     let sib_terminal = node_has_evictable(vnodes, sibling_id.0);
     let c1_terminal = node_has_evictable(vnodes, c1_id);
     let c2_terminal = node_has_evictable(vnodes, c2_id);
+    let c1_pair = vnodes.get(c1_id.index()).intensity_pair();
+    let c2_pair = vnodes.get(c2_id.index()).intensity_pair();
+    let sibling_pair = vnodes.get(sibling_id.0.index()).intensity_pair();
 
     let p_node = vnodes.get_mut(p.index());
     if let VKind::Structural { children, has_evictable } = &mut p_node.kind {
-        *children = PackedChildren::new_3((c1_id, c1_int), (c2_id, c2_int), sibling_id);
+        *children = PackedChildren::new_3_pairs((c1_id, c1_pair), (c2_id, c2_pair), (sibling_id.0, sibling_pair));
         *has_evictable = c1_terminal || c2_terminal || sib_terminal;
     }
 
@@ -386,12 +587,14 @@ pub fn standard_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, c: VSlotPo
     invalidate_depth_subtree(vnodes, c2_id);
 
     // Destroy c.
-    vnodes.dealloc(c.index());
+    vnodes.try_dealloc(c.index())?;
 
     // Propagate terminal flags upward from p.
     propagate_evictable_flags(vnodes, p);
+    refold_to_root(vnodes, p);
 
     tracing::debug!(result = %Ch(vnodes, p), "c destroyed, p is 3-node");
+    Ok(())
 }
 
 // ── Skip Promote (§IDEA M-11.5) ─────────────────────────────────────
@@ -408,7 +611,16 @@ pub fn standard_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, c: VSlotPo
 /// # Panics
 ///
 /// Panics if `c` has no parent, or if `p` has no parent (grandparent).
+#[cfg(test)]
 pub fn skip_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, c: VSlotPointer) -> Option<VSlotPointer> {
+    try_skip_promote(vnodes, c).unwrap_or_else(|failure| failure.panic_legacy())
+}
+
+/// Skip a structural level while retaining a deallocation refusal.
+pub fn try_skip_promote<V: Accumulator>(
+    vnodes: &mut Arena<VNode<V>>,
+    c: VSlotPointer,
+) -> Result<Option<VSlotPointer>, RepairFailure> {
     let p = vnodes.get(c.index()).parent.expect("skip_promote: c must have a parent");
     let g = vnodes.get(p.index()).parent.expect("skip_promote: p must have a grandparent");
     let _span = tracing::debug_span!(
@@ -420,7 +632,7 @@ pub fn skip_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, c: VSlotPointe
     .entered();
 
     // Find the sibling of c under p.
-    let (s_id, s_int) = {
+    let (s_id, _) = {
         let p_node = vnodes.get(p.index());
         match &p_node.kind {
             VKind::Structural { children, .. } => {
@@ -438,11 +650,9 @@ pub fn skip_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, c: VSlotPointe
         }
     };
 
-    let c_int = vnodes.get(c.index()).intensity;
-
     // Replace p with c and s in g's children (g becomes 3-node).
     // First find the uncle (sibling of p in g).
-    let (u_id, u_int) = {
+    let (u_id, _) = {
         let g_node = vnodes.get(g.index());
         match &g_node.kind {
             VKind::Structural { children, .. } => {
@@ -464,11 +674,14 @@ pub fn skip_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, c: VSlotPointe
     let c_terminal = node_has_evictable(vnodes, c);
     let s_terminal = node_has_evictable(vnodes, s_id);
     let u_terminal = node_has_evictable(vnodes, u_id);
+    let c_pair = vnodes.get(c.index()).intensity_pair();
+    let s_pair = vnodes.get(s_id.index()).intensity_pair();
+    let u_pair = vnodes.get(u_id.index()).intensity_pair();
 
     // Rewrite g as a 3-node: [c, s, u].
     let g_node = vnodes.get_mut(g.index());
     if let VKind::Structural { children, has_evictable } = &mut g_node.kind {
-        *children = PackedChildren::new_3((c, c_int), (s_id, s_int), (u_id, u_int));
+        *children = PackedChildren::new_3_pairs((c, c_pair), (s_id, s_pair), (u_id, u_pair));
         *has_evictable = c_terminal || s_terminal || u_terminal;
     }
 
@@ -481,15 +694,16 @@ pub fn skip_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, c: VSlotPointe
     invalidate_depth_subtree(vnodes, s_id);
 
     // Destroy p.
-    vnodes.dealloc(p.index());
+    vnodes.try_dealloc(p.index())?;
 
     // Propagate terminal flags upward from g.
     propagate_evictable_flags(vnodes, g);
+    refold_to_root(vnodes, g);
 
     tracing::debug!(result = %Ch(vnodes, g), "p destroyed, g is 3-node");
 
     // p can't be root (it has a parent g).  No root change.
-    None
+    Ok(None)
 }
 
 // ── Sibling helper ──────────────────────────────────────────────────
@@ -525,8 +739,8 @@ fn sibling_of<V: Accumulator>(vnodes: &Arena<VNode<V>>, parent: VSlotPointer, ch
 /// **Precondition:** `c` is a V-entry backing a semi-internal G-node.
 /// `p` is a 2-node. `g` is a 2-node.
 ///
-/// Returns the newly created `GSlotPointer` so the caller can handle
-/// `node_count` and plateau maintenance.
+/// Returns the new child so the caller can finish restoration diagnostics
+/// and plateau placement.
 ///
 /// See §IDEA M-11.6.
 ///
@@ -534,11 +748,40 @@ fn sibling_of<V: Accumulator>(vnodes: &Arena<VNode<V>>, parent: VSlotPointer, ch
 ///
 /// Panics if `c` is not an entry, if its G-node is not semi-internal,
 /// or if `c` has no parent or grandparent.
+#[cfg(test)]
 pub fn legacy_promote<C: Coordinate, V: Accumulator>(
     vnodes: &mut Arena<VNode<V>>,
     gnodes: &mut Arena<GNode<C, V>>,
     c: VSlotPointer,
+    n: u32,
 ) -> GSlotPointer {
+    try_legacy_promote(vnodes, gnodes, c, n).unwrap_or_else(|failure| failure.panic_legacy())
+}
+
+/// Restore the uncovered child while retaining capacity refusal.
+#[cfg(test)]
+pub fn try_legacy_promote<C: Coordinate, V: Accumulator>(
+    vnodes: &mut Arena<VNode<V>>,
+    gnodes: &mut Arena<GNode<C, V>>,
+    c: VSlotPointer,
+    n: u32,
+) -> Result<GSlotPointer, RepairFailure> {
+    try_legacy_promote_with_count(vnodes, gnodes, c, n, None)
+}
+
+/// Create the missing child and credit a supplied population at allocation.
+///
+/// # Panics
+///
+/// Panics if the candidate is not an entry of a semi-internal G-node, lacks
+/// the required ancestors, or has inconsistent structural links.
+fn try_legacy_promote_with_count<C: Coordinate, V: Accumulator>(
+    vnodes: &mut Arena<VNode<V>>,
+    gnodes: &mut Arena<GNode<C, V>>,
+    c: VSlotPointer,
+    n: u32,
+    node_count: Option<&mut u32>,
+) -> Result<GSlotPointer, RepairFailure> {
     let p = vnodes.get(c.index()).parent.expect("legacy_promote: c must have a parent");
     let g = vnodes
         .get(p.index())
@@ -566,20 +809,23 @@ pub fn legacy_promote<C: Coordinate, V: Accumulator>(
 
     // ── G-Tree: create the missing child ────────────────────────
     let gn = gnodes.get(gnode_id.index());
-    let (new_lo, new_hi) = gn
-        .uncovered_range()
+    let (new_lo, _) = gn
+        .uncovered_range(n)
         .expect("legacy_promote: semi-internal must have uncovered range");
     let new_child = GNode {
         lo: new_lo,
-        hi: new_hi,
-        sum: V::zero(),
-        own: V::zero(),
+        depth: gn.depth + 1,
+        sum: crate::traits::consistency::Tracked::zero(),
+        own: crate::gnode::OwnSlot::zero(),
         left: None,
         right: None,
         parent: Some(gnode_id),
         entry: None,
     };
-    let new_child_id = GSlotPointer::from_index(gnodes.alloc(new_child).0);
+    let new_child_id = GSlotPointer::from_index(gnodes.try_alloc(new_child)?.0);
+    if let Some(node_count) = node_count {
+        *node_count = gnodes.count();
+    }
 
     // Link into parent's empty slot.
     {
@@ -596,7 +842,7 @@ pub fn legacy_promote<C: Coordinate, V: Accumulator>(
     // ne takes c's place at the same depth
     let c_depth = vnodes.get(c.index()).cached_depth.load(Ordering::Relaxed);
     let ne = VNode {
-        intensity: V::zero(),
+        intensity: crate::traits::consistency::Tracked::zero(),
         parent: Some(p),
         cached_depth: AtomicU32::new(c_depth), // Same depth as c was
         kind: VKind::Entry {
@@ -605,25 +851,26 @@ pub fn legacy_promote<C: Coordinate, V: Accumulator>(
             is_evictable: true, // new terminal: no dependents
         },
     };
-    let ne_id = VSlotPointer::from_index(vnodes.alloc(ne).0);
+    let ne_id = VSlotPointer::from_index(vnodes.try_alloc(ne)?.0);
     gnodes.get_mut(new_child_id.index()).entry = Some(ne_id);
 
     // ── V-Tree: replace c with ne in p's children ───────────────
-    let c_int = vnodes.get(c.index()).intensity;
     replace_child_in_parent(vnodes, p, c, ne_id, V::zero());
 
     // ── V-Tree: lift c to g (g becomes 3-node) ─────────────────
-    let (u_id, u_int) = sibling_of(vnodes, g, p);
+    let (u_id, _) = sibling_of(vnodes, g, p);
 
     // c is about to become frozen (internal, 2 G-children) → not evictable.
     let c_evictable = false;
     let p_evictable = node_has_evictable(vnodes, p);
     let u_evictable = node_has_evictable(vnodes, u_id);
 
-    let p_int = vnodes.get(p.index()).intensity;
+    let c_pair = vnodes.get(c.index()).intensity_pair();
+    let p_pair = vnodes.get(p.index()).intensity_pair();
+    let u_pair = vnodes.get(u_id.index()).intensity_pair();
     let g_node = vnodes.get_mut(g.index());
     if let VKind::Structural { children, has_evictable } = &mut g_node.kind {
-        *children = PackedChildren::new_3((c, c_int), (p, p_int), (u_id, u_int));
+        *children = PackedChildren::new_3_pairs((c, c_pair), (p, p_pair), (u_id, u_pair));
         *has_evictable = c_evictable || p_evictable || u_evictable;
     }
 
@@ -645,12 +892,13 @@ pub fn legacy_promote<C: Coordinate, V: Accumulator>(
 
     // ── Recompute p's intensity ─────────────────────────────────
     recompute_structural_intensity(vnodes, p);
-    let new_p_int = vnodes.get(p.index()).intensity;
+    let new_p_int = vnodes.get(p.index()).intensity_value();
     update_parent_cached_intensity(vnodes, p, new_p_int);
 
     // ── Propagate evictable flags ───────────────────────────────
     propagate_evictable_flags(vnodes, p);
     propagate_evictable_flags(vnodes, g);
+    refold_to_root(vnodes, p);
 
     tracing::debug!(
         new_gnode = new_child_id.index(),
@@ -658,7 +906,7 @@ pub fn legacy_promote<C: Coordinate, V: Accumulator>(
         "legacy_promote complete: c lifted to g, new child created",
     );
 
-    new_child_id
+    Ok(new_child_id)
 }
 
 // ── Violation queue helpers (§IDEA M-11.11) ────────────────────────
@@ -728,7 +976,7 @@ fn push_grandchild_violations<V: Accumulator>(vnodes: &Arena<VNode<V>>, node: VS
         if let VKind::Structural { children, .. } = &vnodes.get(child_id.index()).kind {
             for i in 0..children.len() {
                 let (gc_id, _) = children.get(i);
-                if is_violated(vnodes, gc_id) {
+                if may_need_repair(vnodes, gc_id) {
                     tracing::trace!(gc = %Nd(vnodes, gc_id), at = %Nd(vnodes, node), "side-effect violation");
                     violations.push(gc_id);
                 }
@@ -768,7 +1016,7 @@ pub fn push_promoted_violations_with_config<V: Accumulator>(
         VKind::Entry { .. } => return,
     };
     for child_id in child_ids {
-        if is_violated(vnodes, child_id) {
+        if may_need_repair(vnodes, child_id) {
             tracing::trace!(child = %Nd(vnodes, child_id), at = %Nd(vnodes, node), "promoted violation");
             violations.push(child_id);
         }
@@ -791,7 +1039,7 @@ pub fn push_contraction_child_violations<V: Accumulator>(
         VKind::Entry { .. } => return,
     };
     for child_id in child_ids {
-        if child_id != skip && is_violated(vnodes, child_id) {
+        if child_id != skip && may_need_repair(vnodes, child_id) {
             tracing::trace!(
                 child = %Nd(vnodes, child_id),
                 skip = skip.index(),
@@ -803,15 +1051,16 @@ pub fn push_contraction_child_violations<V: Accumulator>(
 }
 
 /// Walk ancestors from `start` to the root, pushing siblings' children
-/// that are newly violated after a leaf removal.
+/// that are newly violated after an entry decrease or leaf removal.
 ///
-/// `vtree_remove_leaf` calls `propagate_v_sums_from`, which decreases
-/// the intensity of every structural ancestor from the change point to
-/// the root.  At each level, the decreased ancestor may now be a weaker
-/// uncle to its siblings' children.  See §IDEA M-11.11.3.
+/// Eviction withdraws the child's intensity before structural removal;
+/// an observation can also lower an entry directly. Either decrease can
+/// weaken an ancestor as an uncle to its siblings' children. See
+/// §IDEA M-11.11.3.
 ///
-/// `start` should be the structural change point: the parent in the
-/// 3→2 case, or the grandparent in the 2-node collapse case.
+/// `start` is the changed entry after an observation. After eviction it
+/// is the structural change point: the parent in the 3→2 case, or the
+/// grandparent in the 2-node collapse case.
 ///
 /// See §IDEA M-11.11.3.
 pub fn push_leaf_removal_violations<V: Accumulator>(
@@ -848,7 +1097,7 @@ pub fn push_leaf_removal_violations_with_config<V: Accumulator>(
             if let VKind::Structural { children, .. } = &vnodes.get(sib_id.index()).kind {
                 for i in 0..children.len() {
                     let (child_id, _) = children.get(i);
-                    if is_violated(vnodes, child_id) {
+                    if may_need_repair(vnodes, child_id) {
                         tracing::trace!(
                             child = %Nd(vnodes, child_id),
                             weakened_uncle = %Nd(vnodes, ancestor),
@@ -1056,7 +1305,7 @@ fn push_children_violations<V: Accumulator>(
     );
 
     for child_id in children {
-        let violated = is_violated(vnodes, child_id);
+        let violated = may_need_repair(vnodes, child_id);
         tracing::debug!(
             child = child_id.index(),
             violated,
@@ -1127,20 +1376,24 @@ fn any_child_violated<V: Accumulator>(vnodes: &Arena<VNode<V>>, node: VSlotPoint
 ///
 /// **Action:** contract `p` (isolating `h`), optionally contract `g`,
 /// then skip-promote `h` up to `g`.
-fn escalate_after_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlotPointer, violations: &mut Vec<VSlotPointer>) {
+fn escalate_after_promote<V: Accumulator>(
+    vnodes: &mut Arena<VNode<V>>,
+    p: VSlotPointer,
+    violations: &mut Vec<VSlotPointer>,
+) -> Result<(), RepairFailure> {
     let heaviest = match &vnodes.get(p.index()).kind {
-        VKind::Structural { children, .. } if children.len() == 3 => children.get(children.heaviest_child_index()).0,
-        _ => return,
+        VKind::Structural { children, .. } if children.len() == 3 => children.get(heaviest_child_index(vnodes, children)).0,
+        _ => return Ok(()),
     };
 
     let h_direct = is_violated(vnodes, heaviest);
     let h_indirect = !h_direct && any_child_violated(vnodes, heaviest);
     if !h_direct && !h_indirect {
-        return;
+        return Ok(());
     }
 
     let Some(g) = vnodes.get(p.index()).parent else {
-        return;
+        return Ok(());
     };
     let _span = tracing::debug_span!(
         "escalate",
@@ -1150,7 +1403,7 @@ fn escalate_after_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlot
     .entered();
 
     // Contract p: isolate h, merge the other two.
-    let merged = contract(vnodes, p);
+    let merged = try_contract(vnodes, p)?;
     push_side_effect_violations(vnodes, p, violations);
     push_side_effect_violations(vnodes, merged, violations);
     push_contraction_child_violations(vnodes, p, heaviest, violations);
@@ -1163,19 +1416,19 @@ fn escalate_after_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlot
     };
     if !needs_skip {
         tracing::debug!("resolved by contraction");
-        return;
+        return Ok(());
     }
 
     // Ensure g is a 2-node before skip-promoting.
     let g_merged = if structural_child_count(vnodes, g) == 3 {
-        let g_merged = contract(vnodes, g);
+        let g_merged = try_contract(vnodes, g)?;
         push_side_effect_violations(vnodes, g, violations);
         push_side_effect_violations(vnodes, g_merged, violations);
         push_promoted_violations(vnodes, g, violations);
         let resolved = !is_violated(vnodes, heaviest) && (h_direct || !is_violated(vnodes, merged));
         if resolved {
             tracing::debug!("resolved by g-contraction");
-            return;
+            return Ok(());
         }
         Some(g_merged)
     } else {
@@ -1184,7 +1437,7 @@ fn escalate_after_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlot
 
     // Skip-promote h past p up to g.
     if let Some(g_id) = vnodes.get(p.index()).parent {
-        skip_promote(vnodes, heaviest);
+        try_skip_promote(vnodes, heaviest)?;
         push_side_effect_violations(vnodes, g_id, violations);
         push_promoted_violations(vnodes, g_id, violations);
 
@@ -1193,53 +1446,192 @@ fn escalate_after_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlot
             push_source_10_violations(vnodes, gm, violations);
         }
     }
+    Ok(())
 }
 
 // ── Resolve (§IDEA M-11.9) ─────────────────────────────────────────
 
-/// Resolve a single violation at node `c`.
+/// A normal mutation refusal with a package-defined reason.
 ///
-/// Implements §IDEA M-11.9:
-/// 1. If parent is 3-node → contract.  Re-check; return if resolved.
-/// 2. If `c` is structural 2-node → standard promote (+ escalation).
-/// 3. Else → ensure grandparent is 2-node, then skip promote.
+/// The enclosing scope determines whether it is pre-write or interrupted.
+/// Additional refusal kinds may be needed as checked operations grow; external
+/// callers should retain a fallback match arm.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum RepairFailure {
+    Validation { operation: &'static str, reason: &'static str },
+    InvalidOwn,
+    Structural(&'static str),
+    Arithmetic(&'static str),
+    IncompleteNonnegative,
+    Allocation(&'static str),
+    AlreadyDegraded,
+}
+
+impl RepairFailure {
+    /// Convert a private repair refusal at the legacy mutable boundary.
+    ///
+    /// # Panics
+    ///
+    /// Always panics with the declared legacy payload for the failure.
+    pub(crate) fn panic_legacy(self) -> ! {
+        match self {
+            Self::Validation { operation, reason } => panic!("{operation}: {reason}"),
+            Self::InvalidOwn => panic!("stored own value is outside the declared domain"),
+            Self::Structural(context) => panic!("graph repair refused: structural failure: {context}"),
+            Self::Arithmetic(context) => panic!("graph repair refused: {context}"),
+            Self::IncompleteNonnegative => panic!("graph repair refused: incomplete nonnegative repair"),
+            Self::Allocation(reason) => panic!("graph allocation refused: {reason}"),
+            Self::AlreadyDegraded => panic!("graph mutation refused: interrupted commit"),
+        }
+    }
+}
+
+/// A completed drain or a diagnostic signed stop that retains pending work.
+pub enum DrainOutcome {
+    Complete(Vec<GSlotPointer>),
+    SignedDiagnostic(Vec<GSlotPointer>),
+}
+
+/// Restoration permission for one drain under the committed ceiling.
+#[derive(Clone, Copy)]
+pub enum CreationAdmission {
+    Checked {
+        ceiling: Option<u32>,
+        maintenance: bool,
+        budget_trace: Option<crate::graph_budget::BudgetTrace>,
+    },
+}
+
+impl CreationAdmission {
+    /// Test prospective G growth against the committed ceiling without recording an attempt.
+    pub fn permits_growth<C: Coordinate, V: Accumulator>(self, gnodes: &Arena<GNode<C, V>>, growth: u32) -> bool {
+        let Self::Checked { ceiling, .. } = self;
+        ceiling.is_none_or(|hard| gnodes.count().checked_add(growth).is_some_and(|next| next <= hard))
+    }
+
+    pub fn permits_restoration<C: Coordinate, V: Accumulator>(
+        self,
+        gnodes: &Arena<GNode<C, V>>,
+        _vnodes: &Arena<VNode<V>>,
+        _candidate: VSlotPointer,
+        _depth_evict: u32,
+        diagnostics: &mut crate::graph::AdmissionDiagnostics,
+    ) -> bool {
+        match self {
+            Self::Checked {
+                ceiling,
+                maintenance,
+                budget_trace,
+            } => {
+                if maintenance {
+                    diagnostics.restoration_suppressed();
+                    return false;
+                }
+                let admitted = Self::Checked {
+                    ceiling,
+                    maintenance,
+                    budget_trace,
+                }
+                .permits_growth(gnodes, 1);
+                if !admitted {
+                    diagnostics.restoration_refused();
+                    if let Some(trace) = budget_trace {
+                        trace.emit("admission", "restoration_refused", gnodes.count(), None);
+                    }
+                }
+                admitted
+            }
+        }
+    }
+}
+
+/// One repair drain's creation rule and its decision diagnostics.
+pub struct RepairContext<'a> {
+    admission: CreationAdmission,
+    diagnostics: &'a mut crate::graph::AdmissionDiagnostics,
+    node_count: &'a mut u32,
+}
+
+impl<'a> RepairContext<'a> {
+    /// Keep a checked drain's population credit tied to its admission rule.
+    pub const fn new(
+        admission: CreationAdmission,
+        diagnostics: &'a mut crate::graph::AdmissionDiagnostics,
+        node_count: &'a mut u32,
+    ) -> Self {
+        Self {
+            admission,
+            diagnostics,
+            node_count,
+        }
+    }
+}
+
+impl DrainOutcome {
+    pub(crate) fn into_new_gnodes(self) -> Vec<GSlotPointer> {
+        match self {
+            Self::Complete(nodes) | Self::SignedDiagnostic(nodes) => nodes,
+        }
+    }
+}
+
+/// Contract a three-child parent before resolving its violated child.
+fn prepare_parent_for_resolve<V: Accumulator>(
+    vnodes: &mut Arena<VNode<V>>,
+    p: VSlotPointer,
+    c: VSlotPointer,
+    violations: &mut Vec<VSlotPointer>,
+) -> Result<bool, RepairFailure> {
+    if structural_child_count(vnodes, p) != 3 {
+        return Ok(false);
+    }
+    tracing::debug!(p = %Nd(vnodes, p), "phase 1: contracting 3-node parent");
+    let merged = try_contract(vnodes, p)?;
+    push_side_effect_violations(vnodes, p, violations);
+    push_side_effect_violations(vnodes, merged, violations);
+    push_contraction_child_violations(vnodes, p, c, violations);
+    #[cfg(test)]
+    assert_queue_coverage(vnodes, violations, Some(c));
+    #[cfg(test)]
+    note_queue_event("parent contraction");
+    if !is_violated(vnodes, c) {
+        tracing::debug!("phase 1: resolved by contraction");
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Resolve one violation at node `c`, retaining side-effect repair candidates.
 ///
-/// Side-effect violations are pushed onto `violations`.
+/// Implements §IDEA M-11.9: contract a three-child parent, promote a
+/// structural two-child node, or make the grandparent a two-child node
+/// before skip promotion. A broken post-contraction parent link returns a
+/// structural failure. `Ok(Some(_))` reports a newly restored G child.
 ///
-/// Returns `Some(GSlotPointer)` if a legacy promotion created a new G-node,
-/// `None` otherwise.
-///
-/// `depth_evict` is the current live $D_{\text{evict}}$ gate.  When a
-/// semi-internal entry would qualify for legacy promotion but
-/// `v_depth(c) > depth_evict`, the dispatcher falls through to skip
-/// promote instead — the heir would land past the eviction threshold
-/// and be immediately eligible for eviction (§IDEA M-11.7, §IDEA M-11.9).
+/// Restoration follows the repair context's live-count admission outside
+/// maintenance. The retained depth argument is inert for direct primitive
+/// fixtures and is not a graph-level controller.
 pub fn resolve<C: Coordinate, V: Accumulator>(
     vnodes: &mut Arena<VNode<V>>,
     gnodes: &mut Arena<GNode<C, V>>,
     c: VSlotPointer,
     violations: &mut Vec<VSlotPointer>,
     depth_evict: u32,
-) -> Option<GSlotPointer> {
+    n: u32,
+    context: &mut RepairContext<'_>,
+) -> Result<Option<GSlotPointer>, RepairFailure> {
     let _span = tracing::debug_span!("resolve", node = c.index()).entered();
     tracing::debug!(ctx = %Ctx(vnodes, c), "begin");
 
     let Some(p) = vnodes.get(c.index()).parent else {
         tracing::trace!("no parent — nothing to resolve");
-        return None;
+        return Ok(None);
     };
 
     // ── Phase 1: ensure p is a 2-node ───────────────────────────
-    if structural_child_count(vnodes, p) == 3 {
-        tracing::debug!(p = %Nd(vnodes, p), "phase 1: contracting 3-node parent");
-        let merged = contract(vnodes, p);
-        push_side_effect_violations(vnodes, p, violations);
-        push_side_effect_violations(vnodes, merged, violations);
-        push_contraction_child_violations(vnodes, p, c, violations);
-        if !is_violated(vnodes, c) {
-            tracing::debug!("phase 1: resolved by contraction");
-            return None;
-        }
+    if prepare_parent_for_resolve(vnodes, p, c, violations)? {
+        return Ok(None);
     }
 
     let is_c_structural_2 = matches!(
@@ -1252,44 +1644,61 @@ pub fn resolve<C: Coordinate, V: Accumulator>(
     // ── Phase 2: promote c ──────────────────────────────────────
     if is_c_structural_2 {
         tracing::debug!("phase 2: standard promote");
-        standard_promote(vnodes, c);
+        try_standard_promote(vnodes, c)?;
         push_side_effect_violations(vnodes, p, violations);
         push_promoted_violations(vnodes, p, violations);
-        escalate_after_promote(vnodes, p, violations);
+        escalate_after_promote(vnodes, p, violations)?;
+        #[cfg(test)]
+        assert_queue_coverage(vnodes, violations, Some(c));
+        #[cfg(test)]
+        note_queue_event("standard promotion");
     } else {
         tracing::debug!("phase 2: skip promote path");
         let Some(g) = vnodes.get(p.index()).parent else {
             tracing::trace!("no grandparent — cannot skip-promote");
-            return None;
+            return Ok(None);
         };
 
         // Ensure g is a 2-node.
         let g_merged = if structural_child_count(vnodes, g) == 3 {
-            let merged = contract(vnodes, g);
+            let merged = try_contract(vnodes, g)?;
             push_side_effect_violations(vnodes, g, violations);
             push_side_effect_violations(vnodes, merged, violations);
             push_promoted_violations(vnodes, g, violations);
+            #[cfg(test)]
+            assert_queue_coverage(vnodes, violations, Some(c));
+            #[cfg(test)]
+            note_queue_event("grandparent contraction");
             if !is_violated(vnodes, c) {
                 tracing::debug!("phase 2: resolved by g-contraction");
-                return None;
+                return Ok(None);
             }
             Some(merged)
         } else {
             None
         };
 
+        #[cfg(test)]
+        if g_merged.is_some() && FORCE_MISSING_GRANDPARENT.with(|forced| forced.replace(false)) {
+            vnodes.get_mut(p.index()).parent = None;
+        }
+
         // Re-read grandparent after possible contraction.
         if let Some(g_id) = vnodes.get(p.index()).parent {
-            // §IDEA M-11.7: Check for semi-internal dispatch + depth gate.
+            // §IDEA M-11.7: Dispatch a semi-internal entry under the active creation rule.
             let is_semi = matches!(
                 &vnodes.get(c.index()).kind,
                 VKind::Entry { gnode, .. }
                     if gnodes.get(gnode.index()).is_semi_internal()
             );
 
-            if is_semi && v_depth(vnodes, c) <= depth_evict {
+            if is_semi
+                && context
+                    .admission
+                    .permits_restoration(gnodes, vnodes, c, depth_evict, context.diagnostics)
+            {
                 tracing::debug!("phase 2: legacy promote (semi-internal entry)");
-                let new_g = legacy_promote(vnodes, gnodes, c);
+                let new_g = try_legacy_promote_with_count(vnodes, gnodes, c, n, Some(&mut *context.node_count))?;
                 result = Some(new_g);
                 // Legacy promote replaces c (high intensity) with ne
                 // (zero intensity) inside p. This collapses the uncle
@@ -1299,8 +1708,12 @@ pub fn resolve<C: Coordinate, V: Accumulator>(
                 // push_side_effect_violations(g) would miss (they're
                 // great-grandchildren of g, one level too deep).
                 push_side_effect_violations(vnodes, p, violations);
+                #[cfg(test)]
+                note_queue_event("legacy promotion");
             } else {
-                skip_promote(vnodes, c);
+                try_skip_promote(vnodes, c)?;
+                #[cfg(test)]
+                note_queue_event("skip promotion");
             }
             push_side_effect_violations(vnodes, g_id, violations);
             push_promoted_violations(vnodes, g_id, violations);
@@ -1313,11 +1726,10 @@ pub fn resolve<C: Coordinate, V: Accumulator>(
             if let Some(merged) = g_merged {
                 push_source_10_violations(vnodes, merged, violations);
             }
+            #[cfg(test)]
+            assert_queue_coverage(vnodes, violations, Some(c));
         } else {
-            tracing::warn!(
-                node = %Ctx(vnodes, c),
-                "skip-promote path: no grandparent after g-contraction — resolve incomplete",
-            );
+            return Err(RepairFailure::Structural("no grandparent after g-contraction"));
         }
     }
 
@@ -1329,43 +1741,319 @@ pub fn resolve<C: Coordinate, V: Accumulator>(
         );
     }
 
-    result
+    Ok(result)
 }
 
 // ── Rebalance loop (§IDEA M-11.8) ──────────────────────────────────
 
+fn collect_local_candidates<V: Accumulator>(
+    vnodes: &Arena<VNode<V>>,
+    anchor: VSlotPointer,
+    candidates: &mut Vec<VSlotPointer>,
+    seen: &mut HashSet<VSlotPointer>,
+) {
+    if !vnodes.is_occupied(anchor.index()) {
+        return;
+    }
+    if seen.insert(anchor) {
+        candidates.push(anchor);
+    }
+    let VKind::Structural { children, .. } = &vnodes.get(anchor.index()).kind else {
+        return;
+    };
+    for (child, _) in children.iter() {
+        if seen.insert(child) {
+            candidates.push(child);
+        }
+        if let VKind::Structural {
+            children: grandchildren, ..
+        } = &vnodes.get(child.index()).kind
+        {
+            for (grandchild, _) in grandchildren.iter() {
+                if seen.insert(grandchild) {
+                    candidates.push(grandchild);
+                }
+            }
+        }
+    }
+}
+
+fn old_repair_candidates<V: Accumulator>(vnodes: &Arena<VNode<V>>, c: VSlotPointer) -> Vec<VSlotPointer> {
+    let mut candidates = Vec::new();
+    let mut seen = HashSet::new();
+    let mut cursor = Some(c);
+    while let Some(id) = cursor {
+        collect_local_candidates(vnodes, id, &mut candidates, &mut seen);
+        cursor = vnodes.get(id.index()).parent;
+    }
+    candidates
+}
+
+pub fn snapshot_local_repair_candidates<V: Accumulator>(vnodes: &Arena<VNode<V>>, c: VSlotPointer) -> Option<Vec<VSlotPointer>> {
+    if !vnodes.is_occupied(c.index()) {
+        return None;
+    }
+    Some(old_repair_candidates(vnodes, c))
+}
+
+pub fn enqueue_local_repair_candidates<V: Accumulator>(
+    vnodes: &Arena<VNode<V>>,
+    old: &[VSlotPointer],
+    violations: &mut Vec<VSlotPointer>,
+) {
+    let mut candidates = old.to_vec();
+    let mut seen = old.iter().copied().collect();
+    for id in old {
+        if vnodes.is_occupied(id.index()) {
+            collect_local_candidates(vnodes, *id, &mut candidates, &mut seen);
+        }
+    }
+    // The drain rechecks each popped identity, so repeated pending work is
+    // safe. Avoid scanning the entire queue for every local neighborhood.
+    for id in candidates {
+        if vnodes.is_occupied(id.index()) && may_need_repair(vnodes, id) {
+            violations.push(id);
+        }
+    }
+}
+
+pub fn requeue_residual<V: Accumulator>(
+    vnodes: &Arena<VNode<V>>,
+    c: VSlotPointer,
+    violations: &mut Vec<VSlotPointer>,
+    iter: u64,
+) {
+    if vnodes.is_occupied(c.index()) && is_violated(vnodes, c) {
+        tracing::warn!(iter, node = %Ctx(vnodes, c), "node STILL violated after resolve");
+        // A live residual remains pending even if another producer already
+        // queued the same identity; the pop path discards resolved copies.
+        violations.push(c);
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static QUEUE_ORACLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static QUEUE_EVENTS: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
+    static QUEUE_ORACLE_SAW_VIOLATIONS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static FORCED_MAX_ITERATIONS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    static FORCE_MISSING_GRANDPARENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub fn with_repair_ceiling<R>(limit: u64, f: impl FnOnce() -> R) -> R {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            FORCED_MAX_ITERATIONS.with(|forced| forced.set(None));
+        }
+    }
+    FORCED_MAX_ITERATIONS.with(|forced| assert!(forced.replace(Some(limit)).is_none(), "repair ceiling already set"));
+    let _reset = Reset;
+    f()
+}
+
+#[cfg(test)]
+pub fn force_missing_grandparent_after_contraction() {
+    FORCE_MISSING_GRANDPARENT.with(|forced| forced.set(true));
+}
+
+#[cfg(test)]
+pub fn with_queue_oracle<R>(f: impl FnOnce() -> R) -> R {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            QUEUE_ORACLE.with(|enabled| enabled.set(false));
+        }
+    }
+    QUEUE_ORACLE.with(|enabled| assert!(!enabled.replace(true), "queue oracle is already active"));
+    QUEUE_EVENTS.with(|events| events.borrow_mut().clear());
+    QUEUE_ORACLE_SAW_VIOLATIONS.with(|seen| seen.set(false));
+    let _reset = Reset;
+    f()
+}
+
+#[cfg(test)]
+pub fn note_queue_event(event: &'static str) {
+    if QUEUE_ORACLE.with(std::cell::Cell::get) {
+        QUEUE_EVENTS.with(|events| events.borrow_mut().push(event));
+    }
+}
+
+#[cfg(test)]
+pub fn queue_oracle_events() -> Vec<&'static str> {
+    QUEUE_EVENTS.with(|events| events.borrow().clone())
+}
+
+#[cfg(test)]
+pub fn queue_oracle_saw_violations() -> bool {
+    QUEUE_ORACLE_SAW_VIOLATIONS.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+fn assert_queue_coverage<V: Accumulator>(vnodes: &Arena<VNode<V>>, violations: &[VSlotPointer], in_flight: Option<VSlotPointer>) {
+    if !QUEUE_ORACLE.with(std::cell::Cell::get) {
+        return;
+    }
+    let oracle_violations = find_violated_nodes(vnodes);
+    if !oracle_violations.is_empty() {
+        QUEUE_ORACLE_SAW_VIOLATIONS.with(|seen| seen.set(true));
+    }
+    let missing = oracle_violations
+        .into_iter()
+        .filter(|id| Some(*id) != in_flight && !violations.contains(id))
+        .collect::<Vec<_>>();
+    assert!(missing.is_empty(), "key violations absent from producer queue: {missing:?}");
+}
+
+#[cfg(test)]
+pub fn assert_producer_queue_coverage<V: Accumulator>(vnodes: &Arena<VNode<V>>, violations: &[VSlotPointer]) {
+    assert_queue_coverage(vnodes, violations, None);
+}
+
+fn report_repair_ceiling<V: Accumulator>(
+    vnodes: &Arena<VNode<V>>,
+    violations: &[VSlotPointer],
+    current: VSlotPointer,
+    iterations: u64,
+    max_iterations: u64,
+    resolved: u64,
+) {
+    tracing::error!(
+        iterations,
+        max_iterations,
+        resolved,
+        queue = violations.len(),
+        current = current.index(),
+        "rebalance safety-net exceeded — dumping queue tail",
+    );
+    let tail = violations.len().saturating_sub(20);
+    for (i, v) in violations[tail..].iter().enumerate() {
+        if vnodes.is_occupied(v.index()) {
+            tracing::error!(idx = tail + i, entry = %Ctx(vnodes, *v));
+        } else {
+            tracing::error!(idx = tail + i, node = v.index(), "DEAD");
+        }
+    }
+}
+
 /// Drain the violations queue, resolving each violation.
 ///
 /// Guards against stale/destroyed nodes and already-resolved
-/// violations.  The queue is empty when this function returns.
+/// violations. A successful nonnegative return has drained its queue;
+/// a signed diagnostic stop can retain candidates.
 ///
 /// See §IDEA M-11.8 and ADR-M-003.
 ///
 /// # Panics
 ///
-/// Panics if the loop exceeds a safety-net iteration limit
-/// proportional to the arena size (`20 × node_count`, floor
-/// 10 000), indicating a bug in the resolution logic rather
-/// than legitimate work.  Large trees with many cascading
-/// violations (e.g. after decay or batch eviction) can
-/// legitimately exceed a small fixed constant.
-/// `depth_evict` is the current live $D_{\text{evict}}$, forwarded to
-/// [`resolve`] for the legacy-promotion depth gate (§IDEA M-11.9).
+/// A nonnegative drain without a stopping theorem panics with the declared
+/// repair refusal if it reaches its defensive iteration ceiling. Proven
+/// nonnegative repair continues after reporting the ceiling; signed repair
+/// stops diagnostically with pending candidates retained.
+/// The retained depth argument is inert under checked admission.
+#[cfg(test)]
 pub fn rebalance<C: Coordinate, V: Accumulator + Inspectable>(
     vnodes: &mut Arena<VNode<V>>,
     gnodes: &mut Arena<GNode<C, V>>,
     violations: &mut Vec<VSlotPointer>,
     depth_evict: u32,
+    n: u32,
 ) -> Vec<GSlotPointer> {
+    let mut diagnostics = crate::graph::AdmissionDiagnostics::default();
+    let mut node_count = gnodes.count();
+    let mut context = RepairContext::new(
+        CreationAdmission::Checked {
+            ceiling: None,
+            maintenance: false,
+            budget_trace: None,
+        },
+        &mut diagnostics,
+        &mut node_count,
+    );
+    rebalance_with_state(vnodes, gnodes, violations, depth_evict, n, None, &mut context)
+        .unwrap_or_else(|error| error.panic_legacy())
+        .into_new_gnodes()
+}
+
+/// Drain with the entry-finiteness fact maintained by a graph mutation.
+#[cfg(test)]
+pub fn rebalance_with_entry_state<C: Coordinate, V: Accumulator + Inspectable>(
+    vnodes: &mut Arena<VNode<V>>,
+    gnodes: &mut Arena<GNode<C, V>>,
+    violations: &mut Vec<VSlotPointer>,
+    depth_evict: u32,
+    n: u32,
+    all_entries_finite: bool,
+) -> Result<DrainOutcome, RepairFailure> {
+    let mut diagnostics = crate::graph::AdmissionDiagnostics::default();
+    let mut node_count = gnodes.count();
+    let mut context = RepairContext::new(
+        CreationAdmission::Checked {
+            ceiling: None,
+            maintenance: false,
+            budget_trace: None,
+        },
+        &mut diagnostics,
+        &mut node_count,
+    );
+    rebalance_with_state(
+        vnodes,
+        gnodes,
+        violations,
+        depth_evict,
+        n,
+        Some(all_entries_finite),
+        &mut context,
+    )
+}
+
+/// Drain with the creation permission carried by a checked private graph.
+pub fn rebalance_with_admission<C: Coordinate, V: Accumulator + Inspectable>(
+    vnodes: &mut Arena<VNode<V>>,
+    gnodes: &mut Arena<GNode<C, V>>,
+    violations: &mut Vec<VSlotPointer>,
+    depth_evict: u32,
+    n: u32,
+    all_entries_finite: bool,
+    mut context: RepairContext<'_>,
+) -> Result<DrainOutcome, RepairFailure> {
+    rebalance_with_state(
+        vnodes,
+        gnodes,
+        violations,
+        depth_evict,
+        n,
+        Some(all_entries_finite),
+        &mut context,
+    )
+}
+
+fn rebalance_with_state<C: Coordinate, V: Accumulator + Inspectable>(
+    vnodes: &mut Arena<VNode<V>>,
+    gnodes: &mut Arena<GNode<C, V>>,
+    violations: &mut Vec<VSlotPointer>,
+    depth_evict: u32,
+    n: u32,
+    finite_hint: Option<bool>,
+    context: &mut RepairContext<'_>,
+) -> Result<DrainOutcome, RepairFailure> {
     let mut new_gnodes = Vec::new();
-    // Safety-net ceiling — proportional to tree size so that large
-    // but valid workloads are never rejected.  Each resolve() pushes
-    // O(1) side-effect entries, so total iterations are bounded by a
-    // constant factor of the arena population.  The 10 000 floor
-    // keeps small trees protected.
-    let max_iterations: u32 = vnodes.count().saturating_mul(20).max(10_000);
-    let mut iterations: u32 = 0;
-    let mut resolved: u32 = 0;
+    // The limit is diagnostic where a stopping theorem applies and a
+    // defensive refusal boundary otherwise. Keep the counter wider than
+    // the arena-derived limit so saturation cannot hide that boundary.
+    let max_iterations = u64::from(vnodes.count()).saturating_mul(20).max(10_000);
+    #[cfg(test)]
+    let max_iterations = FORCED_MAX_ITERATIONS.with(|forced| forced.get().unwrap_or(max_iterations));
+    let mut iterations: u64 = 0;
+    let mut resolved: u64 = 0;
+    let finite_drain = finite_drain(vnodes, finite_hint);
+    let stopping_proven = V::DOMAIN == ValueDomain::NonNegative && (exact_addition_declared::<V>() || finite_drain);
+    let mut ceiling_reported = false;
+    let mut signed_stopped = false;
+
+    #[cfg(test)]
+    assert_queue_coverage(vnodes, violations, None);
 
     let _span = tracing::debug_span!("rebalance", queue = violations.len()).entered();
 
@@ -1374,58 +2062,40 @@ pub fn rebalance<C: Coordinate, V: Accumulator + Inspectable>(
         crate::diagnostic::audit_violations(vnodes, violations, "PRE-REBALANCE");
     }
 
-    while let Some(c) = violations.pop() {
-        iterations += 1;
-        if iterations > max_iterations {
-            tracing::error!(
-                iterations,
-                max_iterations,
-                resolved,
-                queue = violations.len(),
-                current = c.index(),
-                "rebalance safety-net exceeded — dumping queue tail",
-            );
-            let tail = violations.len().saturating_sub(20);
-            for (i, v) in violations[tail..].iter().enumerate() {
-                if vnodes.is_occupied(v.index()) {
-                    tracing::error!(idx = tail + i, entry = %Ctx(vnodes, *v));
-                } else {
-                    tracing::error!(idx = tail + i, node = v.index(), "DEAD");
-                }
-            }
-            // In debug builds: crash immediately (it's a bug).
-            // In release builds: break out and log — avoids taking
-            // down a production process for what may be an edge-case
-            // in side-effect accounting rather than a true loop.
-            #[cfg(debug_assertions)]
-            panic!(
-                "rebalance: exceeded {max_iterations} iterations \
-                 (queue={}, node=v{}, resolved={resolved})",
-                violations.len(),
-                c.index(),
-            );
-            #[cfg(not(debug_assertions))]
-            {
-                tracing::error!(
-                    "breaking out of rebalance loop — \
-                     possible bug in violation resolution",
-                );
-                break;
-            }
-        }
-
-        // Guard: node may have been destroyed by a prior resolution.
+    // The queue owns the next candidate until the drain has accepted it.
+    // Refusal and diagnostic stops therefore leave that candidate pending.
+    while let Some(&c) = violations.last() {
+        // A dead or already satisfied slot is ordinary stale queue work,
+        // not an unfinished live repair at the defensive ceiling.
         if !vnodes.is_occupied(c.index()) {
+            violations.pop();
             tracing::trace!(node = c.index(), "skip destroyed");
             continue;
         }
-        // Guard: violation may have been resolved as a side effect.
         if !is_violated(vnodes, c) {
+            violations.pop();
             tracing::trace!(node = c.index(), "skip already resolved");
             continue;
         }
 
-        resolved += 1;
+        iterations = iterations.saturating_add(1);
+        if iterations > max_iterations && !ceiling_reported {
+            report_repair_ceiling(vnodes, violations, c, iterations, max_iterations, resolved);
+            ceiling_reported = true;
+            if !stopping_proven {
+                if V::DOMAIN == ValueDomain::Signed {
+                    signed_stopped = true;
+                    tracing::warn!("signed repair stopped at its diagnostic ceiling");
+                    break;
+                }
+                tracing::error!("nonnegative repair refused at its defensive ceiling");
+                return Err(RepairFailure::IncompleteNonnegative);
+            }
+        }
+
+        violations.pop();
+
+        resolved = resolved.saturating_add(1);
         tracing::debug!(
             iter = iterations,
             resolved,
@@ -1433,18 +2103,24 @@ pub fn rebalance<C: Coordinate, V: Accumulator + Inspectable>(
             node = %Ctx(vnodes, c),
             "resolving violation",
         );
-        if let Some(gid) = resolve(vnodes, gnodes, c, violations, depth_evict) {
-            new_gnodes.push(gid);
+        let old_candidates = old_repair_candidates(vnodes, c);
+        match resolve(vnodes, gnodes, c, violations, depth_evict, n, context) {
+            Ok(Some(gid)) => new_gnodes.push(gid),
+            Ok(None) => {}
+            Err(error) => {
+                violations.push(c);
+                return Err(error);
+            }
         }
 
-        // Post-resolve diagnostic: log if the node is still violated.
-        if vnodes.is_occupied(c.index()) && is_violated(vnodes, c) {
-            tracing::warn!(
-                iter = iterations,
-                node = %Ctx(vnodes, c),
-                "node STILL violated after resolve",
-            );
-        }
+        enqueue_local_repair_candidates(vnodes, &old_candidates, violations);
+
+        // A live candidate remains in flight until it is satisfied or
+        // explicitly returned to the queue, in every comparison regime.
+        requeue_residual(vnodes, c, violations, iterations);
+
+        #[cfg(test)]
+        assert_queue_coverage(vnodes, violations, None);
 
         // Post-resolve full scan: detect violations created by resolve
         // that weren't enqueued.
@@ -1453,7 +2129,11 @@ pub fn rebalance<C: Coordinate, V: Accumulator + Inspectable>(
         }
     }
 
-    tracing::debug!(iterations, resolved, "rebalance complete");
+    if signed_stopped {
+        tracing::debug!(iterations, resolved, "rebalance diagnostic stop");
+    } else {
+        tracing::debug!(iterations, resolved, "rebalance complete");
+    }
 
     // Full-tree audit: verify the queue-based loop left no violations
     // behind.  O(n) scan — guarded by tracing level.
@@ -1462,13 +2142,25 @@ pub fn rebalance<C: Coordinate, V: Accumulator + Inspectable>(
     // tracing subscriber is active at DEBUG.
     if cfg!(debug_assertions) || tracing::enabled!(tracing::Level::DEBUG) {
         let remaining = crate::diagnostic::audit_violations(vnodes, violations, "RESIDUAL");
-        assert!(
-            remaining.is_empty(),
-            "rebalance finished with residual violations: {remaining:?}"
-        );
+        if !remaining.is_empty() {
+            tracing::error!(?remaining, "rebalance residual governance violations");
+        }
+        // Signed values retain native ordering without a stopping theorem.
+        // Keep their residuals diagnostic, as in release, while retaining
+        // the assertion for the nonnegative governance domain.
+        if V::DOMAIN == ValueDomain::NonNegative {
+            debug_assert!(
+                remaining.is_empty(),
+                "rebalance finished with residual violations: {remaining:?}"
+            );
+        }
     }
 
-    new_gnodes
+    Ok(if signed_stopped {
+        DrainOutcome::SignedDiagnostic(new_gnodes)
+    } else {
+        DrainOutcome::Complete(new_gnodes)
+    })
 }
 
 // ── Full-tree violation audit (§IDEA M-11.8) ───────────────────────
@@ -1478,12 +2170,39 @@ pub fn rebalance<C: Coordinate, V: Accumulator + Inspectable>(
 /// This is the spec's §IDEA M-11.8 audit function — `O(n)` per call.
 /// Used by the `debug_assert!` at the end of [`rebalance`] to confirm
 /// the queue-based loop left no violations behind.
+///
+/// # Panics
+/// Panics if a finite represented-leaf key cannot be inspected because
+/// the tree is incoherent or exact comparison scratch storage fails.
 #[must_use]
 pub fn find_violated_nodes<V: Accumulator>(vnodes: &Arena<VNode<V>>) -> Vec<VSlotPointer> {
+    scan_violated_nodes(vnodes, |id| {
+        check_key_violation(vnodes, id).unwrap_or_else(|()| panic!("represented-leaf key inspection failed"))
+    })
+}
+
+/// Scan freshly refolded production keys with certified radius separation.
+pub fn find_violated_nodes_for_repair<V: Accumulator>(vnodes: &Arena<VNode<V>>) -> Vec<VSlotPointer> {
+    #[cfg(test)]
+    let mut visited = Vec::new();
+    let violations = scan_violated_nodes(vnodes, |id| {
+        #[cfg(test)]
+        visited.push(id);
+        is_violated(vnodes, id)
+    });
+    #[cfg(test)]
+    LAST_REPAIR_SCAN_VISITS.with(|slot| *slot.borrow_mut() = visited);
+    violations
+}
+
+fn scan_violated_nodes<V: Accumulator>(
+    vnodes: &Arena<VNode<V>>,
+    mut violated_key: impl FnMut(VSlotPointer) -> bool,
+) -> Vec<VSlotPointer> {
     let mut violated: Vec<(VSlotPointer, u32)> = Vec::new();
     for (idx, _) in vnodes.iter_occupied() {
         let id = VSlotPointer::from_index(idx);
-        if is_violated(vnodes, id) {
+        if violated_key(id) {
             violated.push((id, v_depth(vnodes, id)));
         }
     }

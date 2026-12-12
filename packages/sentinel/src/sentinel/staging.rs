@@ -595,7 +595,7 @@ mod tests {
             depth,
             width,
             start: 0,
-            end: u128::MAX >> depth,
+            end: torrust_mudlark::Endpoint::Value(u128::MAX >> depth),
             is_competitive: false,
         }
     }
@@ -604,28 +604,31 @@ mod tests {
     ///
     /// Returns `(graph, root, left_child, right_child)` where the children
     /// are `Option<GNodeId>` (will be `Some` after the split).
-    fn split_graph() -> (GvGraph<u128, u64, 128>, GNodeId, GNodeId, GNodeId) {
-        use torrust_mudlark::Config as GvConfig;
-        let config = GvConfig {
-            split_threshold: 2u64,
-            depth_create: 3,
-            depth_evict: 6,
-            budget: None,
-            alpha_relax: 0.75,
-            bounded_eviction: true,
-        };
-        let mut graph: GvGraph<u128, u64, 128> = GvGraph::new(config);
-        let root = graph.g_root();
+    fn split_graph() -> (torrust_mudlark::GraphOwner<u128, u64, 128>, GNodeId, GNodeId, GNodeId) {
+        use torrust_mudlark::{CheckedConfig, CreationDepth, GraphOwner, SplitThreshold};
+        let config = CheckedConfig::new(
+            SplitThreshold::new(2u64).expect("positive split threshold"),
+            CreationDepth::new(3),
+            None,
+            None,
+        )
+        .expect("valid graph configuration");
+        let mut graph: GraphOwner<u128, u64, 128> = GraphOwner::from_checked(config);
+        let root = graph.ready().expect("ready graph").g_root();
 
         // Observe enough in both halves to trigger a split.
         let lo = 0u128;
         let hi = u128::MAX / 2 + 1;
         for _ in 0..5 {
-            graph.observe(lo, 1u64);
-            graph.observe(hi, 1u64);
+            graph.observe(lo, 1u64).expect("observation succeeds");
+            graph.observe(hi, 1u64).expect("observation succeeds");
         }
 
-        let children = graph.gnode_children(root).expect("root must exist");
+        let children = graph
+            .ready()
+            .expect("ready graph")
+            .gnode_children(root)
+            .expect("root must exist");
         let left = children.left.expect("root must have left child after split");
         let right = children.right.expect("root must have right child after split");
         (graph, root, left, right)
@@ -845,7 +848,7 @@ mod tests {
         assert_eq!(staging.warming_count(), 1);
 
         let mut rng = SmallRng::seed_from_u64(42);
-        let warmed = staging.warm_one_batch(&graph, 64, &mut rng);
+        let warmed = staging.warm_one_batch(graph.ready().expect("ready graph"), 64, &mut rng);
         assert!(warmed);
 
         // Cell should have moved to ready.
@@ -871,7 +874,7 @@ mod tests {
         let (graph, _, _, _) = split_graph();
         let mut rng = SmallRng::seed_from_u64(42);
 
-        assert!(!staging.warm_one_batch(&graph, 64, &mut rng));
+        assert!(!staging.warm_one_batch(graph.ready().expect("ready graph"), 64, &mut rng));
     }
 
     /// Warming advances one round per step: a cell needing several rounds
@@ -894,17 +897,17 @@ mod tests {
         let mut rng = SmallRng::seed_from_u64(42);
 
         // First batch: still warming.
-        assert!(staging.warm_one_batch(&graph, 64, &mut rng));
+        assert!(staging.warm_one_batch(graph.ready().expect("ready graph"), 64, &mut rng));
         assert_eq!(staging.warming_count(), 1);
         assert_eq!(staging.ready_count(), 0);
 
         // Second batch: still warming.
-        assert!(staging.warm_one_batch(&graph, 64, &mut rng));
+        assert!(staging.warm_one_batch(graph.ready().expect("ready graph"), 64, &mut rng));
         assert_eq!(staging.warming_count(), 1);
         assert_eq!(staging.ready_count(), 0);
 
         // Third batch: completes.
-        assert!(staging.warm_one_batch(&graph, 64, &mut rng));
+        assert!(staging.warm_one_batch(graph.ready().expect("ready graph"), 64, &mut rng));
         assert_eq!(staging.warming_count(), 0);
         assert_eq!(staging.ready_count(), 1);
     }
@@ -935,7 +938,7 @@ mod tests {
         let mut rng = SmallRng::seed_from_u64(42);
 
         // First warm_one_batch should pick right (higher volume).
-        assert!(staging.warm_one_batch(&graph, 64, &mut rng));
+        assert!(staging.warm_one_batch(graph.ready().expect("ready graph"), 64, &mut rng));
         // right should be ready now (target_rounds=1).
         assert!(staging.ready.iter().any(|(g, _)| *g == right));
         assert_eq!(staging.warming_count(), 1);
@@ -977,7 +980,7 @@ mod tests {
         ordinary.warming.get_mut(&smaller).unwrap().volume = 42.0;
         ordinary.warming.get_mut(&larger).unwrap().volume = 42.0;
 
-        assert!(ordinary.warm_one_batch(&graph, 64, &mut rng));
+        assert!(ordinary.warm_one_batch(graph.ready().expect("ready graph"), 64, &mut rng));
         assert!(
             ordinary.ready.iter().any(|(g, _)| *g == smaller),
             "the ancestor must take the round and reach the ready queue"
@@ -996,7 +999,7 @@ mod tests {
         recycled.warming.get_mut(&larger).unwrap().volume = 42.0;
         recycled.warming.get_mut(&smaller).unwrap().volume = 42.0;
 
-        assert!(recycled.warm_one_batch(&graph, 64, &mut rng));
+        assert!(recycled.warm_one_batch(graph.ready().expect("ready graph"), 64, &mut rng));
         assert!(
             recycled.ready.iter().any(|(g, _)| *g == larger),
             "the ancestor must take the round whichever identifier it holds"
@@ -1289,7 +1292,7 @@ mod tests {
         );
 
         for (&gnode, wc) in &staged.warming {
-            let node_volume = s.graph.gnode_info(gnode).map_or(0.0, |info| info.sum.to_f64_approx());
+            let node_volume = s.graph().gnode_info(gnode).map_or(0.0, |info| info.sum.to_f64_approx());
             if node_volume > 0.0 {
                 assert!(
                     wc.volume > 0.0,
@@ -1349,12 +1352,20 @@ mod tests {
 
         // An ingest lands in the left half while the worker holds the cell.
         for _ in 0..20 {
-            graph.observe(0u128, 1u64);
+            graph.observe(0u128, 1u64).expect("observation succeeds");
         }
-        staging.update_volumes(&graph);
+        staging.update_volumes(graph.ready().expect("ready graph"));
 
-        let refreshed = graph.gnode_info(left).map_or(0.0, |info| info.sum.to_f64_approx());
-        let rival = graph.gnode_info(right).map_or(0.0, |info| info.sum.to_f64_approx());
+        let refreshed = graph
+            .ready()
+            .expect("ready graph")
+            .gnode_info(left)
+            .map_or(0.0, |info| info.sum.to_f64_approx());
+        let rival = graph
+            .ready()
+            .expect("ready graph")
+            .gnode_info(right)
+            .map_or(0.0, |info| info.sum.to_f64_approx());
         assert!(
             carried < rival,
             "the volume carried out has to lose to the rival, or the ordering proves nothing"

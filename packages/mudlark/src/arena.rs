@@ -4,14 +4,17 @@
 //! Vec-backed arena with free-list reuse and bitset occupancy tracking.
 //!
 //! Provides O(1) allocation, deallocation, and indexed access.
-//! `debug_assert!` guards catch stale-handle bugs in development;
-//! compiles to bare array access in release.
+//! `debug_assert!` guards catch stale internal-slot bugs in development.
 
 use std::fmt;
 
+/// Maximum physical slots supported by the arena's count and slot index.
+pub const MAX_ADDRESSABLE_SLOTS: u32 = u32::MAX;
+
 /// A dense, reusable arena for cache-line-sized node types.
 ///
-/// Slots are reused via a free list. A separate `Vec<u64>` bitset
+/// Reusable slots are held on a free list; exhausted public-handle slots
+/// remain physical but are never reused. A separate `Vec<u64>` bitset
 /// tracks occupancy — cold data, never touched on the hot read/write
 /// path. A parallel `Vec<u32>` tracks the generation counter for each
 /// slot, allowing generational handle validation (ADR-M-040).
@@ -26,6 +29,22 @@ pub struct Arena<T: Default> {
     /// Generation counter for each slot (incremented on dealloc).
     /// Enables generational handle validation.
     generations: Vec<u32>,
+    /// Public identities retire when their final generation is removed.
+    retire_exhausted: bool,
+    #[cfg(test)]
+    slot_limit_for_test: Option<usize>,
+}
+
+/// Borrowed physical storage for the archive's independent arena sections.
+///
+/// No field is derived from occupancy or a recorded count.
+pub struct PhysicalArena<'a, T: Default> {
+    pub(crate) slots: &'a [T],
+    pub(crate) occupied: &'a [u64],
+    pub(crate) free: &'a [u32],
+    pub(crate) count: u32,
+    pub(crate) generations: &'a [u32],
+    pub(crate) retire_exhausted: bool,
 }
 
 impl<T: Default> Arena<T> {
@@ -38,7 +57,31 @@ impl<T: Default> Arena<T> {
             free: Vec::new(),
             count: 0,
             generations: Vec::new(),
+            retire_exhausted: false,
+            #[cfg(test)]
+            slot_limit_for_test: None,
         }
+    }
+
+    /// Create an arena whose slots issue public generational handles.
+    #[must_use]
+    pub const fn with_public_handles() -> Self {
+        Self {
+            slots: Vec::new(),
+            occupied: Vec::new(),
+            free: Vec::new(),
+            count: 0,
+            generations: Vec::new(),
+            retire_exhausted: true,
+            #[cfg(test)]
+            slot_limit_for_test: None,
+        }
+    }
+
+    /// Number of physical slots, including unoccupied and retired slots.
+    #[must_use]
+    pub const fn slot_len(&self) -> usize {
+        self.slots.len()
     }
 
     /// Number of live (occupied) entries.
@@ -48,11 +91,58 @@ impl<T: Default> Arena<T> {
         self.count
     }
 
+    /// Borrow every physical array without interpreting slot identities.
+    pub(crate) fn physical(&self) -> PhysicalArena<'_, T> {
+        PhysicalArena {
+            slots: &self.slots,
+            occupied: &self.occupied,
+            free: &self.free,
+            count: self.count,
+            generations: &self.generations,
+            retire_exhausted: self.retire_exhausted,
+        }
+    }
+
     /// Allocate a slot, returning its 0-based index and current generation.
     ///
     /// Reuses a previously freed slot if available, otherwise grows
     /// the backing `Vec`.
+    ///
+    /// # Panics
+    ///
+    /// Panics with `graph allocation refused: …` if the next count or slot
+    /// cannot be represented, or backing storage cannot be reserved.
     pub fn alloc(&mut self, value: T) -> (usize, u32) {
+        self.try_alloc(value).unwrap_or_else(|failure| failure.panic_legacy())
+    }
+
+    /// Reserve and install a slot, retaining the reason for a normal refusal.
+    pub fn try_alloc(&mut self, value: T) -> Result<(usize, u32), crate::rebalance::RepairFailure> {
+        use crate::rebalance::RepairFailure;
+        let next_count = self
+            .count
+            .checked_add(1)
+            .ok_or(RepairFailure::Allocation("live count exhausted"))?;
+        if self.free.is_empty() {
+            let index = self.slots.len();
+            let max_slots = MAX_ADDRESSABLE_SLOTS as usize;
+            #[cfg(test)]
+            let max_slots = self.slot_limit_for_test.map_or(max_slots, |limit| limit.min(max_slots));
+            if index >= max_slots {
+                return Err(RepairFailure::Allocation("slot index exhausted"));
+            }
+            self.slots
+                .try_reserve(1)
+                .map_err(|_| RepairFailure::Allocation("slot capacity unavailable"))?;
+            self.generations
+                .try_reserve(1)
+                .map_err(|_| RepairFailure::Allocation("generation capacity unavailable"))?;
+            if index / 64 >= self.occupied.len() {
+                self.occupied
+                    .try_reserve(1)
+                    .map_err(|_| RepairFailure::Allocation("occupancy capacity unavailable"))?;
+            }
+        }
         let index = if let Some(idx) = self.free.pop() {
             let i = idx as usize;
             self.slots[i] = value;
@@ -72,28 +162,50 @@ impl<T: Default> Arena<T> {
             i
         };
         self.set_occupied(index, true);
-        self.count += 1;
+        self.count = next_count;
         let generation = self.generations[index];
-        (index, generation)
+        Ok((index, generation))
     }
 
     /// Deallocate the slot at `index`, returning the stored value
     /// and replacing it with `T::default()`.
     ///
-    /// Increments the generation counter for the slot.
+    /// Advances the generation for reusable slots. A public-handle slot at
+    /// the final generation is retired instead of wrapping or joining the
+    /// free list; internal-only arenas continue to wrap.
     ///
-    /// # Panics (debug only)
+    /// # Panics
     ///
-    /// `debug_assert`s that the slot is currently occupied.
+    /// Panics on an allocation failure returned by [`try_dealloc`](Self::try_dealloc),
+    /// and on the debug or index checks documented there.
+    #[cfg(test)]
     pub fn dealloc(&mut self, index: usize) -> T {
+        self.try_dealloc(index).unwrap_or_else(|failure| failure.panic_legacy())
+    }
+
+    /// Remove a slot after checking the required free-list capacity.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `index` is outside the arena, or if its slot is not occupied
+    /// in debug builds. The index conversion panics only if an allocated
+    /// index exceeds `u32`, which allocation cannot arrange.
+    pub fn try_dealloc(&mut self, index: usize) -> Result<T, crate::rebalance::RepairFailure> {
         debug_assert!(self.is_occupied(index), "Arena::dealloc: slot {index} is not occupied");
+        let retire = self.retire_exhausted && self.generations[index] == u32::MAX;
+        if !retire {
+            self.free
+                .try_reserve(1)
+                .map_err(|_| crate::rebalance::RepairFailure::Allocation("free-list capacity unavailable"))?;
+        }
+        let removed = std::mem::take(&mut self.slots[index]);
         self.set_occupied(index, false);
-        #[allow(clippy::cast_possible_truncation)] // arena indices are always < u32::MAX
-        self.free.push(index as u32);
         self.count -= 1;
-        // Increment generation (wrapping is acceptable).
-        self.generations[index] = self.generations[index].wrapping_add(1);
-        std::mem::take(&mut self.slots[index])
+        if !retire {
+            self.generations[index] = self.generations[index].wrapping_add(1);
+            self.free.push(u32::try_from(index).expect("allocated arena index fits u32"));
+        }
+        Ok(removed)
     }
 
     /// Immutable access to the slot at `index`.
@@ -131,12 +243,22 @@ impl<T: Default> Arena<T> {
     /// Current generation counter for slot at `index`.
     ///
     /// Returns 0 for slots that have never been allocated (or whose
-    /// generation has wrapped). Useful for validating generational
+    /// internal-only generation has wrapped). Useful for validating generational
     /// handles.
     #[must_use]
     #[inline]
     pub fn generation(&self, index: usize) -> u32 {
         self.generations.get(index).copied().unwrap_or(0)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_generation_for_test(&mut self, index: usize, generation: u32) {
+        self.generations[index] = generation;
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn limit_new_slots_for_test(&mut self, limit: usize) {
+        self.slot_limit_for_test = Some(limit);
     }
 
     /// Iterate over all occupied `(index, &T)` pairs.
@@ -174,6 +296,7 @@ impl<T: Default + fmt::Debug> fmt::Debug for Arena<T> {
             .field("count", &self.count)
             .field("capacity", &self.slots.len())
             .field("free_list_len", &self.free.len())
+            .field("retire_exhausted", &self.retire_exhausted)
             .finish_non_exhaustive()
     }
 }
@@ -186,6 +309,9 @@ impl<T: Default + Clone> Clone for Arena<T> {
             free: self.free.clone(),
             count: self.count,
             generations: self.generations.clone(),
+            retire_exhausted: self.retire_exhausted,
+            #[cfg(test)]
+            slot_limit_for_test: self.slot_limit_for_test,
         }
     }
 }

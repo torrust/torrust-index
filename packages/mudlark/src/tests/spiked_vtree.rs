@@ -135,7 +135,9 @@ impl<V: Accumulator + Inspectable> SpikedVTree<V> {
         let leaves = collect_leaf_ids(&vnodes, root);
         for (i, &eid) in leaves.iter().enumerate() {
             if self.group_size > 0 && (i % self.group_size) < self.spike_count {
-                vnodes.get_mut(eid.index()).intensity = self.spike_intensity;
+                vnodes
+                    .get_mut(eid.index())
+                    .set_intensity_center_for_test(self.spike_intensity);
             }
         }
 
@@ -159,7 +161,10 @@ impl<V: Accumulator + Inspectable> SpikedVTree<V> {
 /// Create a V-entry with the given intensity (dummy G-node).
 fn make_entry<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, intensity: V) -> VSlotPointer {
     let e = VNode {
-        intensity,
+        intensity: crate::traits::consistency::Tracked::stored_for_test(
+            intensity,
+            crate::traits::consistency::leaf_radius(intensity),
+        ),
         parent: None,
         cached_depth: AtomicU32::new(DEPTH_STALE),
         kind: VKind::Entry {
@@ -173,10 +178,13 @@ fn make_entry<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, intensity: V) -> VSl
 
 /// Create a structural 2-node with children `a` and `b`.
 fn make_structural_2<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, a: VSlotPointer, b: VSlotPointer) -> VSlotPointer {
-    let a_int = vnodes.get(a.index()).intensity;
-    let b_int = vnodes.get(b.index()).intensity;
+    let a_int = vnodes.get(a.index()).intensity_value();
+    let b_int = vnodes.get(b.index()).intensity_value();
     let s = VNode {
-        intensity: a_int.add(b_int),
+        intensity: crate::traits::consistency::Tracked::stored_for_test(
+            a_int.add(b_int),
+            crate::traits::consistency::unavailable_radius::<V>(),
+        ),
         parent: None,
         cached_depth: AtomicU32::new(DEPTH_STALE),
         kind: VKind::Structural {
@@ -302,7 +310,7 @@ mod tests {
         let (vnodes, root, _) = SpikedVTree::<u64>::balanced(3).base(42u64).spike(999u64, 4, 0).build();
 
         for &leaf in &collect_leaf_ids(&vnodes, root) {
-            assert_eq!(vnodes.get(leaf.index()).intensity, 42);
+            assert_eq!(vnodes.get(leaf.index()).intensity_value(), 42);
         }
     }
 
@@ -354,7 +362,10 @@ mod tests {
         let (vnodes, root, _) = SpikedVTree::balanced(4).base(1u64).spike(9999u64, 4, 2).build();
 
         let leaves = collect_leaf_ids(&vnodes, root);
-        let spiked = leaves.iter().filter(|&&id| vnodes.get(id.index()).intensity == 9999).count();
+        let spiked = leaves
+            .iter()
+            .filter(|&&id| vnodes.get(id.index()).intensity_value() == 9999)
+            .count();
         let base = leaves.len() - spiked;
 
         // 16 leaves, groups of 4 → 4 groups × 2 spiked = 8 spiked, 8 base
@@ -368,7 +379,7 @@ mod tests {
         let (vnodes, root, _) = SpikedVTree::balanced(3).base(5u64).spike(9999u64, 4, 0).build();
 
         for &leaf in &collect_leaf_ids(&vnodes, root) {
-            assert_eq!(vnodes.get(leaf.index()).intensity, 5, "no leaf should be spiked");
+            assert_eq!(vnodes.get(leaf.index()).intensity_value(), 5, "no leaf should be spiked");
         }
     }
 
@@ -378,7 +389,7 @@ mod tests {
         let (vnodes, root, _) = SpikedVTree::balanced(3).base(1u64).spike(500u64, 4, 4).build();
 
         for &leaf in &collect_leaf_ids(&vnodes, root) {
-            assert_eq!(vnodes.get(leaf.index()).intensity, 500, "every leaf should be spiked");
+            assert_eq!(vnodes.get(leaf.index()).intensity_value(), 500, "every leaf should be spiked");
         }
     }
 
@@ -389,7 +400,7 @@ mod tests {
         let (vnodes, root, _) = SpikedVTree::balanced(2).base(7u64).spike(42u64, 2, 1).build();
 
         let leaves = collect_leaf_ids(&vnodes, root);
-        let intensities: Vec<u64> = leaves.iter().map(|&id| vnodes.get(id.index()).intensity).collect();
+        let intensities: Vec<u64> = leaves.iter().map(|&id| vnodes.get(id.index()).intensity_value()).collect();
 
         // 4 leaves, groups of 2, 1 spiked per group → [42, 7, 42, 7]
         assert_eq!(intensities, vec![42, 7, 42, 7]);
@@ -428,13 +439,13 @@ mod tests {
         for (idx, _) in vnodes.iter_occupied() {
             if let VKind::Structural { children, .. } = &vnodes.get(idx).kind {
                 let child_sum: u64 = (0..children.len())
-                    .map(|i| vnodes.get(children.get(i).0.index()).intensity)
+                    .map(|i| vnodes.get(children.get(i).0.index()).intensity_value())
                     .sum();
                 assert_eq!(
-                    vnodes.get(idx).intensity,
+                    vnodes.get(idx).intensity_value(),
                     child_sum,
                     "structural node {idx}: intensity {} != child sum {child_sum}",
-                    vnodes.get(idx).intensity,
+                    vnodes.get(idx).intensity_value(),
                 );
             }
         }

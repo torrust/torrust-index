@@ -1,7 +1,11 @@
 # ADR-M-034: Doc-Comment and Doc-Test Policy
 
 **Status:** Decided  
+**Spec divergence:** Earlier sections preserve implementation and decision context. README and source examples use checked construction and owning calls; the API reference describes current owning mutation and immutable ready graph reads.
+
 **Date:** 2026-03-04  
+**Updated:** 2026-12-06
+
 **Relates to:** [ADR-M-025](025-public-api-surface.md) (public API
 surface), [ADR-M-032](032-three-surface-model.md) (three-surface
 model), [ADR-M-033](033-v-generic-importance-properties.md) (V generic bounds)  
@@ -59,7 +63,7 @@ The coverage mandate applies to:
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Structs**          | `Span`, `Cell`, `Node`, `Pewei`, `Layer`, `Transition`, `Terminal`, `BasisEdge`, `Plateau`, `GSlotPointer`, `VSlotPointer`, `Config`, `GvGraph`                                          |
 | **Enums**            | `GState`                                                                                                                                                                       |
-| **Traits**           | `Coordinate`, `Accumulator`, `Attenuatable`, `Weighable`, `Proratable`, `Inspectable`, `Observation`, `Rng`, `SpatialRead`, `SpatialWrite`, `TemporalDecay`, `WeightedSampler` |
+| **Traits**           | `Coordinate`, `Accumulator`, `Attenuatable`, `Weighable`, `Proratable`, `Inspectable`, `NonnegativeOrder`, `ExactDifference`, `BoundedShare`, `Observation`, `Rng`, `SpatialRead`, `SpatialWrite`, `TemporalDecay`, `WeightedSampler` |
 | **Inherent methods** | Every `pub fn` and `pub const fn` on the above types                                                                                                                           |
 | **Trait methods**    | Every required and provided method on the above traits                                                                                                                         |
 
@@ -154,11 +158,7 @@ newtype accessor), but Part 1 is always required.
 
 - **Method doc-comment:** Show the method call and its return value.
 
-- **Trait definition doc-comment:** Show a usage pattern that exercises
-  the trait bound (e.g. `fn process<V: Accumulator>(…)`), **not** a
-  manual implementation. The blanket impls cover all built-in types;
-  doc-tests should not encourage users to write their own unless the
-  trait is designed for extension (only `Rng` and `Observation<V>` are).
+- **Trait definition doc-comment:** Show a usage pattern exercising the trait bound, rather than a manual implementation, unless demonstrating a trait designed for extension. `Rng`, `Observation<V>` and the optional arithmetic-property traits support user extensions. Do not imply that every built-in value type asserts every property.
 
 ### D5. Module-level (`//!`) doc-comments
 
@@ -180,17 +180,7 @@ count as executable doc-tests.
 
 ### D7. CI enforcement
 
-The existing `cargo test` invocation already runs doc-tests. To
-prevent regressions:
-
-- `#![deny(missing_docs)]` on `lib.rs` ensures every public item has
-  a doc-comment. (Does not enforce doc-tests — that is a review-time
-  check.)
-- `#![doc(test(attr(deny(warnings))))]` on `lib.rs` ensures doc-test
-  code compiles warning-free.
-- A future `#![deny(rustdoc::missing_doc_code_examples)]` (nightly
-  lint) can be enabled once stabilised. Until then, coverage is
-  enforced by code review against this ADR's checklist.
+The continuous-integration unit matrix runs package-qualified doc-tests for Mudlark with all features and without default features, and for Sentinel with all features, on stable and nightly toolchains. A root-package `cargo test --doc` does not cover either library; `--all-targets` also omits doc-tests. Stable executes `compile_fail` examples without enforcing their pinned error codes; the nightly leg checks those codes. Neither `#![deny(missing_docs)]` nor `#![doc(test(attr(deny(warnings))))]` is set in `lib.rs`; review checks public-item comments and warning-free examples against this record. A future `#![deny(rustdoc::missing_doc_code_examples)]` lint can be considered once stabilised.
 
 ### D8. Feature-gated examples
 
@@ -387,8 +377,7 @@ implementation backlog.
   `Config` fields change, updating one snippet pattern fixes all
   doc-tests — grep for `split_threshold: 5u64` to find them all.
 
-- **`#![deny(missing_docs)]` catches omissions at compile time.**
-  Adding a `pub` item without a doc-comment is a hard error.
+- **Review catches missing public comments.** The crate does not set `#![deny(missing_docs)]`; a new `pub` item without a doc-comment must be identified against this record.
 
 - **Surface 3 is unaffected.** Internal modules remain lightly
   documented at the author's discretion — the mandate applies only to
@@ -398,3 +387,7 @@ implementation backlog.
   transition is a single reviewable PR (or a batch per module). No
   design decisions remain — this is mechanical work guided by the
   style rules above.
+
+## Selected 2.0 amendment
+
+Executable README and source examples use checked configuration and owning mutation calls, including explicit degraded outcomes. Historical graph mutation excerpts in the API reference are marked as retired; its detailed method descriptions now cover checked construction and owning mutation while this documentation policy remains in force.

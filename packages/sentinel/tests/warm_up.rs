@@ -14,7 +14,7 @@
 //! | [`stage2_new_cells_have_high_noise_influence`] | warmup | A cell that has just come into service is mostly synthetic. Its tracker was seeded so that it could score at all, and until real batches have arrived to displace that seed, the maturity figure it publishes stays high. Every non-root cell with few real observations behind it says so, which lets a host discount a young cell's scores instead of trusting them equally. |
 //! | [`stage2_invariants_hold`] | warmup | cites (´claim:warmup:the-report-invariants-hold-at-every-stage-of-warm-up-not-merely-once-it-has-settled´) |
 //! | [`stage3_competitive_set_size_stabilises`] | warmup | Once the traffic pattern stops changing, the competitive set stops changing with it: repeated batches over the same ranges leave the number of selected cells varying only within a narrow band. Selection is recomputed from scratch on every batch, so stability here is a property of the ranking rather than of any memory the selector keeps. |
-//! | [`stage3_coordination_activates`] | warmup | cites (´claim:warmup:coordination-fires-only-where-two-subtrees-both-contribute-cells´) |
+//! | [`stage3_coordination_activates`] | warmup | Scored cells in both child subtrees produce a coordination report at that node, and only those nodes report (§ALGO S-7.4). |
 //! | [`stage3_invariants_hold_throughout`] | warmup | cites (´claim:warmup:the-report-invariants-hold-at-every-stage-of-warm-up-not-merely-once-it-has-settled´) |
 //! | [`stage4_root_maturity_below_half`] | warmup | Real data displaces the synthetic seed geometrically: each real batch multiplies the synthetic share of a tracker's memory by the forgetting factor raised to the batch size. A modest run of warm-up batches is therefore enough to push the root well past the halfway mark, and the rate is a property of the configured forgetting factor rather than of the data. |
 //! | [`stage4_maturity_decreases_monotonically`] | warmup | Maturity only ever improves while real data is arriving: batch after batch, a cell's synthetic share is multiplied down and never rises again. It could rise only if further noise were injected, and nothing injects noise into a cell already in service. A host can therefore read the figure as a one-way progress measure rather than as something that might rebound. |
@@ -48,7 +48,7 @@
 mod common;
 
 use common::{ScenarioBuilder, assert_invariants, cell_values, cold_config, integration_config, test_config};
-use torrust_sentinel::{NoiseSchedule, Sentinel128, SentinelConfig};
+use torrust_sentinel::{GNodeId, NoiseSchedule, Sentinel128, SentinelConfig};
 
 // ── Stage 1: Pre-split ──────────────────────────────────────
 
@@ -298,12 +298,9 @@ fn stage3_competitive_set_size_stabilises() {
     assert!(max - min <= 2, "competitive set size should stabilise (min={min}, max={max})");
 }
 
-/// The far end of the same rule. Seeding two well-separated ranges and
-/// warming until several cells compete gives a common ancestor two
-/// contributing subtrees, and coordination becomes active — either as reports
-/// in the batch or as live contexts in the health snapshot. What switches
-/// coordination on is the arrival of cells on both sides, which volume alone
-/// decides.
+/// A warmed batch produces coordination reports exactly at nodes with scored
+/// competitive cells in both child subtrees (§ALGO S-7.4). The expected
+/// contexts come from scored cells and graph topology independently of output.
 ///
 /// (´claim:warmup:coordination-fires-only-where-two-subtrees-both-contribute-cells´)
 /// ´test:integration:stage3-coordination-activates´
@@ -312,25 +309,60 @@ fn stage3_coordination_activates() {
     let mut s = ScenarioBuilder::new()
         .config(SentinelConfig::<u64> {
             split_threshold: 10,
+            // Admit both distant ranges even after repeated traffic refines
+            // a long chain within either one.
+            analysis_k: 128,
             ..integration_config()
         })
-        .seed_range(0xA, 20)
-        .seed_range(0xB, 20)
+        .seed_range(0x2, 20)
+        .seed_range(0xC, 20)
         .warm_batches(12)
         .build();
 
-    let report = s.ingest(&[cell_values(0xA, 10), cell_values(0xB, 10)].concat());
-
-    // If there are multiple competitive cells, coordination contexts
-    // should have appeared.  Cell creation depends on traffic volume
-    // (split_threshold), not λ — needs enough warm batches for the
-    // coordination context to observe both subtrees.
-    if report.analysis_set_summary.competitive_size >= 2 {
-        assert!(
-            !report.coordination_reports.is_empty() || report.health.coordination_health.active_contexts > 0,
-            "with ≥2 competitive cells, coordination should be active"
+    let report = s.ingest(&[cell_values(0x2, 10), cell_values(0xC, 10)].concat());
+    let graph = s.graph();
+    let scored = &report.cell_reports;
+    let in_subtree = |root: GNodeId, cell: GNodeId| root == cell || graph.is_ancestor_of(root, cell);
+    let expected: Vec<_> = s
+        .analysis_set()
+        .full()
+        .iter()
+        .filter_map(|entry| {
+            let children = graph.gnode_children(entry.gnode)?;
+            let (left, right) = (children.left?, children.right?);
+            let left_count = scored.iter().filter(|cell| in_subtree(left, cell.gnode_id)).count();
+            let right_count = scored.iter().filter(|cell| in_subtree(right, cell.gnode_id)).count();
+            (left_count > 0 && right_count > 0).then(|| {
+                let own_count = usize::from(scored.iter().any(|cell| cell.gnode_id == entry.gnode));
+                (entry.gnode, left_count + right_count + own_count)
+            })
+        })
+        .collect();
+    assert!(
+        !expected.is_empty(),
+        "the warmed batch must score both child subtrees of a G-node"
+    );
+    for (gnode, members) in &expected {
+        let context = report
+            .coordination_reports
+            .iter()
+            .find(|context| context.gnode_id == *gnode)
+            .expect("two-sided scored context must report in this batch");
+        assert_eq!(
+            context.cells_reporting, *members,
+            "coordination membership must match scored cells"
         );
     }
+    for context in &report.coordination_reports {
+        assert!(
+            expected.iter().any(|(gnode, _)| *gnode == context.gnode_id),
+            "one-sided nodes must not report coordination"
+        );
+    }
+    assert!(
+        report.health.coordination_health.active_contexts >= expected.len(),
+        "every fired context must remain active in health"
+    );
 }
 
 /// This pins the strongest reading of the guarantee: not that some sampled

@@ -1,5 +1,7 @@
 # Testing
 
+**Current suite.** The tests below exercise checked construction and owning mutation. A refusal before the first write preserves ready ownership; an interrupted commit retains degraded storage. Bulk insertion holds one outer boundary while each inner observation finishes repair and maintenance. The public fixtures cover checked limits, admission, current-terminal maintenance and ready/degraded outcomes. A policy contraction workload requests a lower target explicitly; automatic maintenance uses the committed target. Archive fixtures cover public round trips, allowance boundaries, refusals and inert import. They assert byte-equal re-encoding of imported archives in this release; the public contract preserves supported records and degraded classification, not a byte-canonical representation or future decoder compatibility.
+
 This document describes the scope, style, and conventions of the
 `torrust-mudlark` test suite, and provides an index of every test
 file and benchmark.
@@ -12,10 +14,7 @@ file and benchmark.
 
 The test suite validates:
 
-- **Structural invariants** — every invariant defined in idea.md is
-  checked as a post-condition after every mutation in every test
-  via `assert_invariants()` (or `check_all_invariants()` for
-  diagnostic tests that need the error list).
+- **Structural invariants** — focused tests invoke `assert_invariants()` or `check_all_invariants()` at chosen coherent boundaries and inspect the relevant findings. A degraded outcome has no graph-read invariant check; its retention and archive are tested through their own APIs.
 
 - **Correctness of the public API** — all Surface 1 (Prints) and
   Surface 2 (Film) operations specified in
@@ -46,6 +45,8 @@ The test suite validates:
 - **Doc-tests** — every public item carries a compiled-and-executed
   example per the coverage rule in
   [ADR-M-034](../adr/034-doc-comment-and-doctest-policy.md).
+
+- **Arithmetic declarations** — downstream examples compile all-unspecified, qualified Opaque and mixed custom carriers; compile-fail examples reject a missing association and manual implementations of derived properties. Crate tests check law-selected scalar replacement independently of the graph dispatch. Stable rustdoc runs the compile-fail examples; nightly rustdoc also checks their pinned error codes.
 
 ### 1.2 What is not tested here
 
@@ -79,7 +80,7 @@ Surface 3 (Emulsion) internals.
 
 ### 3.1 Invariant checking
 
-Every test that mutates a `GvGraph` calls `assert_invariants(&g)`
+Tests that complete graph mutation call `assert_invariants(&g)`
 at least once (typically at the end). Stress tests use
 `run_checked()` with `check_every = 1` to validate invariants
 after **every** observation.
@@ -118,10 +119,12 @@ infrastructure used by both unit and integration tests:
 | `.cousin_rivalry()`            | Two adjacent subtrees competing for weight |
 | `.adversarial_cousins()`       | Cousin rivalry with escalating deltas      |
 | `.phase_shifted_oscillation()` | Two coords with out-of-phase high/low      |
-| `.neighborhood_burst()`        | Burst around a centre within a radius      |
+| `.neighborhood_burst()`        | Burst around a center within a radius      |
 | `.fractal_spray()`             | Recursive dyadic subdivision               |
 | `.nested_bursts()`             | Multi-level nested burst hierarchy         |
 | `.then()`                      | Concatenate two plans                      |
+
+Builders that divide by a domain or width reject a zero divisor at entry; the two-half builders require a domain of at least two. `pulse_decay` requires a positive domain and an in-domain center. `fractal_spray` and `nested_bursts` accept at most 63 levels, and `depth_ladder` accepts at most 64 bits. Interleaved hotspots, cousin regions and staircases validate their declared included endpoints even for short or zero-output requests; repulsion validates its upper extent, and pulse neighborhoods clip in wide arithmetic. These checks also apply when the requested output count is zero; valid zero-count requests still produce an empty phase. `GraphCreator` delegates these contracts to `Plan`. The checks do not promise successful allocation or bound generation time.
 
 #### Preset plans (`presets.rs`)
 
@@ -147,27 +150,25 @@ infrastructure used by both unit and integration tests:
 
 #### Config presets (`config.rs`)
 
-| Preset                    | Key characteristics                             |
-| ------------------------- | ----------------------------------------------- |
-| `default_config`          | θ=5, D_create=3, D_evict=6, no budget           |
-| `no_split_config`         | θ=100, single root node                         |
-| `budget_config(n)`        | Default + budget of `n`                         |
-| `budget_config_unbounded` | Budgeted with unbounded eviction                |
-| `tight_budget_config`     | Minimum viable budget (82)                      |
-| `small_buffer_config(n)`  | D_create=2, D_evict=4, budget `n`               |
-| `low_threshold_config`    | θ=2, aggressive splitting                       |
-| `cascade_config`          | θ=3, D_create=2, D_evict=5                      |
-| `deep_config`             | D_create=6, D_evict=12                          |
-| `aggressive_config`       | θ=3, D_create=2, D_evict=4, budgeted            |
-| `wide_shallow_config`     | θ=8, D_create=2, D_evict=4, wider splits        |
-| `worked_example_config`   | Matches idea.md worked example                  |
-| `decay_config`            | D_create=4, D_evict=8 for decay tests           |
-| `range_tree_config`       | θ=3, D_create=4, D_evict=8 for range queries    |
-| `contour_range_config`    | θ=3, D_create=3, D_evict=6, budgeted (contours) |
-| `evictable_config`        | θ=3, D_create=2, D_evict=4, tight budget        |
-| `f64_default_config`      | f64 baseline: θ=5.0, D_create=3, D_evict=8      |
-| `f64_no_split_config`     | f64, θ=100.0, no splits                         |
-| `f64_deep_config`         | f64, D_create=6, D_evict=12                     |
+| Preset                  | Checked inputs and purpose                                  |
+| ----------------------- | ----------------------------------------------------------- |
+| `default_config`        | θ=5, creation depth 3, no limit                             |
+| `budget_config(n)`      | Default threshold and depth, explicit hard ceiling `n`      |
+| `tight_budget_config`   | Explicit hard ceiling 82                                    |
+| `small_buffer_config(n)` | Alias of `budget_config(n)` for existing workload plans     |
+| `no_split_config`       | θ=100, keeps small observations at the root                 |
+| `low_threshold_config`  | θ=2, creation depth 4                                       |
+| `cascade_config`        | θ=3, creation depth 4                                       |
+| `deep_config`           | θ=2, creation depth 5                                       |
+| `aggressive_config`     | θ=1, creation depth 5                                       |
+| `wide_shallow_config`   | θ=10, creation depth 2                                      |
+| `worked_example_config` | Same checked inputs as `default_config`                     |
+| `decay_config`          | Same checked inputs as `default_config`                     |
+| `range_tree_config`     | θ=1, creation depth 3                                       |
+| `contour_range_config`  | θ=2, creation depth 3                                       |
+| `evictable_config`      | Same checked inputs as `default_config`                     |
+| `f64_default_config`    | Binary64 θ=5.0, creation depth 3                             |
+| `f64_deep_config`       | Binary64 θ=5.0, creation depth 8                             |
 
 #### Runners (`runner.rs`)
 
@@ -270,7 +271,7 @@ Governed by [ADR-M-034](../adr/034-doc-comment-and-doctest-policy.md):
 | `handle.rs`                | Handle (GNodeId, GSlotPointer, VSlotPointer) identity and validity      |
 | `invariant_self.rs`        | Invariant checker self-tests (ADR-M-039 §D5)         |
 | `observe.rs`               | Observation pipeline internals                       |
-| `pewei.rs`                 | PEWEI extraction, reconstruction, and depth-limited extraction (ADR-M-041) |
+| `pewei.rs`                 | PEWEI extraction, conserving integer reconstruction, partition refusal, and depth-limited extraction (ADR-M-041) |
 | `plan_builders.rs`         | Test-plan builder method correctness                 |
 | `plateau.rs`               | Plateau projection, basis edges, thatching           |
 | `rebalance.rs`             | V-tree rebalancing (2–3 rotations, promotions)       |
@@ -283,6 +284,7 @@ Governed by [ADR-M-034](../adr/034-doc-comment-and-doctest-policy.md):
 | `view.rs`                  | Cell, Span, Node view-type accessors                 |
 | `vnode.rs`                 | V-node kind, entry/structural fields                 |
 | `vtree.rs`                 | V-tree traversal, layer iteration                    |
+| `value_consistency.rs`     | Numerical certificates and common interruption refusal across policies |
 | `worked_example.rs`        | End-to-end worked example from idea.md               |
 
 ### 5.2 Integration tests — `tests/`
@@ -290,12 +292,15 @@ Governed by [ADR-M-034](../adr/034-doc-comment-and-doctest-policy.md):
 | File                         | Focus                                                         | Key ADRs                                                  |
 | ---------------------------- | ------------------------------------------------------------- | --------------------------------------------------------- |
 | `bench_mirrors.rs`           | Correctness mirrors for every Criterion benchmark scenario    | [ADR-M-035](../adr/035-benchmarking-framework.md)         |
-| `budget.rs`                  | Budget enforcement, over-budget recovery, depth-gate dynamics |                                                           |
-| `buffer_oscillation.rs`      | Oscillating observation patterns and buffer stability         |                                                           |
+| `budget.rs`                  | Ready-boundary size and conservation under committed ceilings |                                                           |
+| `buffer_oscillation.rs`      | Conservation and invariants under current-target maintenance  |                                                           |
 | `cascade.rs`                 | Multi-level split cascades                                    |                                                           |
+| `convergence_headroom.rs`    | Addressable hard-ceiling clamp through checked construction   |                                                           |
 | `contour_range.rs`           | Contour range decomposition                                   | [ADR-M-037](../adr/037-contour-range-queries.md)          |
+| `contour_serde.rs`           | Full and energy-only overlap-result JSON compatibility        | [ADR-M-037](../adr/037-contour-range-queries.md)          |
 | `cross_type.rs`              | Different coordinate/value type combinations                  |                                                           |
 | `decay_infinite.rs`          | Infinite attenuation, factor-table depth bound regression     | [ADR-M-038](../adr/038-decay-factor-table-depth-bound.md) |
+| `degraded_persistence.rs`    | Public degraded archive round trips, allowances, refusals and inert import | [ADR-M-050](../adr/050-degraded-state-persistence.md) |
 | `eviction.rs`                | Eviction ordering and correctness                             |                                                           |
 | `eviction_diagnostic.rs`     | Diagnostic eviction — checks every invariant after every step |                                                           |
 | `eviction_plateau.rs`        | Eviction ↔ plateau invariant maintenance (P-I2, P-I4, P-I5)   |                                                           |
@@ -309,9 +314,29 @@ Governed by [ADR-M-034](../adr/034-doc-comment-and-doctest-policy.md):
 | `negative_f64.rs`            | Negative `f64` observations and property-profile violations   |                                                           |
 | `plateau.rs`                 | Plateau projection                                            |                                                           |
 | `sentinel_api.rs`            | Sentinel integration API (gnode_id, gnode_info, ancestry)     | [ADR-M-036](../adr/036-sentinel-integration-api.md)       |
+| `soft_limit_formula.rs`      | Committed operating-target derivation and source changes      |                                                           |
 | `stress_patterns.rs`         | High-volume adversarial and randomised workloads              |                                                           |
 
-### 5.3 Shared test support
+### 5.3 Release evidence disposition
+
+ADR-M-044's focused-witness table remains the acceptance inventory. The paths below identify existing evidence, not a claim that every construction in each row is covered. The remaining cases are checked before release rather than silently treated as completed or as part of the deferred comparative campaign.
+
+| ADR-M-044 focus | Existing evidence | Remaining check |
+| --- | --- | --- |
+| Small graph lifecycle | `src/tests/value_consistency.rs`, `tests/detached_reconstruction.rs` | Complete rational-reference and promotion variants |
+| Numeric boundaries | `src/tests/value_consistency.rs`, `tests/negative_f64.rs` | Consolidate the specified boundary matrix |
+| Finite binary32 amplification | `src/tests/value_consistency.rs` | Confirm last-infinity establishment path |
+| Exhausted count, useful radius | `src/tests/value_consistency.rs` | Run the separately timed long release history and retain the bounded ordinary history |
+| Signed cancellation | `src/tests/value_consistency.rs` | Confirm rational-reference reason and residual |
+| Images and binding | `src/tests/detached_reconstruction.rs`, `tests/detached_reconstruction.rs` | Review marked-producer exclusions |
+| Overlapping keys after eviction | `src/tests/value_consistency.rs`, `src/tests/evict.rs` | Complete key and exact-zero witnesses |
+| Exact runtime erasure | `src/tests/value_consistency.rs` | Verify operation and allocation entry points |
+| Regrouping governance | `src/tests/value_consistency.rs`, `src/tests/rebalance.rs` | Complete comparison-flip and return checks |
+| Incremental coverage and cache order | `src/tests/value_consistency.rs`, `src/tests/rebalance.rs` | Complete independent queue-scan and both-profile checks |
+
+The layout and allocation assessment, focused floating plateau comparison, ordinary-observation admission, a large policy contraction, and degraded encode/decode measurement remain release acceptance work. Broad comparative throughput and count-only campaigns are deferred (ADR-M-044). Under ADR-M-035 D8, a regression above 5% on any named benchmark must be acknowledged in the PR description with justification; a regression above 15% blocks merge unless explicitly approved.
+
+### 5.4 Shared test support
 
 | Path                   | Purpose                                                             |
 | ---------------------- | ------------------------------------------------------------------- |
@@ -319,11 +344,11 @@ Governed by [ADR-M-034](../adr/034-doc-comment-and-doctest-policy.md):
 | `src/testing/`         | `Plan`, builders, config presets, runners (§3.2)                    |
 | `src/invariants.rs`    | `assert_invariants()`, `check_all_invariants()`, diagnostic dumpers |
 
-### 5.4 Benchmarks — `benches/`
+### 5.5 Benchmarks — `benches/`
 
 | File              | What it measures                               |
 | ----------------- | ---------------------------------------------- |
-| `observe.rs`      | Observation throughput                         |
+| `observe.rs`      | Observation and float plateau-basis cost      |
 | `query.rs`        | Point and range query latency                  |
 | `extract.rs`      | PEWEI extraction cost                          |
 | `lifecycle.rs`    | Full create → populate → query → extract cycle |
@@ -331,7 +356,7 @@ Governed by [ADR-M-034](../adr/034-doc-comment-and-doctest-policy.md):
 | `pathological.rs` | Adversarial access patterns                    |
 | `bench_rng.rs`    | Release-mode LCG shared by all benchmarks      |
 
-### 5.5 Bench mirrors — `tests/bench_mirrors/`
+### 5.6 Bench mirrors — `tests/bench_mirrors/`
 
 Each file mirrors the corresponding benchmark family, replaying
 the same plan × config pair with full invariant checking in debug
@@ -339,6 +364,8 @@ mode ([ADR-M-035](../adr/035-benchmarking-framework.md)):
 
 `extract.rs`, `lifecycle.rs`, `observe.rs`, `pathological.rs`,
 `query.rs`, `spray.rs`.
+
+The focused floating plateau comparison runs `cargo bench --locked -p torrust-mudlark --bench observe --all-features -- observe/plateau_f64` with `dynamic-contour-tracking` enabled. Its prepared spread graph supplies the earlier one- and three-member comparisons; a separate deterministic random-spray graph supplies one-, three- and five-member affected bases within the same graph shape. Both graphs are zeroed before timed observations. Each timed sample performs a fixed batch of value-changing observations on a clone; construction, basis inspection and invariant checks stay outside that batch. The untimed check confirms retained node count and basis size, equality of the stored plateau with a current contour fold, and no invariant violations. The measured range is one to five basis members; wider minimal covers of unaligned contour runs remain unmeasured. Compare the same harness on the earlier incremental producer and the fresh-fold producer, reporting time per observation, basis sizes, graph shape, repair differences and node load with each run. These figures describe the measured host and build profile, not a performance threshold.
 
 ---
 
@@ -352,6 +379,9 @@ CARGO_PROFILE_DEV_OPT_LEVEL=3 cargo test -p torrust-mudlark --all-targets --all-
 
 # Doc-tests (separate cargo invocation required):
 cargo test -p torrust-mudlark --all-features --doc
+
+# Check pinned compile-fail error codes with nightly rustdoc:
+cargo +nightly test --locked -p torrust-mudlark --doc --all-features
 
 # Release mode (catches cfg(debug_assertions) differences):
 cargo test -p torrust-mudlark --all-targets --all-features --release

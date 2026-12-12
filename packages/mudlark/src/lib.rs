@@ -29,9 +29,9 @@
 //! within factor 1.44 of Shannon entropy (see §IDEA M-7 for the proof
 //! sketch).
 //!
-//! The value type `V` (implementing [`Accumulator`]) must be
-//! non-negative and start from zero — that is, `zero()` is both the
-//! smallest possible value and the identity for addition.
+//! The value type `V` (implementing [`Accumulator`]) declares its sign
+//! domain and starts from an additive identity. Nonnegative values admit
+//! the Standard governance premises; signed values have narrower guarantees.
 //!
 //! The formal spec defines a general importance interface with a menu
 //! of algebraic properties that a value type *may* satisfy (see
@@ -40,17 +40,17 @@
 //! would lose proportional sampling, and a type whose "empty" value
 //! isn't zero would need extra work after every split.
 //!
-//! This crate implements only the **Standard configuration** (§IDEA M-2.6.6):
-//! all properties hold, giving every [`GvGraph`] the full
-//! feature set — violation-free splits, a fast path for evicting
-//! empty nodes, well-defined sampling weights, and a logarithmic
-//! depth guarantee — with no branching or fallback code
-//! paths. All built-in numeric types (`u8`–`u128`, `f32`, `f64`)
-//! satisfy this automatically; custom types need only uphold the
-//! same contract. Signed integer types (`i8`–`i128`) are not
-//! provided because their zero is not the smallest value —
-//! they cannot satisfy the Standard configuration without
-//! fallback paths for every feature they break.
+//! Built-in unsigned integers and floats provide the operation capabilities
+//! used by [`GvGraph`]. Optional [`NonnegativeOrder`],
+//! [`ExactRealisedAddition`], [`ExactDifference`] and [`BoundedShare`] refine
+//! those operations with additional laws. The two exact traits are derived
+//! from required law associations; unsigned built-ins declare both exact
+//! laws, while floats and signed wrappers leave them unspecified. The other
+//! properties remain direct assertions. These laws are independent of numerical
+//! consistency policy and sampling capability. Exact nonnegative arithmetic
+//! supports the Standard configuration's ordering and depth arguments;
+//! IEEE rounding does not establish exact associativity. Signed integer
+//! primitives (`i8`–`i128`) have no built-in `Accumulator` implementation.
 //!
 //! The **P**rogressive **E**ntropic-**W**avelet **E**xposure **I**mage
 //! ([`Pewei`]) is the extracted significance-ordered snapshot of the
@@ -70,7 +70,7 @@
 //!   `ContourRangeEnergy`), and
 //!   owned extraction snapshots (`Pewei`, `Layer`).
 //! - **Surface 2 — Film:** Opaque operational types users interact
-//!   with (`GvGraph`, `Config`, traits).
+//!   with (`GraphOwner`, immutable ready `GvGraph` reads, checked configuration, traits).
 //! - **Surface 3 — Emulsion:** `pub(crate)` internal machinery
 //!   (arenas, tree nodes, routing, rebalance, split, evict, …).
 //!
@@ -79,29 +79,14 @@
 //!   integration tests may call `assert_invariants()` and reuse
 //!   shared test infrastructure (config presets, plan runner, etc.).
 
-/// Maximum structural headroom implied by the fixed depth buffer.
-const fn structural_headroom(depth_buffer: u32) -> usize {
-    // Saturating rather than wrapping: an unrepresentable ceiling leaves no
-    // representable budget that could clear it, so the saturated figure
-    // carries that verdict into the configuration guard.
-    match 3usize.checked_pow(depth_buffer.saturating_add(1)) {
-        Some(headroom) => headroom,
-        None => usize::MAX,
-    }
-}
-
-/// Maximum of the structural ceiling and twice the remaining convergence steps.
-fn required_headroom(structural_headroom: usize, convergence_steps: usize) -> usize {
-    // The convergence term follows the structural term's saturation rule: an
-    // unrepresentable requirement cannot be cleared by a representable budget.
-    structural_headroom.max(convergence_steps.saturating_mul(2))
-}
-
 // ── Surface 1 — Prints (view types users hold and inspect) ──────
 //
 // Modules are private; types are re-exported flat from the crate
 // root so there is exactly one canonical path per public type.
 pub(crate) mod contour_range;
+mod endpoint;
+mod extent;
+mod geometry_error;
 pub(crate) mod gnode; // also hosts GNode (Surface 3) — see module header
 pub(crate) mod handle;
 pub(crate) mod pewei;
@@ -109,7 +94,11 @@ pub(crate) mod plateau;
 pub(crate) mod view;
 
 // ── Surface 2 — Film (opaque operational types) ─────────────────
+pub(crate) mod config;
+pub(crate) mod degraded;
 pub(crate) mod graph;
+pub(crate) mod graph_owner;
+mod persistence;
 pub(crate) mod traits;
 
 // ── Surface 3 — Emulsion (internal machinery) ───────────────────
@@ -121,6 +110,7 @@ pub(crate) mod arena;
 pub(crate) mod decay;
 pub(crate) mod diagnostic;
 pub(crate) mod evict;
+pub(crate) mod exact_reference;
 pub(crate) mod graph_budget;
 pub(crate) mod graph_extract;
 pub(crate) mod graph_plateau;
@@ -138,6 +128,8 @@ pub(crate) mod vtree;
 // (The other exception is `testing` below.)
 #[doc(hidden)]
 pub mod invariants;
+mod rounding_count;
+pub use invariants::{ConsistencyFinding, ConsistencyOutcome, InvariantReport};
 
 // Testing affordance (2 of 2, ADR-M-032 §E2): shared test
 // infrastructure (config presets, plan runner, fluent builder,
@@ -158,7 +150,7 @@ mod _readme {}
 // ── Public re-exports (ADR-M-032) ──────────────────────────────────
 //
 // One canonical path per public type. Downstream code should
-// `use torrust_mudlark::{GvGraph, Config, Cell, …}` — never reach
+// `use torrust_mudlark::{GraphOwner, CheckedConfig, Cell, …}` — never reach
 // into sub-modules.
 //
 // Surface 1 — Prints (ADR-M-032 §S1, view types):
@@ -172,22 +164,49 @@ mod _readme {}
 //   plateau:  BasisEdge, Plateau  (contour map)
 //   view:     Cell, Node, Span    (spot readings)
 //
+// Shared boundary and error types:
+//   endpoint: Endpoint      (tagged exclusive interval boundary)
+//   extent:   Extent        (tagged exact interval width)
+//   geometry_error: GeometryError (detached image validation error)
+//   pewei:    ReconstructionError (fallible reconstruction error)
+//   persistence: CodecLimits, CodecError, CodecAllowance (bounded degraded archive values)
+//
 // Surface 2 — Film (ADR-M-032 §S2, operational types):
-//   graph:    Config, GvGraph, StructuralMutationCounts
-//   traits:   Accumulator, Attenuatable, Coordinate, Inspectable,
+//   degraded: DegradationCause, DegradedGraph and inherent byte operations
+//   graph:    GvGraph, StructuralMutationCounts
+//   config:   CheckedConfig, SplitThreshold, CreationDepth, NodeBudget, PolicyLimit
+//   graph_owner: GraphOwner, OwnerMutationError
+//   traits:   Accumulator, AdditionLaw, Attenuatable, BoundedShare, Coordinate,
+//             DifferenceLaw, ExactDifference, ExactRealisedAddition,
+//             ExactCancellativeAddition, ExactRepresentedDifference,
+//             Inspectable, NonnegativeOrder, Unspecified,
 //             Observation, Proratable, Rng, SpatialRead,
 //             SpatialWrite, TemporalDecay, Weighable,
 //             WeightedSampler
+pub use config::{
+    AddressableCapacity, BindingSource, CapacitySource, CheckedConfig, CheckedNodeCeiling, ClampReport, ConfigError,
+    CreationDepth, LimitSource, NodeBudget, PolicyLimit, SplitThreshold,
+};
 pub use contour_range::{BasisElement, ContourRange, ContourRangeEnergy};
+pub use degraded::{DegradationCause, DegradedGraph};
+pub use endpoint::Endpoint;
+pub use extent::Extent;
+pub use geometry_error::GeometryError;
 pub use gnode::GState;
 #[doc(hidden)]
 pub use graph::GNodeChildren;
-pub use graph::{Config, GvGraph, StructuralMutationCounts};
+pub use graph::{GvGraph, StructuralMutationCounts};
+pub use graph_owner::{GraphOwner, LimitChangeReport, MutationDiagnostics, OwnerMutationError, ReadyLimitSnapshot};
 pub use handle::GNodeId;
-pub use pewei::{Layer, Pewei, Terminal, Transition};
+pub use persistence::{CodecAllowance, CodecError, CodecLimits};
+pub use pewei::{Layer, Pewei, ReconstructionError, Terminal, Transition};
 pub use plateau::{BasisEdge, Plateau};
+pub use rebalance::RepairFailure;
 pub use traits::{
-    Accumulator, Attenuatable, Coordinate, Inspectable, Observation, Proratable, Rng, ScalableObservation, SpatialRead,
-    SpatialWrite, TemporalDecay, Weighable, WeightedSampler,
+    Accumulator, AdditionLaw, Attenuatable, BoundedShare, ConsistencyPolicy, Coordinate, DifferenceLaw, Exact,
+    ExactCancellativeAddition, ExactDifference, ExactOverlapCarrier, ExactRealisedAddition, ExactRepresentedDifference,
+    F64Overlap, I128Overlap, IeeeF32, IeeeF64, Inspectable, NonnegativeOrder, Observation, Opaque, Proratable, Rng,
+    RoundedOverlapCarrier, ScalableObservation, SignedF32, SignedF64, SpatialRead, SpatialWrite, TemporalDecay, Unspecified,
+    ValueDomain, Weighable, WeightedSampler,
 };
 pub use view::{Cell, Node, Span};

@@ -136,7 +136,7 @@ fn rounds_for_depth(&self, depth: usize) -> u32 {
 
 #### Default: `Geometric { root: 400, decay: 0.5, min: 100 }` · `sec:sentinel:noiseperf-default-geometric`
 
-$$r(d) = \max\!\bigl(100,\; \lfloor 400 \cdot 0.5^{\,d} \rfloor\bigr)$$
+$$r(d) = \max\negthinspace\bigl(100,\mskip 5mu \lfloor 400 \cdot 0.5^{\thinspace d} \rfloor\bigr)$$
 
 Materialised:
 

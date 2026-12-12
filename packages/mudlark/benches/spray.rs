@@ -13,8 +13,8 @@ mod bench_rng;
 use std::time::Duration;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use torrust_mudlark::GvGraph;
-use torrust_mudlark::testing::{Plan, budget_config, default_config, f64_default_config, run};
+mod support;
+use torrust_mudlark::testing::Plan;
 
 // ── Sweep sizes ─────────────────────────────────────────────────
 
@@ -34,9 +34,9 @@ fn bench_spray_cold_start(c: &mut Criterion) {
             b.iter_batched(
                 || Plan::<u64, u64>::new().random_spray(42, 256, 6, n),
                 |plan| {
-                    let mut g = GvGraph::<u64, u64, 8>::new(default_config());
+                    let mut g = support::owner::<u64, u64, 8>(5, 3, None);
                     for &(coord, delta) in &plan.observations {
-                        g.observe(coord, delta);
+                        g.observe(coord, delta).expect("benchmark observation succeeds");
                     }
                     g
                 },
@@ -63,13 +63,16 @@ fn bench_spray_steady_state(c: &mut Criterion) {
                 || {
                     // Warmup phase (not timed).
                     let warmup = Plan::<u64, u64>::new().random_spray(42, 256, 6, 10_000);
-                    let g = run::<u64, u64, 8>(budget_config(500), &warmup);
+                    let mut g = support::owner::<u64, u64, 8>(5, 3, Some(500));
+                    for &(coord, delta) in &warmup.observations {
+                        g.observe(coord, delta).expect("warmup observation succeeds");
+                    }
                     let spray = Plan::<u64, u64>::new().random_spray(99, 256, 6, n);
                     (g, spray)
                 },
                 |(mut g, spray)| {
                     for &(coord, delta) in &spray.observations {
-                        g.observe(coord, delta);
+                        g.observe(coord, delta).expect("benchmark observation succeeds");
                     }
                     g
                 },
@@ -96,15 +99,18 @@ fn bench_spray_interleave(c: &mut Criterion) {
                 || {
                     // Warmup to steady state (not timed).
                     let warmup = Plan::<u64, u64>::new().random_spray(42, 256, 6, 10_000);
-                    let g = run::<u64, u64, 8>(budget_config(500), &warmup);
+                    let mut g = support::owner::<u64, u64, 8>(5, 3, Some(500));
+                    for &(coord, delta) in &warmup.observations {
+                        g.observe(coord, delta).expect("warmup observation succeeds");
+                    }
                     let spray = Plan::<u64, u64>::new().random_spray(99, 256, 6, n);
                     (g, spray)
                 },
                 |(mut g, spray)| {
                     let mut rng = bench_rng::BenchRng(123);
                     for &(coord, delta) in &spray.observations {
-                        g.observe(coord, delta);
-                        let _ = g.sample(&mut rng);
+                        g.observe(coord, delta).expect("benchmark observation succeeds");
+                        let _ = g.ready().expect("ready graph").sample(&mut rng);
                     }
                     g
                 },
@@ -124,15 +130,15 @@ fn bench_spray_interleave(c: &mut Criterion) {
 fn bench_spray_scaling_budget(c: &mut Criterion) {
     let mut group = c.benchmark_group("spray/scaling_budget");
 
-    for budget in [200, 500, 2_000, 10_000] {
+    for budget in [200_u64, 500, 2_000, 10_000] {
         group.throughput(Throughput::Elements(5_000));
         group.bench_with_input(BenchmarkId::new("budget", budget), &budget, |b, &budget| {
             b.iter_batched(
                 || Plan::<u64, u64>::new().random_spray(42, 256, 6, 5_000),
                 |plan| {
-                    let mut g = GvGraph::<u64, u64, 8>::new(budget_config(budget));
+                    let mut g = support::owner::<u64, u64, 8>(5, 3, Some(budget));
                     for &(coord, delta) in &plan.observations {
-                        g.observe(coord, delta);
+                        g.observe(coord, delta).expect("benchmark observation succeeds");
                     }
                     g
                 },
@@ -157,9 +163,9 @@ fn bench_spray_cold_start_f64(c: &mut Criterion) {
             b.iter_batched(
                 || Plan::<f64, f64>::new().random_spray(42, 256, 6.0, n),
                 |plan| {
-                    let mut g = GvGraph::<f64, f64, 52>::new(f64_default_config());
+                    let mut g = support::owner::<f64, f64, 52>(5.0, 3, None);
                     for &(coord, delta) in &plan.observations {
-                        g.observe(coord, delta);
+                        g.observe(coord, delta).expect("benchmark observation succeeds");
                     }
                     g
                 },

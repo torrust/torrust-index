@@ -1,5 +1,11 @@
 # Mudlark — Implementation Architecture
 
+**Implementation status.** Checked configuration installs one committed limit state, and `GraphOwner` owns observation, decay, bulk insertion and limit changes. Arming moves storage into degraded ownership before the first write; only successful completion restores ready capability. Current-terminal maintenance selects one non-root candidate from the resulting tree after each repair. Degraded ownership encodes and decodes its retained physical records within explicit resource allowances and never restores a ready graph (ADR-M-045 through ADR-M-050).
+
+The selected plain-count relation needs $H\geq2N+1$ for an operating target $N$; admission checks the effective ceiling at creation, while maintenance restores the derived target before ready publication. A policy input alone derives $H=2Q+1$; an explicit input overrides its numeric ceiling but does not erase the policy. Limit publication records the source, binding status and current tuple separately from initial configuration. The budget and maintenance paths below implement these responsibilities through the committed limit state and the owning mutation scope. The current bulk insertion path completes each inner observation's existing work before requesting the next item and publishes common readiness only after the whole iterator succeeds.
+
+Explicit hard-limit construction reports a visible addressability clamp before installation. Reconstruction partitions nonnegative integer background into complementary geometric halves to conserve represented mass for additive-consistent images with representable totals, while floating subdivision retains rounded halves and private evidence. Image validation checks both-visible totals under declared exact addition; rounded and undeclared carriers receive no exact-total certificate. Checked image totals, reconstruction additions and extraction child folds refuse unrepresentable performed arithmetic through their documented interfaces. Contour plateau and cross energy use a query-supplied sufficient overlap carrier distinct from the ledger; carrier-free calls leave both fields uncomputed.
+
 How the formal specification (`idea.md`) maps to Rust modules,
 types, and operations.
 
@@ -58,7 +64,10 @@ src/
 ├── view.rs             # Span, Cell, Node: snapshot view types
 │
 │   ── Surface 2 — Film ────────────────────────────
-├── graph.rs            # GvGraph struct, Config, GNodeChildren, new(), accessors
+├── graph.rs            # GvGraph storage, committed limits, ready query methods
+├── graph_owner.rs      # Owning mutation boundary and ready/degraded results
+├── config.rs           # Checked inputs, capacity and limit transitions
+├── degraded.rs         # Retained storage without ready graph capabilities
 ├── traits/             # Chemistry contracts and instrument traits (ADR-M-009, ADR-M-033)
 │   ├── mod.rs          # Re-exports, module-level docs
 │   ├── accumulator.rs  # Accumulator trait (ordered commutative monoid)
@@ -67,6 +76,7 @@ src/
 │   ├── inspectable.rs  # Inspectable sub-trait (diagnostic f64 projection)
 │   ├── observation.rs  # Observation trait (photon → accumulator delta)
 │   ├── proratable.rs   # Proratable sub-trait (fractional range queries)
+│   ├── properties.rs   # Optional arithmetic-property assertions
 │   ├── rng.rs          # Rng trait + optional rand_core blanket impl
 │   ├── spatial_read.rs # SpatialRead instrument trait
 │   ├── spatial_write.rs# SpatialWrite instrument trait
@@ -79,16 +89,15 @@ src/
 ├── decay.rs            # Subband-adaptive temporal decay (§IDEA M-14, ADR-M-024)
 ├── diagnostic.rs       # Consolidated audit & tracing helpers (ADR-M-028)
 ├── evict.rs            # Eviction: tip removal and candidate scanning (§IDEA M-12)
-├── graph_budget.rs     # Budget enforcement, depth-gate adjustment, eviction
-│                       #   orchestration (ADR-M-015, ADR-M-017, ADR-M-018) [Phase E]
-├── graph_extract.rs    # PEWEI extraction, layer iteration, from_observations
-│                       #   (ADR-M-021, ADR-M-022) [Phase D]
+├── graph_budget.rs     # Checked admission and current-target maintenance
+├── graph_extract.rs    # PEWEI extraction and layer iteration
+│                       #   (ADR-M-021, ADR-M-022)
 ├── graph_plateau.rs    # Plateau tracking impl methods on GvGraph (ADR-M-026, ADR-M-031)
 ├── graph_query.rs      # Read queries: sample, get, range_sum, contour_range,
 │                       #   contour_range_energy, select_plateaus
-│                       #   (ADR-M-019, ADR-M-020, ADR-M-037) [Phase C]
+│                       #   (ADR-M-019, ADR-M-020, ADR-M-037)
 ├── graph_traits.rs     # Trait impls: SpatialRead, SpatialWrite, TemporalDecay,
-│                       #   WeightedSampler (ADR-M-009) [Phase F]
+│                       #   WeightedSampler (ADR-M-009)
 ├── gtree.rs            # G-Tree: spatial routing, sum propagation (§IDEA M-5)
 ├── observe.rs          # Observation hot-path: 10-step pipeline (§IDEA M-8)
 ├── rebalance.rs        # V-Tree rebalancing: contract, promote, resolve (§IDEA M-11)
@@ -191,8 +200,8 @@ in development; compiles to bare array access in release. std-only.
 ### 3.2 Handle types
 
 `GNodeId` is the public generational handle (8 bytes: slot index +
-generation counter, ADR-M-040). `Option<GNodeId>` is 12 bytes (no
-niche optimisation on `generation`). The generation counter detects
+generation counter, ADR-M-040). `Option<GNodeId>` is 8 bytes through
+the `NonZeroU32` index niche. The generation counter detects
 stale handles after slot reuse — a mismatch panics with a diagnostic
 message.
 
@@ -208,6 +217,8 @@ V-node arena. Internal hot paths use these 4-byte handles; the
 48 bytes for `GNode<u64, u64>`. Dyadic range `[lo, hi)`,
 `sum`/`own` values, G-children (`left`, `right`), `parent`,
 and cross-tree V-entry link (`entry`).
+The derived `sum` is stored with its numerical evidence as one internal
+pair; `own` is the represented scalar leaf read by that pair's producer.
 
 `GState` is derived from child pointers at zero storage cost
 (ADR-M-016): `Terminal` (0 children), `SemiInternal` (1 child),
@@ -223,6 +234,8 @@ For the stable parent pointer, see `Node::parent`.
 
 64 bytes for `VNode<u64>` (one cache line). Single struct with
 `VKind<V>` enum discriminating Entry from Structural.
+Its intensity stores the scalar center with its evidence. Entry creation
+copies the represented own leaf; structural updates replace the derived pair.
 
 The `cached_depth: AtomicU32` field (ADR-M-029) occupies the 4-byte
 padding gap between `parent` and `kind` — zero memory overhead.
@@ -235,6 +248,9 @@ Uses `AtomicU32` for thread safety on the read path.
 sampling: 3 intensities contiguous (24 bytes, hot) + 3 IDs
 (12 bytes, cold) + len byte. The sampling decision reads the hot
 intensities in one scan, then follows a single child ID.
+The private cache owner also copies each child's evidence when it replaces
+an intensity. Plateau scalar and evidence maps are updated by their common
+owner, including normalization and refolding.
 
 ### 3.6 VKind — entry vs. structural
 
@@ -244,31 +260,11 @@ intensities in one scan, then follows a single child ID.
 - **Structural:** Pure scaffolding with `PackedChildren<V>` (2 or 3
   children) and `has_evictable` flag for eviction scan pruning.
 
-### 3.7 Top-level struct
+### 3.7 Graph storage and owner
 
-```rust
-pub struct GvGraph<C: Coordinate, V: Accumulator, const N: u32> {
-    gnodes: Arena<GNode<C, V>>,
-    vnodes: Arena<VNode<V>>,
-    g_root: GSlotPointer,          // pub(crate); public API returns GNodeId via g_root()
-    v_root: Option<VSlotPointer>,
-    config: Config<V>,
-    violations: Vec<VSlotPointer>,         // scoped to one mutation batch (ADR-M-003)
-    node_count: u32,
-    terminal_count: u32,              // maintained leaf counter (ADR-M-025)
-    live_depth_evict: u32,            // dynamic (ADR-M-017)
-    live_depth_create: u32,           // dynamic (ADR-M-017)
-    depth_buffer: u32,                // D_evict − D_create, fixed at construction
-    headroom: usize,                  // 3^(buffer+1) (ADR-M-018)
-    soft_limit: Option<usize>,        // budget − max(headroom, 2(D_c−1)); dynamic (ADR-M-018)
+`GvGraph<C, V, N>` stores the G and V arenas, roots, numerical evidence, violation queue, live node and terminal counts, fixed split threshold and creation depth, one committed `Arc<LimitState>`, and one `MutationDiagnosticsState` for structural and admission counts with a shared saturation flag. With contour tracking enabled it also stores the plateau map, evidence and repair bookkeeping. `GraphOwner<C, V, N>` holds ready or degraded ownership of that storage; only ready immutable graph borrows escape. Arming a mutation moves storage into degraded ownership before its first commit write, and successful completion alone restores ready ownership (ADR-M-047).
 
-    // ── cfg(feature = "dynamic-contour-tracking") ──
-    plateaus: BTreeMap<BasisEdge<C>, Plateau<C, V>>,   // live contour mirror (ADR-M-026)
-    pending_p_i4: Vec<(GSlotPointer, BasisEdge<C>)>,        // thatch-hop repair queue
-    plateau_basis: PlateauBasis<C>,                     // bidirectional basis bookkeeping
-    plateaus_dirty: bool,                               // normalize gate (ADR-M-031)
-}
-```
+`DegradedGraph<C, V, N>` privately owns either live retained storage or validated imported section bytes. Its byte codec reads borrowed physical arena and node containers, evidence fields and graph metadata without following stored links or assessing numerical meaning. Imported sections remain inert; the decoder validates their wire shape and resource use but never constructs ready graph storage (ADR-M-050).
 
 ---
 
@@ -301,10 +297,17 @@ minimal G-node cover whose effective tiles are pairwise disjoint and
 contiguously tile the range (§CR.2). At most two basis elements are
 _boundary thatching_ semi-internals whose `.sum` leaks energy outside
 the range (§CR.3.2). `contour_range` returns the full
-`ContourRange<C, V>` (basis set + energy fields);
-`contour_range_energy` returns only the scalar `ContourRangeEnergy<V>`.
-Both share the same $O(N)$ G-Tree walk and require
-`V: Proratable + Inspectable`.
+`ContourRange<C, V, E>` (basis set + energy fields);
+`contour_range_energy` returns `ContourRangeEnergy<V, E>` without the basis.
+Carrier-free calls use `E = ()` and leave overlap values uncomputed.
+`contour_range_with_exact` and `contour_range_with_rounded`, and their
+energy-only counterparts, accept a query-local provider by reference.
+They embed selected plateau sums before checked carrier addition, then
+subtract from embedded ledger energy in that carrier. C11 replays the
+ledger basis fold and C12 replays the selected carrier arithmetic. The
+G-Tree decomposition is depth-bounded; selected plateau accumulation visits
+the plateau range, and obtaining plateaus may require an on-demand rebuild.
+The calls require `V: Proratable + Inspectable`.
 
 **`select_plateaus`** (§CR.12) — Given arbitrary dyadic coordinates
 `[lo, hi)`, snaps outward to the nearest lattice-aligned endpoints
@@ -336,10 +339,9 @@ child. Handles 3→2 node contraction and root-entry removal.
 
 ### 5.3 Rebalancing — `rebalance::rebalance` (ADR-M-003)
 
-Eager violation tracking with `Vec<VSlotPointer>` work queue. Ten
-violation sources (§IDEA M-11.12). The `rebalance` loop drains
-the queue with stale/resolved guards. Always empty when a mutation
-batch returns.
+Eager violation tracking uses a `Vec<VSlotPointer>` work queue and the producer sites in §IDEA M-11.12. Successful drains on valid trees exhaust it under the applicable exact or selected finite NonNegative IEEE premises in §§THEORY M-A.8–M-A.8.6. Structural failure does not certify an empty boundary; Q-I1 and recovery requirements are specified in §IDEA M-11.1.3 and V-K4.
+
+The private drain distinguishes complete repair, a signed diagnostic stop with pending candidates, and unsuccessful nonnegative or structural repair. It keeps the next candidate in the queue until resolution begins and requeues a live residual after a normal resolver return. The defensive ceiling is diagnostic under the exact nonnegative and finite nonnegative IEEE stopping premises; without either premise, nonnegative repair refuses completion at the ceiling. The owning caller classifies that failure by the scope's first-write state and retains degraded storage after an armed refusal. Signed repair retains its diagnostic ceiling and completes unrelated finishing work.
 
 Operations:
 
@@ -356,7 +358,7 @@ Weighted random walk from V-root to leaf entry, choosing each child
 with probability proportional to its cached intensity via
 cumulative-sum scan over `PackedChildren::intensities`. Returns
 `Option<Cell<C, V>>` — `None` when total intensity is zero.
-Expected cost: $O(1.44\,H)$ where $H$ is the Shannon entropy.
+Expected cost: $O(1.44\thinspace H)$ where $H$ is the Shannon entropy.
 Requires `V: Weighable`.
 
 ### 5.5 Evictable flag propagation — `vtree::propagate_evictable_flags`
@@ -395,20 +397,24 @@ repair):
 
 ```text
 observe(coord, delta):
-  1.  Route to receiver              — gtree::route_to_receiver
-  2a. Accumulate g.own += Δ          — GNode direct mutation
+  1.  Validate and route             — non-writing preparation
+      Stage own and value copy; check the prospective whole G fold; capture repair dependencies and prior plateau contributions
+      Arm common interruption state  — immediately before the first graph write
+  2a. Commit prepared g.own          — GNode direct mutation
   2b. Update V-entry intensity       — VNode + vtree::propagate_v_sums
       Violation check                — ancestor walk, push queue
   3.  Recompute G-sums upward        — gtree::recompute_g_sums (ADR-M-012)
-  4.  Plateau sum maintenance        — plateau_after_observe (no-op without feature)
+  4.  Plateau sum maintenance        — checked replacement or current-basis refold (no-op without feature)
   5.  Attempt contour refinement     — split::attempt_split
       Post-split audit               — diagnostic::audit_violations (debug)
   6.  Drain violation queue          — rebalance::rebalance
       Handle legacy promotes         — handle_legacy_promotes + repair_p_i4
   7.  Dynamic depth control          — adjust_depth_gates (ADR-M-017)
-  8.  Budget-guarded eviction        — check_evictions[_bounded] (ADR-M-015, ADR-M-018)
+  8.  Budget-guarded eviction        — shared batch in the observation scope (ADR-M-015, ADR-M-018)
   9.  Normalize plateau map          — normalize_plateaus (dirty-gated, ADR-M-031)
  10.  P-I4 thatch-hop repair         — repair_p_i4
+      Record count evidence and finish numerical governance
+      Publish common readiness       — after all trailing work and tracing cleanup
 ```
 
 Steps 2b and 3 are independent. Step 6 guarantees V-I3 on return.
@@ -464,7 +470,7 @@ methods for incremental plateau maintenance across every mutation path:
 
 **Mutation hooks** (called from `observe.rs`, `split.rs`, `evict.rs`, `decay.rs`):
 
-- `plateau_after_observe` — sum update on the receiving plateau
+- `plateau_after_observe` — deduplicated path-key replacement from captured old contributions and current G values when both exact arithmetic laws hold; otherwise current-basis refold
 - `plateau_after_bootstrap_split` — contour refinement for first split
 - `plateau_after_catalytic_split` — contour refinement for general split
 - `handle_legacy_promotes` — contour restoration after rebalance (via `graph_budget.rs`)
@@ -483,13 +489,7 @@ keeping the conditional pairs co-located within this one file.
 
 ### 8.4 Sorted placement optimization (ADR-M-031)
 
-The spec's incremental maintenance contract (§IDEA M-5.6.7) expects
-$O(\text{depth})$ plateau maintenance per observation. The
-`normalize_plateaus` pass is $O(B \log B)$. ADR-M-031 introduces
-sorted placement order so that basis elements are inserted
-left-to-right, reducing the frequency of full normalizations. A
-`plateaus_dirty` flag gates the normalize call — simple observations
-that don't trigger structural changes skip it entirely.
+Checked replacement keeps plateau numerical maintenance path-sized when both exact arithmetic laws are declared and every required intermediate is represented. Other observations refold the complete current basis of each affected key, so their additional numerical work is the sum of those basis sizes and can be linear in the live basis population. The `normalize_plateaus` pass is $O(B \log B)$. Sorted placement reduces full normalizations by inserting basis elements left-to-right, and `plateaus_dirty` gates that pass when an observation causes no structural change.
 
 ### 8.5 Dynamic-contour-tracking vs. on-demand build
 
@@ -502,36 +502,17 @@ exist on the struct. All maintenance hooks compile to no-ops.
 
 ---
 
-## 9. Eviction (§IDEA M-12) — `evict.rs`
+## 9. Terminal removal (§IDEA M-12) — `evict.rs`
 
-- **Eligibility (ADR-M-013, ADR-M-027):** `is_evictable` (terminal only)
-  AND `v_depth > D_evict` AND not G-root.
-- **Scan:** `scan_for_candidates()` — pre-order DFS with
-  `has_evictable` pruning.
-- **Tip eviction (ADR-M-014):** `evict_tip()` — absorbs `child.sum`
-  into `parent.own`, unlinks, propagates V-sums and evictable flags,
-  removes V-entry, deallocates G-node. Energy conservation verified
-  by `debug_assert`.
-- **Two-phase pattern:** collect candidates, then re-verify and evict.
-  Bounded mode stops after a budget-derived limit.
-- **Wiring:** `observe()` triggers eviction automatically when
-  `node_count > soft_limit` (ADR-M-018). Orchestration lives in
-  `graph_budget.rs`.
+Current-target maintenance chooses one non-root terminal from the current V tree. It ranks candidates by greatest V depth, then ascending cell start, then shallower geometric depth; the last key completes the tie rule but cannot decide in a coherent tree. Selection carries depth through a read-only walk, so a pre-write refusal need not populate the depth cache. After each removal and its repair, it selects again from the resulting tree (ADR-M-048).
 
----
+`evict_tip()` validates the G/V identities, receiving deposit and affected plateau keys before writing. It removes the terminal V leaf, updates the receiving path, deposits the checked value in the G parent and repairs the G/V and plateau consequences. Restoration is suppressed through maintenance and its trailing repair. An unfinished repair after arming leaves storage degraded under the common boundary (ADR-M-047).
 
-## 10. Depth gates and budget (§IDEA M-7) — `graph.rs` + `graph_budget.rs`
+## 10. Checked limits and current-target maintenance — `config.rs` + `graph_budget.rs`
 
-- `D_create` — maximum V-depth for split authorization.
-- `D_evict` — minimum V-depth for eviction eligibility.
-- **Dynamic adjustment (ADR-M-017):** `adjust_depth_gates()` tightens
-  when `node_count > soft_limit`, relaxes when
-  `node_count < α_relax × soft_limit`. Buffer `D_evict − D_create`
-  is fixed at construction. Floor at `buffer + 1`.
-- **Hard budget guarantee (ADR-M-018):** `soft_limit = budget −
-max(headroom, 2*(D_c−1))` where `headroom = 3^(buffer+1)`.
-  Recomputed dynamically on every `adjust_depth_gates()` call.
-  Budget is never exceeded.
+`CheckedConfig` validates threshold, creation depth and optional hard and policy inputs before construction. The committed tuple records explicit and effective hard ceilings, their source and binding, the policy input and the operating target. An explicit hard move validates the prospective tuple before any write and does not evict. A policy contraction maintains the graph against the prospective target under the old committed tuple, then publishes the new tuple after repair. Maintenance stops when the live G population meets the target and required repair is finished. A failed operation after its first write retains degraded storage (ADR-M-045, ADR-M-047, ADR-M-048, ADR-M-049).
+
+Each G creation consults the arena's occupied count and the committed hard ceiling before allocating. A refused creation is a separate outcome from an allocator refusal: retired physical slots can still exhaust the arena after the live-count admission succeeds. The ready checker compares the current occupied count with the committed effective ceiling and checks the operating target only at a successful ready boundary.
 
 ---
 
@@ -544,12 +525,12 @@ Each V-entry is classified by backing G-node state:
 
 - `Terminal` — leaf G-node (no G-children).
 - `Transition` — internal or semi-internal G-node. Stores
-  `baseline` (g.own), `total` (g.sum), `refinement` (total −
-  baseline). `snr()` returns `Option<f64>`.
+  `baseline` (g.own), `total` (g.sum), and scalar `refinement`
+  (the fold of current G-child sums). `snr()` returns `Option<f64>`.
 
 Empty / zero-intensity trees emit 1 layer with 1 zero-intensity
 terminal. All types serde-gated. Implementation lives in
-`graph_extract.rs` (extracted per ADR-M-030 Phase D).
+`graph_extract.rs` (ADR-M-030).
 
 `extract_to(max_v_depth)` limits the BFS to V-Tree depths
 `0..=max_v_depth` — structural nodes at the cutoff do not enqueue
@@ -562,17 +543,8 @@ truncation occurred). `layers_to(K)` is the streaming counterpart.
 
 Top-down recursive descent producing `Vec<Span<C, V>>` from a
 truncated `Pewei`. Visible layers contribute spans; invisible
-remainder energy is pro-rated into the parent transition's span.
-Uses a bandwidth-optimised `RegionLookup` with SoA depth-bucketed
-layout.
-
-### 11.3 Convenience construction — `GvGraph::from_observations`
-
-`graph_extract.rs` also provides `GvGraph::from_observations()` —
-a convenience constructor that builds a graph from an iterator of
-`(coord, delta)` pairs, applying each as an observation.
-
----
+remainder energy is assigned to the corresponding hidden span.
+Expanded nonnegative integer background is divided into complementary left and right parts, assigning an odd remainder to the geometric right. Floating halves remain rounded. A nonexpanded cell is not partitioned. The implementation uses a bandwidth-optimised `RegionLookup` with SoA depth-bucketed layout.
 
 ## 12. Temporal decay — `decay.rs` (ADR-M-024)
 
@@ -592,6 +564,7 @@ Both paths: scale `g.own` → recompute `g.sum` bottom-up via
 `gtree::recompute_g_sums_subtree` → fix ancestor sums → sync
 V-entry intensities → `vtree::recompute_all_v_intensities` →
 detect and repair V-I3 violations through rebalance.
+Both paths prepare and validate the full staged own-value set and its prospective whole G fold before the common scope arms and commits it. A no-op factor returns before arming on a ready graph, while the entry check refuses an already interrupted graph first. Numerical evidence, plateau repair and tracing cleanup finish before readiness is published.
 
 Integer truncation means `floor(sum × λ) ≠ floor(own × λ) +
 floor(child.sum × λ)`, so `g.sum` is never scaled directly —
@@ -619,8 +592,9 @@ pub trait Accumulator: Copy + PartialOrd + Debug + Default + Send + Sync + 'stat
 }
 ```
 
-Four independent sub-traits gate additional capabilities
-(ADR-M-009 Addendum 3, ADR-M-033):
+Four independent value sub-traits gate additional capabilities
+(ADR-M-009 Addendum 3, ADR-M-033); two provider traits supply
+query-local overlap arithmetic (ADR-M-046):
 
 | Sub-trait      | Method(s)                      | Required for                                                                |
 | -------------- | ------------------------------ | --------------------------------------------------------------------------- |
@@ -628,41 +602,25 @@ Four independent sub-traits gate additional capabilities
 | `Weighable`    | `weight(self) -> f64`          | `sample()` (`WeightedSampler` trait), PEWEI extraction                      |
 | `Proratable`   | `prorate(…)`, `scale_by(…)`    | `range_sum()`, exact energy in `contour_range()` / `contour_range_energy()` |
 | `Inspectable`  | `to_f64_approx(self) -> f64`   | Invariant checking, diagnostic display, `contour_range()` zero-pruning      |
+| `ExactOverlapCarrier<V>` | `embed`, `checked_add`, `checked_sub` | Query-local exact overlap fields in provider-enabled contour calls |
+| `RoundedOverlapCarrier<V>` | `embed`, `checked_add`, `checked_sub` | Query-local rounded overlap fields in provider-enabled contour calls |
 
 All seven built-in numeric types (`u8`–`u128`, `f32`, `f64`)
 implement `Accumulator` and all four sub-traits. A user-defined
 type needs only `Accumulator`; sub-traits are opt-in per
 capability needed.
 
-`Inspectable` is required by `SpatialRead`, `SpatialWrite`,
-`TemporalDecay`, and `WeightedSampler` trait impls on `GvGraph`
-(see `graph_traits.rs`).
+`NonnegativeOrder`, `ExactRealisedAddition`, `ExactDifference` and `BoundedShare` are optional semantic properties. The addition and difference properties are derived from sealed law associations on `Accumulator`; unsigned built-ins declare both exact laws, while floats leave them unspecified. The nonnegative and share properties remain direct implementations. Observation plateau replacement requires both exact arithmetic declarations, while retaining an unchanged enclosing structural sum requires exact addition alone. New and changed aggregates fold current parts with checked arithmetic. The properties refine existing operations and do not follow from a consistency policy.
 
-### 13.2 Configuration — `Config<V>`
+`Inspectable` is required by the mutation trait impls on `GraphOwner`; read and sampling traits remain on `GvGraph` (see `graph_traits.rs`).
 
-`N` is a const generic on the `GvGraph` type (ADR-M-006). Runtime
-configuration via `Config<V>`:
+### 13.2 Checked construction
 
-```rust
-pub struct Config<V: Accumulator> {
-    pub split_threshold: V,       // θ
-    pub depth_create: u32,        // D_create
-    pub depth_evict: u32,         // D_evict
-    pub budget: Option<usize>,    // hard node-count ceiling (§IDEA M-7.5)
-    pub alpha_relax: f64,         // relaxation threshold (ADR-M-017)
-    pub bounded_eviction: bool,   // stop early once under budget (ADR-M-015)
-}
-```
-
-Validated at construction: `D_create < D_evict` (D-I3), `D_create ≥ 1`,
-`alpha_relax ∈ (0.0, 1.0)`, and when `budget` is `Some`, the budget
-must exceed `max(3^(buffer+1), 2*(D_create−1))` (ADR-M-018).
+`N` is a const generic on `GvGraph` and `GraphOwner` (ADR-M-006). Public construction uses `CheckedConfig<C, V, N>` with `SplitThreshold<V>`, `CreationDepth`, optional `NodeBudget` and optional `PolicyLimit`. Validation checks geometry, a threshold above neutral importance, an addressable effective hard ceiling and the binding relation before `GraphOwner::from_checked` installs ready storage. The committed tuple remains inside `GvGraph`; owner setters validate prospective values before publishing one new tuple. The old eviction-depth gate, reserve controller and soft sweep have no production route (ADR-M-045, ADR-M-049).
 
 ### 13.3 Thread safety (ADR-M-007)
 
-`GvGraph` is `Send + Sync` by construction — no interior mutability
-(beyond `AtomicU32` for depth caching, which is `Send + Sync`),
-no `unsafe`. Traits require `Send + Sync` as supertraits.
+`GvGraph` is `Send + Sync` by construction. The common commit state is a plain field accessed under exclusive mutation; existing atomic depth caching and IEEE numerical-governance evidence remain separate interior bookkeeping. The implementation uses no `unsafe`, and traits require `Send + Sync` as supertraits.
 
 ---
 
@@ -729,19 +687,16 @@ can call `assert_invariants()`.
 
 ## 16. `GvGraph` impl distribution (ADR-M-030)
 
-`GvGraph` methods are split across six focused modules. The core
-module (`graph.rs`) holds the struct definition, `Config`,
-`GNodeChildren`, `new()`, and accessors. Each satellite module contains
-one cohesive concern as `impl GvGraph` blocks:
+`GvGraph` storage and operations are split across focused modules. The core module (`graph.rs`) holds the graph storage, `GNodeChildren` and read accessors; `GraphOwner` holds public construction and mutation. Each satellite module has one cohesive concern:
 
 | Module             | Concern                                                                             | Key ADRs              |
 | ------------------ | ----------------------------------------------------------------------------------- | --------------------- |
-| `graph.rs`         | Struct, `Config`, `GNodeChildren`, `new()`, core accessors                          | ADR-M-005, -006       |
+| `graph.rs`         | Graph storage, `GNodeChildren`, core accessors                          | ADR-M-005, -006       |
 | `graph_plateau.rs` | Plateau tracking: incremental contour maintenance, normalization, `select_plateaus` | ADR-M-026, -031, -037 |
 | `graph_query.rs`   | Read queries: `sample`, `get`, `range_sum`, `contour_range`, `contour_range_energy` | ADR-M-019, -020, -037 |
-| `graph_extract.rs` | PEWEI extraction, layer iteration, `from_observations`                              | ADR-M-021, -022       |
-| `graph_budget.rs`  | Budget enforcement, depth-gate adjustment, eviction orchestration                   | ADR-M-015, -017, -018 |
-| `graph_traits.rs`  | Trait impls: `SpatialRead`, `SpatialWrite`, `TemporalDecay`, `WeightedSampler`      | ADR-M-009             |
+| `graph_extract.rs` | PEWEI extraction and layer iteration                              | ADR-M-021, -022       |
+| `graph_budget.rs`  | Checked limits, admission and current-target maintenance                   | ADR-M-045, -048, -049 |
+| `graph_traits.rs`  | Read trait impls on `GvGraph`; mutation trait impls on `GraphOwner`      | ADR-M-009             |
 
 Corresponding tests live in `src/tests/graph.rs`,
 `src/tests/graph_init.rs`, and `tests/graph_*.rs`.

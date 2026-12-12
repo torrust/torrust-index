@@ -1,7 +1,11 @@
 # ADR-M-027: Exposed / Evictable Flag Reframe and Legacy Promotion
 
 **Status:** Decided  
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected 2.0 amendment below is implemented; earlier mechanism descriptions are historical.
+
 **Date:** 2026-02-28  
+**Updated:** 2026-12-06
+
 **Supersedes:** Partially amends ADR-M-013, ADR-M-016  
 **Spec references:** §IDEA M-1.6.2 (dual shielding), §IDEA M-4.1 (node
 states), §IDEA M-4.2 (V-Entry `is_exposed`, `is_evictable`), §IDEA M-4.3
@@ -431,3 +435,7 @@ to `legacy_promote` when both hold.
   `is_geo_terminal`, broadened in semantics. The `is_evictable`
   cache adds 1 byte to Entry, but Entry is the smaller variant —
   the enum footprint is unchanged.
+
+## Selected 2.0 amendment
+
+Restoration remains unrestricted outside required budget maintenance and is suppressed throughout maintenance, including trailing repair. Structural terminality, not a depth floor, determines maintenance candidates.

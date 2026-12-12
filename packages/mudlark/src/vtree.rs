@@ -12,8 +12,63 @@ use std::sync::atomic::Ordering;
 use crate::arena::Arena;
 use crate::gnode::GNode;
 use crate::handle::VSlotPointer;
-use crate::traits::{Accumulator, Coordinate};
+use crate::rebalance::RepairFailure;
+use crate::traits::consistency::Tracked;
+use crate::traits::{Accumulator, Coordinate, exact_addition_declared};
 use crate::vnode::{DEPTH_STALE, PackedChildren, VKind, VNode};
+
+/// Compute a structural node's current child fold before it becomes visible.
+///
+/// # Panics
+///
+/// Panics with the declared repair payload if a required child sum is not representable.
+pub fn initialize_structural_radius<V: Accumulator>(vnodes: &Arena<VNode<V>>, node: &mut VNode<V>) {
+    let VKind::Structural { children, .. } = &mut node.kind else {
+        return;
+    };
+    let mut total = Tracked::zero();
+    let mut pairs = [Tracked::zero(); 3];
+    for (i, slot) in pairs.iter_mut().enumerate().take(children.len()) {
+        let id = children.get(i).0;
+        let pair = vnodes.get(id.index()).intensity_pair();
+        total = required_v_add(total, pair);
+        *slot = pair;
+    }
+    for (i, pair) in pairs.into_iter().enumerate().take(children.len()) {
+        children.set_intensity_pair(i, pair);
+    }
+    node.set_intensity_pair(total);
+}
+
+/// Add a required child pair without publishing a partially computed fold.
+///
+/// # Panics
+///
+/// Panics with the declared repair payload if the sum is not representable.
+fn required_v_add<V: Accumulator>(left: Tracked<V>, right: Tracked<V>) -> Tracked<V> {
+    left.checked_production_add(right)
+        .unwrap_or_else(|| RepairFailure::Arithmetic("required V fold is not representable").panic_legacy())
+}
+
+/// Refresh regrouped nodes and their parent caches through the root.
+///
+/// # Panics
+///
+/// Panics with the declared repair payload if a required child sum is not representable.
+pub fn refold_to_root<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, start: VSlotPointer) {
+    if exact_addition_declared::<V>() {
+        return;
+    }
+    let mut current = Some(start);
+    while let Some(id) = current {
+        if matches!(vnodes.get(id.index()).kind, VKind::Structural { .. }) {
+            recompute_structural_intensity(vnodes, id);
+        }
+        let intensity = vnodes.get(id.index()).intensity_value();
+        current = vnodes.get(id.index()).parent;
+        update_parent_cached_intensity(vnodes, id, intensity);
+    }
+}
 
 /// Remove a V-entry (leaf) from the V-Tree.
 ///
@@ -23,12 +78,31 @@ use crate::vnode::{DEPTH_STALE, PackedChildren, VKind, VNode};
 /// - 2-node parent → structural collapse.
 ///
 /// Returns the new V-root (None if tree is now empty).
+///
+/// # Panics
+///
+/// Panics if the V topology is incoherent or a required V fold cannot be represented.
+#[cfg(test)]
 pub fn vtree_remove_leaf<C: Coordinate, V: Accumulator>(
     vnodes: &mut Arena<VNode<V>>,
     gnodes: &mut Arena<GNode<C, V>>,
     v_id: VSlotPointer,
     v_root: Option<VSlotPointer>,
 ) -> Option<VSlotPointer> {
+    try_vtree_remove_leaf(vnodes, gnodes, v_id, v_root).unwrap_or_else(|failure| failure.panic_legacy())
+}
+
+/// Remove a V leaf while retaining allocation refusal for the enclosing mutation.
+///
+/// # Panics
+///
+/// Panics if the V topology is incoherent or a required V fold cannot be represented.
+pub fn try_vtree_remove_leaf<C: Coordinate, V: Accumulator>(
+    vnodes: &mut Arena<VNode<V>>,
+    gnodes: &mut Arena<GNode<C, V>>,
+    v_id: VSlotPointer,
+    v_root: Option<VSlotPointer>,
+) -> Result<Option<VSlotPointer>, RepairFailure> {
     let span = tracing::debug_span!("vtree_remove_leaf", v_id = v_id.index(), case = tracing::field::Empty,).entered();
 
     // Clear the G-node's entry link.
@@ -41,8 +115,8 @@ pub fn vtree_remove_leaf<C: Coordinate, V: Accumulator>(
     // Case: root entry (no parent).
     let Some(p_id) = parent else {
         span.record("case", "root");
-        vnodes.dealloc(v_id.index());
-        return None;
+        vnodes.try_dealloc(v_id.index())?;
+        return Ok(None);
     };
 
     let p = vnodes.get(p_id.index());
@@ -57,8 +131,8 @@ pub fn vtree_remove_leaf<C: Coordinate, V: Accumulator>(
         remove_child_from_structural(vnodes, p_id, v_id);
         propagate_v_sums_from(vnodes, p_id);
         propagate_evictable_flags(vnodes, p_id);
-        vnodes.dealloc(v_id.index());
-        return v_root;
+        vnodes.try_dealloc(v_id.index())?;
+        return Ok(v_root);
     }
 
     // 2-node parent → collapse: sole surviving child replaces parent.
@@ -72,27 +146,31 @@ pub fn vtree_remove_leaf<C: Coordinate, V: Accumulator>(
     invalidate_depth_subtree(vnodes, sole_id);
 
     let new_root = grandparent.map_or(Some(sole_id), |g_id| {
-        let sole_int = vnodes.get(sole_id.index()).intensity;
+        let sole_int = vnodes.get(sole_id.index()).intensity_value();
         replace_child_in_parent(vnodes, g_id, p_id, sole_id, sole_int);
         propagate_v_sums_from(vnodes, g_id);
         propagate_evictable_flags(vnodes, g_id);
         v_root
     });
 
-    vnodes.dealloc(p_id.index());
-    vnodes.dealloc(v_id.index());
-    new_root
+    vnodes.try_dealloc(p_id.index())?;
+    vnodes.try_dealloc(v_id.index())?;
+    Ok(new_root)
 }
 
 /// Propagate V-Tree sum intensities upward from `start`.
 ///
 /// Implements §IDEA M-8.9.1 `propagate_v_sums`.
+///
+/// # Panics
+///
+/// Panics with the declared repair payload if a required child sum is not representable.
 pub fn propagate_v_sums<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, start: VSlotPointer) {
     tracing::trace!(start = start.index(), "propagate_v_sums");
     let mut current = vnodes.get(start.index()).parent;
     while let Some(id) = current {
         recompute_structural_intensity(vnodes, id);
-        let new_int = vnodes.get(id.index()).intensity;
+        let new_int = vnodes.get(id.index()).intensity_value();
         update_parent_cached_intensity(vnodes, id, new_int);
         current = vnodes.get(id.index()).parent;
     }
@@ -108,6 +186,10 @@ pub fn propagate_v_sums<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, start: VSl
 /// Cost: $O(V)$ — every V-node visited once.
 ///
 /// Used by `decay()` after bulk-updating entry intensities.
+///
+/// # Panics
+///
+/// Panics with the declared repair payload if a required child sum is not representable.
 pub fn recompute_all_v_intensities<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, v_root: VSlotPointer) {
     recompute_v_postorder(vnodes, v_root);
 }
@@ -139,26 +221,8 @@ fn recompute_v_postorder<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, id: VSlot
         recompute_v_postorder(vnodes, child);
     }
 
-    // 2. Refresh cached child intensities from children's current values.
-    for (i, &child) in child_ids.iter().enumerate() {
-        let child_int = vnodes.get(child.index()).intensity;
-        let node = vnodes.get_mut(id.index());
-        if let VKind::Structural { children, .. } = &mut node.kind {
-            children.intensities[i] = child_int;
-        }
-    }
-
-    // 3. Recompute own intensity = sum of children.
-    let node = vnodes.get(id.index());
-    if let VKind::Structural { children, .. } = &node.kind {
-        let mut total = V::zero();
-        for &intensity in &children.intensities[..children.len()] {
-            total = V::add(total, intensity);
-        }
-        // Drop borrow before mutating.
-        let _ = node;
-        vnodes.get_mut(id.index()).intensity = total;
-    }
+    // Refresh cached children and the owning sum only after the fold succeeds.
+    recompute_structural_intensity(vnodes, id);
 }
 
 /// Propagate evictable flags upward from `start`.
@@ -187,17 +251,18 @@ pub fn propagate_evictable_flags<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, s
     }
 }
 
-/// Compute the true V-Tree depth without caching (for debug assertions).
-#[cfg(debug_assertions)]
-fn v_depth_uncached<V: Accumulator>(vnodes: &Arena<VNode<V>>, id: VSlotPointer) -> u32 {
+/// Compute the true V-Tree depth without changing or warming the cache.
+/// Split gating and eviction revalidation use this read-only O(depth) path
+/// before their first possible graph write.
+pub fn v_depth_uncached<V: Accumulator>(vnodes: &Arena<VNode<V>>, id: VSlotPointer) -> u32 {
     let node = vnodes.get(id.index());
     node.parent.map_or(0, |p| v_depth_uncached(vnodes, p) + 1)
 }
 
 /// Compute the V-Tree depth (number of parent hops) of node `id`.
 ///
-/// The V-root has depth 0. Used by the depth gate in `attempt_split`
-/// and eviction re-verification.
+/// The V-root has depth 0. Callers that can update the cache use this path;
+/// mutation preflight uses `v_depth_uncached` instead.
 ///
 /// Uses opportunistic caching with path warming (ADR-M-029):
 /// - Fast path: return cached depth if valid
@@ -255,12 +320,18 @@ pub fn invalidate_depth_subtree<V: Accumulator>(vnodes: &Arena<VNode<V>>, root: 
 /// No-op if `child_id` has no parent (i.e. it is the V-root).
 pub fn update_parent_cached_intensity<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, child_id: VSlotPointer, new_intensity: V) {
     let parent = vnodes.get(child_id.index()).parent;
+    let child_pair = vnodes.get(child_id.index()).intensity_pair();
+    debug_assert!(
+        child_pair.parts().0 == new_intensity
+            || (child_pair.parts().0.partial_cmp(&child_pair.parts().0).is_none()
+                && new_intensity.partial_cmp(&new_intensity).is_none())
+    );
     let Some(p_id) = parent else { return };
     let p = vnodes.get_mut(p_id.index());
     if let VKind::Structural { children, .. } = &mut p.kind
         && let Some(idx) = children.find_index(child_id)
     {
-        children.update_intensity(idx, new_intensity);
+        children.set_intensity_pair(idx, child_pair);
     }
 }
 
@@ -274,9 +345,15 @@ pub fn replace_child_in_parent<V: Accumulator>(
     new_child: VSlotPointer,
     new_intensity: V,
 ) {
+    let child_pair = vnodes.get(new_child.index()).intensity_pair();
+    debug_assert!(
+        child_pair.parts().0 == new_intensity
+            || (child_pair.parts().0.partial_cmp(&child_pair.parts().0).is_none()
+                && new_intensity.partial_cmp(&new_intensity).is_none())
+    );
     let p = vnodes.get_mut(parent.index());
     if let VKind::Structural { children, .. } = &mut p.kind {
-        children.replace_child(old_child, new_child, new_intensity);
+        children.replace_child_pair(old_child, new_child, child_pair);
     }
 }
 
@@ -302,24 +379,36 @@ fn sole_sibling<V: Accumulator>(vnodes: &Arena<VNode<V>>, parent: VSlotPointer, 
     unreachable!("sole_sibling: child not found in parent");
 }
 
-/// Recompute a structural node's intensity from its children.
+/// Recompute a structural node's intensity from its current children.
+///
+/// # Panics
+///
+/// Panics with the declared repair payload if a required child sum is not representable.
 pub fn recompute_structural_intensity<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, id: VSlotPointer) {
     let node = vnodes.get(id.index());
     if let VKind::Structural { children, .. } = &node.kind {
-        let mut total = V::zero();
-        for &intensity in &children.intensities[..children.len()] {
-            total = V::add(total, intensity);
+        let mut total = Tracked::zero();
+        let mut pairs = [Tracked::zero(); 3];
+        let len = children.len();
+        for (i, slot) in pairs.iter_mut().enumerate().take(len) {
+            let pair = vnodes.get(children.get(i).0.index()).intensity_pair();
+            total = required_v_add(total, pair);
+            *slot = pair;
         }
-        // Must drop borrow before mutating.
-        let _ = node;
-        vnodes.get_mut(id.index()).intensity = total;
+        let node = vnodes.get_mut(id.index());
+        if let VKind::Structural { children, .. } = &mut node.kind {
+            for (i, pair) in pairs.into_iter().enumerate().take(len) {
+                children.set_intensity_pair(i, pair);
+            }
+        }
+        node.set_intensity_pair(total);
     }
 }
 
 /// Propagate V-sums starting at `start` (inclusive) then upward.
 fn propagate_v_sums_from<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, start: VSlotPointer) {
     recompute_structural_intensity(vnodes, start);
-    let new_int = vnodes.get(start.index()).intensity;
+    let new_int = vnodes.get(start.index()).intensity_value();
     update_parent_cached_intensity(vnodes, start, new_int);
     propagate_v_sums(vnodes, start);
 }

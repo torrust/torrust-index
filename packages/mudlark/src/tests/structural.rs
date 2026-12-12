@@ -42,9 +42,9 @@
 //! | [`get_all_terminals_covered`] | `get(lo)` returns a cell containing every terminal's `lo` |
 
 use crate::gnode::GState;
-use crate::graph::{Config, GvGraph};
+use crate::graph::GvGraph;
 use crate::invariants::assert_invariants;
-use crate::testing::{Plan, default_config, plan_range_tree, range_tree_config, run, small_buffer_config};
+use crate::testing::{Plan, plan_range_tree};
 use crate::tests::init_tracing;
 
 // ── from eviction.rs ────────────────────────────────────────────
@@ -53,19 +53,25 @@ use crate::tests::init_tracing;
 fn semi_internal_surviving_child_unaffected() {
     let _t = init_tracing();
     let plan = Plan::new().spread(256, 6, 30);
-    let g = run::<u64, u64, 8>(small_buffer_config(15), &plan);
+    let mut g: GvGraph<u64, u64, 8> = crate::tests::checked_fixture(5, 3, Some(15));
+    for &(coord, delta) in &plan.observations {
+        g.observe(coord, delta);
+        assert_invariants(&g);
+    }
     assert_invariants(&g);
 
     // Check that a surviving child (if any) keeps its sum after
     // observing in the evicted sibling's region.
     let root = g.gnodes().get(g.g_root().index());
     if let Some(child_id) = root.left.or(root.right) {
-        let child_sum = g.gnodes().get(child_id.index()).sum;
-        let child_hi = g.gnodes().get(child_id.index()).hi;
-        if child_hi < 256 {
+        let child_sum = g.gnodes().get(child_id.index()).sum_value();
+        let child_hi = g.gnodes().get(child_id.index()).end(8);
+        if let crate::Endpoint::Value(child_hi) = child_hi
+            && crate::Endpoint::Value(child_hi) < <u64 as crate::Coordinate>::domain_end(8)
+        {
             let mut g = g;
             g.observe(child_hi, 2u64);
-            assert_eq!(g.gnodes().get(child_id.index()).sum, child_sum);
+            assert_eq!(g.gnodes().get(child_id.index()).sum_value(), child_sum);
             assert_invariants(&g);
         }
     }
@@ -75,7 +81,12 @@ fn semi_internal_surviving_child_unaffected() {
 
 /// Build a small range-tree via the shared preset.
 fn build_range_tree() -> GvGraph<u64, u64, 8> {
-    run::<u64, u64, 8>(range_tree_config(), &plan_range_tree())
+    let mut g: GvGraph<u64, u64, 8> = crate::tests::checked_fixture(1, 3, None);
+    for &(coord, delta) in &plan_range_tree().observations {
+        g.observe(coord, delta);
+        assert_invariants(&g);
+    }
+    g
 }
 
 #[test]
@@ -121,11 +132,7 @@ fn extract_semi_internal_is_transition() {
     // DC-021-5: semi-internal G-nodes are classified as transitions.
     // Create a tree where a node has exactly one child.
     // θ=1 forces immediate splitting on any observation.
-    let cfg = Config {
-        split_threshold: 1,
-        ..default_config()
-    };
-    let mut g: GvGraph<u64, u64, 8> = GvGraph::new(cfg);
+    let mut g: GvGraph<u64, u64, 8> = crate::tests::checked_fixture(1, 3, None);
     // Single observation above threshold → root splits, creating
     // one child. Depending on the split protocol, root may become
     // semi-internal or internal.
@@ -160,7 +167,7 @@ fn extract_semi_internal_is_transition() {
 #[allow(clippy::cast_possible_truncation)]
 fn terminal_count_matches_arena_walk() {
     let _t = init_tracing();
-    let mut g: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
+    let mut g: GvGraph<u64, u64, 8> = crate::tests::checked_fixture(5, 3, None);
     for &c in &[0u64, 128, 64, 192, 32, 96] {
         g.observe(c, 6u64);
         assert_invariants(&g);
@@ -180,7 +187,11 @@ fn get_all_terminals_covered() {
         .hotspot(64, 1, 6)
         .hotspot(128, 1, 6)
         .hotspot(192, 1, 6);
-    let g = run::<u64, u64, 8>(default_config(), &plan);
+    let mut g: GvGraph<u64, u64, 8> = crate::tests::checked_fixture(5, 3, None);
+    for &(coord, delta) in &plan.observations {
+        g.observe(coord, delta);
+        assert_invariants(&g);
+    }
     assert_invariants(&g);
 
     // For every terminal G-node, get(g.lo) should return a cell
@@ -189,7 +200,7 @@ fn get_all_terminals_covered() {
         if gn.state() == GState::Terminal {
             let cell = g.get(gn.lo);
             assert!(
-                cell.start <= gn.lo && gn.lo < cell.end,
+                cell.end.contains_from(cell.start, gn.lo),
                 "get({:?}) returned [{:?}, {:?}) which does not contain lo",
                 gn.lo,
                 cell.start,
@@ -206,7 +217,7 @@ fn extract_single_node_is_terminal() {
     let _t = init_tracing();
     // A fresh graph (no observations) has a single root G-node.
     // Extract should classify it as one terminal, zero transitions.
-    let g: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
+    let g: GvGraph<u64, u64, 8> = crate::tests::checked_fixture(5, 3, None);
     assert_invariants(&g);
     let p = g.extract();
 
@@ -225,7 +236,7 @@ fn extract_single_node_is_terminal() {
 #[allow(clippy::cast_possible_truncation)]
 fn node_count_matches_arena_walk() {
     let _t = init_tracing();
-    let mut g: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
+    let mut g: GvGraph<u64, u64, 8> = crate::tests::checked_fixture(5, 3, None);
     for &c in &[0u64, 128, 64, 192, 32, 96] {
         g.observe(c, 6u64);
         assert_invariants(&g);
