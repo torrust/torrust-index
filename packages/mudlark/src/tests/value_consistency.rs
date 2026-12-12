@@ -1089,8 +1089,7 @@ fn absorption_refold_refuses_unavailable_current_grouping() {
     assert_eq!(graph.gnodes.get(root.index()).sum_pair().parts(), prior.parts());
 }
 
-#[test]
-fn opaque_absorption_refolds_current_paths() {
+fn check_opaque_absorption_path(deposit: f64, receiving_changes: bool) {
     let mut graph: GvGraph<u64, OpaqueFloat, 8> = GvGraph::new(Config {
         split_threshold: OpaqueFloat(5.0),
         depth_create: 3,
@@ -1102,7 +1101,7 @@ fn opaque_absorption_refolds_current_paths() {
     graph.observe(200, OpaqueFloat(10.0));
     graph.observe(42, OpaqueFloat(1e16));
     graph.config.split_threshold = OpaqueFloat(1e20);
-    graph.observe(10, OpaqueFloat(1.0));
+    graph.observe(10, OpaqueFloat(deposit));
     graph.observe(100, OpaqueFloat(1.0));
 
     let root = graph.g_root;
@@ -1110,7 +1109,15 @@ fn opaque_absorption_refolds_current_paths() {
     let child = graph.gnodes.get(parent.index()).left.expect("left terminal");
     let entry = graph.gnodes.get(child.index()).entry.expect("left entry");
     let parent_entry = graph.gnodes.get(parent.index()).entry.expect("receiving entry");
+    let receiving_before = graph.vnodes.get(parent_entry.index()).intensity_value();
     let root_before = graph.gnodes.get(root.index()).sum_value();
+    let mut previous_v_path = Vec::new();
+    let mut cursor = Some(parent_entry);
+    while let Some(id) = cursor {
+        let node = graph.vnodes.get(id.index());
+        previous_v_path.push((id, node.intensity_value()));
+        cursor = node.parent;
+    }
     graph.with_test_mutation(|scope| counted_evict_tip(scope, entry));
 
     let current_fold = |id: crate::handle::GSlotPointer| {
@@ -1122,15 +1129,50 @@ fn opaque_absorption_refolds_current_paths() {
     };
     assert_eq!(graph.gnodes.get(parent.index()).sum_value(), current_fold(parent));
     assert_eq!(graph.gnodes.get(root.index()).sum_value(), current_fold(root));
-    assert_ne!(
-        graph.gnodes.get(root.index()).sum_value(),
-        root_before,
-        "ancestor must follow its current operands"
-    );
+    if !receiving_changes {
+        assert_ne!(
+            graph.gnodes.get(root.index()).sum_value(),
+            root_before,
+            "ancestor must follow its current operands"
+        );
+    }
     assert_eq!(
         graph.vnodes.get(parent_entry.index()).intensity_value(),
         graph.gnodes.get(parent.index()).own_value()
     );
+    if receiving_changes {
+        assert_ne!(
+            graph.vnodes.get(parent_entry.index()).intensity_value(),
+            receiving_before,
+            "the receiving V entry must publish its deposited value"
+        );
+    }
+    let mut changed_v_ancestor = false;
+    let mut cursor = Some(parent_entry);
+    while let Some(id) = cursor {
+        let node = graph.vnodes.get(id.index());
+        if let crate::vnode::VKind::Structural { children, .. } = &node.kind {
+            let mut current = OpaqueFloat::zero();
+            for index in 0..children.len() {
+                let child = children.get(index).0;
+                let authoritative = graph.vnodes.get(child.index()).intensity_pair();
+                assert_eq!(
+                    children.intensity_pair(index).parts(),
+                    authoritative.parts(),
+                    "V cache copies its current child"
+                );
+                current = current.add(authoritative.parts().0);
+            }
+            assert_eq!(node.intensity_value(), current, "V ancestor follows its current children");
+            changed_v_ancestor |= previous_v_path
+                .iter()
+                .any(|&(prior_id, prior)| prior_id == id && prior != current);
+        }
+        cursor = node.parent;
+    }
+    if !receiving_changes {
+        assert!(changed_v_ancestor, "at least one surviving V ancestor must change");
+    }
     #[cfg(feature = "dynamic-contour-tracking")]
     for (&key, plateau) in &graph.plateaus {
         let expected = graph
@@ -1142,6 +1184,12 @@ fn opaque_absorption_refolds_current_paths() {
             });
         assert_eq!(plateau.sum, expected, "plateau must follow its current basis");
     }
+}
+
+#[test]
+fn opaque_absorption_refolds_current_paths() {
+    check_opaque_absorption_path(1.0, false);
+    check_opaque_absorption_path(4.0, true);
 }
 
 #[test]
