@@ -43,6 +43,7 @@
 //! | [`count_is_monotonic_and_clone_preserves_it`] | Lifetime count and no-op decay |
 //! | [`decay_validates_whole_buffer_once`] | Uniform and selective attenuation are evaluated once and refused before any write |
 //! | [`exact_evidence_has_no_layout_cost`] | Evidence and node layouts |
+//! | [`node_layout_rows_cover_scalar_representations`] | Node and cache sizes and alignments across coordinate and value representations |
 //! | [`plateau_value_and_evidence_keys_survive_refolds`] | Multi-key normalization restores a missing value and evidence key before refolding |
 //! | [`diagnostic_folds_do_not_advance_mutation_count`] | Check arithmetic is excluded from mutation history |
 //! | [`sparse_reference_unavailability_is_indeterminate`] | Explicit fold orders separate unavailable checking from a completed mismatch |
@@ -4129,6 +4130,111 @@ fn exact_evidence_has_no_layout_cost() {
     assert_eq!(
         std::mem::size_of::<GvGraph<u64, u64, 8>>(),
         std::mem::size_of::<ExactGraphStorage<u64, u64, ()>>()
+    );
+}
+
+#[test]
+fn node_layout_rows_cover_scalar_representations() {
+    macro_rules! coordinate_row {
+        ($name:literal, $coordinate:ty) => {
+            (
+                $name,
+                (
+                    std::mem::size_of::<crate::gnode::GNode<$coordinate, u64>>(),
+                    std::mem::align_of::<crate::gnode::GNode<$coordinate, u64>>(),
+                ),
+            )
+        };
+    }
+    macro_rules! value_row {
+        ($name:literal, $value:ty) => {
+            (
+                $name,
+                (
+                    std::mem::size_of::<crate::gnode::GNode<u64, $value>>(),
+                    std::mem::align_of::<crate::gnode::GNode<u64, $value>>(),
+                ),
+                (
+                    std::mem::size_of::<crate::vnode::VNode<$value>>(),
+                    std::mem::align_of::<crate::vnode::VNode<$value>>(),
+                ),
+                (
+                    std::mem::size_of::<crate::vnode::PackedChildren<$value>>(),
+                    std::mem::align_of::<crate::vnode::PackedChildren<$value>>(),
+                ),
+            )
+        };
+    }
+
+    // Exact u64 evidence is erased; coordinate variation changes only the G node.
+    let coordinates = [
+        coordinate_row!("u8", u8),
+        coordinate_row!("u16", u16),
+        coordinate_row!("u32", u32),
+        coordinate_row!("u64", u64),
+        coordinate_row!("u128", u128),
+        coordinate_row!("f32", f32),
+        coordinate_row!("f64", f64),
+    ];
+    assert_eq!(
+        coordinates,
+        [
+            ("u8", (40, 8)),
+            ("u16", (40, 8)),
+            ("u32", (40, 8)),
+            ("u64", (48, 8)),
+            ("u128", (64, 16)),
+            ("f32", (40, 8)),
+            ("f64", (48, 8)),
+        ],
+        "exact G-node coordinate layouts changed"
+    );
+
+    // Exact node and cache layouts may not grow under the selected budget.
+    let exact = [
+        value_row!("u8", u8),
+        value_row!("u16", u16),
+        value_row!("u32", u32),
+        value_row!("u64", u64),
+        value_row!("u128", u128),
+    ];
+    assert_eq!(
+        exact,
+        [
+            ("u8", (32, 8), (32, 4), (16, 4)),
+            ("u16", (32, 8), (36, 4), (20, 4)),
+            ("u32", (40, 8), (44, 4), (28, 4)),
+            ("u64", (48, 8), (64, 8), (40, 8)),
+            ("u128", (64, 16), (112, 16), (64, 16)),
+        ],
+        "exact node and cache layouts changed"
+    );
+
+    // IEEE rows are observations to assess against the radius payload and padding budget.
+    let ieee = [
+        value_row!("f32", f32),
+        value_row!("f64", f64),
+        value_row!("SignedF32", crate::SignedF32),
+        value_row!("SignedF64", crate::SignedF64),
+    ];
+    assert_eq!(
+        ieee,
+        [
+            ("f32", (48, 8), (88, 8), (56, 8)),
+            ("f64", (56, 8), (96, 8), (64, 8)),
+            ("SignedF32", (48, 8), (88, 8), (56, 8)),
+            ("SignedF64", (56, 8), (96, 8), (64, 8)),
+        ],
+        "IEEE node and cache layout observations changed"
+    );
+
+    assert_eq!(
+        (
+            std::mem::size_of::<crate::traits::consistency::Erased>(),
+            std::mem::align_of::<crate::traits::consistency::Erased>()
+        ),
+        (0, 1),
+        "erased evidence gained storage or alignment"
     );
 }
 
