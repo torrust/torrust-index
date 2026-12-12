@@ -1,7 +1,7 @@
 # ADR-M-039: Mutation Testing Gap Analysis
 
 **Status:** Decided  
-**Spec divergence:** Earlier sections preserve implementation and decision context. Checked-limit and typed ownership boundary witnesses are active; degraded archive persistence remains private and its public witness is outstanding.
+**Spec divergence:** Earlier sections preserve implementation and decision context. Checked-limit and typed ownership boundary witnesses are active; degraded archive operations are public and witnessed in `tests/degraded_persistence.rs`.
 
 **Date:** 2026-03-20  
 **Updated:** 2026-12-06

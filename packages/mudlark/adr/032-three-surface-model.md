@@ -1,7 +1,7 @@
 # ADR-M-032: Three-Surface Visibility Model
 
 **Status:** Decided
-**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below is implemented for live checked ownership and query-selected overlap carriers; imported archive sections remain inert.
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below is implemented for live checked ownership, query-selected overlap carriers and the degraded archive; imported archive sections remain inert.
 
 **Date:** 2026-03-03
 **Updated:** 2026-12-06

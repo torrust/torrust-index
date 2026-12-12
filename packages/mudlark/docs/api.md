@@ -6,7 +6,7 @@ A refusal before the first graph write leaves the owner ready. Once the common s
 
 `NodeBudget::explicit` reports its requested and effective hard ceilings and any addressability clamp before installation. A policy input $Q$ without an explicit hard input derives $H=2Q+1$ and target $L=Q$. The ready snapshot distinguishes explicit and derived sources even when the numeric ceilings agree. A meaningful hard move validates both binding predicates and performs no eviction. A lower policy target completes current-terminal maintenance under the old committed tuple before the new tuple is published. Terminal removal has no depth floor; V-depth ranks current candidates.
 
-The immutable ready graph supplies point, range, contour, sampling and extraction queries. Query-local `ExactOverlapCarrier` and `RoundedOverlapCarrier` providers compute contour overlap fields without changing ledger energy. Integer reconstruction conserves represented mass for additive-consistent images with representable totals by assigning an odd remainder to the geometric right half. Validation checks both-visible total identity under declared exact addition; other carriers receive no exact-total certificate. A degraded-only archive is retained as private storage work and grants no ready reconstruction capability.
+The immutable ready graph supplies point, range, contour, sampling and extraction queries. Query-local `ExactOverlapCarrier` and `RoundedOverlapCarrier` providers compute contour overlap fields without changing ledger energy. Integer reconstruction conserves represented mass for additive-consistent images with representable totals by assigning an odd remainder to the geometric right half. Validation checks both-visible total identity under declared exact addition; other carriers receive no exact-total certificate. Degraded ownership can encode its retained records and decode a supported archive within explicit resource limits. Decoding grants no ready graph capability.
 
 `NonnegativeOrder`, `ExactRealisedAddition`, `ExactDifference` and `BoundedShare` refine existing value operations without changing their base contracts. Addition and difference properties derive from sealed law associations; unsigned built-ins declare both exact laws. Observation plateau replacement requires both exact declarations, while retaining unchanged enclosing structural sums requires exact addition alone. The sealed consistency policy controls numerical evidence, and sampling depends on weight capability separately.
 
@@ -88,6 +88,7 @@ pub use config::{AddressableCapacity, BindingSource, CapacitySource, CheckedConf
                  NodeBudget, PolicyLimit, SplitThreshold};
 pub use graph::{GvGraph, StructuralMutationCounts};
 pub use degraded::{DegradationCause, DegradedGraph};
+pub use persistence::{CodecAllowance, CodecError, CodecLimits};
 pub use graph_owner::{GraphOwner, LimitChangeReport, MutationDiagnostics,
                       OwnerMutationError, ReadyLimitSnapshot};
 pub use rebalance::RepairFailure;
@@ -847,6 +848,8 @@ Only `GraphOwner` changes limits. A meaningful explicit hard move validates the 
 ### 5.2 `GvGraph<C, V, N>` and owning mutation
 
 `GvGraph` is available only as an immutable ready borrow from `GraphOwner`. It provides graph queries and snapshots; it has no public construction or mutation route. `GraphOwner` supplies `observe`, `decay`, `extend_observations`, `maintain`, `set_hard_limit` and `set_policy_limit`. A degraded owner exposes neither ready queries nor mutation. The read methods below are called through an immutable ready borrow; mutation remains on `GraphOwner`.
+
+`DegradedGraph::encode_bytes(CodecLimits)` borrows retained storage and returns owned archive bytes or `CodecError`. `DegradedGraph::decode_bytes(bytes, CodecLimits)` validates a supported archive and returns degraded storage only. `CodecLimits::new(bytes, records, nesting, allocation)` supplies four independent allowances with no preset; zero is a valid allowance that refuses an operation needing that resource. This format needs a nesting allowance of at least 3. A decoder needs byte allowance at least its input length and allocation allowance approximately its input length plus the fixed section inventory; counted items cannot exceed one per four input bytes. `CodecError::ResourceLimit { allowance }` names the exhausted `CodecAllowance` so a caller can raise that allowance. The decoder accepts stored contour shape independently of local contour tracking and preserves it on re-encoding. Stored graph links, counts, numerical evidence and limit relations remain unverified. Supported scalar encodings are the built-in unsigned integers and floating values, with signed floating values in the value role; a custom coordinate or value carrier returns `UnsupportedEncoding`. This archive is separate from detached snapshot Serde and cannot resume mutation or produce a ready graph.
 
 ```rust
 pub struct GvGraph<C: Coordinate, V: Accumulator, const N: u32> { /* opaque */ }

@@ -1,6 +1,6 @@
 # Mudlark — Implementation Architecture
 
-**Implementation status.** Checked configuration installs one committed limit state, and `GraphOwner` owns observation, decay, bulk insertion and limit changes. Arming moves storage into degraded ownership before the first write; only successful completion restores ready capability. Current-terminal maintenance selects one non-root candidate from the resulting tree after each repair. Private archive encoding and decoding retain degraded storage; a public codec remains pending (ADR-M-045 through ADR-M-050).
+**Implementation status.** Checked configuration installs one committed limit state, and `GraphOwner` owns observation, decay, bulk insertion and limit changes. Arming moves storage into degraded ownership before the first write; only successful completion restores ready capability. Current-terminal maintenance selects one non-root candidate from the resulting tree after each repair. Degraded ownership encodes and decodes its retained physical records within explicit resource allowances and never restores a ready graph (ADR-M-045 through ADR-M-050).
 
 The selected plain-count relation needs $H\geq2N+1$ for an operating target $N$; admission checks the effective ceiling at creation, while maintenance restores the derived target before ready publication. A policy input alone derives $H=2Q+1$; an explicit input overrides its numeric ceiling but does not erase the policy. Limit publication records the source, binding status and current tuple separately from initial configuration. The budget and maintenance paths below implement these responsibilities through the committed limit state and the owning mutation scope. The current bulk insertion path completes each inner observation's existing work before requesting the next item and publishes common readiness only after the whole iterator succeeds.
 
@@ -263,6 +263,8 @@ owner, including normalization and refolding.
 ### 3.7 Graph storage and owner
 
 `GvGraph<C, V, N>` stores the G and V arenas, roots, numerical evidence, violation queue, live node and terminal counts, fixed split threshold and creation depth, one committed `Arc<LimitState>`, and one `MutationDiagnosticsState` for structural and admission counts with a shared saturation flag. With contour tracking enabled it also stores the plateau map, evidence and repair bookkeeping. `GraphOwner<C, V, N>` holds ready or degraded ownership of that storage; only ready immutable graph borrows escape. Arming a mutation moves storage into degraded ownership before its first commit write, and successful completion alone restores ready ownership (ADR-M-047).
+
+`DegradedGraph<C, V, N>` privately owns either live retained storage or validated imported section bytes. Its byte codec reads borrowed physical arena and node containers, evidence fields and graph metadata without following stored links or assessing numerical meaning. Imported sections remain inert; the decoder validates their wire shape and resource use but never constructs ready graph storage (ADR-M-050).
 
 ---
 

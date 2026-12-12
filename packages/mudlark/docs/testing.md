@@ -1,6 +1,6 @@
 # Testing
 
-**Current suite.** The tests below exercise checked construction and owning mutation. A refusal before the first write preserves ready ownership; an interrupted commit retains degraded storage. Bulk insertion holds one outer boundary while each inner observation finishes repair and maintenance. The public fixtures cover checked limits, admission, current-terminal maintenance and ready/degraded outcomes. A policy contraction workload requests a lower target explicitly; automatic maintenance uses the committed target. Private archive fixtures validate retained storage; a public codec remains pending.
+**Current suite.** The tests below exercise checked construction and owning mutation. A refusal before the first write preserves ready ownership; an interrupted commit retains degraded storage. Bulk insertion holds one outer boundary while each inner observation finishes repair and maintenance. The public fixtures cover checked limits, admission, current-terminal maintenance and ready/degraded outcomes. A policy contraction workload requests a lower target explicitly; automatic maintenance uses the committed target. Archive fixtures cover public round trips, allowance boundaries, refusals and inert import.
 
 This document describes the scope, style, and conventions of the
 `torrust-mudlark` test suite, and provides an index of every test
@@ -300,6 +300,7 @@ Governed by [ADR-M-034](../adr/034-doc-comment-and-doctest-policy.md):
 | `contour_serde.rs`           | Full and energy-only overlap-result JSON compatibility        | [ADR-M-037](../adr/037-contour-range-queries.md)          |
 | `cross_type.rs`              | Different coordinate/value type combinations                  |                                                           |
 | `decay_infinite.rs`          | Infinite attenuation, factor-table depth bound regression     | [ADR-M-038](../adr/038-decay-factor-table-depth-bound.md) |
+| `degraded_persistence.rs`    | Public degraded archive round trips, allowances, refusals and inert import | [ADR-M-050](../adr/050-degraded-state-persistence.md) |
 | `eviction.rs`                | Eviction ordering and correctness                             |                                                           |
 | `eviction_diagnostic.rs`     | Diagnostic eviction — checks every invariant after every step |                                                           |
 | `eviction_plateau.rs`        | Eviction ↔ plateau invariant maintenance (P-I2, P-I4, P-I5)   |                                                           |
