@@ -3,9 +3,8 @@
 
 //! Bounded wire primitives for retained degraded storage.
 //!
-//! Physical sections and inert archive ownership are present. A private archive
-//! frame joins and validates them; final metadata and public byte operations
-//! remain to be connected.
+//! Physical sections and inert archive ownership share one bounded operation.
+//! Decoding validates stored fields without constructing a navigable graph.
 
 use std::any::{Any, TypeId};
 use std::num::NonZeroUsize;
@@ -17,8 +16,6 @@ use crate::config::{BindingSource, LimitSource};
 use crate::degraded::{CodecStorageRef, DegradationCause, DegradedGraph};
 use crate::gnode::GNode;
 use crate::handle::{GSlotPointer, VSlotPointer};
-#[cfg(feature = "dynamic-contour-tracking")]
-use crate::plateau::BasisEdge;
 use crate::traits::Accumulator;
 #[cfg(feature = "dynamic-contour-tracking")]
 use crate::traits::consistency::try_visit_physical_plateau_radii;
@@ -40,9 +37,18 @@ const REPAIR_POINTER_WIDTH: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 const PLATEAU_RECORD_MIN_WIDTH: NonZeroUsize = NonZeroUsize::new(8).unwrap();
 const CORRESPONDENCE_MEMBER_WIDTH: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 
-/// Explicit allowances for one codec operation. Every tuple of values is valid.
+/// Explicit allowances for one complete degraded archive operation.
+///
+/// `bytes` bounds the input or output archive, `records` bounds counted physical
+/// items, `nesting` bounds the fixed wire layers, and `allocation` bounds
+/// requested codec-owned output or decode allocation, including the
+/// archive header charge and imported section inventory. Every tuple of values is valid; zero refuses
+/// any operation that needs that resource. This format needs `nesting` of at
+/// least three. For decoding, `bytes` must cover the input length, `allocation`
+/// needs approximately the input length plus the fixed section inventory, and
+/// no more than one counted item occurs per four input bytes. No preset is supplied.
 #[derive(Clone, Copy, Debug)]
-struct CodecLimits {
+pub struct CodecLimits {
     bytes: usize,
     records: u64,
     nesting: u32,
@@ -50,7 +56,9 @@ struct CodecLimits {
 }
 
 impl CodecLimits {
-    const fn new(bytes: usize, records: u64, nesting: u32, allocation: usize) -> Self {
+    /// Set independent byte, counted-item, format-nesting and allocation allowances.
+    #[must_use]
+    pub const fn new(bytes: usize, records: u64, nesting: u32, allocation: usize) -> Self {
         Self {
             bytes,
             records,
@@ -79,57 +87,148 @@ impl RunningBudget {
         }
     }
 
-    fn check_depth(&self) -> Result<(), CodecError> {
+    const fn check_depth(&self) -> Result<(), CodecError> {
         if self.limits.nesting < FORMAT_DEPTH {
-            Err(CodecError::ResourceLimit)
+            Err(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Nesting,
+            })
         } else {
             Ok(())
         }
     }
 
-    fn charge_bytes(&mut self, length: usize) -> Result<(), CodecError> {
-        if length > self.bytes || length > self.allocation {
-            return Err(CodecError::ResourceLimit);
+    const fn charge_bytes(&mut self, length: usize) -> Result<(), CodecError> {
+        if length > self.bytes {
+            return Err(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Bytes,
+            });
+        }
+        if length > self.allocation {
+            return Err(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Allocation,
+            });
         }
         self.bytes -= length;
         self.allocation -= length;
         Ok(())
     }
 
-    fn check_bytes(&self, length: usize) -> Result<(), CodecError> {
-        if length > self.bytes || length > self.allocation {
-            Err(CodecError::ResourceLimit)
+    const fn check_bytes(&self, length: usize) -> Result<(), CodecError> {
+        if length > self.bytes {
+            Err(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Bytes,
+            })
+        } else if length > self.allocation {
+            Err(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Allocation,
+            })
         } else {
             Ok(())
         }
     }
 
-    fn charge_records(&mut self, count: u64) -> Result<(), CodecError> {
+    const fn charge_records(&mut self, count: u64) -> Result<(), CodecError> {
         if count > self.records {
-            return Err(CodecError::ResourceLimit);
+            return Err(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Items,
+            });
         }
         self.records -= count;
         Ok(())
     }
+
+    const fn charge_allocation(&mut self, length: usize) -> Result<(), CodecError> {
+        if length > self.allocation {
+            return Err(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Allocation,
+            });
+        }
+        self.allocation -= length;
+        Ok(())
+    }
 }
 
-/// One package-owned failure vocabulary, without formatting stored values.
+/// The caller allowance that refused an archive operation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum CodecAllowance {
+    /// Input or output archive bytes.
+    Bytes,
+    /// Counted physical records and sequence items.
+    Items,
+    /// Fixed wire-format nesting layers.
+    Nesting,
+    /// Codec-owned requested allocation bytes.
+    Allocation,
+}
+
+/// A package-owned archive failure, without formatting stored values.
+///
+/// Format and resource refusals preserve a borrowed degraded object. This
+/// vocabulary does not certify the graph records behind a successful decode.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum CodecError {
+    /// The requested scalar type has no built-in wire encoding.
     UnsupportedEncoding,
+    /// The requested coordinate, value or domain depth differs from the archive.
     IncompatibleType,
+    /// The format version is not read by this decoder.
     UnsupportedVersion,
+    /// The stored-state schema is not read by this decoder.
     UnsupportedSchema,
+    /// The envelope or its section inventory is malformed.
     MalformedEnvelope,
+    /// A closed wire tag is outside its permitted values.
     MalformedTag,
+    /// Input ended before a declared record or frame could be read.
     Truncated,
+    /// A section payload is shorter than its declared length.
     SectionLength,
+    /// Checked length arithmetic or platform conversion failed.
     LengthOverflow,
-    ResourceLimit,
+    /// The named caller allowance was exhausted.
+    ResourceLimit {
+        /// The first exhausted allowance in the operation order.
+        allowance: CodecAllowance,
+    },
+    /// A fallible allocation request failed.
     AllocationFailure,
+    /// The codec found an impossible internal state.
     Internal,
 }
+
+impl std::fmt::Display for CodecError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::UnsupportedEncoding => "unsupported archive scalar encoding",
+            Self::IncompatibleType => "archive type is incompatible with the requested graph",
+            Self::UnsupportedVersion => "unsupported archive format version",
+            Self::UnsupportedSchema => "unsupported archive stored-state schema",
+            Self::MalformedEnvelope => "malformed archive envelope",
+            Self::MalformedTag => "malformed archive tag",
+            Self::Truncated => "truncated archive input",
+            Self::SectionLength => "truncated archive section",
+            Self::LengthOverflow => "archive length is not representable",
+            Self::ResourceLimit {
+                allowance: CodecAllowance::Bytes,
+            } => "archive byte allowance exceeded",
+            Self::ResourceLimit {
+                allowance: CodecAllowance::Items,
+            } => "archive item allowance exceeded",
+            Self::ResourceLimit {
+                allowance: CodecAllowance::Nesting,
+            } => "archive nesting allowance exceeded",
+            Self::ResourceLimit {
+                allowance: CodecAllowance::Allocation,
+            } => "archive allocation allowance exceeded",
+            Self::AllocationFailure => "archive allocation failed",
+            Self::Internal => "internal archive codec failure",
+        })
+    }
+}
+
+impl std::error::Error for CodecError {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ScalarEncoding {
@@ -159,7 +258,7 @@ impl ScalarEncoding {
         }
     }
 
-    fn from_tag(tag: u8, coordinate: bool) -> Result<Self, CodecError> {
+    const fn from_tag(tag: u8, coordinate: bool) -> Result<Self, CodecError> {
         let encoding = match tag {
             1 => Self::U8,
             2 => Self::U16,
@@ -228,7 +327,9 @@ fn checked_sequence(
     remaining: usize,
 ) -> Result<usize, CodecError> {
     if count > budget.records {
-        return Err(CodecError::ResourceLimit);
+        return Err(CodecError::ResourceLimit {
+            allowance: CodecAllowance::Items,
+        });
     }
     let count = usize::try_from(count).map_err(|_| CodecError::LengthOverflow)?;
     let minimum = count.checked_mul(minimum_width.get()).ok_or(CodecError::LengthOverflow)?;
@@ -240,6 +341,7 @@ fn checked_sequence(
 }
 
 /// A record has an eight-byte payload length and that many bytes of stored fields.
+#[cfg(test)]
 fn validate_records(section: &[u8], budget: &mut RunningBudget) -> Result<(), CodecError> {
     validate_records_with(section, budget, |_| Ok(()))
 }
@@ -346,11 +448,11 @@ impl<'a> Cursor<'a> {
         Ok(u64::from_le_bytes(bytes))
     }
 
-    fn remaining(&self) -> usize {
+    const fn remaining(&self) -> usize {
         self.bytes.len() - self.offset
     }
 
-    fn finish(&self) -> Result<(), CodecError> {
+    const fn finish(&self) -> Result<(), CodecError> {
         if self.remaining() == 0 {
             Ok(())
         } else {
@@ -449,6 +551,10 @@ struct BoundedOutput {
     expected: usize,
 }
 
+fn reserve_exact(bytes: &mut Vec<u8>, capacity: usize) -> Result<(), CodecError> {
+    bytes.try_reserve_exact(capacity).map_err(|_| CodecError::AllocationFailure)
+}
+
 impl BoundedOutput {
     fn new(expected: usize, budget: &mut RunningBudget) -> Result<Self, CodecError> {
         if expected > isize::MAX as usize {
@@ -456,7 +562,7 @@ impl BoundedOutput {
         }
         budget.charge_bytes(expected)?;
         let mut bytes = Vec::new();
-        bytes.try_reserve_exact(expected).map_err(|_| CodecError::AllocationFailure)?;
+        reserve_exact(&mut bytes, expected)?;
         Ok(Self { bytes, expected })
     }
 
@@ -471,7 +577,7 @@ impl BoundedOutput {
             return Err(CodecError::Internal);
         }
         let mut bytes = Vec::new();
-        bytes.try_reserve_exact(expected).map_err(|_| CodecError::AllocationFailure)?;
+        reserve_exact(&mut bytes, expected)?;
         Ok(Self { bytes, expected })
     }
 
@@ -545,6 +651,7 @@ fn encode_arena_bookkeeping<T: Default>(view: &PhysicalArena<'_, T>, limits: Cod
 }
 
 /// A checked, borrowed reading of independent arena bookkeeping arrays.
+#[cfg(test)]
 struct ArenaBookkeeping<'a> {
     retire_exhausted: bool,
     count: u32,
@@ -554,7 +661,11 @@ struct ArenaBookkeeping<'a> {
     generations: &'a [u8],
 }
 
-fn validate_arena_bookkeeping<'a>(bytes: &'a [u8], budget: &mut RunningBudget) -> Result<ArenaBookkeeping<'a>, CodecError> {
+fn parse_arena_bookkeeping<'a, R>(
+    bytes: &'a [u8],
+    budget: &mut RunningBudget,
+    collect: impl FnOnce(bool, u32, u64, &'a [u8], &'a [u8], &'a [u8]) -> R,
+) -> Result<R, CodecError> {
     budget.check_depth()?;
     budget.charge_bytes(bytes.len())?;
     let mut cursor = Cursor::new(bytes);
@@ -575,18 +686,14 @@ fn validate_arena_bookkeeping<'a>(bytes: &'a [u8], budget: &mut RunningBudget) -
     let generation_bytes = checked_sequence(generation_len, GENERATION_ENTRY_WIDTH, budget, cursor.remaining())?;
     let generations = cursor.take(generation_bytes)?;
     cursor.finish()?;
-    Ok(ArenaBookkeeping {
-        retire_exhausted,
-        count,
-        slot_len,
-        occupied,
-        free,
-        generations,
-    })
+    Ok(collect(retire_exhausted, count, slot_len, occupied, free, generations))
+}
+
+fn validate_arena_bookkeeping(bytes: &[u8], budget: &mut RunningBudget) -> Result<(), CodecError> {
+    parse_arena_bookkeeping(bytes, budget, |_, _, _, _, _, _| ())
 }
 
 /// Inert, owned section bytes validated under the complete archive budget.
-/// The metadata section is withheld until its stored fields have a final form.
 pub struct ValidatedSections {
     coordinate: ScalarEncoding,
     value: ScalarEncoding,
@@ -601,6 +708,7 @@ pub struct ValidatedSections {
     plateau: Option<Vec<u8>>,
 }
 
+#[cfg(test)]
 impl std::fmt::Debug for ValidatedSections {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
@@ -639,9 +747,7 @@ struct SectionBytes<'a> {
 fn copy_validated(bytes: &[u8]) -> Result<Vec<u8>, CodecError> {
     // The borrowed validator charged this retained allocation before copying.
     let mut owned = Vec::new();
-    owned
-        .try_reserve_exact(bytes.len())
-        .map_err(|_| CodecError::AllocationFailure)?;
+    reserve_exact(&mut owned, bytes.len())?;
     owned.extend_from_slice(bytes);
     Ok(owned)
 }
@@ -693,8 +799,11 @@ impl ValidatedSections {
 
 impl SectionBytes<'_> {
     fn validate(self, budget: &mut RunningBudget) -> Result<(), CodecError> {
-        validate_arena_bookkeeping(self.g_arena, budget)?;
-        validate_arena_bookkeeping(self.v_arena, budget)?;
+        for bytes in [self.g_arena, self.v_arena] {
+            // These independent records are checked without reconciling counts,
+            // occupancy, generations or free-list membership.
+            validate_arena_bookkeeping(bytes, budget)?;
+        }
         budget.charge_bytes(self.g_records.len())?;
         validate_g_records(self.g_records, self.coordinate, self.value, budget)?;
         budget.charge_bytes(self.v_records.len())?;
@@ -710,9 +819,18 @@ impl SectionBytes<'_> {
 }
 
 /// Accept the complete physical inventory without deriving graph meaning.
-fn decode_archive(bytes: &[u8], limits: CodecLimits) -> Result<(DegradationCause, ValidatedSections), CodecError> {
+fn decode_archive_with_type(
+    bytes: &[u8],
+    limits: CodecLimits,
+    requested: impl FnOnce() -> Result<Option<(ScalarEncoding, ScalarEncoding, u32)>, CodecError>,
+) -> Result<(DegradationCause, ValidatedSections), CodecError> {
     let mut budget = RunningBudget::new(limits);
     let envelope = validate_envelope(bytes, &mut budget)?;
+    if let Some((coordinate, value, depth)) = requested()?
+        && (envelope.coordinate != coordinate || envelope.value != value || envelope.depth != depth)
+    {
+        return Err(CodecError::IncompatibleType);
+    }
     let [
         Some(g_arena),
         Some(v_arena),
@@ -745,12 +863,31 @@ fn decode_archive(bytes: &[u8], limits: CodecLimits) -> Result<(DegradationCause
         },
         &mut budget,
     )?;
+    // The imported owner boxes its section inventory. Reserve its requested
+    // allocation allowance before ownership allocates that inventory.
+    budget.charge_allocation(std::mem::size_of::<ValidatedSections>())?;
     let cause = match envelope.cause {
         1 => DegradationCause::Requested,
         2 => DegradationCause::Interrupted,
         _ => return Err(CodecError::Internal),
     };
     Ok((cause, sections))
+}
+
+#[cfg(test)]
+fn decode_archive(bytes: &[u8], limits: CodecLimits) -> Result<(DegradationCause, ValidatedSections), CodecError> {
+    decode_archive_with_type(bytes, limits, || Ok(None))
+}
+
+pub fn decode_archive_typed<C: crate::Coordinate, V: Accumulator, const N: u32>(
+    bytes: &[u8],
+    limits: CodecLimits,
+) -> Result<(DegradationCause, ValidatedSections), CodecError> {
+    decode_archive_with_type(bytes, limits, || {
+        let coordinate = coordinate_encoding::<C>()?;
+        let value = value_encoding::<V>()?;
+        Ok(Some((coordinate, value, N)))
+    })
 }
 
 fn encode_archive_sections(
@@ -893,9 +1030,9 @@ fn encode_live_archive<C: crate::Coordinate, V: Accumulator, const N: u32>(
     output.finish()
 }
 
-/// Private round trips preserve the supported records and cause, not a byte
-/// representation promise. No public archive can omit the pending metadata.
-fn encode_archive<C: crate::Coordinate, V: Accumulator, const N: u32>(
+/// Round trips preserve the supported records and cause without promising
+/// identical bytes.
+pub fn encode_archive<C: crate::Coordinate, V: Accumulator, const N: u32>(
     degraded: &DegradedGraph<C, V, N>,
     limits: CodecLimits,
 ) -> Result<Vec<u8>, CodecError> {
@@ -936,7 +1073,7 @@ fn v_pointer_word(pointer: Option<VSlotPointer>) -> Result<[u8; 4], CodecError> 
     pointer_word(pointer.map(VSlotPointer::index))
 }
 
-fn radius_width(encoding: ScalarEncoding) -> usize {
+const fn radius_width(encoding: ScalarEncoding) -> usize {
     if encoding.evidence_shape() == 1 { 0 } else { 8 }
 }
 
@@ -1111,7 +1248,7 @@ fn encode_v_records<V: Accumulator + 'static>(
     output.finish()
 }
 
-fn metadata_width(value: ScalarEncoding) -> usize {
+const fn metadata_width(value: ScalarEncoding) -> usize {
     100 + value.width()
 }
 
@@ -1329,7 +1466,7 @@ fn validate_repair_work(bytes: &[u8], budget: &mut RunningBudget) -> Result<(), 
 }
 
 #[cfg(feature = "dynamic-contour-tracking")]
-fn endpoint_width<C>(endpoint: &Endpoint<C>, coordinate: ScalarEncoding) -> usize {
+const fn endpoint_width<C>(endpoint: &Endpoint<C>, coordinate: ScalarEncoding) -> usize {
     match endpoint {
         Endpoint::Value(_) => 1 + coordinate.width(),
         Endpoint::AboveMax => 1,
@@ -1369,7 +1506,7 @@ struct SectionMeasure {
 
 #[cfg(feature = "dynamic-contour-tracking")]
 impl SectionMeasure {
-    fn new() -> Self {
+    const fn new() -> Self {
         Self { width: 41, items: 0 }
     }
 
@@ -1610,6 +1747,7 @@ fn encode_scalar<T: Copy + 'static>(value: T, encoding: ScalarEncoding, output: 
     }
 }
 
+#[cfg(test)]
 fn decode_scalar<T: Copy + 'static>(cursor: &mut Cursor<'_>, encoding: ScalarEncoding) -> Result<T, CodecError> {
     macro_rules! decode_integer {
         ($ty:ty, $width:expr) => {{
@@ -1656,6 +1794,7 @@ mod tests {
     //! - `record_count_precedes_element_reads` covers an allowance refusal before the first element.
     //! - `section_count_matches_frames` distinguishes a missing frame from an uncounted frame.
     //! - `precharged_output_requires_exact_accounting` refuses uncharged output capacity.
+    //! - `reservation_failure_is_typed` checks fallible reservation without requesting system memory.
     //! - `sections_share_items_and_output_capacity` covers one budget and one reservation across sections.
     //! - `physical_node_records_keep_fixed_storage` covers G links and every V child-array position.
     //! - `live_entry_flags_remain_distinct` covers separately stored exposure and eviction bits.
@@ -1664,6 +1803,7 @@ mod tests {
     //! - `physical_float_evidence_fields_are_encoded` covers the raw evidence owner read.
     //! - `validated_sections_remain_inert_through_ownership` covers imported byte ownership.
     //! - `featureless_import_retains_contour_section` covers known feature-bearing bytes without contour support.
+    //! - `populated_plateau_fixture_validates_in_every_build` checks independent populated contour containers.
     //! - `contour_build_retains_featureless_archive` keeps known absent contour storage inert.
     //! - `plateau_containers_keep_independent_records` covers map, correspondence and pending fields.
     //! - `float_plateau_radius_bits_are_stored` covers the raw radius-map entry.
@@ -1674,12 +1814,11 @@ mod tests {
     //! - `metadata_closed_tags_and_bounds_are_checked` refuses malformed metadata syntax without deriving limits.
     //! - `archive_allowances_fit_exactly_for_live_and_imported_storage` checks both encoder routes at their bounds.
     //! - `interrupted_archive_keeps_its_cause` checks both cause tags through import and re-encoding.
-    //! - `private_archive_inventory_rejects_missing_and_mismatched_sections` covers mandatory tags and feature shape.
+    //! - `archive_inventory_rejects_missing_and_mismatched_sections` covers mandatory tags, duplicates and feature shape.
     //! - `private_archive_refuses_dual_storage` covers the impossible in-memory ownership pair.
     //! - `required_pointer_zero_remains_raw_in_archive` keeps an impossible link as inert data.
     //! - `repair_work_rejects_bad_framing_and_item_allowance` covers its independent sequence bound.
     //! - `private_archive_checks_mixed_float_widths` validates binary32 coordinates and binary64 evidence together.
-    //! - `private_archive_measurement` times retained encoding, imported encoding and inert decoding after checking their records.
     //! - `typed_archive_installation_checks_all_parameters` refuses incompatible scalar roles and domain depth.
     //! - `contour_subrecords_refuse_tags_lengths_and_member_overrun` covers each independent contour sequence.
 
@@ -1687,6 +1826,8 @@ mod tests {
     use crate::arena::Arena;
     use crate::degraded::{CodecStorageRef, DegradationCause, DegradedGraph};
     use crate::graph::{CommitState, GvGraph};
+    #[cfg(feature = "dynamic-contour-tracking")]
+    use crate::plateau::BasisEdge;
 
     fn checked_graph<C: crate::traits::Coordinate, V: crate::traits::Accumulator, const N: u32>(
         threshold: V,
@@ -1870,7 +2011,18 @@ mod tests {
     }
 
     fn validate_arena_bookkeeping(bytes: &[u8], limits: CodecLimits) -> Result<ArenaBookkeeping<'_>, CodecError> {
-        super::validate_arena_bookkeeping(bytes, &mut RunningBudget::new(limits))
+        parse_arena_bookkeeping(
+            bytes,
+            &mut RunningBudget::new(limits),
+            |retire_exhausted, count, slot_len, occupied, free, generations| ArenaBookkeeping {
+                retire_exhausted,
+                count,
+                slot_len,
+                occupied,
+                free,
+                generations,
+            },
+        )
     }
 
     #[cfg(feature = "dynamic-contour-tracking")]
@@ -1987,66 +2139,54 @@ mod tests {
         bytes
     }
 
-    /// Writes focused figures to standard output deliberately; read with `-- --ignored --nocapture`.
-    #[test]
-    #[ignore = "focused archive measurement"]
-    fn private_archive_measurement() {
-        use std::fmt::Write as _;
-        use std::hint::black_box;
-        use std::io::Write as _;
-        use std::time::Instant;
-
-        let mut measurements = String::new();
-        for (size, repetitions) in [(32_usize, 20_usize), (1024, 8)] {
-            let mut graph = checked_graph::<u64, u64, 8>(2, 3, None);
-            for index in 0..size {
-                graph.gnodes.alloc(GNode::root(u64::try_from(index).unwrap()));
-                graph.vnodes.alloc(VNode::default());
-            }
-            for index in (1..size).step_by(8) {
-                graph.gnodes.dealloc(index);
-                graph.vnodes.dealloc(index);
-            }
-            let g_slots = graph.gnodes.slot_len();
-            let v_slots = graph.vnodes.slot_len();
-            let g_live = graph.gnodes.count();
-            let v_live = graph.vnodes.count();
-            let retained = graph.degrade();
-            let limits = CodecLimits::new(1 << 24, 1 << 20, FORMAT_DEPTH, 1 << 24);
-            let bytes = encode_archive(&retained, limits).unwrap();
-            let (cause, sections) = decode_archive(&bytes, limits).unwrap();
-            let imported = DegradedGraph::<u64, u64, 8>::from_validated_sections(sections, cause).unwrap();
-            let imported_bytes = encode_archive(&imported, limits).unwrap();
-            let (redecoded_cause, redecoded) = decode_archive(&imported_bytes, limits).unwrap();
-            assert_eq!(redecoded_cause, cause);
-            assert_eq!(redecoded.g_records, imported.imported_sections().unwrap().g_records);
-            assert_eq!(redecoded.v_records, imported.imported_sections().unwrap().v_records);
-
-            let started = Instant::now();
-            for _ in 0..repetitions {
-                black_box(encode_archive(black_box(&retained), limits).unwrap());
-            }
-            let retained_ns = started.elapsed().as_nanos() / u128::try_from(repetitions).unwrap();
-            let started = Instant::now();
-            for _ in 0..repetitions {
-                black_box(encode_archive(black_box(&imported), limits).unwrap());
-            }
-            let imported_ns = started.elapsed().as_nanos() / u128::try_from(repetitions).unwrap();
-            let started = Instant::now();
-            for _ in 0..repetitions {
-                let (decoded_cause, decoded) = decode_archive(black_box(&bytes), limits).unwrap();
-                black_box(DegradedGraph::<u64, u64, 8>::from_validated_sections(decoded, decoded_cause).unwrap());
-            }
-            let decode_ns = started.elapsed().as_nanos() / u128::try_from(repetitions).unwrap();
-            writeln!(
-                measurements,
-                "archive measurement size={size} repetitions={repetitions} stored_shape={} bytes={} g_slots={g_slots} g_live={g_live} v_slots={v_slots} v_live={v_live} retained_encode_ns={retained_ns} imported_encode_ns={imported_ns} decode_ns={decode_ns}",
-                bytes[21],
-                bytes.len()
-            )
-            .unwrap();
+    /// Hand-assembled from the ADR-M-050 plateau-state layout rather than
+    /// captured writer output: one record in every contour container,
+    /// deliberately inconsistent across containers, so a build retains it
+    /// without interpreting it.
+    fn populated_plateau_fixture() -> Vec<u8> {
+        let endpoint = |value: u64| {
+            let mut bytes = vec![1];
+            bytes.extend(value.to_le_bytes());
+            bytes
+        };
+        let mut plateau = endpoint(0);
+        plateau.push(0);
+        plateau.extend(1_u64.to_le_bytes());
+        plateau.push(0);
+        plateau.extend(0_u32.to_le_bytes());
+        plateau.extend(2.0_f32.to_bits().to_le_bytes());
+        let mut radius = endpoint(0);
+        radius.extend(0.5_f64.to_bits().to_le_bytes());
+        let mut forward = endpoint(0);
+        forward.extend(1_u64.to_le_bytes());
+        forward.extend(1_u32.to_le_bytes());
+        let mut back = Vec::from(1_u32.to_le_bytes());
+        back.extend(endpoint(0));
+        let mut pending = Vec::from(2_u32.to_le_bytes());
+        pending.extend(endpoint(0));
+        let mut section = Vec::new();
+        for record in [plateau, radius, forward, back, pending] {
+            section.extend(1_u64.to_le_bytes());
+            section.extend(u64::try_from(record.len()).unwrap().to_le_bytes());
+            section.extend(record);
         }
-        std::io::stdout().lock().write_all(measurements.as_bytes()).unwrap();
+        section.push(1);
+        section
+    }
+
+    #[test]
+    fn populated_plateau_fixture_validates_in_every_build() {
+        let bytes = populated_plateau_fixture();
+        assert_eq!(
+            super::validate_plateau_state(
+                &bytes,
+                ScalarEncoding::U64,
+                ScalarEncoding::F32,
+                &mut RunningBudget::new(LIMITS)
+            ),
+            Ok(()),
+            "populated independent contour records were refused"
+        );
     }
 
     #[test]
@@ -2083,7 +2223,9 @@ mod tests {
                 CodecLimits::new(bytes.len(), used_items - 1, limits.nesting, limits.allocation)
             )
             .err(),
-            Some(CodecError::ResourceLimit),
+            Some(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Items
+            }),
             "archive item allowance restarted between sections"
         );
         assert_eq!(
@@ -2092,7 +2234,9 @@ mod tests {
                 CodecLimits::new(bytes.len() - 1, limits.records, limits.nesting, limits.allocation)
             )
             .err(),
-            Some(CodecError::ResourceLimit),
+            Some(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Bytes
+            }),
             "archive byte allowance was bypassed"
         );
         assert_eq!(
@@ -2101,7 +2245,9 @@ mod tests {
                 CodecLimits::new(limits.bytes, limits.records, limits.nesting, bytes.len() - 1)
             )
             .err(),
-            Some(CodecError::ResourceLimit),
+            Some(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Allocation
+            }),
             "archive allocation allowance was bypassed"
         );
     }
@@ -2132,19 +2278,26 @@ mod tests {
         }
         metadata[99 + width] = 1;
         let expected = metadata.clone();
-        let imported = DegradedGraph::<u64, u64, 8>::from_validated_sections(sections, cause).expect("typed import");
-        let bytes = encode_archive(&imported, limits).expect("inconsistent metadata is retained");
+        let source = encode_archive_sections(&sections, cause, limits).expect("fixture archive");
+        let imported = DegradedGraph::<u64, u64, 8>::decode_bytes(&source, limits).expect("typed import");
+        let bytes = imported.encode_bytes(limits).expect("inconsistent metadata is retained");
         let (_, round_trip) = decode_archive(&bytes, limits).expect("round trip is syntactically valid");
-        assert_eq!(round_trip.metadata, expected, "limit relations or diagnostics were recomputed");
+        assert_eq!(
+            round_trip.metadata, expected,
+            "limit relations or diagnostics were recomputed"
+        );
     }
 
     #[test]
     fn metadata_closed_tags_and_bounds_are_checked() {
         let valid = metadata_fixture(ScalarEncoding::U64);
-        assert_eq!(validate_metadata(&valid, ScalarEncoding::U64, &mut RunningBudget::new(LIMITS)), Ok(()));
-        for offset in [0, 29, 34, 39, 44, 49, 50, 107] {
+        assert_eq!(
+            validate_metadata(&valid, ScalarEncoding::U64, &mut RunningBudget::new(LIMITS)),
+            Ok(())
+        );
+        for (offset, invalid) in [(0, 0), (0, 3), (29, 2), (34, 2), (39, 2), (44, 2), (49, 3), (50, 4), (107, 2)] {
             let mut malformed = valid.clone();
-            malformed[offset] = 255;
+            malformed[offset] = invalid;
             assert_eq!(
                 validate_metadata(&malformed, ScalarEncoding::U64, &mut RunningBudget::new(LIMITS)),
                 Err(CodecError::MalformedTag),
@@ -2166,7 +2319,9 @@ mod tests {
         let too_few = CodecLimits::new(valid.len() - 1, 100, FORMAT_DEPTH, valid.len());
         assert_eq!(
             validate_metadata(&valid, ScalarEncoding::U64, &mut RunningBudget::new(too_few)),
-            Err(CodecError::ResourceLimit)
+            Err(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Bytes
+            })
         );
     }
 
@@ -2181,9 +2336,44 @@ mod tests {
         assert!(items > 0, "fixture has no charged items");
         let bytes = archive.len();
         let exact = CodecLimits::new(bytes, items, FORMAT_DEPTH, bytes);
+        let decode_allocation = bytes + std::mem::size_of::<ValidatedSections>();
         assert!(
-            decode_archive(&archive, exact).is_ok(),
+            decode_archive(&archive, CodecLimits::new(bytes, items, FORMAT_DEPTH, decode_allocation)).is_ok(),
             "exact-fit archive decode was refused"
+        );
+        assert!(
+            DegradedGraph::<u64, u64, 8>::decode_bytes(&archive, CodecLimits::new(bytes, items, FORMAT_DEPTH, decode_allocation))
+                .is_ok(),
+            "public exact-fit decode was refused"
+        );
+        assert_eq!(
+            DegradedGraph::<u64, u64, 8>::decode_bytes(
+                &archive,
+                CodecLimits::new(bytes, items - 1, FORMAT_DEPTH, decode_allocation)
+            )
+            .err(),
+            Some(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Items
+            }),
+            "public decode accepted one fewer item than its records require"
+        );
+        assert_eq!(
+            decode_archive(&archive, CodecLimits::new(bytes, items, FORMAT_DEPTH, decode_allocation - 1)).err(),
+            Some(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Allocation
+            }),
+            "imported section owner allocation was not charged"
+        );
+        assert_eq!(
+            DegradedGraph::<u64, u64, 8>::decode_bytes(
+                &archive,
+                CodecLimits::new(bytes, items, FORMAT_DEPTH, decode_allocation - 1)
+            )
+            .err(),
+            Some(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Allocation
+            }),
+            "public decode accepted one byte below its allocation boundary"
         );
         let imported = DegradedGraph::<u64, u64, 8>::from_validated_sections(sections, cause).unwrap();
         for (name, storage) in [("live", &live), ("imported", &imported)] {
@@ -2193,17 +2383,23 @@ mod tests {
             );
             assert_eq!(
                 encode_archive(storage, CodecLimits::new(bytes, items - 1, FORMAT_DEPTH, bytes)).err(),
-                Some(CodecError::ResourceLimit),
+                Some(CodecError::ResourceLimit {
+                    allowance: CodecAllowance::Items
+                }),
                 "{name} archive item allowance was bypassed"
             );
             assert_eq!(
                 encode_archive(storage, CodecLimits::new(bytes - 1, items, FORMAT_DEPTH, bytes)).err(),
-                Some(CodecError::ResourceLimit),
+                Some(CodecError::ResourceLimit {
+                    allowance: CodecAllowance::Bytes
+                }),
                 "{name} archive byte allowance was bypassed"
             );
             assert_eq!(
                 encode_archive(storage, CodecLimits::new(bytes, items, FORMAT_DEPTH, bytes - 1)).err(),
-                Some(CodecError::ResourceLimit),
+                Some(CodecError::ResourceLimit {
+                    allowance: CodecAllowance::Allocation
+                }),
                 "{name} archive allocation allowance was bypassed"
             );
         }
@@ -2229,7 +2425,7 @@ mod tests {
     }
 
     #[test]
-    fn private_archive_inventory_rejects_missing_and_mismatched_sections() {
+    fn archive_inventory_rejects_missing_and_mismatched_sections() {
         let limits = CodecLimits::new(1 << 20, 1_000, FORMAT_DEPTH, 1 << 20);
         let graph = checked_graph::<u64, u64, 8>(2, 3, None);
         let bytes = encode_archive(&graph.degrade(), limits).unwrap();
@@ -2254,15 +2450,12 @@ mod tests {
             Some(CodecError::MalformedEnvelope),
             "missing mandatory evidence was accepted"
         );
-        let mut with_metadata = bytes.clone();
-        let mut metadata_frame = vec![5];
-        metadata_frame.extend(0_u64.to_le_bytes());
-        with_metadata.splice(evidence_start..evidence_start, metadata_frame);
-        with_metadata[23] += 1;
+        let mut duplicate_metadata = bytes.clone();
+        duplicate_metadata[evidence_start] = 5;
         assert_eq!(
-            decode_archive(&with_metadata, limits).err(),
-            Some(CodecError::MalformedEnvelope),
-            "private archive accepted reserved metadata section"
+            decode_archive(&duplicate_metadata, limits).err(),
+            Some(CodecError::MalformedTag),
+            "archive accepted a duplicate metadata section"
         );
         let mut wrong_feature = bytes;
         wrong_feature[21] ^= 1;
@@ -2395,14 +2588,14 @@ mod tests {
         let (cause, sections) = decoded.unwrap();
         assert!(sections.plateau.is_none(), "absent contour storage was invented");
         let imported = DegradedGraph::<u64, u64, 8>::from_validated_sections(sections, cause).unwrap();
-        let reencoded = encode_archive(&imported, limits).unwrap();
+        let reencoded = imported.encode_bytes(limits).unwrap();
         assert_eq!(
             (reencoded[21], reencoded[23]),
             (0, 7),
             "featureless shape changed on re-encode"
         );
         assert!(
-            decode_archive(&reencoded, limits).is_ok(),
+            DegradedGraph::<u64, u64, 8>::decode_bytes(&reencoded, limits).is_ok(),
             "retained featureless archive became invalid"
         );
     }
@@ -2512,22 +2705,30 @@ mod tests {
         assert_eq!(validate_envelope(&short_section, LIMITS), Err(CodecError::SectionLength));
         assert_eq!(
             validate_envelope(&valid, CodecLimits::new(valid.len() - 1, 100, FORMAT_DEPTH, 1024)),
-            Err(CodecError::ResourceLimit),
+            Err(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Bytes
+            }),
             "byte allowance was bypassed"
         );
         assert_eq!(
             validate_envelope(&valid, CodecLimits::new(1024, 100, FORMAT_DEPTH - 1, 1024)),
-            Err(CodecError::ResourceLimit),
+            Err(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Nesting
+            }),
             "nesting allowance was bypassed"
         );
         assert_eq!(
             validate_envelope(&valid, CodecLimits::new(1024, 100, FORMAT_DEPTH, valid.len() - 1)),
-            Err(CodecError::ResourceLimit),
+            Err(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Allocation
+            }),
             "allocation allowance was bypassed"
         );
         assert_eq!(
             bounded_output(9, CodecLimits::new(9, 0, FORMAT_DEPTH, 8)).err(),
-            Some(CodecError::ResourceLimit)
+            Some(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Allocation
+            })
         );
         assert_eq!(
             bounded_output(usize::MAX, CodecLimits::new(usize::MAX, 0, FORMAT_DEPTH, usize::MAX)).err(),
@@ -2578,11 +2779,24 @@ mod tests {
     }
 
     #[test]
+    fn reservation_failure_is_typed() {
+        let mut bytes = Vec::new();
+        assert_eq!(
+            reserve_exact(&mut bytes, usize::MAX),
+            Err(CodecError::AllocationFailure),
+            "capacity overflow was not mapped to allocation failure"
+        );
+        assert!(bytes.is_empty(), "failed reservation changed the buffer");
+    }
+
+    #[test]
     fn sequence_bounds_precede_work() {
         let mut budget = RunningBudget::new(CodecLimits::new(1024, 1, FORMAT_DEPTH, 1024));
         assert_eq!(
             checked_sequence(2, NonZeroUsize::new(1).unwrap(), &mut budget, 2),
-            Err(CodecError::ResourceLimit),
+            Err(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Items
+            }),
             "record allowance was bypassed"
         );
         assert_eq!(budget.records, 1, "refusal consumed record allowance");
@@ -2621,7 +2835,9 @@ mod tests {
         let mut refused = RunningBudget::new(CodecLimits::new(1024, 1, FORMAT_DEPTH, 1024));
         assert_eq!(
             validate_records(&section, &mut refused),
-            Err(CodecError::ResourceLimit),
+            Err(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Items
+            }),
             "record loop ran past allowance"
         );
         assert_eq!(refused.records, 1);
@@ -2638,7 +2854,9 @@ mod tests {
         let mut too_few = RunningBudget::new(CodecLimits::new(1024, 1, FORMAT_DEPTH, 1024));
         assert_eq!(
             validate_records(&count_only, &mut too_few),
-            Err(CodecError::ResourceLimit),
+            Err(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Items
+            }),
             "record count was checked after reading elements"
         );
     }
@@ -2730,7 +2948,9 @@ mod tests {
     fn output_byte_allowance_is_independent() {
         assert_eq!(
             bounded_output(9, CodecLimits::new(8, 100, FORMAT_DEPTH, 1024)).err(),
-            Some(CodecError::ResourceLimit),
+            Some(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Bytes
+            }),
             "output byte allowance was bypassed"
         );
     }
@@ -2786,7 +3006,9 @@ mod tests {
                 too_few_items,
             )
             .err(),
-            Some(CodecError::ResourceLimit),
+            Some(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Items
+            }),
             "section validation restarted the item allowance"
         );
         assert_eq!(
@@ -2795,7 +3017,9 @@ mod tests {
                 &mut RunningBudget::new(CodecLimits::new(total - 1, 6, FORMAT_DEPTH, total))
             )
             .err(),
-            Some(CodecError::ResourceLimit),
+            Some(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Bytes
+            }),
             "section output restarted the byte allowance"
         );
     }
@@ -3089,19 +3313,19 @@ mod tests {
     #[cfg(not(feature = "dynamic-contour-tracking"))]
     #[test]
     fn featureless_import_retains_contour_section() {
-        let graph = checked_graph::<u64, u64, 8>(2, 3, None);
-        let plateau = vec![0_u8; 41];
+        let graph = checked_graph::<u64, f32, 8>(2.0, 3, None);
+        let plateau = populated_plateau_fixture();
         let sections = validate_owned_sections(
             &ValidatedSections {
                 coordinate: ScalarEncoding::U64,
-                value: ScalarEncoding::U64,
+                value: ScalarEncoding::F32,
                 depth: 8,
                 g_arena: encode_arena_bookkeeping(&graph.gnodes.physical(), LIMITS).unwrap(),
                 v_arena: encode_arena_bookkeeping(&graph.vnodes.physical(), LIMITS).unwrap(),
                 g_records: encode_g_records(&graph.gnodes.physical(), LIMITS).unwrap(),
                 v_records: encode_v_records(&graph.vnodes.physical(), LIMITS).unwrap(),
                 metadata: encoded_metadata(&graph),
-                evidence: encode_numerical_evidence::<u64>(&graph.consistency_evidence, LIMITS).unwrap(),
+                evidence: encode_numerical_evidence::<f32>(&graph.consistency_evidence, LIMITS).unwrap(),
                 repair: encode_repair_work(&graph.violations, LIMITS).unwrap(),
                 plateau: Some(plateau.clone()),
             },
@@ -3109,7 +3333,7 @@ mod tests {
         )
         .unwrap();
         let owner = GraphOwner::from_degraded(
-            DegradedGraph::<u64, u64, 8>::from_validated_sections(sections, DegradationCause::Interrupted).unwrap(),
+            DegradedGraph::<u64, f32, 8>::from_validated_sections(sections, DegradationCause::Interrupted).unwrap(),
         );
         assert!(owner.ready().is_none(), "feature-bearing import became ready");
         let GraphOwnership::Degraded(degraded) = owner.into_inner() else {
@@ -3117,8 +3341,16 @@ mod tests {
         };
         assert_eq!(
             degraded.imported_sections().unwrap().plateau,
-            Some(plateau),
+            Some(plateau.clone()),
             "feature-bearing payload was dropped without contour support"
+        );
+        let bytes = degraded.encode_bytes(LIMITS).unwrap();
+        assert_eq!(bytes[21], 1, "feature-bearing archive lost its stored shape");
+        let decoded = DegradedGraph::<u64, f32, 8>::decode_bytes(&bytes, LIMITS).unwrap();
+        assert_eq!(
+            decoded.imported_sections().unwrap().plateau,
+            Some(plateau),
+            "public featureless import discarded contour records"
         );
     }
 
@@ -3163,7 +3395,9 @@ mod tests {
                 ScalarEncoding::U64,
                 CodecLimits::new(bytes.len(), 7, FORMAT_DEPTH, bytes.len())
             ),
-            Err(CodecError::ResourceLimit),
+            Err(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Items
+            }),
             "forward members bypassed the shared item allowance"
         );
         let mut cursor = Cursor::new(&bytes);
@@ -3386,6 +3620,39 @@ mod tests {
             ),
             "contour coordinate role invoked a custom operation"
         );
+        let archive = checked_graph::<u64, u64, 8>(2, 3, None)
+            .degrade()
+            .encode_bytes(LIMITS)
+            .unwrap();
+        assert!(
+            matches!(
+                armed_call(|| graph.degrade().encode_bytes(LIMITS)),
+                Ok(Err(CodecError::UnsupportedEncoding))
+            ),
+            "public encoding invoked a custom value operation"
+        );
+        assert!(
+            matches!(
+                armed_call(|| DegradedGraph::<u64, Bomb, 8>::decode_bytes(&archive, LIMITS)),
+                Ok(Err(CodecError::UnsupportedEncoding))
+            ),
+            "public decoding invoked a custom value operation"
+        );
+        #[cfg(feature = "dynamic-contour-tracking")]
+        assert!(
+            matches!(
+                armed_call(|| coordinate_graph.degrade().encode_bytes(LIMITS)),
+                Ok(Err(CodecError::UnsupportedEncoding))
+            ),
+            "public encoding invoked a custom coordinate operation"
+        );
+        assert!(
+            matches!(
+                armed_call(|| DegradedGraph::<Bomb, u64, 8>::decode_bytes(&archive, LIMITS)),
+                Ok(Err(CodecError::UnsupportedEncoding))
+            ),
+            "public decoding invoked a custom coordinate operation"
+        );
     }
 
     #[test]
@@ -3449,7 +3716,9 @@ mod tests {
         );
         assert_eq!(
             validate_arena_bookkeeping(&bytes, CodecLimits::new(1024, 6, FORMAT_DEPTH, 1024)).err(),
-            Some(CodecError::ResourceLimit),
+            Some(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Items
+            }),
             "arena arrays bypassed record allowance"
         );
     }
@@ -3801,17 +4070,23 @@ mod tests {
         let one_item = CodecLimits::new(1024, 1, FORMAT_DEPTH, 1024);
         assert_eq!(
             validate_repair_work(&valid, &mut RunningBudget::new(one_item)),
-            Err(CodecError::ResourceLimit),
+            Err(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Items
+            }),
             "repair queue exceeded the item allowance"
         );
         assert_eq!(
             encode_repair_work(&queue, one_item),
-            Err(CodecError::ResourceLimit),
+            Err(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Items
+            }),
             "repair writer exceeded the item allowance"
         );
         assert_eq!(
             encode_repair_work(&queue, CodecLimits::new(15, 2, FORMAT_DEPTH, 1024)),
-            Err(CodecError::ResourceLimit),
+            Err(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Bytes
+            }),
             "repair writer exceeded the byte allowance"
         );
     }
@@ -3921,14 +4196,16 @@ mod tests {
                     ScalarEncoding::F32,
                     &mut RunningBudget::new(LIMITS)
                 ),
-                Err(CodecError::ResourceLimit),
+                Err(CodecError::ResourceLimit {
+                    allowance: CodecAllowance::Items
+                }),
                 "contour count bypassed the item allowance at {offset}"
             );
         }
-        for limits in [
-            CodecLimits::new(40, 100, FORMAT_DEPTH, 1024),
-            CodecLimits::new(1024, 100, FORMAT_DEPTH, 40),
-            CodecLimits::new(1024, 100, FORMAT_DEPTH - 1, 1024),
+        for (limits, allowance) in [
+            (CodecLimits::new(40, 100, FORMAT_DEPTH, 1024), CodecAllowance::Bytes),
+            (CodecLimits::new(1024, 100, FORMAT_DEPTH, 40), CodecAllowance::Allocation),
+            (CodecLimits::new(1024, 100, FORMAT_DEPTH - 1, 1024), CodecAllowance::Nesting),
         ] {
             assert_eq!(
                 super::validate_plateau_state(
@@ -3937,7 +4214,7 @@ mod tests {
                     ScalarEncoding::F32,
                     &mut RunningBudget::new(limits)
                 ),
-                Err(CodecError::ResourceLimit),
+                Err(CodecError::ResourceLimit { allowance }),
                 "contour resource refusal was bypassed"
             );
         }
@@ -4003,7 +4280,9 @@ mod tests {
                 ScalarEncoding::F32,
                 &mut RunningBudget::new(CodecLimits::new(1024, 2, FORMAT_DEPTH, 1024))
             ),
-            Err(CodecError::ResourceLimit),
+            Err(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Items
+            }),
             "forward members bypassed the item allowance"
         );
     }
@@ -4075,18 +4354,42 @@ mod tests {
         let graph = checked_graph::<u64, u64, 8>(2, 3, None);
         assert_eq!(
             encode_arena_bookkeeping(&gnodes.physical(), limits),
-            Err(CodecError::ResourceLimit),
+            Err(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Bytes
+            }),
             "arena writer bypassed the byte allowance"
         );
-        assert_eq!(encode_g_records(&gnodes.physical(), limits), Err(CodecError::ResourceLimit));
-        assert_eq!(encode_v_records(&vnodes.physical(), limits), Err(CodecError::ResourceLimit));
+        assert_eq!(
+            encode_g_records(&gnodes.physical(), limits),
+            Err(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Bytes
+            })
+        );
+        assert_eq!(
+            encode_v_records(&vnodes.physical(), limits),
+            Err(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Bytes
+            })
+        );
         assert_eq!(
             encode_numerical_evidence::<u64>(&graph.consistency_evidence, limits),
-            Err(CodecError::ResourceLimit)
+            Err(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Bytes
+            })
         );
-        assert_eq!(encode_repair_work(&graph.violations, limits), Err(CodecError::ResourceLimit));
+        assert_eq!(
+            encode_repair_work(&graph.violations, limits),
+            Err(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Bytes
+            })
+        );
         #[cfg(feature = "dynamic-contour-tracking")]
-        assert_eq!(encode_plateau_state(&graph, limits), Err(CodecError::ResourceLimit));
+        assert_eq!(
+            encode_plateau_state(&graph, limits),
+            Err(CodecError::ResourceLimit {
+                allowance: CodecAllowance::Items
+            })
+        );
         #[cfg(feature = "dynamic-contour-tracking")]
         {
             let mut graph = graph;
@@ -4095,7 +4398,9 @@ mod tests {
                 .push((GSlotPointer::from_index(7), BasisEdge(Endpoint::Value(0))));
             assert_eq!(
                 encode_plateau_state(&graph, CodecLimits::new(1024, 0, FORMAT_DEPTH, 1024)),
-                Err(CodecError::ResourceLimit),
+                Err(CodecError::ResourceLimit {
+                    allowance: CodecAllowance::Items
+                }),
                 "contour writer bypassed the item allowance"
             );
         }

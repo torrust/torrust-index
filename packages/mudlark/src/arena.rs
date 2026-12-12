@@ -37,9 +37,7 @@ pub struct Arena<T: Default> {
 
 /// Borrowed physical storage for the archive's independent arena sections.
 ///
-/// This view is compiled with the wire tests until physical export connects it.
 /// No field is derived from occupancy or a recorded count.
-#[cfg(test)]
 pub struct PhysicalArena<'a, T: Default> {
     pub(crate) slots: &'a [T],
     pub(crate) occupied: &'a [u64],
@@ -94,7 +92,6 @@ impl<T: Default> Arena<T> {
     }
 
     /// Borrow every physical array without interpreting slot identities.
-    #[cfg(test)]
     pub(crate) fn physical(&self) -> PhysicalArena<'_, T> {
         PhysicalArena {
             slots: &self.slots,

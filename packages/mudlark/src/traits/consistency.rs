@@ -133,7 +133,6 @@ pub struct FloatEvidence {
 }
 
 /// Stored floating fields without the shared atomic owner.
-#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhysicalEvidence {
     pub(crate) count: Option<u64>,
@@ -214,7 +213,6 @@ impl FloatEvidence {
     }
 
     /// Read stored evidence without cloning its atomic owner or assessing it.
-    #[cfg(test)]
     pub(crate) fn physical_fields(&self) -> PhysicalEvidence {
         PhysicalEvidence {
             count: self.count,
@@ -1031,7 +1029,6 @@ impl<V: Accumulator> Tracked<V> {
 }
 
 /// Read the stored radius bits without invoking a numerical assessment.
-#[cfg(test)]
 pub fn physical_radius_bits<V: Accumulator>(
     radius: <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius,
 ) -> Option<u64> {
@@ -1039,7 +1036,6 @@ pub fn physical_radius_bits<V: Accumulator>(
 }
 
 /// Read policy evidence as stored fields without consulting certification.
-#[cfg(test)]
 pub fn physical_evidence<V: Accumulator>(
     evidence: &<<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Evidence,
 ) -> Option<PhysicalEvidence> {
@@ -1047,7 +1043,7 @@ pub fn physical_evidence<V: Accumulator>(
 }
 
 /// Visit each physically stored plateau radius without a key lookup.
-#[cfg(all(test, feature = "dynamic-contour-tracking"))]
+#[cfg(feature = "dynamic-contour-tracking")]
 pub fn try_visit_physical_plateau_radii<C: crate::Coordinate, V: Accumulator, F, E>(
     radii: &<<V as Accumulator>::Consistency as private::SealedPolicy<V>>::PlateauRadii<C>,
     visit: F,
@@ -1318,11 +1314,9 @@ pub mod private {
         type Evidence: Clone + std::fmt::Debug;
         #[doc(hidden)]
         type Radius: super::RadiusOps<V> + Clone + Copy + std::fmt::Debug + PartialEq;
-        #[cfg(test)]
         fn physical_radius_bits(_: super::PolicyPermit, _: Self::Radius) -> Option<u64>;
-        #[cfg(test)]
         fn physical_evidence(_: super::PolicyPermit, _: &Self::Evidence) -> Option<super::PhysicalEvidence>;
-        #[cfg(all(test, feature = "dynamic-contour-tracking"))]
+        #[cfg(feature = "dynamic-contour-tracking")]
         fn try_visit_physical_plateau_radii<C: crate::Coordinate, F, E>(
             _: super::PolicyPermit,
             _: &Self::PlateauRadii<C>,
@@ -1393,15 +1387,13 @@ pub mod private {
     }
 
     impl<V: Accumulator + Eq> SealedPolicy<V> for Exact {
-        #[cfg(test)]
         fn physical_radius_bits(_: super::PolicyPermit, _: Self::Radius) -> Option<u64> {
             None
         }
-        #[cfg(test)]
         fn physical_evidence(_: super::PolicyPermit, _: &Self::Evidence) -> Option<super::PhysicalEvidence> {
             None
         }
-        #[cfg(all(test, feature = "dynamic-contour-tracking"))]
+        #[cfg(feature = "dynamic-contour-tracking")]
         fn try_visit_physical_plateau_radii<C: crate::Coordinate, F, E>(
             _: super::PolicyPermit,
             _: &Self::PlateauRadii<C>,
@@ -1445,15 +1437,13 @@ pub mod private {
     }
 
     impl<V: Accumulator> SealedPolicy<V> for Opaque {
-        #[cfg(test)]
         fn physical_radius_bits(_: super::PolicyPermit, _: Self::Radius) -> Option<u64> {
             None
         }
-        #[cfg(test)]
         fn physical_evidence(_: super::PolicyPermit, _: &Self::Evidence) -> Option<super::PhysicalEvidence> {
             None
         }
-        #[cfg(all(test, feature = "dynamic-contour-tracking"))]
+        #[cfg(feature = "dynamic-contour-tracking")]
         fn try_visit_physical_plateau_radii<C: crate::Coordinate, F, E>(
             _: super::PolicyPermit,
             _: &Self::PlateauRadii<C>,
@@ -1507,15 +1497,13 @@ pub mod private {
             impl SealedPolicy<$value> for $policy {
                 type Evidence = FloatEvidence;
                 type Radius = super::FloatRadius;
-                #[cfg(test)]
                 fn physical_radius_bits(_: super::PolicyPermit, radius: Self::Radius) -> Option<u64> {
                     Some(radius.0.to_bits())
                 }
-                #[cfg(test)]
                 fn physical_evidence(_: super::PolicyPermit, evidence: &Self::Evidence) -> Option<super::PhysicalEvidence> {
                     Some(evidence.physical_fields())
                 }
-                #[cfg(all(test, feature = "dynamic-contour-tracking"))]
+                #[cfg(feature = "dynamic-contour-tracking")]
                 fn try_visit_physical_plateau_radii<C: crate::Coordinate, F, E>(
                     _: super::PolicyPermit,
                     radii: &Self::PlateauRadii<C>,

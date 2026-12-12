@@ -98,8 +98,6 @@ pub(crate) mod config;
 pub(crate) mod degraded;
 pub(crate) mod graph;
 pub(crate) mod graph_owner;
-// Physical storage encoding is compiled with its tests until archive ownership consumes it.
-#[cfg(test)]
 mod persistence;
 pub(crate) mod traits;
 
@@ -171,9 +169,10 @@ mod _readme {}
 //   extent:   Extent        (tagged exact interval width)
 //   geometry_error: GeometryError (detached image validation error)
 //   pewei:    ReconstructionError (fallible reconstruction error)
+//   persistence: CodecLimits, CodecError, CodecAllowance (bounded degraded archive values)
 //
 // Surface 2 — Film (ADR-M-032 §S2, operational types):
-//   degraded: DegradationCause, DegradedGraph
+//   degraded: DegradationCause, DegradedGraph and inherent byte operations
 //   graph:    GvGraph, StructuralMutationCounts
 //   config:   CheckedConfig, SplitThreshold, CreationDepth, NodeBudget, PolicyLimit
 //   graph_owner: GraphOwner, OwnerMutationError
@@ -199,6 +198,7 @@ pub use graph::GNodeChildren;
 pub use graph::{GvGraph, StructuralMutationCounts};
 pub use graph_owner::{GraphOwner, LimitChangeReport, MutationDiagnostics, OwnerMutationError, ReadyLimitSnapshot};
 pub use handle::GNodeId;
+pub use persistence::{CodecAllowance, CodecError, CodecLimits};
 pub use pewei::{Layer, Pewei, ReconstructionError, Terminal, Transition};
 pub use plateau::{BasisEdge, Plateau};
 pub use rebalance::RepairFailure;

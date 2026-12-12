@@ -36,8 +36,9 @@ pub enum DegradationCause {
 ///
 /// The retained storage may be incomplete or inconsistent. Its graph methods,
 /// cloning, formatting and conversion to a ready graph are unavailable. The
-/// fixed [`cause`](Self::cause) tag does not inspect that storage. Persistence
-/// may later encode its physical records without traversing graph links.
+/// fixed [`cause`](Self::cause) tag does not inspect that storage. The bounded
+/// byte operations retain physical records without traversing graph links;
+/// decoding returns another degraded object and does not restore readiness.
 ///
 /// ```compile_fail,E0599
 /// # use torrust_mudlark::{CheckedConfig, CreationDepth, GraphOwner, SplitThreshold};
@@ -89,22 +90,52 @@ struct DegradedStorage<C: Coordinate, V: Accumulator, const N: u32> {
     // Exactly one field is present. The private constructors establish this;
     // byte operations report Internal if an impossible pair is observed.
     live: Option<GvGraph<C, V, N>>,
-    #[cfg(test)]
-    imported: Option<crate::persistence::ValidatedSections>,
+    imported: Option<Box<crate::persistence::ValidatedSections>>,
 }
 
-#[cfg(test)]
 pub enum CodecStorageRef<'a, C: Coordinate, V: Accumulator, const N: u32> {
     Live(&'a GvGraph<C, V, N>),
     Imported(&'a crate::persistence::ValidatedSections),
 }
 
 impl<C: Coordinate, V: Accumulator, const N: u32> DegradedGraph<C, V, N> {
+    /// Encode retained physical storage within explicit resource allowances.
+    ///
+    /// Imported bytes are validated and re-encoded as supported records. This
+    /// operation reads no graph contents through a navigable graph method.
+    /// Recoverable allocation failures are errors; process or allocator aborts
+    /// remain outside the return contract.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CodecError`](crate::CodecError) for an unsupported scalar
+    /// encoding, unavailable resource allowance, invalid retained wire record
+    /// or internal encoding failure. The borrowed object is unchanged.
+    pub fn encode_bytes(&self, limits: crate::CodecLimits) -> Result<Vec<u8>, crate::CodecError> {
+        crate::persistence::encode_archive(self, limits)
+    }
+
+    /// Validate an archive and retain it as inert degraded storage.
+    ///
+    /// This operation accepts either stored contour shape regardless of the
+    /// importing build's contour feature. It never restores a ready graph.
+    /// Recoverable allocation failures are errors; process or allocator aborts
+    /// remain outside the return contract.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CodecError`](crate::CodecError) for unsupported version,
+    /// schema or scalar encoding, malformed or truncated input, resource
+    /// refusal, or a requested graph type that disagrees with stored types.
+    pub fn decode_bytes(bytes: &[u8], limits: crate::CodecLimits) -> Result<Self, crate::CodecError> {
+        let (cause, sections) = crate::persistence::decode_archive_typed::<C, V, N>(bytes, limits)?;
+        Self::from_validated_sections(sections, cause)
+    }
+
     pub(crate) const fn from_live(live: GvGraph<C, V, N>, cause: DegradationCause) -> Self {
         Self {
             storage: DegradedStorage {
                 live: Some(live),
-                #[cfg(test)]
                 imported: None,
             },
             cause,
@@ -112,12 +143,9 @@ impl<C: Coordinate, V: Accumulator, const N: u32> DegradedGraph<C, V, N> {
     }
 
     /// Move either representation without interpreting its retained contents.
-    /// Until byte operations and owner mutation consume the fields, this is
-    /// also the production read of live storage needed by the library build.
     pub(crate) fn move_storage(self) -> Self {
         let storage = DegradedStorage {
             live: self.storage.live,
-            #[cfg(test)]
             imported: self.storage.imported,
         };
         Self {
@@ -127,7 +155,6 @@ impl<C: Coordinate, V: Accumulator, const N: u32> DegradedGraph<C, V, N> {
     }
 
     /// Install matching validated bytes without constructing a navigable graph.
-    #[cfg(test)]
     pub(crate) fn from_validated_sections(
         sections: crate::persistence::ValidatedSections,
         cause: DegradationCause,
@@ -136,7 +163,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> DegradedGraph<C, V, N> {
         Ok(Self {
             storage: DegradedStorage {
                 live: None,
-                imported: Some(sections),
+                imported: Some(Box::new(sections)),
             },
             cause,
         })
@@ -159,19 +186,18 @@ impl<C: Coordinate, V: Accumulator, const N: u32> DegradedGraph<C, V, N> {
     }
 
     #[cfg(test)]
-    pub(crate) const fn imported_sections(&self) -> Option<&crate::persistence::ValidatedSections> {
-        self.storage.imported.as_ref()
+    pub(crate) fn imported_sections(&self) -> Option<&crate::persistence::ValidatedSections> {
+        self.storage.imported.as_deref()
     }
 
     /// Create an impossible storage pair for the private codec refusal test.
     #[cfg(test)]
     pub(crate) fn pair_storage_for_test(&mut self, sections: crate::persistence::ValidatedSections) {
-        self.storage.imported = Some(sections);
+        self.storage.imported = Some(Box::new(sections));
     }
 
-    #[cfg(test)]
-    pub(crate) const fn codec_storage(&self) -> Result<CodecStorageRef<'_, C, V, N>, crate::persistence::CodecError> {
-        match (&self.storage.live, &self.storage.imported) {
+    pub(crate) fn codec_storage(&self) -> Result<CodecStorageRef<'_, C, V, N>, crate::persistence::CodecError> {
+        match (&self.storage.live, self.storage.imported.as_deref()) {
             (Some(live), None) => Ok(CodecStorageRef::Live(live)),
             (None, Some(imported)) => Ok(CodecStorageRef::Imported(imported)),
             _ => Err(crate::persistence::CodecError::Internal),
