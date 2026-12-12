@@ -12,6 +12,7 @@
 //! | [`real_f32_count_history_prefix`] | Real observations advance the count while a bounded prefix stays coherent |
 //! | [`real_f32_count_history_sizing_prefix`] | Explicit audited prefix uses the full history's fixed leaves and zero observations |
 //! | [`real_f32_count_exhaustion_history`] | Explicit full history crosses the binary32 count boundary and retains radius checking |
+//! | [`opaque_zero_transfer_skips_added_refolds`] | Exact-zero transfer skips added G and contour refolds; an armed replay remains pending |
 //! | [`entry_radius_copy_is_checked_independently`] | G-entry radius copy |
 //! | [`cached_radius_copy_is_checked_independently`] | V-cache radius copy |
 //! | [`copy_failures_remain_visible_after_interruption`] | Entry and cache findings survive the common refusal |
@@ -1925,6 +1926,98 @@ fn real_f32_count_exhaustion_history() {
             .iter()
             .any(|finding| { finding.site == "C01" && finding.outcome == ConsistencyOutcome::Mismatch })
     );
+}
+
+#[test]
+fn opaque_zero_transfer_skips_added_refolds() {
+    let mut zero: GvGraph<u64, Approx, 4> = checked_fixture(Approx(5), 3, None);
+    zero.observe(3, Approx(10));
+    zero.observe(7, Approx(1));
+    zero.observe(14, Approx(10));
+    zero.observe(10, Approx(100));
+    let root = zero.g_root;
+    let mut pending = vec![root];
+    let mut source = None;
+    while let Some(id) = pending.pop() {
+        let node = zero.gnodes.get(id.index());
+        if id != root && node.is_terminal() && node.own_value() == Approx(0) && node.sum_value() == Approx(0) {
+            source = node.entry;
+            if source.is_some() {
+                break;
+            }
+        }
+        pending.extend(node.left);
+        pending.extend(node.right);
+    }
+    let source = source.expect("split zero child with an entry");
+    #[cfg(feature = "dynamic-contour-tracking")]
+    assert!(!zero.plateaus.is_empty(), "the zero-transfer fixture needs a plateau");
+    let root_before = zero.gnodes.get(root.index()).sum_pair();
+    crate::gtree::take_refold_visits();
+    #[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
+    crate::graph_plateau::inject_consistency_fault(15);
+    zero.with_test_mutation(|scope| crate::evict::evict_tip(scope, source));
+    assert_invariants(&zero);
+    #[cfg(feature = "dynamic-contour-tracking")]
+    assert!(
+        zero.plateaus.values().any(|plateau| plateau.sum != Approx(0)),
+        "the replay control needs a surviving nonzero plateau: {:?}",
+        zero.plateaus
+    );
+    #[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
+    {
+        let prior: Vec<_> = zero.plateaus.iter().map(|(&key, plateau)| (key, plateau.sum)).collect();
+        zero.plateau_recompute_sums("zero-transfer control");
+        assert!(
+            prior
+                .iter()
+                .any(|(key, value)| *value != Approx(0) && zero.plateaus[key].sum == Approx(0)),
+            "the armed fault must remain pending until the explicit replay"
+        );
+    }
+    assert_eq!(zero.gnodes.get(root.index()).sum_pair().parts(), root_before.parts());
+    assert_eq!(crate::gtree::take_refold_visits(), 0);
+
+    let mut nonzero: GvGraph<u64, Approx, 4> = checked_fixture(Approx(5), 3, None);
+    nonzero.observe(3, Approx(10));
+    nonzero.observe(7, Approx(1));
+    nonzero.observe(14, Approx(10));
+    nonzero.observe(10, Approx(100));
+    let mut pending = vec![nonzero.g_root];
+    let mut source = None;
+    while let Some(id) = pending.pop() {
+        let node = nonzero.gnodes.get(id.index());
+        if id != nonzero.g_root && node.is_terminal() && node.own_value() != Approx(0) && node.sum_value() != Approx(0) {
+            source = node.entry;
+            if source.is_some() {
+                break;
+            }
+        }
+        pending.extend(node.left);
+        pending.extend(node.right);
+    }
+    let source = source.expect("split nonzero child with an entry");
+    crate::gtree::take_refold_visits();
+    #[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
+    crate::graph_plateau::inject_consistency_fault(15);
+    nonzero.with_test_mutation(|scope| crate::evict::evict_tip(scope, source));
+    assert!(crate::gtree::take_refold_visits() > 0);
+    #[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
+    {
+        let prior: Vec<_> = nonzero.plateaus.iter().map(|(&key, plateau)| (key, plateau.sum)).collect();
+        assert!(
+            prior.iter().any(|(_, value)| *value != Approx(0)),
+            "a nonzero plateau must survive eviction"
+        );
+        nonzero.plateau_recompute_sums("nonzero-transfer control");
+        assert!(
+            prior
+                .iter()
+                .filter(|(_, value)| *value != Approx(0))
+                .all(|(key, _)| nonzero.plateaus[key].sum != Approx(0)),
+            "nonzero transfer left the armed plateau replay pending"
+        );
+    }
 }
 
 #[test]
