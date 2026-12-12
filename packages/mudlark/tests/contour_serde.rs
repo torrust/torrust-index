@@ -12,17 +12,17 @@
 //! | [`numeric_overlap_fields_do_not_decode_as_default_carrier`] | Former numeric fields cannot decode into the carrier-free result |
 //! | [`undefined_rounded_overlap_serializes_as_null`] | A provider result with undefined cross energy loses that value in JSON |
 
-use torrust_mudlark::testing::{GraphCreator, f64_default_config};
-use torrust_mudlark::{BasisEdge, ContourRange, ContourRangeEnergy, Endpoint, F64Overlap, GvGraph};
+use torrust_mudlark::testing::f64_default_config;
+use torrust_mudlark::{BasisEdge, ContourRange, ContourRangeEnergy, Endpoint, F64Overlap, GraphOwner};
 
-fn graph() -> GvGraph<f64, f64, 4> {
-    GraphCreator::new(f64_default_config())
-        .observe_n(2.0, 10.0, 10)
-        .observe_n(6.0, 8.0, 10)
-        .observe_n(10.0, 5.0, 10)
-        .observe_n(14.0, 3.0, 10)
-        .check_every(0)
-        .build()
+fn graph() -> GraphOwner<f64, f64, 4> {
+    let mut owner = GraphOwner::from_checked(f64_default_config());
+    for (coord, value) in [(2.0, 10.0), (6.0, 8.0), (10.0, 5.0), (14.0, 3.0)] {
+        for _ in 0..10 {
+            owner.observe(coord, value).expect("contour fixture observation");
+        }
+    }
+    owner
 }
 
 const fn bounds() -> (BasisEdge<f64>, BasisEdge<f64>) {
@@ -31,7 +31,8 @@ const fn bounds() -> (BasisEdge<f64>, BasisEdge<f64>) {
 
 #[test]
 fn numeric_overlap_fields_do_not_decode_as_default_carrier() {
-    let graph = graph();
+    let owner = graph();
+    let graph = owner.ready().expect("ready contour fixture");
     let (start, end) = bounds();
     let full = graph.contour_range(start, end).expect("full result");
     let energy = graph.contour_range_energy(start, end).expect("energy result");
@@ -56,7 +57,8 @@ fn numeric_overlap_fields_do_not_decode_as_default_carrier() {
 
 #[test]
 fn undefined_rounded_overlap_serializes_as_null() {
-    let mut graph = graph();
+    let mut owner = graph();
+    let graph = owner.ready().expect("ready contour fixture");
     let (start, end) = bounds();
     let finite_full = graph
         .contour_range_with_rounded(start, end, &F64Overlap)
@@ -73,7 +75,9 @@ fn undefined_rounded_overlap_serializes_as_null() {
     assert!(decoded_full.cross_plateau_energy.is_finite());
     assert!(decoded_energy.cross_plateau_energy.is_finite());
 
-    graph.decay(graph.g_root(), f64::INFINITY, 0.0);
+    let root = graph.g_root();
+    owner.decay(root, f64::INFINITY, 0.0).expect("infinite decay succeeds");
+    let graph = owner.ready().expect("ready after decay");
     let full = graph
         .contour_range_with_rounded(start, end, &F64Overlap)
         .expect("full rounded result");

@@ -138,7 +138,7 @@
 //! | Test | Focus |
 //! |------|-------|
 //! | [`decay_then_observe_still_works`] | observe succeeds after decay |
-//! | [`decay_on_budgeted_graph_preserves_node_count`] | decay does not trigger eviction (DC-024-3) |
+//! | [`decay_on_budgeted_graph_preserves_node_count`] | uniform integer decay of this workload restores no node, so maintenance removes none |
 //!
 //! ## Decay targeting a leaf
 //!
@@ -156,7 +156,7 @@
 //! | [`decay_infinite_selective_f64_sum_recomputation`] | root `sum` is ∞ after infinite selective decay |
 //! | [`decay_infinite_single_node_f64`] | single-node `∞` decay: `own` and `sum` both ∞ |
 
-use crate::graph::{Config, GvGraph};
+use crate::graph::GvGraph;
 use crate::invariants::assert_invariants;
 use crate::testing::{Plan, budget_config, decay_config, f64_default_config, run};
 use crate::traits::Inspectable;
@@ -164,14 +164,7 @@ use crate::traits::Inspectable;
 #[test]
 fn decay_refuses_unrepresentable_whole_total_before_write() {
     for q in [0.0, 0.5] {
-        let mut g = GvGraph::<u8, u8, 8>::new(Config {
-            split_threshold: 1,
-            depth_create: 1,
-            depth_evict: 2,
-            budget: None,
-            alpha_relax: 0.5,
-            bounded_eviction: true,
-        });
+        let mut g = crate::tests::checked_fixture::<u8, u8, 8>(1, 1, None);
         g.observe(0, 100u8);
         g.observe(128, 100u8);
         assert_eq!(g.total_sum(), 200);
@@ -654,10 +647,7 @@ fn decay_selective_subtree_leaves_other_half_unchanged() {
 
 #[test]
 fn decay_single_node_tree() {
-    let no_split = Config {
-        split_threshold: 1000,
-        ..decay_config()
-    };
+    let no_split = crate::tests::checked_config(1000, 3, None);
     let mut g: GvGraph<u64, u64, 4> = run(no_split, &Plan::new().observe(5, 100));
     assert_invariants(&g);
     assert_eq!(g.node_count(), 1);
@@ -670,10 +660,7 @@ fn decay_single_node_tree() {
 
 #[test]
 fn decay_single_node_selective() {
-    let no_split = Config {
-        split_threshold: 1000,
-        ..decay_config()
-    };
+    let no_split = crate::tests::checked_config(1000, 3, None);
     let mut g: GvGraph<u64, u64, 4> = run(no_split, &Plan::new().observe(5, 100));
     assert_invariants(&g);
 
@@ -747,10 +734,7 @@ fn decay_preserves_plateau_structure() {
 #[test]
 fn decay_selective_per_node_values_hand_computed() {
     // Build a small tree with known structure — high threshold prevents splits.
-    let no_split = Config {
-        split_threshold: 1000,
-        ..decay_config()
-    };
+    let no_split = crate::tests::checked_config(1000, 3, None);
     let mut g: GvGraph<u64, u64, 4> = run(no_split, &Plan::new().observe(5, 1000));
     assert_eq!(g.node_count(), 1);
     assert_invariants(&g);
@@ -968,7 +952,7 @@ fn decay_on_budgeted_graph_preserves_node_count() {
     assert_invariants(&g);
     let count_before = g.node_count();
 
-    // DC-024-3: decay must not trigger eviction.
+    // Uniform decay restores no node in this workload, so maintenance removes none.
     g.decay(g.g_root(), 0.5, 0.0);
     assert_eq!(g.node_count(), count_before, "decay should not change node count");
     assert_invariants(&g);
@@ -1026,15 +1010,7 @@ fn decay_selective_on_leaf_within_tree() {
 
 #[test]
 fn f32_amplification_and_zero_attenuation() {
-    let config = Config {
-        split_threshold: f32::MAX,
-        depth_create: 3,
-        depth_evict: 6,
-        budget: None,
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    };
-    let mut graph: GvGraph<u64, f32, 8> = GvGraph::new(config);
+    let mut graph: GvGraph<u64, f32, 8> = crate::tests::checked_fixture(f32::MAX, 3, None);
     let root = graph.g_root();
     graph.observe(1, f32::MAX);
     assert_eq!(graph.node_count(), 1);
@@ -1139,10 +1115,7 @@ fn decay_infinite_selective_f64_sum_recomputation() {
 #[test]
 fn decay_infinite_single_node_f64() {
     // Single node: depth_range = 0, so factor = ∞^1 = ∞.
-    let no_split = Config {
-        split_threshold: 1000.0,
-        ..f64_default_config()
-    };
+    let no_split = crate::tests::checked_config(1000.0, 3, None);
     let mut g: GvGraph<f64, f64, 4> = run(no_split, &Plan::new().observe(5.0, 100.0));
     assert_eq!(g.node_count(), 1);
 

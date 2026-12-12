@@ -66,13 +66,13 @@
 //! | Test | Focus |
 //! |------|-------|
 //! | [`plan_serializes_and_deserializes`] | JSON round-trip produces identical graph (feature = "serde") |
-//! | [`invariants_hold_at_every_step`] | `run_checked` validates invariants after every observation |
-//! | [`depth_gates_unchanged_without_budget`] | `D_create`, `D_evict`, soft limit stay at initial values |
+//! | [`invariants_hold_at_every_step`] | checked example validates invariants after every observation |
+//! | [`creation_depth_stays_fixed`] | checked creation depth remains fixed without a ceiling |
 
 use crate::graph::GvGraph;
 use crate::handle::VSlotPointer;
 use crate::invariants::assert_invariants;
-use crate::testing::{Plan, run, run_checked, worked_example_config};
+use crate::testing::Plan;
 use crate::tests::init_tracing;
 use crate::vnode::VKind;
 use crate::vtree::v_depth;
@@ -90,6 +90,16 @@ fn step2_plan() -> Plan<u64, u64> {
 /// Build the plan for steps 1–3.
 fn step3_plan() -> Plan<u64, u64> {
     step2_plan().observe(6, 8)
+}
+
+/// Replay the fixed worked example under checked construction.
+fn build_example(plan: &Plan<u64, u64>) -> GvGraph<u64, u64, 3> {
+    let mut graph: GvGraph<u64, u64, 3> = crate::tests::checked_fixture(5, 3, None);
+    for &(coord, delta) in &plan.observations {
+        graph.observe(coord, delta);
+        assert_invariants(&graph);
+    }
+    graph
 }
 
 /// Return the child count of a V-structural node (0 for entries).
@@ -115,7 +125,7 @@ fn assert_terminal(graph: &GvGraph<u64, u64, 3>, v_id: VSlotPointer, expected: b
 #[test]
 fn step1_g_tree_structure() {
     let _t = init_tracing();
-    let g = run::<u64, u64, 3>(worked_example_config(), &step1_plan());
+    let g = build_example(&step1_plan());
 
     let root = g.gnodes().get(g.g_root().index());
     assert_eq!(root.own_value(), 10, "root.own_value() after observe(3,10)");
@@ -137,7 +147,7 @@ fn step1_g_tree_structure() {
 #[test]
 fn step1_v_tree_structure() {
     let _t = init_tracing();
-    let g = run::<u64, u64, 3>(worked_example_config(), &step1_plan());
+    let g = build_example(&step1_plan());
 
     // V-root is a structural 2-node (SR).
     let sr = g.v_root().expect("v_root should exist");
@@ -164,7 +174,7 @@ fn step1_v_tree_structure() {
 #[test]
 fn step1_node_count_and_violations() {
     let _t = init_tracing();
-    let g = run::<u64, u64, 3>(worked_example_config(), &step1_plan());
+    let g = build_example(&step1_plan());
     assert_eq!(g.node_count(), 3, "root + 2 children");
     assert!(!g.has_pending_violations(), "no violations after step 1");
     assert_invariants(&g);
@@ -175,7 +185,7 @@ fn step1_node_count_and_violations() {
 #[test]
 fn step2_g_tree_structure() {
     let _t = init_tracing();
-    let g = run::<u64, u64, 3>(worked_example_config(), &step2_plan());
+    let g = build_example(&step2_plan());
 
     let root = g.gnodes().get(g.g_root().index());
     assert_eq!(root.own_value(), 10);
@@ -203,7 +213,7 @@ fn step2_g_tree_structure() {
 #[test]
 fn step2_v_tree_after_skip_promote() {
     let _t = init_tracing();
-    let g = run::<u64, u64, 3>(worked_example_config(), &step2_plan());
+    let g = build_example(&step2_plan());
 
     // SR is now a 3-node (absorbed L and m₁ after skip-promote).
     let sr = g.v_root().unwrap();
@@ -244,7 +254,7 @@ fn step2_v_tree_after_skip_promote() {
 #[test]
 fn step2_node_count_and_violations() {
     let _t = init_tracing();
-    let g = run::<u64, u64, 3>(worked_example_config(), &step2_plan());
+    let g = build_example(&step2_plan());
     assert_eq!(g.node_count(), 5, "root + L + R + LL + LR");
     assert!(!g.has_pending_violations(), "violations drained by rebalance");
     assert_invariants(&g);
@@ -255,7 +265,7 @@ fn step2_node_count_and_violations() {
 #[test]
 fn step3_g_tree_structure() {
     let _t = init_tracing();
-    let g = run::<u64, u64, 3>(worked_example_config(), &step3_plan());
+    let g = build_example(&step3_plan());
 
     let root = g.gnodes().get(g.g_root().index());
     assert_eq!(root.own_value(), 10);
@@ -277,7 +287,7 @@ fn step3_g_tree_structure() {
 #[test]
 fn step3_v_tree_uncle_shield() {
     let _t = init_tracing();
-    let g = run::<u64, u64, 3>(worked_example_config(), &step3_plan());
+    let g = build_example(&step3_plan());
 
     // SR still a 3-node, intensity updated to 33.
     let sr = g.v_root().unwrap();
@@ -317,7 +327,7 @@ fn step3_v_tree_uncle_shield() {
 #[test]
 fn step3_final_node_count() {
     let _t = init_tracing();
-    let g = run::<u64, u64, 3>(worked_example_config(), &step3_plan());
+    let g = build_example(&step3_plan());
     assert_eq!(g.node_count(), 7, "root + L + R + LL + LR + RL + RR");
     assert!(!g.has_pending_violations());
     assert_invariants(&g);
@@ -328,7 +338,7 @@ fn step3_final_node_count() {
 #[test]
 fn worked_example_full_sequence() {
     let _t = init_tracing();
-    let g = run::<u64, u64, 3>(worked_example_config(), &step3_plan());
+    let g = build_example(&step3_plan());
 
     // Aggregate outcomes (public API + internal cross-check).
     assert_eq!(g.total_sum(), 33);
@@ -367,10 +377,9 @@ fn worked_example_full_sequence() {
 fn energy_conserved_at_every_step() {
     let _t = init_tracing();
     let plan = step3_plan();
-    let cfg = worked_example_config();
 
     // Check after each observation via the public total_sum() API.
-    let mut g = GvGraph::<u64, u64, 3>::new(cfg);
+    let mut g: GvGraph<u64, u64, 3> = crate::tests::checked_fixture(5, 3, None);
     let mut total: u64 = 0;
     for &(coord, delta) in &plan.observations {
         total += delta;
@@ -387,7 +396,7 @@ fn step4_routing_into_deep_subtree() {
     let _t = init_tracing();
     // After steps 1–3, observe into the deepest terminal (LL=[0,2)).
     let plan = step3_plan().observe(1, 4);
-    let g = run::<u64, u64, 3>(worked_example_config(), &plan);
+    let g = build_example(&plan);
 
     // LL.entry should have intensity=4, still terminal, still at depth 3.
     let left_id = g.gnodes().get(g.g_root().index()).left.unwrap();
@@ -410,7 +419,7 @@ fn step4_split_into_atomic_interval() {
     // LL.entry is at v_depth=3, D_create=3, so depth gate passes (3 > 3 is false).
     // After split: LL has children [0,1) and [1,2) — atomic for u64.
     let plan = step3_plan().observe(1, 6);
-    let g = run::<u64, u64, 3>(worked_example_config(), &plan);
+    let g = build_example(&plan);
 
     let left_id = g.gnodes().get(g.g_root().index()).left.unwrap();
     let left_left_id = g.gnodes().get(left_id.index()).left.unwrap();
@@ -433,7 +442,7 @@ fn step4_split_into_atomic_interval() {
 fn step4_v_tree_after_atomic_split() {
     let _t = init_tracing();
     let plan = step3_plan().observe(1, 6);
-    let g = run::<u64, u64, 3>(worked_example_config(), &plan);
+    let g = build_example(&plan);
 
     // LL.entry: frozen (split occurred), intensity 6.
     let left_id = g.gnodes().get(g.g_root().index()).left.unwrap();
@@ -468,8 +477,8 @@ fn plan_serializes_and_deserializes() {
     assert_eq!(plan, restored);
 
     // Execute both and verify identical outcome.
-    let g1 = run::<u64, u64, 3>(worked_example_config(), &plan);
-    let g2 = run::<u64, u64, 3>(worked_example_config(), &restored);
+    let g1 = build_example(&plan);
+    let g2 = build_example(&restored);
     assert_eq!(g1.node_count(), g2.node_count());
     assert_eq!(g1.total_sum(), g2.total_sum());
 }
@@ -480,17 +489,16 @@ fn plan_serializes_and_deserializes() {
 fn invariants_hold_at_every_step() {
     let _t = init_tracing();
     let plan = step3_plan();
-    let g = run_checked::<u64, u64, 3>(worked_example_config(), &plan, 1);
+    let g = build_example(&plan);
     assert_invariants(&g);
 }
 
 // ── Expanded: depth gates remain static without budget ──────────
 
 #[test]
-fn depth_gates_unchanged_without_budget() {
+fn creation_depth_stays_fixed() {
     let _t = init_tracing();
-    let g = run::<u64, u64, 3>(worked_example_config(), &step3_plan());
-    assert_eq!(g.depth_evict(), 6, "D_evict should stay at initial");
-    assert_eq!(g.depth_create(), 3, "D_create should stay at initial");
-    assert_eq!(g.soft_limit(), None, "no soft limit without budget");
+    let g = build_example(&step3_plan());
+    assert_eq!(g.live_depth_create, 3);
+    assert_eq!(g.committed_limits.effective(), None);
 }

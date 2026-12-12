@@ -60,23 +60,21 @@
 //! |------|-------|
 //! | [`terminal_count_adversarial_zigzag`] | valid under adversarial zigzag pattern |
 
-use torrust_mudlark::GvGraph;
+use torrust_mudlark::PolicyLimit;
 use torrust_mudlark::invariants::assert_invariants;
-use torrust_mudlark::testing::{
-    Plan, budget_config, default_config, evictable_config, no_split_config, plan_adversarial, plan_evictable, run, run_checked,
-};
+use torrust_mudlark::testing::{Plan, budget_config, default_config, plan_adversarial, plan_evictable, run_checked};
 
 mod support;
-use support::init_tracing;
+use support::{checked_owner, init_tracing, ready};
 
 // ── Fresh graph ─────────────────────────────────────────────────
 
 #[test]
 fn terminal_count_initial() {
     let _t = init_tracing();
-    let g: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
-    assert_eq!(g.terminal_count(), 1);
-    assert_invariants(&g);
+    let g = checked_owner::<u64, u64, 8>(5, 3, None);
+    assert_eq!(ready(&g).terminal_count(), 1);
+    assert_invariants(ready(&g));
 }
 
 // ── Growth via splits ───────────────────────────────────────────
@@ -84,57 +82,57 @@ fn terminal_count_initial() {
 #[test]
 fn terminal_count_after_bootstrap_split() {
     let _t = init_tracing();
-    let mut g: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
+    let mut g = checked_owner::<u64, u64, 8>(5, 3, None);
     // Trigger bootstrap split (root terminal → 2 children).
-    g.observe(0u64, 6u64);
-    assert_invariants(&g);
+    g.observe(0u64, 6u64).expect("observation succeeds");
+    assert_invariants(ready(&g));
     // Root splits: +2 terminals, −1 parent = net +1 → 2 terminals.
-    assert_eq!(g.terminal_count(), 2);
+    assert_eq!(ready(&g).terminal_count(), 2);
 }
 
 #[test]
 fn terminal_count_after_catalytic_split() {
     let _t = init_tracing();
-    let mut g: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
+    let mut g = checked_owner::<u64, u64, 8>(5, 3, None);
     // Bootstrap split.
-    g.observe(0u64, 6u64);
-    assert_invariants(&g);
-    assert_eq!(g.terminal_count(), 2);
+    g.observe(0u64, 6u64).expect("observation succeeds");
+    assert_invariants(ready(&g));
+    assert_eq!(ready(&g).terminal_count(), 2);
     // Catalytic split on one of the children.
-    g.observe(0u64, 6u64);
-    assert_invariants(&g);
-    assert_eq!(g.terminal_count(), 3);
+    g.observe(0u64, 6u64).expect("observation succeeds");
+    assert_invariants(ready(&g));
+    assert_eq!(ready(&g).terminal_count(), 3);
 }
 
 #[test]
 fn terminal_count_stays_one_under_no_split() {
     let _t = init_tracing();
     // θ=100 prevents any split for modest observations.
-    let mut g: GvGraph<u64, u64, 8> = GvGraph::new(no_split_config());
+    let mut g = checked_owner::<u64, u64, 8>(100, 3, None);
     for i in 0..20u64 {
-        g.observe(i % 8, 3u64);
+        g.observe(i % 8, 3u64).expect("observation succeeds");
     }
-    assert_eq!(g.terminal_count(), 1, "high threshold should prevent splits");
-    assert_eq!(g.node_count(), 1);
-    assert_invariants(&g);
+    assert_eq!(ready(&g).terminal_count(), 1, "high threshold should prevent splits");
+    assert_eq!(ready(&g).node_count(), 1);
+    assert_invariants(ready(&g));
 }
 
 #[test]
 fn terminal_count_monotone_without_eviction() {
     let _t = init_tracing();
     // Without budget or eviction, terminal_count can only grow.
-    let mut g: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
-    let mut prev = g.terminal_count();
+    let mut g = checked_owner::<u64, u64, 8>(5, 3, None);
+    let mut prev = ready(&g).terminal_count();
     for i in 0..40u64 {
-        g.observe(i % 16, 5u64);
-        let cur = g.terminal_count();
+        g.observe(i % 16, 5u64).expect("observation succeeds");
+        let cur = ready(&g).terminal_count();
         assert!(
             cur >= prev,
             "terminal_count must be monotone without eviction: {prev} → {cur}"
         );
         prev = cur;
     }
-    assert_invariants(&g);
+    assert_invariants(ready(&g));
 }
 
 #[test]
@@ -166,14 +164,20 @@ fn terminal_count_many_splits_via_run_checked() {
 #[test]
 fn terminal_count_after_eviction() {
     let _t = init_tracing();
-    let mut g = run::<u64, u64, 8>(evictable_config(), &plan_evictable());
-    assert_invariants(&g);
-    let tc_before = g.terminal_count();
-    let evicted = g.check_evictions();
-    assert_invariants(&g);
-    if evicted > 0 {
+    let mut g = checked_owner::<u64, u64, 8>(5, 3, None);
+    for &(coord, delta) in &plan_evictable().observations {
+        g.observe(coord, delta).expect("observation succeeds");
+    }
+    assert_invariants(ready(&g));
+    let tc_before = ready(&g).terminal_count();
+    let removed = g
+        .set_policy_limit(Some(PolicyLimit::new(3).expect("positive target")))
+        .expect("contraction succeeds")
+        .removed;
+    assert_invariants(ready(&g));
+    if removed > 0 {
         assert!(
-            g.terminal_count() <= tc_before,
+            ready(&g).terminal_count() <= tc_before,
             "terminal_count should not increase after eviction"
         );
     }
@@ -182,19 +186,24 @@ fn terminal_count_after_eviction() {
 #[test]
 fn terminal_count_multiple_eviction_rounds() {
     let _t = init_tracing();
-    let mut g = run::<u64, u64, 8>(evictable_config(), &plan_evictable());
-    assert_invariants(&g);
+    let mut g = checked_owner::<u64, u64, 8>(5, 3, None);
+    for &(coord, delta) in &plan_evictable().observations {
+        g.observe(coord, delta).expect("observation succeeds");
+    }
+    assert_invariants(ready(&g));
+    g.set_policy_limit(Some(PolicyLimit::new(3).expect("positive target")))
+        .expect("contraction succeeds");
     // Run several eviction rounds until convergence.
     for _ in 0..5 {
-        let evicted = g.check_evictions();
-        assert_invariants(&g);
+        let evicted = g.maintain().expect("maintenance succeeds");
+        assert_invariants(ready(&g));
         if evicted == 0 {
             break;
         }
     }
     // After convergence, terminal_count must still be valid.
-    assert!(g.terminal_count() >= 1, "must have at least the root");
-    assert!(g.terminal_count() <= g.node_count());
+    assert!(ready(&g).terminal_count() >= 1, "must have at least the root");
+    assert!(ready(&g).terminal_count() <= ready(&g).node_count());
 }
 
 // ── Budget ──────────────────────────────────────────────────────
@@ -214,11 +223,11 @@ fn terminal_count_budget_constrained() {
 #[test]
 fn terminal_count_cross_type_u32() {
     let _t = init_tracing();
-    let mut g: GvGraph<u32, u64, 8> = GvGraph::new(default_config());
-    assert_eq!(g.terminal_count(), 1);
-    g.observe(0u32, 6u64);
-    assert_invariants(&g);
-    assert_eq!(g.terminal_count(), 2);
+    let mut g = checked_owner::<u32, u64, 8>(5, 3, None);
+    assert_eq!(ready(&g).terminal_count(), 1);
+    g.observe(0u32, 6u64).expect("observation succeeds");
+    assert_invariants(ready(&g));
+    assert_eq!(ready(&g).terminal_count(), 2);
 }
 
 // ── Stress / adversarial ────────────────────────────────────────

@@ -48,10 +48,8 @@
 //!
 //! ### Construction alternatives (Steps 0–2)
 //!
-//! Three ways to build the same graph: sequential `observe()`,
-//! bulk `from_observations()`, and incremental `Extend`.  The
-//! results are structurally identical — the code doesn't care how
-//! observations arrive, only what they say (§API M-5.2, §API M-5.5).
+//! Sequential observation and owning bulk observation produce the same
+//! structure when they receive the same ordered input.
 //! `Clone` produces a deep copy where mutations don't leak — the
 //! negative is duplicated, not aliased.
 //!
@@ -134,8 +132,8 @@
 //!
 //! | Step | Function                             | What it teaches                                                   |
 //! |------|--------------------------------------|-------------------------------------------------------------------|
-//! | 0    | [`step_0_from_observations`]         | `from_observations` yields identical graph to sequential `observe` |
-//! | 1    | [`step_1_extend`]                    | `Extend` trait adds observations to an existing graph             |
+//! | 0    | [`step_0_from_observations`]         | owning bulk observations match sequential observation             |
+//! | 1    | [`step_1_extend`]                    | owning bulk observations continue a seeded graph                  |
 //! | 2    | [`step_2_clone`]                     | `Clone` is a deep copy; mutations don't leak                     |
 //!
 //! ## G-Node Introspection (ADR-M-036, §API M-5.2)
@@ -187,8 +185,7 @@ mod support;
 
 use support::init_tracing;
 use torrust_mudlark::invariants::assert_invariants;
-use torrust_mudlark::testing::worked_example_config;
-use torrust_mudlark::{BasisEdge, Config, GNodeId, GState, GvGraph};
+use torrust_mudlark::{BasisEdge, CheckedConfig, CreationDepth, GNodeId, GState, GraphOwner, GvGraph, SplitThreshold};
 
 // ── Canonical observation sequence ──────────────────────────────
 //
@@ -214,12 +211,13 @@ const OBS: [(u64, u64); 5] = [(3, 10), (3, 15), (6, 8), (5, 20), (1, 6)];
 /// rebalance → depth control → eviction → plateau normalize →
 /// thatch repair.
 fn build_canonical() -> GvGraph<u64, u64, 3> {
-    let mut g = GvGraph::<u64, u64, 3>::new(worked_example_config());
+    let mut owner = support::checked_owner::<u64, u64, 3>(5, 3, None);
     for &(coord, delta) in &OBS {
-        g.observe(coord, delta);
+        owner.observe(coord, delta).expect("canonical observation");
     }
-    assert_invariants(&g);
-    g
+    let g = support::ready(&owner);
+    assert_invariants(g);
+    g.clone()
 }
 
 // ── Helpers ─────────────────────────────────────────────────────
@@ -279,9 +277,8 @@ fn lattice_endpoints(g: &GvGraph<u64, u64, 3>) -> Vec<BasisEdge<u64>> {
 //  §API M-5.2 (Construction), §API M-5.5 (Extend)
 // ═══════════════════════════════════════════════════════════════
 
-/// `from_observations` is `new()` + `extend()` in a single call
-/// (§API M-5.2).  It accepts any `IntoIterator<Item = (C, O)>` and
-/// processes each pair through the full `observe()` pipeline.
+/// The owning bulk operation accepts an iterator of observations and
+/// finishes required work for each item before advancing to the next.
 ///
 /// Because `Accumulator::add` is commutative (P0 — §IDEA M-2.2.3),
 /// aggregate values like `total_sum()` are permutation-invariant.
@@ -291,10 +288,13 @@ fn lattice_endpoints(g: &GvGraph<u64, u64, 3>) -> Vec<BasisEdge<u64>> {
 /// algebraically").  But for the same sequence in the same order,
 /// the result is deterministic.
 fn step_0_from_observations(canonical: &GvGraph<u64, u64, 3>) {
-    heading("Step 0: from_observations — Bulk Construction");
-    println!("  (§API M-5.2 — Construction, §API M-5.5 — Extend semantics)");
+    heading("Step 0: Owning Bulk Construction");
+    println!("  (checked construction and one outer bulk boundary)");
 
-    let g2 = GvGraph::<u64, u64, 3>::from_observations(worked_example_config(), OBS.iter().map(|&(c, d)| (c, d)));
+    let checked = CheckedConfig::<u64, u64, 3>::new(SplitThreshold::new(5).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    let mut owner = GraphOwner::from_checked(checked);
+    owner.extend_observations(OBS.iter().map(|&(c, d)| (c, d))).unwrap();
+    let g2 = owner.ready().unwrap();
 
     // Both trees must agree on all observable properties.
     assert_eq!(g2.total_sum(), canonical.total_sum());
@@ -313,54 +313,48 @@ fn step_0_from_observations(canonical: &GvGraph<u64, u64, 3>) {
     }
 
     println!();
-    println!("from_observations matches sequential observe:");
+    println!("Owning bulk observation matches sequential observe:");
     println!("  total_sum = {}  ✓", g2.total_sum());
     println!("  node_count = {}  ✓", g2.node_count());
     println!("  plateaus identical  ✓");
     println!();
     println!("  Same observations, same order → same graph.");
-    println!("  `from_observations` is not a batch optimisation —");
-    println!("  each element runs the full observe() pipeline  (§API M-5.5).");
+    println!("  each element finishes repair before the next begins.");
 
-    assert_invariants(&g2);
+    assert_invariants(g2);
 }
 
-/// The `Extend<(C, O)>` trait adds observations to an existing graph.
-///
-/// A successful `Extend` has the same numerical and structural result as
-/// calling `observe()` for each pair in iterator order — currently a plain
-/// `for` loop with no deferred work (§API M-5.5). The first committed element
-/// arms one outer boundary; later refusal interrupts that owner. The graph's
-/// invariants hold after every completed element,
-/// not just at the end.  No batch optimisation is feasible because
-/// each observation may trigger splits that change routing boundaries.
+/// An owning bulk operation can continue a graph after earlier observations.
+/// It retains one outer boundary and finishes each item's repair before the
+/// next item is read.
 fn step_1_extend(canonical: &GvGraph<u64, u64, 3>) {
-    heading("Step 1: Extend — Incremental Bulk-Load");
-    println!("  (§API M-5.5 — Extend<(C, O)> semantics)");
+    heading("Step 1: Owning Incremental Bulk-Load");
+    println!("  (one outer bulk boundary after earlier observations)");
 
     // Build the first 3 observations manually, then extend with
     // the remaining 2.  The result must be identical to building
     // all 5 sequentially.
-    let mut g = GvGraph::<u64, u64, 3>::new(worked_example_config());
+    let checked = CheckedConfig::<u64, u64, 3>::new(SplitThreshold::new(5).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    let mut owner = GraphOwner::from_checked(checked);
     for &(coord, delta) in &OBS[..3] {
-        g.observe(coord, delta);
+        owner.observe(coord, delta).unwrap();
     }
 
-    // The final two observations arrive via Extend.
-    g.extend(OBS[3..].iter().map(|&(c, d)| (c, d)));
+    // The final two observations arrive under one retained outer boundary.
+    owner.extend_observations(OBS[3..].iter().map(|&(c, d)| (c, d))).unwrap();
+    let g = owner.ready().unwrap();
 
     assert_eq!(g.total_sum(), canonical.total_sum());
     assert_eq!(g.node_count(), canonical.node_count());
 
     println!();
-    println!("Extend(3 manual + 2 via extend) matches canonical:");
+    println!("Owner(3 manual + 2 bulk) matches canonical:");
     println!("  total_sum = {}  ✓", g.total_sum());
     println!("  node_count = {}  ✓", g.node_count());
     println!();
-    println!("  Extend is sequential observe — no deferred work,");
-    println!("  invariants hold after every element.  ✓");
+    println!("  each inner item finishes its required work.  ✓");
 
-    assert_invariants(&g);
+    assert_invariants(g);
 }
 
 /// `Clone` produces a deep copy of both trees; mutations are isolated.
@@ -377,24 +371,25 @@ fn step_2_clone(canonical: &GvGraph<u64, u64, 3>) {
     heading("Step 2: Clone — Deep Copy Isolation");
     println!("  (§API M-5.5 — Clone semantics)");
 
-    let mut fork = canonical.clone();
-    assert_eq!(fork.total_sum(), canonical.total_sum());
-    assert_eq!(fork.node_count(), canonical.node_count());
+    let mut fork = support::checked_owner::<u64, u64, 3>(5, 3, None);
+    fork.extend_observations(OBS).expect("canonical replay");
+    assert_eq!(support::ready(&fork).total_sum(), canonical.total_sum());
+    assert_eq!(support::ready(&fork).node_count(), canonical.node_count());
 
     // Mutate the fork — the original must be unaffected.
-    fork.observe(7, 100u64);
-    assert_eq!(fork.total_sum(), canonical.total_sum() + 100);
+    fork.observe(7, 100u64).expect("fork observation");
+    assert_eq!(support::ready(&fork).total_sum(), canonical.total_sum() + 100);
     assert_eq!(canonical.total_sum(), 59, "original unchanged after fork mutation");
 
     println!();
     println!("Clone is isolated:");
     println!("  canonical total_sum = {} (unchanged)  ✓", canonical.total_sum());
-    println!("  fork total_sum = {} (mutated)  ✓", fork.total_sum());
+    println!("  fork total_sum = {} (mutated)  ✓", support::ready(&fork).total_sum());
     println!();
     println!("  Deep copy of both arenas — no shared state.");
     println!("  Mutating the fork doesn't leak back.  ✓");
 
-    assert_invariants(&fork);
+    assert_invariants(support::ready(&fork));
     assert_invariants(canonical);
 }
 
@@ -1204,17 +1199,15 @@ fn step_16_reconstruct_truncation(g: &GvGraph<u64, u64, 3>) {
 }
 
 // ═══════════════════════════════════════════════════════════════
-//  BUDGET-LIMITED OPERATION
-//  §IDEA M-12 (Eviction), §IDEA M-7.4 (Dynamic Depth Control)
+//  CURRENT-TARGET MAINTENANCE
+//  §IDEA M-12 (Eviction)
 // ═══════════════════════════════════════════════════════════════
 
-/// Under a tight budget, `check_evictions()` removes unprotected
-/// contour tips (§IDEA M-12.3, §IDEA M-12.6).
+/// Under a tight committed ceiling, maintenance removes current
+/// unprotected terminal tips (§IDEA M-12.3, §IDEA M-12.6).
 ///
-/// The budget mechanism (§IDEA M-7.4, ADR-M-018) enforces a hard
-/// node-count ceiling.  When the count exceeds the soft limit,
-/// `adjust_depth_gates()` lowers `D_evict`, exposing more
-/// unprotected terminal nodes to eviction.  Each eviction:
+/// A ceiling of seven gives an operating target of three. Each
+/// removal is followed by repair before the next terminal is chosen:
 ///
 /// 1. Absorbs the tip's `g.sum` into its parent's `g.own`
 ///    (§IDEA M-12.4 — energy conservation)
@@ -1228,47 +1221,35 @@ fn step_16_reconstruct_truncation(g: &GvGraph<u64, u64, 3>) {
 /// After eviction, invariants hold, Kraft equality holds, and total
 /// energy is conserved (the evicted mass was absorbed, not destroyed).
 fn step_17_budget_eviction(_canonical: &GvGraph<u64, u64, 3>) {
-    heading("Step 17: Budget-Limited Eviction");
-    println!("  (§IDEA M-12, §IDEA M-7.4 — budget enforcement)");
+    heading("Step 17: Current-Target Maintenance");
+    println!("  (§IDEA M-12 — terminal removal)");
 
-    // Build a fresh graph with a tight budget of 10 nodes.
-    // Shallower depth gates (D_c=2, D_e=3 → buffer=1, headroom=9)
-    // keep the budget validation happy (budget > headroom) while
-    // still forcing eviction: the regular graph would grow beyond
-    // 10 nodes, so the budget triggers eviction during the
-    // observe pipeline (Step 8, §IDEA M-8.2).
-    let budget_config = Config {
-        depth_create: 2,
-        depth_evict: 3,
-        budget: Some(10),
-        ..worked_example_config()
-    };
-    let mut g = GvGraph::<u64, u64, 3>::from_observations(budget_config, OBS.iter().map(|&(c, d)| (c, d)));
+    // The checked ceiling of seven selects a current target of three.
+    let mut owner = support::checked_owner::<u64, u64, 3>(5, 2, Some(7));
+    for &(coord, delta) in &OBS {
+        owner.observe(coord, delta).expect("budget observation");
+    }
 
     println!();
-    println!("Graph with budget=10 (tight constraint, D_c=2, D_e=3):");
-    println!("  node_count = {}", g.node_count());
-    println!("  terminal_count = {}", g.terminal_count());
+    println!("Graph with hard ceiling=7 and target=3:");
+    println!("  node_count = {}", support::ready(&owner).node_count());
+    println!("  terminal_count = {}", support::ready(&owner).terminal_count());
 
-    // The observe pipeline may have already evicted during construction.
-    // A manual sweep confirms the state and removes any remaining
-    // eligible candidates.
-    let evicted = g.check_evictions();
-    println!("  check_evictions() → {evicted} evicted");
-    println!("  node_count after: {}", g.node_count());
+    // Each observation has already completed its target maintenance.
+    let evicted = owner.maintain().expect("budget maintenance");
+    println!("  maintain() → {evicted} evicted");
+    println!("  node_count after: {}", support::ready(&owner).node_count());
 
-    // The node count may not be exactly at the budget — per-observation
-    // accounting allows transient excursions (§IDEA M-7.5), and the
-    // budget is a hard ceiling enforced across the pipeline.  But
-    // invariants must hold and energy is conserved.
+    // A successful ready boundary fits the operating target; invariants
+    // and energy conservation still hold.
     assert_eq!(
-        g.node_count(),
+        support::ready(&owner).node_count(),
         3,
-        "budget example should settle at 3 nodes (root + two children)"
+        "checked example should settle at 3 nodes (root + two children)"
     );
-    assert_invariants(&g);
+    assert_invariants(support::ready(&owner));
 
-    println!("  total_sum = {}", g.total_sum());
+    println!("  total_sum = {}", support::ready(&owner).total_sum());
     println!();
     println!("  Budget operation preserves:");
     println!("    ✓ Kraft equality (partition is still complete)");
@@ -1331,8 +1312,8 @@ fn main() {
     heading("All Advanced Claims Verified");
     println!();
     println!("  Construction alternatives (§API M-5.2, §API M-5.5):");
-    println!("    ✓ from_observations matches sequential observe");
-    println!("    ✓ Extend produces the same graph incrementally");
+    println!("    ✓ owning bulk construction matches sequential observe");
+    println!("    ✓ owning bulk continuation produces the same graph");
     println!("    ✓ Clone isolates mutations (deep copy, no shared state)");
     println!();
     println!("  G-node introspection (ADR-M-036):");

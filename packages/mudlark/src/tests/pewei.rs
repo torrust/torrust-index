@@ -295,7 +295,7 @@ fn unsigned_image_total_refuses_overflow() {
 
 #[test]
 fn full_width_image_validates_and_reconstructs_to_above_max() {
-    let mut graph: crate::GvGraph<u8, u64, 8> = crate::GvGraph::new(default_config());
+    let mut graph: crate::GvGraph<u8, u64, 8> = crate::tests::checked_fixture(5, 3, None);
     graph.observe(u8::MAX, 10u64);
     let image = graph.extract();
     image.validate().expect("extracted geometry is valid");
@@ -354,7 +354,7 @@ fn full_width_invisible_half_carries_child_depth() {
 
 #[test]
 fn reconstruction_refuses_invalid_geometry() {
-    let graph: crate::GvGraph<u8, u64, 8> = crate::GvGraph::new(default_config());
+    let graph: crate::GvGraph<u8, u64, 8> = crate::tests::checked_fixture(5, 3, None);
     let mut image = graph.extract();
     image.geometry_version = 1;
     assert!(image.validate().is_err());
@@ -363,7 +363,7 @@ fn reconstruction_refuses_invalid_geometry() {
 
 #[test]
 fn image_validation_rejects_misaligned_start_and_end() {
-    let graph: crate::GvGraph<u8, u64, 8> = crate::GvGraph::new(default_config());
+    let graph: crate::GvGraph<u8, u64, 8> = crate::tests::checked_fixture(5, 3, None);
     let original = graph.extract();
     let mut shifted = original.clone();
     shifted.layers[0].terminals[0].start = 1;
@@ -373,7 +373,7 @@ fn image_validation_rejects_misaligned_start_and_end() {
     shortened.layers[0].terminals[0].end = crate::Endpoint::Value(u8::MAX);
     assert!(shortened.validate().is_err());
 
-    let float_graph: crate::GvGraph<f64, u64, 8> = crate::GvGraph::new(default_config());
+    let float_graph: crate::GvGraph<f64, u64, 8> = crate::tests::checked_fixture(5, 3, None);
     let mut negative_zero = float_graph.extract();
     negative_zero.layers[0].terminals[0].start = -0.0;
     assert!(negative_zero.validate().is_err());
@@ -416,9 +416,7 @@ fn non_dyadic_float_energy_validates_and_reconstructs() {
     rounded.validate().expect("rounded subtraction remains valid");
     assert_eq!(rounded.reconstruct(1).len(), 2);
 
-    let mut config = crate::testing::f64_default_config();
-    config.split_threshold = 0.1;
-    let mut graph: crate::GvGraph<u8, f64, 8> = crate::GvGraph::new(config);
+    let mut graph: crate::GvGraph<u8, f64, 8> = crate::tests::checked_fixture(0.1, 3, None);
     for (coord, weight) in [(0, 0.7), (128, 0.1)] {
         graph.observe(coord, weight);
     }
@@ -432,7 +430,7 @@ fn non_dyadic_float_energy_validates_and_reconstructs() {
 
 #[test]
 fn image_validation_rejects_entry_inside_terminal() {
-    let graph: crate::GvGraph<u8, u64, 8> = crate::GvGraph::new(default_config());
+    let graph: crate::GvGraph<u8, u64, 8> = crate::tests::checked_fixture(5, 3, None);
     let mut image = graph.extract();
     image.layers.push(Layer {
         transitions: vec![],
@@ -456,7 +454,7 @@ fn image_validation_rejects_underfunded_visible_child() {
 
 #[test]
 fn image_validation_rejects_malformed_cell_combinations() {
-    let graph: crate::GvGraph<u8, u64, 8> = crate::GvGraph::new(default_config());
+    let graph: crate::GvGraph<u8, u64, 8> = crate::tests::checked_fixture(5, 3, None);
     let original = graph.extract();
     for (start, depth, end, reason) in [
         (1, 0, crate::Endpoint::AboveMax, "misaligned cell or incorrect end"),
@@ -491,7 +489,7 @@ fn image_validation_rejects_malformed_cell_combinations() {
 #[cfg(feature = "serde")]
 #[test]
 fn image_deserialization_refuses_missing_and_old_geometry_version() {
-    let graph: crate::GvGraph<u8, u64, 8> = crate::GvGraph::new(default_config());
+    let graph: crate::GvGraph<u8, u64, 8> = crate::tests::checked_fixture(5, 3, None);
     let image = graph.extract();
     let encoded = serde_json::to_value(&image).expect("serialize image");
     let decoded: Pewei<u8, u64> = serde_json::from_value(encoded.clone()).expect("version 2 image");
@@ -520,7 +518,7 @@ fn host_envelope_example_dispatches_before_positional_payload() {
         serde_json::from_value(payload.clone()).map_err(|_| "invalid payload")
     }
 
-    let graph: crate::GvGraph<u8, u64, 8> = crate::GvGraph::new(default_config());
+    let graph: crate::GvGraph<u8, u64, 8> = crate::tests::checked_fixture(5, 3, None);
     let image = graph.extract();
     let payload = serde_json::to_value(&image).expect("serialize image");
     let current = serde_json::json!({"format": 2, "payload": payload});
@@ -1568,13 +1566,13 @@ fn reconstruct_output_sorted_by_start() {
 /// intensities sum to `total_sum()` (energy conservation).
 #[test]
 fn reconstruct_from_graph_energy_conservation() {
-    let g = GraphCreator::new(low_threshold_config())
+    let g = GraphCreator::<_, _, 8>::new(low_threshold_config())
         .observe(42, 10u64)
         .observe(200, 5u64)
         .observe(42, 20u64)
         .observe(100, 15u64)
         .check_every(1)
-        .build::<8>();
+        .build();
 
     let total = g.total_sum();
     assert_eq!(total, 50);
@@ -1593,10 +1591,10 @@ fn reconstruct_from_graph_energy_conservation() {
 /// total energy should match `total_sum()`.
 #[test]
 fn reconstruct_concentrated_observation() {
-    let g = GraphCreator::new(low_threshold_config())
+    let g = GraphCreator::<_, _, 8>::new(low_threshold_config())
         .hotspot(128, 1, 20)
         .check_every(1)
-        .build::<8>();
+        .build();
 
     let total = g.total_sum();
     assert_eq!(total, 20);
@@ -1621,10 +1619,10 @@ fn reconstruct_concentrated_observation() {
 /// and verify energy is preserved.
 #[test]
 fn reconstruct_from_graph_full_depth_conserves_energy() {
-    let g = GraphCreator::new(low_threshold_config())
+    let g = GraphCreator::<_, _, 8>::new(low_threshold_config())
         .sweep(256, 8)
         .check_every(1)
-        .build::<8>();
+        .build();
 
     let total = g.total_sum();
     let pewei = g.extract();
@@ -1644,12 +1642,12 @@ fn reconstruct_from_graph_full_depth_conserves_energy() {
 /// independent summation cross-check described in ADR-M-039 D1.
 #[test]
 fn reconstruct_cross_check_against_range_sum() {
-    let g = GraphCreator::new(low_threshold_config())
+    let g = GraphCreator::<_, _, 8>::new(low_threshold_config())
         .observe(10u64, 8u64)
         .observe(50u64, 12u64)
         .observe(200u64, 6u64)
         .check_every(1)
-        .build::<8>();
+        .build();
 
     let pewei = g.extract();
     let spans = pewei.reconstruct(pewei.layer_count().saturating_sub(1));
@@ -1665,7 +1663,10 @@ fn reconstruct_cross_check_against_range_sum() {
 /// energy conservation and domain partitioning.
 #[test]
 fn extract_via_graph_creator_conserves_energy() {
-    let g = GraphCreator::default_u64().spread(256, 5, 50).check_every(10).build::<8>();
+    let g = GraphCreator::<u64, u64, 8>::default_u64()
+        .spread(256, 5, 50)
+        .check_every(10)
+        .build();
 
     let total = g.total_sum();
     let pewei = g.extract();
@@ -1680,10 +1681,10 @@ fn extract_via_graph_creator_conserves_energy() {
 /// covers the full domain with sorted, contiguous intervals.
 #[test]
 fn extract_spread_graph_partitions_domain() {
-    let g = GraphCreator::new(default_config())
+    let g = GraphCreator::<_, _, 8>::new(default_config())
         .burst(256, 3, 20, 42u64, 50, 10)
         .check_every(5)
-        .build::<8>();
+        .build();
 
     let pewei = g.extract();
 
@@ -1709,10 +1710,10 @@ fn extract_spread_graph_partitions_domain() {
 /// Every transition in an extracted PEWEI should have total >= baseline.
 #[test]
 fn layer_transition_total_ge_baseline() {
-    let g = GraphCreator::<u64, _>::new(low_threshold_config())
+    let g = GraphCreator::<u64, _, 8>::new(low_threshold_config())
         .spread(256, 5, 40)
         .check_every(5)
-        .build::<8>();
+        .build();
 
     let pewei = g.extract();
     for (li, layer) in pewei.layers.iter().enumerate() {
@@ -1735,10 +1736,10 @@ fn layer_transition_total_ge_baseline() {
 /// Every terminal should have positive width (start < end).
 #[test]
 fn layer_terminals_have_positive_width() {
-    let g = GraphCreator::new(default_config())
+    let g = GraphCreator::<_, _, 8>::new(default_config())
         .zigzag(0u64, 255u64, 5, 30)
         .check_every(5)
-        .build::<8>();
+        .build();
 
     let pewei = g.extract();
     for (li, layer) in pewei.layers.iter().enumerate() {
@@ -1899,10 +1900,10 @@ fn assert_partitions_domain(spans: &[crate::view::Span<u64, u64>], lo: u64, hi: 
 /// depth 0).
 #[test]
 fn extract_to_zero_single_layer() {
-    let g = GraphCreator::<u64, _>::new(low_threshold_config())
+    let g = GraphCreator::<u64, _, 8>::new(low_threshold_config())
         .sweep(256, 8)
         .check_every(1)
-        .build::<8>();
+        .build();
 
     let full = g.extract();
     assert!(full.layer_count() >= 2, "need multiple layers");
@@ -1920,12 +1921,12 @@ fn extract_to_zero_single_layer() {
 /// `extract_to(u32::MAX)` produces the same result as `extract()`.
 #[test]
 fn extract_to_equals_extract_at_max() {
-    let g = GraphCreator::<u64, _>::new(low_threshold_config())
+    let g = GraphCreator::<u64, _, 8>::new(low_threshold_config())
         .observe(42u64, 10u64)
         .observe(200u64, 5u64)
         .observe(42u64, 20u64)
         .check_every(1)
-        .build::<8>();
+        .build();
 
     let full = g.extract();
     let max = g.extract_to(u32::MAX);
@@ -1935,10 +1936,10 @@ fn extract_to_equals_extract_at_max() {
 /// Depth-limited energy is always ≤ full energy.
 #[test]
 fn extract_to_energy_subset() {
-    let g = GraphCreator::<u64, _>::new(low_threshold_config())
+    let g = GraphCreator::<u64, _, 8>::new(low_threshold_config())
         .spread(256, 5, 40)
         .check_every(5)
-        .build::<8>();
+        .build();
 
     let full = g.extract();
     let full_energy = full.total_energy();
@@ -1958,10 +1959,10 @@ fn extract_to_energy_subset() {
 /// `reconstruct(K)` on the full PEWEI.
 #[test]
 fn extract_to_reconstruct_matches_full_reconstruct_k() {
-    let g = GraphCreator::<u64, _>::new(low_threshold_config())
+    let g = GraphCreator::<u64, _, 8>::new(low_threshold_config())
         .sweep(256, 8)
         .check_every(1)
-        .build::<8>();
+        .build();
 
     let full = g.extract();
     assert!(full.layer_count() >= 2, "need multiple layers");
@@ -1981,10 +1982,10 @@ fn extract_to_reconstruct_matches_full_reconstruct_k() {
 /// `v_depth_limit` is `None` for a full extraction.
 #[test]
 fn extract_to_metadata_none_for_full() {
-    let g = GraphCreator::<u64, _>::new(low_threshold_config())
+    let g = GraphCreator::<u64, _, 8>::new(low_threshold_config())
         .observe(42u64, 10u64)
         .check_every(1)
-        .build::<8>();
+        .build();
 
     assert!(g.extract().v_depth_limit.is_none());
     assert!(g.extract_to(u32::MAX).v_depth_limit.is_none());
@@ -1993,10 +1994,10 @@ fn extract_to_metadata_none_for_full() {
 /// `v_depth_limit` is `Some(K)` when extraction is genuinely truncated.
 #[test]
 fn extract_to_metadata_some_for_limited() {
-    let g = GraphCreator::<u64, _>::new(low_threshold_config())
+    let g = GraphCreator::<u64, _, 8>::new(low_threshold_config())
         .sweep(256, 8)
         .check_every(1)
-        .build::<8>();
+        .build();
 
     let full = g.extract();
     assert!(full.layer_count() >= 2, "need multiple layers");
@@ -2008,10 +2009,10 @@ fn extract_to_metadata_some_for_limited() {
 /// `layers_to(K)` yields the same node count as `extract_to(K)`.
 #[test]
 fn layers_to_matches_extract_to() {
-    let g = GraphCreator::<u64, _>::new(low_threshold_config())
+    let g = GraphCreator::<u64, _, 8>::new(low_threshold_config())
         .spread(256, 5, 40)
         .check_every(5)
-        .build::<8>();
+        .build();
 
     let full = g.extract();
     #[allow(clippy::cast_possible_truncation)] // layer count ≤ N ≤ 64
@@ -2028,11 +2029,11 @@ fn layers_to_matches_extract_to() {
 /// `layers_to(usize::MAX)` yields the same nodes as `layers()`.
 #[test]
 fn layers_to_full_equals_layers() {
-    let g = GraphCreator::<u64, _>::new(low_threshold_config())
+    let g = GraphCreator::<u64, _, 8>::new(low_threshold_config())
         .observe(42u64, 10u64)
         .observe(200u64, 5u64)
         .check_every(1)
-        .build::<8>();
+        .build();
 
     let full: Vec<_> = g.layers().collect();
     let max: Vec<_> = g.layers_to(usize::MAX).collect();

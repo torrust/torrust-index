@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Torrust project contributors
 
-//! Short small-parameter search over observation and eviction prefixes
-//! without a configured node budget.
+//! Short small-parameter search over bounded observation prefixes.
 //!
 //! | Test | Focus |
 //! | --- | --- |
-//! | `short_u8_eviction_sequences_preserve_counts` | independent totals and reachable-node counts after each action |
+//! | `short_u8_bounded_sequences_preserve_counts` | independent totals and reachable-node counts after each completed boundary |
 
+use torrust_mudlark::GvGraph;
 use torrust_mudlark::invariants::check_all_invariants;
-use torrust_mudlark::{Config, GvGraph};
+
+mod support;
 
 type Graph = GvGraph<u8, u8, 8>;
 
@@ -26,10 +27,15 @@ fn reachable_count(graph: &Graph) -> u32 {
     count
 }
 
-fn explore(graph: Graph, total: u8, remaining: u8) {
+fn explore(observations: &[(u8, u8)], total: u8, remaining: u8) {
+    let mut owner = support::checked_owner::<u8, u8, 8>(1, 1, Some(3));
+    for &(coordinate, weight) in observations {
+        owner.observe(coordinate, weight).expect("bounded observation succeeds");
+    }
+    let graph = support::ready(&owner);
     assert_eq!(graph.total_sum(), total);
-    assert_eq!(graph.node_count(), reachable_count(&graph));
-    let report = check_all_invariants(&graph);
+    assert_eq!(graph.node_count(), reachable_count(graph));
+    let report = check_all_invariants(graph);
     assert!(report.violations.is_empty(), "{:?}", report.violations);
     if remaining == 0 {
         return;
@@ -37,25 +43,14 @@ fn explore(graph: Graph, total: u8, remaining: u8) {
 
     for (coordinate, weight) in [(0, 2), (128, 18), (0, 226)] {
         if let Some(next_total) = total.checked_add(weight) {
-            let mut next = graph.clone();
-            next.observe(coordinate, weight);
-            explore(next, next_total, remaining - 1);
+            let mut next = observations.to_vec();
+            next.push((coordinate, weight));
+            explore(&next, next_total, remaining - 1);
         }
     }
-    let mut next = graph;
-    next.check_evictions();
-    explore(next, total, remaining - 1);
 }
 
 #[test]
-fn short_u8_eviction_sequences_preserve_counts() {
-    let graph = Graph::new(Config {
-        split_threshold: 1,
-        depth_create: 1,
-        depth_evict: 2,
-        budget: None,
-        alpha_relax: 0.5,
-        bounded_eviction: true,
-    });
-    explore(graph, 0, 4);
+fn short_u8_bounded_sequences_preserve_counts() {
+    explore(&[], 0, 4);
 }

@@ -69,8 +69,10 @@
 //! | [`layers_u128_f64`] | `<u128, f64, 64>` type combo |
 
 use torrust_mudlark::invariants::assert_invariants;
-use torrust_mudlark::testing::{aggressive_config, default_config, f64_default_config, plan_range_tree, range_tree_config, run};
-use torrust_mudlark::{Accumulator, Config, Coordinate, GState, GvGraph, Inspectable, Proratable};
+use torrust_mudlark::testing::{plan_range_tree, range_tree_config, run};
+use torrust_mudlark::{Accumulator, Coordinate, GState, GvGraph, Inspectable, Proratable};
+
+mod support;
 
 /// Build a small range-tree via the shared preset.
 fn build_range_tree() -> GvGraph<u64, u64, 8> {
@@ -128,7 +130,8 @@ where
 
 #[test]
 fn layers_empty_tree() {
-    let g: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
+    let owner = support::checked_owner::<u64, u64, 8>(5, 3, None);
+    let g = support::ready(&owner);
     let entries: Vec<_> = g.layers().collect();
     assert_eq!(entries.len(), 1);
     let (layer, node) = &entries[0];
@@ -143,13 +146,10 @@ fn layers_empty_tree() {
 #[test]
 fn layers_single_root_with_intensity() {
     // θ=100 prevents splitting — root accumulates without children.
-    let cfg = Config {
-        split_threshold: 100u64,
-        ..default_config()
-    };
-    let mut g: GvGraph<u64, u64, 8> = GvGraph::new(cfg);
-    g.observe(42u64, 10u64);
-    assert_invariants(&g);
+    let mut owner = support::checked_owner::<u64, u64, 8>(100, 3, None);
+    owner.observe(42u64, 10u64).expect("observation succeeds");
+    let g = support::ready(&owner);
+    assert_invariants(g);
 
     let entries: Vec<_> = g.layers().collect();
     assert_eq!(entries.len(), 1);
@@ -165,11 +165,12 @@ fn layers_single_root_with_intensity() {
 
 #[test]
 fn layers_after_bootstrap_split() {
-    let mut g: GvGraph<u64, u64, 8> = GvGraph::new(range_tree_config());
+    let mut owner = support::checked_owner::<u64, u64, 8>(1, 3, None);
     // Multiple observations to guarantee at least one split.
-    g.observe(32u64, 5u64);
-    g.observe(32u64, 5u64);
-    assert_invariants(&g);
+    owner.observe(32u64, 5u64).expect("observation succeeds");
+    owner.observe(32u64, 5u64).expect("observation succeeds");
+    let g = support::ready(&owner);
+    assert_invariants(g);
 
     let count = g.layers().count();
     assert!(count >= 2, "bootstrap split should yield >= 2 nodes, got {count}");
@@ -198,11 +199,12 @@ fn layers_after_multiple_splits() {
 #[test]
 fn layers_all_states_present() {
     // θ=1 forces immediate splitting; many coords → all three states.
-    let mut g: GvGraph<u64, u64, 8> = GvGraph::new(range_tree_config());
+    let mut owner = support::checked_owner::<u64, u64, 8>(1, 3, None);
     for &c in &[32u64, 96, 64, 128, 192, 16, 48, 80, 112, 200, 220, 240] {
-        g.observe(c, 5u64);
+        owner.observe(c, 5u64).expect("observation succeeds");
     }
-    assert_invariants(&g);
+    let g = support::ready(&owner);
+    assert_invariants(g);
 
     let states: Vec<GState> = g.layers().map(|(_, n)| n.state).collect();
     assert!(states.contains(&GState::Terminal), "terminal state should be present");
@@ -217,7 +219,8 @@ fn layers_all_states_present() {
 #[test]
 fn layers_count_matches_extract() {
     // Fresh tree.
-    let g0: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
+    let owner0 = support::checked_owner::<u64, u64, 8>(5, 3, None);
+    let g0 = support::ready(&owner0);
     assert_eq!(g0.layers().count(), g0.extract().node_count());
 
     // After splits.
@@ -225,39 +228,33 @@ fn layers_count_matches_extract() {
     assert_eq!(g1.layers().count(), g1.extract().node_count());
 
     // Budget-constrained (small domain forces evictions).
-    let cfg = Config {
-        split_threshold: 1u64,
-        depth_create: 2,
-        depth_evict: 4,
-        budget: Some(30),
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    };
-    let mut g2: GvGraph<u64, u64, 4> = GvGraph::new(cfg);
+    let mut owner2 = support::checked_owner::<u64, u64, 4>(1, 2, Some(30));
     for i in 0..30u64 {
-        g2.observe(i % 16, 3u64);
+        owner2.observe(i % 16, 3u64).expect("observation succeeds");
     }
-    assert_invariants(&g2);
+    let g2 = support::ready(&owner2);
+    assert_invariants(g2);
     assert_eq!(g2.layers().count(), g2.extract().node_count());
 }
 
 #[test]
 fn layers_matches_extract_entries() {
     // Fresh tree.
-    let g0: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
-    assert_layers_matches_extract(&g0);
+    let owner0 = support::checked_owner::<u64, u64, 8>(5, 3, None);
+    assert_layers_matches_extract(support::ready(&owner0));
 
     // After splits.
     let g1 = build_range_tree();
     assert_layers_matches_extract(&g1);
 
     // Aggressive config: θ=1, deeper tree.
-    let mut g2: GvGraph<u64, u64, 8> = GvGraph::new(aggressive_config());
+    let mut owner2 = support::checked_owner::<u64, u64, 8>(1, 5, None);
     for i in 0..20u64 {
-        g2.observe(i * 12, 5u64);
+        owner2.observe(i * 12, 5u64).expect("observation succeeds");
     }
-    assert_invariants(&g2);
-    assert_layers_matches_extract(&g2);
+    let g2 = support::ready(&owner2);
+    assert_invariants(g2);
+    assert_layers_matches_extract(g2);
 }
 
 #[test]
@@ -350,11 +347,12 @@ fn layers_terminal_to_cell() {
 #[test]
 fn layers_non_terminal_to_cell_is_none() {
     // Aggressive splitting to ensure non-terminals exist.
-    let mut g: GvGraph<u64, u64, 8> = GvGraph::new(range_tree_config());
+    let mut owner = support::checked_owner::<u64, u64, 8>(1, 3, None);
     for &c in &[32u64, 96, 64, 128, 192, 16, 48] {
-        g.observe(c, 5u64);
+        owner.observe(c, 5u64).expect("observation succeeds");
     }
-    assert_invariants(&g);
+    let g = support::ready(&owner);
+    assert_invariants(g);
 
     for (_layer, node) in g.layers() {
         if node.state != GState::Terminal {
@@ -478,33 +476,28 @@ fn layers_iterator_adapters() {
 
 #[test]
 fn layers_budget_constrained() {
-    let cfg = Config {
-        split_threshold: 1u64,
-        depth_create: 2,
-        depth_evict: 4,
-        budget: Some(30),
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    };
-    let mut g: GvGraph<u64, u64, 4> = GvGraph::new(cfg);
+    let mut owner = support::checked_owner::<u64, u64, 4>(1, 2, Some(30));
     for i in 0..50u64 {
-        g.observe(i % 16, 5u64);
-        assert_invariants(&g);
+        owner.observe(i % 16, 5u64).expect("observation succeeds");
+        assert_invariants(support::ready(&owner));
     }
+    let g = support::ready(&owner);
     assert_eq!(g.layers().count(), g.extract().node_count());
-    assert_layers_matches_extract(&g);
+    assert_layers_matches_extract(g);
 }
 
 #[test]
 fn layers_after_decay() {
-    let mut g: GvGraph<f64, f64, 4> = GvGraph::new(f64_default_config());
-    g.observe(2.0_f64, 10.0_f64);
-    g.observe(12.0_f64, 5.0_f64);
-    assert_invariants(&g);
+    let mut owner = support::checked_owner::<f64, f64, 4>(5.0, 3, None);
+    owner.observe(2.0_f64, 10.0_f64).expect("observation succeeds");
+    owner.observe(12.0_f64, 5.0_f64).expect("observation succeeds");
+    let g = support::ready(&owner);
+    assert_invariants(g);
 
     let root = g.g_root();
-    g.decay(root, 0.5, 0.0);
-    assert_invariants(&g);
+    owner.decay(root, 0.5, 0.0).expect("decay succeeds");
+    let g = support::ready(&owner);
+    assert_invariants(g);
 
     // After decay, layers() should still work and match extract().
     assert_eq!(g.layers().count(), g.extract().node_count());
@@ -512,44 +505,31 @@ fn layers_after_decay() {
 
 #[test]
 fn layers_u32_u32() {
-    let cfg = Config {
-        split_threshold: 5u32,
-        depth_create: 3,
-        depth_evict: 6,
-        budget: None,
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    };
-    let mut g: GvGraph<u32, u32, 16> = GvGraph::new(cfg);
-    g.observe(42u32, 10u32);
-    assert_invariants(&g);
+    let mut owner = support::checked_owner::<u32, u32, 16>(5, 3, None);
+    owner.observe(42u32, 10u32).expect("observation succeeds");
+    let g = support::ready(&owner);
+    assert_invariants(g);
     assert!(g.layers().next().is_some());
     assert_eq!(g.layers().count(), g.extract().node_count());
 }
 
 #[test]
 fn layers_f64_f64() {
-    let cfg = Config {
-        split_threshold: 1.0_f64,
-        ..f64_default_config()
-    };
-    let mut g: GvGraph<f64, f64, 8> = GvGraph::new(cfg);
-    g.observe(2.0_f64, 10.0_f64);
-    g.observe(200.0_f64, 5.0_f64);
-    assert_invariants(&g);
+    let mut owner = support::checked_owner::<f64, f64, 8>(1.0, 3, None);
+    owner.observe(2.0_f64, 10.0_f64).expect("observation succeeds");
+    owner.observe(200.0_f64, 5.0_f64).expect("observation succeeds");
+    let g = support::ready(&owner);
+    assert_invariants(g);
     assert!(g.layers().next().is_some());
     assert_eq!(g.layers().count(), g.extract().node_count());
 }
 
 #[test]
 fn layers_u128_f64() {
-    let cfg = Config {
-        split_threshold: 1.0_f64,
-        ..f64_default_config()
-    };
-    let mut g: GvGraph<u128, f64, 64> = GvGraph::new(cfg);
-    g.observe(1000u128, 2.72_f64);
-    assert_invariants(&g);
+    let mut owner = support::checked_owner::<u128, f64, 64>(1.0, 3, None);
+    owner.observe(1000u128, 2.72_f64).expect("observation succeeds");
+    let g = support::ready(&owner);
+    assert_invariants(g);
     assert!(g.layers().next().is_some());
     assert_eq!(g.layers().count(), g.extract().node_count());
 }

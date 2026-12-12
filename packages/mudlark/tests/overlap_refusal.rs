@@ -19,7 +19,9 @@
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use torrust_mudlark::{BasisEdge, Config, Endpoint, ExactOverlapCarrier, GvGraph, I128Overlap, RoundedOverlapCarrier};
+use torrust_mudlark::{BasisEdge, Endpoint, ExactOverlapCarrier, I128Overlap, RoundedOverlapCarrier};
+
+mod support;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Refusal {
@@ -81,26 +83,23 @@ fn panic_text(payload: &(dyn Any + Send)) -> &str {
 }
 
 fn assert_refusal(stage: Refusal, message: &str) {
-    let mut graph = GvGraph::<u64, u64, 4>::new(Config {
-        split_threshold: 10,
-        depth_create: 2,
-        depth_evict: 3,
-        budget: None,
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    });
-    graph.observe(1, 1);
+    let mut graph = support::checked_owner::<u64, u64, 4>(10, 2, None);
+    graph.observe(1, 1).expect("observation succeeds");
     let start = BasisEdge(Endpoint::Value(0));
     let end = BasisEdge(Endpoint::Value(16));
-    let before = graph.total_sum();
+    let before = support::ready(&graph).total_sum();
     let refused = catch_unwind(AssertUnwindSafe(|| {
-        graph.contour_range_with_exact(start, end, &RefusingOverlap(stage))
+        support::ready(&graph).contour_range_with_exact(start, end, &RefusingOverlap(stage))
     }))
     .expect_err("provider refusal must reach the public query");
     assert_eq!(panic_text(&*refused), message);
-    assert_eq!(graph.total_sum(), before, "a refused read must not change the ledger");
-    graph.observe(8, 1);
-    let completed = graph
+    assert_eq!(
+        support::ready(&graph).total_sum(),
+        before,
+        "a refused read must not change the ledger"
+    );
+    graph.observe(8, 1).expect("observation succeeds");
+    let completed = support::ready(&graph)
         .contour_range_with_exact(start, end, &I128Overlap)
         .expect("graph remains ready for queries");
     assert_eq!(completed.energy, before + 1);
@@ -125,26 +124,23 @@ fn cross_overlap_subtraction_refusal_is_declared() {
 }
 
 fn assert_rounded_refusal(stage: Refusal, message: &str) {
-    let mut graph = GvGraph::<u64, f64, 4>::new(Config {
-        split_threshold: 10.0,
-        depth_create: 2,
-        depth_evict: 3,
-        budget: None,
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    });
-    graph.observe(1, 1.0);
+    let mut graph = support::checked_owner::<u64, f64, 4>(10.0, 2, None);
+    graph.observe(1, 1.0).expect("observation succeeds");
     let start = BasisEdge(Endpoint::Value(0));
     let end = BasisEdge(Endpoint::Value(16));
-    let before = graph.total_sum();
+    let before = support::ready(&graph).total_sum();
     let refused = catch_unwind(AssertUnwindSafe(|| {
-        graph.contour_range_with_rounded(start, end, &RefusingRoundedOverlap(stage))
+        support::ready(&graph).contour_range_with_rounded(start, end, &RefusingRoundedOverlap(stage))
     }))
     .expect_err("rounded provider refusal must reach the public query");
     assert_eq!(panic_text(&*refused), message);
-    assert_eq!(graph.total_sum(), before, "a refused read must not change the ledger");
-    graph.observe(8, 1.0);
-    let completed = graph
+    assert_eq!(
+        support::ready(&graph).total_sum(),
+        before,
+        "a refused read must not change the ledger"
+    );
+    graph.observe(8, 1.0).expect("observation succeeds");
+    let completed = support::ready(&graph)
         .contour_range_with_rounded(start, end, &torrust_mudlark::F64Overlap)
         .expect("graph remains ready for queries");
     assert_eq!(completed.energy, before + 1.0);

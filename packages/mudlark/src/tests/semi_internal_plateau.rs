@@ -165,7 +165,6 @@ use crate::gnode::GNode;
 use crate::graph::GvGraph;
 use crate::handle::GSlotPointer;
 use crate::plateau::{BasisEdge, Plateau, basis_edge_of};
-use crate::testing::default_config;
 use crate::tests::init_tracing;
 use crate::vnode::{VKind, VNode};
 
@@ -257,39 +256,22 @@ fn make_graph_with_topology(build_tree: impl FnOnce(&mut Arena<GNode<u64, u64>>)
         }
     }
 
-    let config = default_config();
-    let depth_buffer = config.depth_evict - config.depth_create;
-    let headroom = 3usize.pow(depth_buffer + 1);
-
     // Build plateau mirror from the tree.
     // First we need a temporary graph-like thing to call build_plateaus.
     // But build_plateaus is a method on GvGraph. So construct the graph
     // first with empty plateaus, then rebuild.
-    let mut graph = GvGraph {
-        commit_state: crate::graph::CommitState::Ready,
-        consistency_evidence: crate::traits::consistency::erased(),
-        gnodes,
-        vnodes,
-        g_root: root,
-        v_root: Some(v_root),
-        config,
-        committed_limits: None,
-        violations: Vec::new(),
-        node_count: count,
-        terminal_count,
-        structural_mutation_counts: crate::graph::StructuralMutationCounts::default(),
-        admission_diagnostics: crate::graph::AdmissionDiagnostics::default(),
-        live_depth_evict: 6,
-        live_depth_create: 3,
-        depth_buffer,
-        headroom,
-        soft_limit: None,
-        plateaus: BTreeMap::new(),
-        plateau_radii: crate::traits::consistency::erased(),
-        pending_p_i4: Vec::new(),
-        plateau_basis: PlateauBasis::new(),
-        plateaus_dirty: false,
-    };
+    let mut graph: GvGraph<u64, u64, 8> = crate::tests::checked_fixture(1, 3, None);
+    graph.gnodes = gnodes;
+    graph.vnodes = vnodes;
+    graph.g_root = root;
+    graph.v_root = Some(v_root);
+    graph.node_count = count;
+    graph.terminal_count = terminal_count;
+    graph.plateaus = BTreeMap::new();
+    graph.plateau_radii = crate::traits::consistency::erased();
+    graph.pending_p_i4 = Vec::new();
+    graph.plateau_basis = PlateauBasis::new();
+    graph.plateaus_dirty = false;
 
     // Build ground-truth plateaus.
     let built = graph.build_plateaus();

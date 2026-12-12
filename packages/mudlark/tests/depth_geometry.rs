@@ -19,7 +19,9 @@
 //! | [`invalid_cell_identity_panics_in_every_profile`] | validation is active in debug and release |
 //! | [`tagged_layout_measurements`] | size evidence for public geometry carriers |
 
-use torrust_mudlark::{Cell, Config, Coordinate, Endpoint, Extent, GvGraph, Node, Plateau, Span};
+use torrust_mudlark::{Cell, Coordinate, Endpoint, Extent, Node, Plateau, Span};
+
+mod support;
 
 #[test]
 fn tagged_layout_measurements() {
@@ -63,26 +65,18 @@ fn exhaustive_eight_bit_cells() {
 
 #[test]
 fn eight_bit_graph_routes_every_point_into_derived_cells() {
-    let config = Config {
-        split_threshold: 1u64,
-        depth_create: 100,
-        depth_evict: 101,
-        budget: None,
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    };
-    let mut graph: GvGraph<u8, u64, 8> = GvGraph::new(config);
+    let mut graph = support::checked_owner::<u8, u64, 8>(1, 100, None);
     for _ in 0..8 {
-        graph.observe(0, 2u64);
-        graph.observe(u8::MAX, 2u64);
+        graph.observe(0, 2u64).expect("observation succeeds");
+        graph.observe(u8::MAX, 2u64).expect("observation succeeds");
     }
-    assert!(graph.node_count() > 1, "observations must materialise paths");
+    assert!(support::ready(&graph).node_count() > 1, "observations must materialise paths");
     for point in u8::MIN..=u8::MAX {
-        let cell = graph.get(point);
+        let cell = support::ready(&graph).get(point);
         assert!(cell.end.contains_from(cell.start, point));
         assert_eq!(cell.end, <u8 as Coordinate>::cell_end(cell.start, cell.depth, 8));
     }
-    assert_eq!(graph.get(u8::MAX).end, Endpoint::AboveMax);
+    assert_eq!(support::ready(&graph).get(u8::MAX).end, Endpoint::AboveMax);
 }
 
 fn compare_narrow<const N: u32>() {
@@ -152,16 +146,9 @@ fn wide_first_and_rightmost_seams_are_dyadic() {
 
 #[test]
 fn wide_graph_publishes_top_boundary_and_queries_top_unit() {
-    let config = Config {
-        split_threshold: 1.0e100_f64,
-        depth_create: 3,
-        depth_evict: 6,
-        budget: None,
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    };
-    let mut graph: GvGraph<u128, f64, 128> = GvGraph::new(config);
-    graph.observe(u128::MAX, 2.0_f64.powi(128));
+    let mut graph = support::checked_owner::<u128, f64, 128>(1.0e100, 3, None);
+    graph.observe(u128::MAX, 2.0_f64.powi(128)).expect("observation succeeds");
+    let graph = support::ready(&graph);
     let cell = graph.get(u128::MAX);
     assert!(cell.end.contains_from(cell.start, u128::MAX));
     assert_eq!(cell.end, Endpoint::AboveMax);
@@ -172,18 +159,11 @@ fn wide_graph_publishes_top_boundary_and_queries_top_unit() {
 
 #[test]
 fn split_wide_graph_keeps_exact_bounds_across_read_surfaces() {
-    let config = Config {
-        split_threshold: 1u64,
-        depth_create: 4,
-        depth_evict: 5,
-        budget: None,
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    };
-    let mut graph: GvGraph<u128, u64, 128> = GvGraph::new(config);
+    let mut graph = support::checked_owner::<u128, u64, 128>(1, 4, None);
     for _ in 0..8 {
-        graph.observe(u128::MAX, 2);
+        graph.observe(u128::MAX, 2).expect("observation succeeds");
     }
+    let graph = support::ready(&graph);
     let cell = graph.get(u128::MAX);
     assert!(cell.depth > 1);
     assert_eq!(cell.end, Endpoint::AboveMax);

@@ -6,13 +6,15 @@
 //! Validates O(G) decay and eviction scan claims from ADR-M-035.
 //!
 //! All benchmarks use `iter_batched` because `decay()` and
-//! `check_evictions()` are `&mut self` — each iteration must start
+//! `maintain()` are `&mut self` — each iteration must start
 //! from a fresh graph.
 
 use std::time::Duration;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use torrust_mudlark::testing::{Plan, budget_config, default_config, f64_default_config, run};
+use torrust_mudlark::testing::Plan;
+
+mod support;
 
 const SIZES: [usize; 3] = [100, 1_000, 10_000];
 
@@ -30,11 +32,15 @@ fn bench_lifecycle_decay(c: &mut Criterion) {
             b.iter_batched(
                 || {
                     let plan = Plan::<u64, u64>::new().spread(256, 6, size);
-                    run::<u64, u64, 8>(default_config(), &plan)
+                    {
+                        let mut owner = support::owner::<u64, u64, 8>(5, 3, None);
+                        owner.extend_observations(plan.observations).expect("benchmark setup");
+                        owner
+                    }
                 },
                 |mut g| {
-                    let root = g.g_root();
-                    g.decay(root, 0.95, 0.5);
+                    let root = g.ready().expect("benchmark graph ready").g_root();
+                    g.decay(root, 0.95, 0.5).expect("benchmark decay");
                     g
                 },
                 criterion::BatchSize::SmallInput,
@@ -58,10 +64,14 @@ fn bench_lifecycle_eviction(c: &mut Criterion) {
             b.iter_batched(
                 || {
                     let plan = Plan::<u64, u64>::new().spread(256, 6, size);
-                    run::<u64, u64, 8>(budget_config(500), &plan)
+                    {
+                        let mut owner = support::owner::<u64, u64, 8>(5, 3, Some(500));
+                        owner.extend_observations(plan.observations).expect("benchmark setup");
+                        owner
+                    }
                 },
                 |mut g| {
-                    g.check_evictions();
+                    g.maintain().expect("benchmark maintenance");
                     g
                 },
                 criterion::BatchSize::SmallInput,
@@ -86,12 +96,16 @@ fn bench_lifecycle_decay_evict(c: &mut Criterion) {
             b.iter_batched(
                 || {
                     let plan = Plan::<u64, u64>::new().spread(256, 6, size);
-                    run::<u64, u64, 8>(budget_config(500), &plan)
+                    {
+                        let mut owner = support::owner::<u64, u64, 8>(5, 3, Some(500));
+                        owner.extend_observations(plan.observations).expect("benchmark setup");
+                        owner
+                    }
                 },
                 |mut g| {
-                    let root = g.g_root();
-                    g.decay(root, 0.95, 0.5);
-                    g.check_evictions();
+                    let root = g.ready().expect("benchmark graph ready").g_root();
+                    g.decay(root, 0.95, 0.5).expect("benchmark decay");
+                    g.maintain().expect("benchmark maintenance");
                     g
                 },
                 criterion::BatchSize::SmallInput,
@@ -120,11 +134,15 @@ fn bench_lifecycle_decay_selective(c: &mut Criterion) {
             b.iter_batched(
                 || {
                     let plan = Plan::<u64, u64>::new().spread(256, 6, 5_000);
-                    run::<u64, u64, 8>(default_config(), &plan)
+                    {
+                        let mut owner = support::owner::<u64, u64, 8>(5, 3, None);
+                        owner.extend_observations(plan.observations).expect("benchmark setup");
+                        owner
+                    }
                 },
                 |mut g| {
-                    let root = g.g_root();
-                    g.decay(root, 0.95, q);
+                    let root = g.ready().expect("benchmark graph ready").g_root();
+                    g.decay(root, 0.95, q).expect("benchmark decay");
                     g
                 },
                 criterion::BatchSize::SmallInput,
@@ -150,11 +168,15 @@ fn bench_lifecycle_decay_f64(c: &mut Criterion) {
             b.iter_batched(
                 || {
                     let plan = Plan::<f64, f64>::new().spread(256, 6.0, size);
-                    run::<f64, f64, 52>(f64_default_config(), &plan)
+                    {
+                        let mut owner = support::owner::<f64, f64, 52>(5.0, 3, None);
+                        owner.extend_observations(plan.observations).expect("benchmark setup");
+                        owner
+                    }
                 },
                 |mut g| {
-                    let root = g.g_root();
-                    g.decay(root, 0.95, 0.5);
+                    let root = g.ready().expect("benchmark graph ready").g_root();
+                    g.decay(root, 0.95, 0.5).expect("benchmark decay");
                     g
                 },
                 criterion::BatchSize::SmallInput,
@@ -180,11 +202,15 @@ fn bench_lifecycle_decay_skewed(c: &mut Criterion) {
             b.iter_batched(
                 || {
                     let plan = Plan::<u64, u64>::new().skewed(256, size);
-                    run::<u64, u64, 8>(default_config(), &plan)
+                    {
+                        let mut owner = support::owner::<u64, u64, 8>(5, 3, None);
+                        owner.extend_observations(plan.observations).expect("benchmark setup");
+                        owner
+                    }
                 },
                 |mut g| {
-                    let root = g.g_root();
-                    g.decay(root, 0.95, 0.5);
+                    let root = g.ready().expect("benchmark graph ready").g_root();
+                    g.decay(root, 0.95, 0.5).expect("benchmark decay");
                     g
                 },
                 criterion::BatchSize::SmallInput,
@@ -210,10 +236,14 @@ fn bench_lifecycle_eviction_skewed(c: &mut Criterion) {
             b.iter_batched(
                 || {
                     let plan = Plan::<u64, u64>::new().skewed(256, size);
-                    run::<u64, u64, 8>(budget_config(500), &plan)
+                    {
+                        let mut owner = support::owner::<u64, u64, 8>(5, 3, Some(500));
+                        owner.extend_observations(plan.observations).expect("benchmark setup");
+                        owner
+                    }
                 },
                 |mut g| {
-                    g.check_evictions();
+                    g.maintain().expect("benchmark maintenance");
                     g
                 },
                 criterion::BatchSize::SmallInput,

@@ -7,21 +7,15 @@
 //! | --- | --- |
 //! | `odd_background_conserves_at_every_truncation` | exact conservation across expanded and truncated images |
 
-use torrust_mudlark::{Config, GvGraph};
+mod support;
 
 #[test]
 fn odd_background_conserves_at_every_truncation() {
-    let mut graph = GvGraph::<u8, u64, 2>::new(Config {
-        split_threshold: 1,
-        depth_create: 3,
-        depth_evict: 6,
-        budget: None,
-        alpha_relax: 0.5,
-        bounded_eviction: true,
-    });
+    let mut graph = support::checked_owner::<u8, u64, 2>(1, 3, None);
     for (coordinate, weight) in [(0u8, 5u64), (0, 3), (2, 3)] {
-        graph.observe(coordinate, weight);
+        graph.observe(coordinate, weight).expect("observation succeeds");
     }
+    let graph = support::ready(&graph);
     let image = graph.extract();
     assert_eq!(image.total_energy(), 11);
     let first_root_layer = image

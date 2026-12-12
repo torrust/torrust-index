@@ -17,31 +17,45 @@
 use torrust_mudlark::testing::*;
 
 use crate::init_tracing;
+#[cfg(feature = "dynamic-contour-tracking")]
+use crate::support;
 
 #[cfg(feature = "dynamic-contour-tracking")]
 #[test]
 fn mirror_observe_plateau_f64() {
     use torrust_mudlark::invariants::check_all_invariants;
-    use torrust_mudlark::{BasisEdge, Endpoint, GvGraph};
+    use torrust_mudlark::{BasisEdge, Endpoint};
 
     let _t = init_tracing();
-    let mut config = f64_default_config();
-    config.depth_create = 8;
-    config.depth_evict = 12;
     let plan = Plan::<u64, f64>::new().spread(65_536, 6.0, 512);
-    let mut prepared: GvGraph<u64, f64, 16> = run_checked(config, &plan, 64);
-    prepared.decay(prepared.g_root(), 0.0, 0.0);
+    let mut prepared = support::checked_owner::<u64, f64, 16>(5.0, 8, None);
+    for (index, &(coord, delta)) in plan.observations.iter().enumerate() {
+        prepared.observe(coord, delta).expect("mirror observation");
+        if (index + 1) % 64 == 0 {
+            assert_eq!(
+                check_all_invariants(support::ready(&prepared)).violations,
+                Vec::<String>::new()
+            );
+        }
+    }
+    prepared
+        .decay(support::ready(&prepared).g_root(), 0.0, 0.0)
+        .expect("mirror reset");
     for (coord, expected_basis) in [(0_u64, 1_usize), (488, 3)] {
         let key = BasisEdge(Endpoint::Value(coord));
-        let mut graph = prepared.clone();
-        let before = graph.node_count();
+        let mut graph = support::checked_owner::<u64, f64, 16>(5.0, 8, None);
+        graph.extend_observations(plan.observations.clone()).expect("mirror replay");
+        graph.decay(support::ready(&graph).g_root(), 0.0, 0.0).expect("mirror reset");
+        let before = support::ready(&graph).node_count();
         for _ in 0..64 {
-            graph.observe(coord, 0.01);
-            assert_eq!(check_all_invariants(&graph).violations, Vec::<String>::new());
+            graph.observe(coord, 0.01).expect("mirror observation");
+            assert_eq!(check_all_invariants(support::ready(&graph)).violations, Vec::<String>::new());
         }
-        assert_eq!(graph.node_count(), before);
-        let plateau = *graph.plateaus().get(&key).expect("retained plateau");
-        let range = graph.contour_range(key, BasisEdge(plateau.end)).expect("current range");
+        assert_eq!(support::ready(&graph).node_count(), before);
+        let plateau = *support::ready(&graph).plateaus().get(&key).expect("retained plateau");
+        let range = support::ready(&graph)
+            .contour_range(key, BasisEdge(plateau.end))
+            .expect("current range");
         assert_eq!(range.basis.len(), expected_basis);
         assert_eq!(plateau.sum.to_bits(), range.energy.to_bits());
     }
