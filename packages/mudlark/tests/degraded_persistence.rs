@@ -6,13 +6,13 @@
 //! - `degraded_archive_round_trip_retains_records` checks both ownership forms and the cause.
 //! - `public_archive_limits_refuse_before_output` checks byte, item and allocation bounds.
 //! - `typed_import_refuses_mismatched_storage` checks that stored scalar roles and depth cannot be reinterpreted.
-//! - `interrupted_owner_exports_only_degraded_storage` checks the committed failure path and cause byte.
+//! - `interrupted_owner_exports_only_degraded_storage` checks observation, contraction, extraction, interruption and retained archive.
 //! - `public_decode_refuses_invalid_envelopes` checks declared version, schema, tag and framing errors.
 //! - `custom_value_is_refused_before_encoding` checks unsupported carrier dispatch through the public operation.
 
 use torrust_mudlark::{
     Accumulator, CheckedConfig, CodecAllowance, CodecError, CodecLimits, CreationDepth, DegradationCause, DegradedGraph,
-    GraphOwner, Opaque, SplitThreshold, Unspecified, ValueDomain,
+    GraphOwner, Opaque, OwnerMutationError, PolicyLimit, RepairFailure, SplitThreshold, Unspecified, ValueDomain,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
@@ -148,11 +148,28 @@ fn typed_import_refuses_mismatched_storage() {
 fn interrupted_owner_exports_only_degraded_storage() {
     let checked = CheckedConfig::new(SplitThreshold::new(2).unwrap(), CreationDepth::new(3), None, None).unwrap();
     let mut owner = GraphOwner::<f64, u64, 8>::from_checked(checked);
-    assert!(owner.extend_observations([(1.0, 5u64), (f64::NAN, 1u64)]).is_err());
-    assert!(owner.ready().is_none());
+    owner.observe(1.0, 5u64).expect("first observation completes");
+    let contraction = owner
+        .set_policy_limit(Some(PolicyLimit::new(1).expect("positive target")))
+        .expect("current-terminal contraction completes");
+    assert!(contraction.removed > 0, "policy contraction removed no terminal");
+    assert_eq!(owner.ready().expect("ready after contraction").node_count(), 1);
+    let image = owner.ready().expect("ready after contraction").extract();
+    assert_eq!(image.total_energy(), 5, "extraction lost the observed value");
+    assert_eq!(
+        owner.extend_observations([(1.0, 5u64), (f64::NAN, 1u64)]),
+        Err(OwnerMutationError::Interrupted(RepairFailure::Validation {
+            operation: "observe()",
+            reason: "coordinate is NaN",
+        })),
+        "a committed bulk prefix must interrupt the owner",
+    );
+    assert!(owner.ready().is_none(), "interrupted mutation restored ready access");
     let degraded = owner.degrade();
     assert_eq!(degraded.cause(), DegradationCause::Interrupted);
-    let bytes = degraded.encode_bytes(limits()).unwrap();
+    let bytes = degraded
+        .encode_bytes(limits())
+        .expect("interrupted retained storage must encode");
     assert_eq!(bytes[13], 2, "interrupted cause was not encoded");
     let imported = DegradedGraph::<f64, u64, 8>::decode_bytes(&bytes, limits()).unwrap();
     assert_eq!(imported.cause(), DegradationCause::Interrupted);
