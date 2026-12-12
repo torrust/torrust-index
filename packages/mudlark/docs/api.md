@@ -1593,24 +1593,33 @@ blanket impl covers all `rand_core::Rng` types.
 
 ### 5.4 Instruments
 
-Four traits partition the API by permission level (ADR-M-009
-Addendum 3):
+The read and mutation instruments are separate capabilities (ADR-M-009 and
+ADR-M-047). `SpatialRead` and `WeightedSampler` are implemented on an
+immutable ready `GvGraph` borrow. `SpatialWrite` and `TemporalDecay` are
+implemented on `GraphOwner`; neither mutation trait inherits `SpatialRead`.
+Their methods return `Result<_, OwnerMutationError>`, so a caller retains the
+owner and checks the ready or degraded state after a failure.
 
-```rust
+```rust,ignore
 pub trait SpatialRead {
     type Coord: Coordinate;
     type Accum: Accumulator;
-
     fn plateaus(&self) -> Cow<'_, BTreeMap<BasisEdge<Self::Coord>, Plateau<Self::Coord, Self::Accum>>>;
     fn get(&self, coord: Self::Coord) -> Cell<Self::Coord, Self::Accum>;
 }
 
-pub trait SpatialWrite: SpatialRead {
-    fn observe<O: Observation<Self::Accum>>(&mut self, coord: Self::Coord, delta: O);
+pub trait SpatialWrite {
+    type Coord: Coordinate;
+    type Accum: Accumulator;
+    fn observe<O: Observation<Self::Accum>>(
+        &mut self, coord: Self::Coord, delta: O,
+    ) -> Result<(), OwnerMutationError>;
 }
 
-pub trait TemporalDecay: SpatialRead {
-    fn decay(&mut self, root: GNodeId, attenuation: f64, q: f64);
+pub trait TemporalDecay {
+    type Accum: Accumulator + Attenuatable;
+    fn decay(&mut self, root: GNodeId, attenuation: f64, q: f64)
+        -> Result<(), OwnerMutationError>;
 }
 
 pub trait WeightedSampler: SpatialRead {
@@ -1618,71 +1627,25 @@ pub trait WeightedSampler: SpatialRead {
 }
 ```
 
-`decay()` was split from `SpatialWrite` into its own `TemporalDecay`
-trait (ADR-M-009 Addendum 3) because it requires `V: Attenuatable` — a
-sub-trait that not all accumulators implement.
+The signatures above summarize the source traits; the generic `SpatialWrite`
+and `WeightedSampler` methods are not object-safe. Decay is a separate trait
+because it requires `Attenuatable`. The owning methods also provide fallible
+ordered bulk insertion, maintenance, and checked limit changes.
 
-`SpatialRead` and `TemporalDecay` are object-safe — every method
-takes only concrete types. `SpatialWrite` and `WeightedSampler` are
-not (generic / `impl Trait` method parameters) — intended for static
-dispatch and capability bounding, not trait objects.
+### 5.5 Trait implementations and bounds
 
-### 5.5 Trait implementations on `GvGraph`
+| Type | Trait | Value bound | Purpose |
+| --- | --- | --- | --- |
+| `GvGraph<C, V, N>` | `SpatialRead` | `Accumulator + Inspectable` | Immutable point and plateau reads |
+| `GvGraph<C, V, N>` | `WeightedSampler` | `Accumulator + Inspectable + Weighable` | Immutable weighted sample |
+| `GraphOwner<C, V, N>` | `SpatialWrite` | `Accumulator + Inspectable` | Fallible observation |
+| `GraphOwner<C, V, N>` | `TemporalDecay` | `Accumulator + Attenuatable + Inspectable` | Fallible decay with attenuation and selectivity |
 
-| Trait             | Bounds on `V`                              | Behaviour                                             |
-| ----------------- | ------------------------------------------ | ----------------------------------------------------- |
-| `Debug`           | `Accumulator`                              | Derived                                               |
-| `Clone`           | `Accumulator`                              | Deep clone of both trees                              |
-| `Extend<(C, O)>`  | `Accumulator + Inspectable`                | `(coord, delta)` pairs — `O: Observation<V>`          |
-| `Send + Sync`     | `Accumulator`                              | By construction — no interior mutability, no `unsafe` |
-| `SpatialRead`     | `Accumulator + Inspectable`                | Delegates to concrete methods                         |
-| `SpatialWrite`    | `Accumulator + Inspectable`                | Delegates to concrete methods                         |
-| `TemporalDecay`   | `Accumulator + Attenuatable + Inspectable` | Delegates to concrete methods                         |
-| `WeightedSampler` | `Accumulator + Inspectable + Weighable`    | Delegates to concrete methods                         |
-
-#### Inherent vs. trait bounds
-
-The concrete (inherent) methods on `GvGraph` carry **minimal**
-bounds — `get()` needs only `Accumulator`, `sample()` needs
-`Accumulator + Weighable` — while the trait impls carry the
-**union** of their methods' bounds. This creates a visible gap:
-
-| Method      | Inherent bound              | Trait impl bound                                            | Extra         |
-| ----------- | --------------------------- | ----------------------------------------------------------- | ------------- |
-| `get()`     | `Accumulator`               | `Accumulator + Inspectable` (`SpatialRead`)                 | `Inspectable` |
-| `sample()`  | `Accumulator + Weighable`   | `Accumulator + Inspectable + Weighable` (`WeightedSampler`) | `Inspectable` |
-| `GraphOwner::observe()` | `Accumulator + Inspectable` | `Accumulator + Inspectable` (`SpatialWrite` on `GraphOwner`) | — |
-
-The gap is a Rust language constraint, not a design choice.
-A trait impl block must satisfy every method in the trait
-simultaneously; since `SpatialRead` groups `get()` (needs only
-`Accumulator`) with `plateaus()` (needs `Inspectable` for
-diagnostic assertions in the plateau mirror), the impl must carry
-`Inspectable` for both. Splitting `SpatialRead` into `PointQuery`
-
-- `PlateauRead` would narrow the bounds but fragment the capability
-  model — one read capability is cleaner than two micro-traits.
-
-**Practical impact is small.** `Inspectable` is implemented by every
-built-in type (`u8`–`u128`, `f32`, `f64`), and any graph that calls
-`observe()` already requires it. The gap only surfaces for custom
-accumulator types used through read-only or sample-only trait bounds.
-
-**Escape hatch.** Callers who need only `get()` or `sample()` and
-want to avoid pulling in `Inspectable` should call the inherent
-methods directly on `GvGraph<C, V, N>` rather than going through
-trait bounds. This preserves the minimal per-method bounds shown
-in the method index.
-
-> **Implementation note.** The `Inspectable` requirement on
-> `plateaus()` is itself an implementation-level restriction — the
-> dynamic-contour-tracking mirror's debug-assertion path rebuilds
-> plateau state and assesses native values with policy evidence; it
-> does not compare `to_f64_approx()` projections. The core accessor
-> (`Cow::Borrowed(&self.plateaus)`) does not need that projection.
-> A future refactoring that conditions the diagnostic path on a
-> separate bound could close this gap at source, making
-> `SpatialRead`'s impl require only `Accumulator`.
+Inherent `GvGraph::get` needs only `Accumulator`, and inherent sampling
+needs `Accumulator + Weighable`; the read trait implementations require
+`Inspectable` because their grouped methods include plateau diagnostics.
+Callers needing only a narrower read bound may use the inherent method on a
+ready immutable borrow. Mutation is never available through that borrow.
 
 #### Ordered bulk observation
 
@@ -1690,17 +1653,11 @@ in the method index.
 
 Each observation can change routing and terminal candidates, so bulk insertion charges the actual work of each inner operation (§IDEA M-8.3).
 
-**Ordering matters structurally, not algebraically.** Because
-`Accumulator::add` is commutative (P0), aggregate values like
-`total_sum()` are permutation-invariant — the same multiset of
-observations always produces the same total. Internal _structure_,
-however, is order-dependent: the sequence determines when thresholds
-are crossed, which nodes split first, which rebalance rotations
-fire, and which eviction candidates are spared (see §IDEA M-12.4
-on sibling-sparing order dependence). Two permutations of the same
-data yield observationally equivalent graphs (same plateaus, same
-`get()` answers) in the common case, but the V-Tree's shape may
-differ — an intentional consequence of the online, adaptive design.
+**Ordering matters.** The sequence determines when thresholds are crossed,
+which nodes split, which rebalances run and which terminal candidates are
+removed (see §IDEA M-12.4). The structure and, for rounded or undeclared
+arithmetic, stored aggregate centers can differ between permutations. No
+permutation-invariant result or identical plateau layout is promised.
 
 **Not implemented:**
 
@@ -1724,7 +1681,7 @@ these. Listed here for completeness — not part of the public API.
 | `vtree`         | V-Tree insert, remove, depth, propagation                                              |
 | `rebalance`     | Violation detection, promote, contract, resolve                                        |
 | `split`         | `attempt_split` — subdivision logic                                                    |
-| `evict`         | `evict_tip`, `scan_for_candidates`                                                     |
+| `evict`         | `evict_tip`, current-terminal removal                                                     |
 | `observe`       | `observe()` hot-path implementation                                                    |
 | `decay` | `decay()` implementation |
 | `diagnostic`    | Consolidated audit functions (ADR-M-028)                                               |
@@ -1748,10 +1705,15 @@ Two modules are **`pub`** + `#[doc(hidden)]` as testing affordances
 
 ### 7.1 Error handling
 
-Follows `std::collections`: panics for programmer errors (NaN
-coordinates, invalid config), domain clamping for out-of-range
-coordinates, `Option` for empty-tree queries (`sample` returns
-`None` when total intensity is zero). No `Result` types.
+Checked construction returns `ConfigError` for invalid configuration.
+Owning mutation returns `OwnerMutationError`: a refusal before the first
+write keeps ready ownership, while a failure after arming retains degraded
+storage. A true panic or unwind returns no result and likewise cannot
+restore ready ownership after arming. Some required V and plateau folds
+panic with declared payloads in every profile. Read queries use their
+documented `Option`, `Result` or panic contract; for example, `sample`
+returns `None` when total intensity is zero. Out-of-domain point queries
+retain their documented clamping behavior.
 
 ### 7.2 Thread safety
 

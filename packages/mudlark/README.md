@@ -82,15 +82,21 @@ torrust-mudlark = { version = "2", default-features = false }
 ### Create the index
 
 ```rust
-use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
-use torrust_mudlark::{CheckedConfig, GvGraph};
+use torrust_mudlark::{CheckedConfig, ConfigError, CreationDepth, GraphOwner, SplitThreshold};
 
-let config = CheckedConfig::<u64, u64, 3>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
-//                          ↓ N = 3: domain is [0, 2³) = [0, 8)
-let mut g = GraphOwner::<u64, u64, 3>::from_checked(config);
+let config = CheckedConfig::<u64, u64, 3>::new(
+    SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None,
+).unwrap();
+// N = 3: domain is [0, 2³) = [0, 8).
+let g = GraphOwner::<u64, u64, 3>::from_checked(config);
+assert_eq!(g.ready().unwrap().node_count(), 1);
+assert!(matches!(SplitThreshold::new(0u64), Err(ConfigError::ThresholdNotPositive)));
+assert!(matches!(SplitThreshold::new(-1.0f64), Err(ConfigError::ThresholdNotPositive)));
+assert!(matches!(SplitThreshold::new(f64::NAN), Err(ConfigError::ThresholdNotPositive)));
+assert!(SplitThreshold::new(f64::INFINITY).is_ok());
 ```
 
-The split threshold must compare strictly above neutral importance. Zero, negative and unordered thresholds are rejected at graph construction. Positive infinity is accepted and is never crossed by the threshold test. Accumulation and independent structural checks remain enabled. The checked `SplitThreshold<V>` stores the validated carrier value. `GraphOwner::extend_observations` applies an iterator within one outer mutation boundary; it completes repair after each item and publishes ready ownership only after the iterator finishes. An immutable ready graph can be cloned for checkpoint and fork workflows.
+The split threshold must compare strictly above neutral importance. Zero, negative and unordered thresholds are rejected by `SplitThreshold::new` before graph construction. Positive infinity is accepted and is never crossed by the threshold test. Accumulation and independent structural checks remain enabled. The checked `SplitThreshold<V>` stores the validated carrier value. `GraphOwner::extend_observations` applies an iterator within one outer mutation boundary; it completes repair after each item and publishes ready ownership only after the iterator finishes. An immutable ready graph can be cloned for checkpoint and fork workflows.
 
 ### Feed data — the tree adapts
 
@@ -568,13 +574,11 @@ the traits required by the operations they use.
 Optional `NonnegativeOrder`, `ExactRealisedAddition`, `ExactDifference` and `BoundedShare` assert additional laws about existing operations. Every accumulator declares addition and difference laws: unsigned built-ins declare both exact laws, while floats and signed wrappers choose `Unspecified`. The two exact traits are derived from those declarations; the nonnegative and share traits remain direct assertions. Observation plateaus select checked stored replacement only when both exact arithmetic laws are declared; structural regrouping retains an enclosing aggregate over unchanged parts when exact addition alone is declared. Other required structural folds use current children. Consistency policy and sampling capability remain separate.
 
 **Why `Inspectable` is required by mutation operations like `observe()`.**
-The trait impls on `GvGraph` (e.g. `SpatialWrite`) carry the union of
-their methods' bounds. `SpatialRead` groups `get()` (needs only
-`Accumulator`) with `plateaus()` (needs `Inspectable` for diagnostic
-assertions in the plateau mirror), so the impl block must require
-`Inspectable` for both — and `SpatialWrite: SpatialRead` inherits that
-bound. This is a Rust language constraint, not a design choice. See
-[Inherent vs. trait bounds](docs/api.md#inherent-vs-trait-bounds) in the
+The `SpatialWrite` implementation is on `GraphOwner`, separate from
+`SpatialRead` on the ready graph. Its implementation bounds include
+`Inspectable` for mutation diagnostics; the mutation trait no longer
+inherits `SpatialRead`. See
+[Trait implementations and bounds](docs/api.md#55-trait-implementations-and-bounds) in the
 API doc for the full discussion.
 
 **Why the default value domain is nonnegative.**
