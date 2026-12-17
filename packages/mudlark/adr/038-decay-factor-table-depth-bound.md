@@ -1,7 +1,7 @@
 # ADR-M-038: Decay Factor Table Depth Bound
 
 **Status:** Implemented  
-**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected 2.0 amendment below is implemented; earlier mechanism descriptions are historical.
 
 **Date:** 2026-03-20  
 **Updated:** 2026-12-06

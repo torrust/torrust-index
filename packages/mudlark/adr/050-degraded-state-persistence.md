@@ -1,6 +1,6 @@
 # ADR-M-050: Degraded-State Persistence
 
-**Status:** Selected target for 2.0
+**Status:** Implemented for 2.0 degraded archives
 
 **Date:** 2026-12-06
 
@@ -66,7 +66,7 @@ Floating values use an encoding that preserves their bits, including infinities,
 
 Reject malformed envelopes, unsupported versions or encodings, invalid wire tags, truncated fields, arithmetic overflow and resource-limit violations with errors. Broken graph references and inconsistent recorded counts are not malformed wire syntax and need not be rejected.
 
-A successful round trip preserves the supported stored records and degraded classification. It does not establish G-shape validity, counts, governance, numerical consistency or budget bounds.
+A successful round trip preserves the supported stored records and degraded classification. The current whole-archive re-encoding test observes equal bytes, but byte identity is not a public canonical-representation promise. The round trip does not establish G-shape validity, counts, governance, numerical consistency or budget bounds.
 
 A missing or ready-state marker cannot be accepted as degraded-format permission to construct a ready graph.
 
@@ -110,7 +110,7 @@ A future consuming restoration method must handle or refuse each representation.
 
 ## Wire representation selected for 2.0
 
-The archive uses little-endian fixed-width integers and length-delimited sections. The format version governs the envelope and section framing; the stored-state schema identifies the section inventory and field table. A framing change takes a new version, while a newly retained field takes a new schema. Schema 1 is the field table published with the canonical methods. The 2.0 decoder reads only its own version and schema pair. No intermediate archive omitting retained configuration, limits or diagnostics is published.
+The archive uses little-endian fixed-width integers and length-delimited sections. The format version governs the envelope and section framing; the stored-state schema identifies the section inventory and field table. A framing change takes a new version, while a newly retained field takes a new schema. Schema 1 is the field table published with the canonical methods. The 2.0 decoder reads only its own version and schema pair. The first later format-version or stored-state-schema change decides whether a later decoder accepts an earlier pair; no such compatibility is promised now. No intermediate archive omitting retained configuration, limits or diagnostics is published.
 
 The fixed envelope starts with the eight bytes `MLDGRD\0\0`, a `u16` format version `1`, a `u16` stored-state schema `1`, and the mandatory degraded marker `0xd7`. It then carries one-byte cause, geometry, coordinate encoding and value encoding tags, a `u32` domain depth, one-byte feature and evidence shape tags, and a one-byte section count. Cause tags are requested `1` and interrupted `2`; geometry representation `1` is the fixed hierarchical representation. Feature shape `0` omits plateau storage and `1` includes it. The evidence shape is erased `1`, binary32 policy `2`, or binary64 policy `3`, determined by the value encoding. Value regime and sign domain are also derived from that encoding, with no separate fields. A section has a one-byte tag, a `u64` byte length and exactly that many payload bytes. Section tags are ordered, unique and drawn from the final inventory: G arena `1`, V arena `2`, G records `3`, V records `4`, graph metadata `5`, numerical evidence `6`, repair work `7`, plateau state `8`. The input ends at the last declared section; trailing bytes are malformed. The published field table includes the retained metadata.
 

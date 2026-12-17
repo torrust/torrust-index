@@ -3,10 +3,10 @@
 
 //! Invariant-checked debug-mode mirrors of every benchmark workload.
 //!
-//! Each mirror replays the same plan × config pair from the
-//! corresponding Criterion benchmark family at full bench scale
-//! with full invariant checking enabled.  This ensures the workload
-//! shapes that are performance-tested are also correctness-validated.
+//! Each mirror replays a representative size of the corresponding plan
+//! shape and configuration pair with invariant checks. Larger Criterion
+//! sweeps retain the same shape without making this ordinary test run a
+//! timing workload.
 //!
 //! See Phase 9 of `docs/benchmarking-implementation-plan.md`.
 

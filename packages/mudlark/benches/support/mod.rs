@@ -3,8 +3,10 @@
 
 //! Checked construction shared by benchmark workloads.
 
+use torrust_mudlark::testing::Plan;
 use torrust_mudlark::{
-    Accumulator, AddressableCapacity, CheckedConfig, Coordinate, CreationDepth, GraphOwner, NodeBudget, SplitThreshold,
+    Accumulator, AddressableCapacity, CheckedConfig, Coordinate, CreationDepth, GraphOwner, Inspectable, NodeBudget,
+    SplitThreshold,
 };
 
 pub fn owner<C: Coordinate, V: Accumulator, const N: u32>(threshold: V, depth: u32, hard: Option<u64>) -> GraphOwner<C, V, N> {
@@ -21,4 +23,18 @@ pub fn owner<C: Coordinate, V: Accumulator, const N: u32>(threshold: V, depth: u
     )
     .expect("valid benchmark configuration");
     GraphOwner::from_checked(config)
+}
+
+/// Replay a prepared plan without cloning the completed graph inside the timed closure.
+pub fn replay<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
+    threshold: V,
+    depth: u32,
+    hard: Option<u64>,
+    plan: &Plan<C, V>,
+) -> GraphOwner<C, V, N> {
+    let mut graph = owner(threshold, depth, hard);
+    for &(coord, delta) in &plan.observations {
+        graph.observe(coord, delta).expect("benchmark observation");
+    }
+    graph
 }

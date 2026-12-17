@@ -2086,8 +2086,26 @@ const _: () = {
 
 #[cfg(test)]
 mod tests {
+    //! - `default_hard_budget_installs_derived_target` checks the installed default ceiling and target.
+
     use super::*;
     use crate::config::NoiseSchedule;
+
+    #[test]
+    fn default_hard_budget_installs_derived_target() {
+        let config = SentinelConfig::<u64>::default();
+        assert_eq!(config.budget, 100_000);
+        let sentinel = SpectralSentinel::<u128, u64, 128>::new(config).expect("default configuration is valid");
+        let limits = sentinel.graph.ready_limits().expect("constructed graph is ready");
+        assert_eq!(limits.explicit.map(NodeBudget::ceiling), Some(100_000));
+        assert_eq!(limits.effective.map(NodeBudget::ceiling), Some(100_000));
+        assert_eq!(limits.source, torrust_mudlark::LimitSource::Explicit);
+        assert_eq!(
+            limits.target,
+            Some(49_999),
+            "default hard ceiling derives the operating target"
+        );
+    }
 
     /// Values confined to one leading nibble, so two calls with different
     /// nibbles populate two well-separated regions of the domain.

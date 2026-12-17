@@ -121,13 +121,10 @@ mod support;
 // These parameters come from §IDEA M-16.1:
 //   - θ = 5:  a cell must accumulate importance > 5 to split
 //   - D_create = 3:  only V-entries at depth ≤ 3 may split
-//   - D_evict = 6:   unprotected entries past depth 6 are evicted
-//   - No budget:     the tree grows freely
+//   - No budget:     the tree grows without a committed ceiling
 //
-// The depth gates define three zones (§IDEA M-7.3):
-//   [0, D_create]:        creation zone — splits permitted
-//   (D_create, D_evict]:  buffer zone — borrowed time, can promote out
-//   (D_evict, ∞):         eviction zone — unprotected tips removed
+// D_create limits refinement. With no hard or policy limit, this example
+// has no current-target maintenance; there is no eviction-depth gate.
 
 fn readme_config() -> torrust_mudlark::CheckedConfig<u64, u64, 3> {
     support::checked_config::<u64, u64, 3>(5, 3, None)

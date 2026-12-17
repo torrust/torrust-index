@@ -4,10 +4,12 @@
 use std::time::Duration;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+#[path = "support/budget.rs"]
+mod budget;
 mod support;
 use torrust_mudlark::testing::{
-    Plan, default_config, plan_adversarial, plan_budget_burst, plan_cousin_rivalry, plan_diamond, plan_fractal_fill,
-    plan_gray_code, plan_growth_pressure_relax, plan_left_deep, plan_phase_shifted, plan_right_deep, plan_single_hotspot, run,
+    Plan, plan_adversarial, plan_budget_burst, plan_cousin_rivalry, plan_diamond, plan_fractal_fill, plan_gray_code,
+    plan_growth_pressure_relax, plan_left_deep, plan_phase_shifted, plan_right_deep, plan_single_hotspot,
 };
 
 // ── Spine comparison group ──────────────────────────────────────
@@ -92,19 +94,41 @@ fn bench_path_single_hotspot(c: &mut Criterion) {
 // ── Non-parameterised pathological benchmarks ───────────────────
 
 fn bench_path_budget_burst(c: &mut Criterion) {
-    c.bench_function("pathological/budget_burst", |b| {
-        b.iter_batched(
-            || plan_budget_burst(256, 5_000, 1_000),
-            |plan| {
-                let mut g = support::owner::<u64, u64, 8>(5, 3, Some(500));
-                for &(coord, delta) in &plan.observations {
-                    g.observe(coord, delta).expect("benchmark observation succeeds");
-                }
-                g
-            },
-            criterion::BatchSize::SmallInput,
-        );
-    });
+    let mut group = c.benchmark_group("pathological/burst_configured_ceiling");
+    for (case, hard, target) in [("same_hard500_target249", 500, 249), ("matched_target419_hard839", 839, 419)] {
+        let plan = plan_budget_burst(256, 5_000, 1_000);
+        let checked = support::replay::<u64, u64, 8>(5, 3, Some(hard), &plan);
+        budget::assert_budget_state(&checked, target, false);
+        group.bench_function(case, |b| {
+            b.iter_batched(
+                || plan_budget_burst(256, 5_000, 1_000),
+                |plan| support::replay::<u64, u64, 8>(5, 3, Some(hard), &plan),
+                criterion::BatchSize::SmallInput,
+            );
+        });
+    }
+    group.finish();
+}
+
+// The wider geometry makes the same burst shape reach both operating targets.
+fn bench_path_budget_pressure_burst(c: &mut Criterion) {
+    let mut group = c.benchmark_group("pathological/budget_pressure_burst");
+    for (case, hard, target) in [("same_hard500_target249", 500, 249), ("matched_target419_hard839", 839, 419)] {
+        let plan = plan_budget_burst(65_536, 5_000, 1_000);
+        let checked = support::replay::<u64, u64, 16>(5, 8, Some(hard), &plan);
+        let limits = checked.ready_limits().expect("ready pressure graph");
+        assert_eq!(limits.target, Some(target));
+        assert_eq!(limits.live_count, target);
+        assert!(checked.ready_diagnostics().expect("ready diagnostics").structural.evictions > 0);
+        group.bench_function(case, |b| {
+            b.iter_batched(
+                || plan_budget_burst(65_536, 5_000, 1_000),
+                |plan| support::replay::<u64, u64, 16>(5, 8, Some(hard), &plan),
+                criterion::BatchSize::SmallInput,
+            );
+        });
+    }
+    group.finish();
 }
 
 fn bench_path_growth_pressure_relax(c: &mut Criterion) {
@@ -124,35 +148,70 @@ fn bench_path_growth_pressure_relax(c: &mut Criterion) {
 }
 
 fn bench_path_oscillating_hotspot(c: &mut Criterion) {
-    c.bench_function("pathological/oscillating_hotspot", |b| {
-        b.iter_batched(
-            || Plan::<u64, u64>::new().oscillating_hotspot(0, 255, 10, 200, 20),
-            |plan| {
-                let mut g = support::owner::<u64, u64, 8>(5, 3, Some(500));
-                for &(coord, delta) in &plan.observations {
-                    g.observe(coord, delta).expect("benchmark observation succeeds");
-                }
-                g
-            },
-            criterion::BatchSize::SmallInput,
-        );
-    });
+    let mut group = c.benchmark_group("pathological/oscillating_hotspot_configured_ceiling");
+    for (case, hard, target) in [("same_hard500_target249", 500, 249), ("matched_target419_hard839", 839, 419)] {
+        let plan = Plan::<u64, u64>::new().oscillating_hotspot(0, 255, 10, 200, 20);
+        let checked = support::replay::<u64, u64, 8>(5, 3, Some(hard), &plan);
+        budget::assert_budget_state(&checked, target, false);
+        group.bench_function(case, |b| {
+            b.iter_batched(
+                || Plan::<u64, u64>::new().oscillating_hotspot(0, 255, 10, 200, 20),
+                |plan| support::replay::<u64, u64, 8>(5, 3, Some(hard), &plan),
+                criterion::BatchSize::SmallInput,
+            );
+        });
+    }
+    group.finish();
 }
 
 fn bench_path_tight_budget_spray(c: &mut Criterion) {
-    c.bench_function("pathological/tight_budget_spray", |b| {
+    let mut group = c.benchmark_group("pathological/tight_configured_ceiling_spray");
+    let plan = Plan::<u64, u64>::new().random_spray(42, 256, 6, 10_000);
+    let checked = support::replay::<u64, u64, 8>(5, 3, Some(82), &plan);
+    budget::assert_budget_state(&checked, 40, false);
+    group.bench_function("same_hard82_target40", |b| {
         b.iter_batched(
             || Plan::<u64, u64>::new().random_spray(42, 256, 6, 10_000),
-            |plan| {
-                let mut g = support::owner::<u64, u64, 8>(5, 3, Some(82));
-                for &(coord, delta) in &plan.observations {
-                    g.observe(coord, delta).expect("benchmark observation succeeds");
-                }
-                g
-            },
+            |plan| support::replay::<u64, u64, 8>(5, 3, Some(82), &plan),
             criterion::BatchSize::SmallInput,
         );
     });
+    group.finish();
+}
+
+fn bench_path_tight_narrow_budget_pressure_spray(c: &mut Criterion) {
+    let mut group = c.benchmark_group("pathological/tight_narrow_budget_pressure_spray");
+    let plan = Plan::<u64, u64>::new().random_spray(42, 256, 6, 10_000);
+    let checked = support::replay::<u64, u64, 8>(5, 3, Some(3), &plan);
+    budget::assert_budget_state(&checked, 1, true);
+    group.bench_function("matched_target1_hard3", |b| {
+        b.iter_batched(
+            || Plan::<u64, u64>::new().random_spray(42, 256, 6, 10_000),
+            |plan| support::replay::<u64, u64, 8>(5, 3, Some(3), &plan),
+            criterion::BatchSize::SmallInput,
+        );
+    });
+    group.finish();
+}
+
+fn bench_path_tight_budget_pressure_spray(c: &mut Criterion) {
+    let mut group = c.benchmark_group("pathological/tight_budget_pressure_spray");
+    for (case, hard, target) in [("same_hard82_target40", 82, 40), ("matched_target1_hard3", 3, 1)] {
+        let plan = Plan::<u64, u64>::new().random_spray(42, 65_536, 6, 5_000);
+        let checked = support::replay::<u64, u64, 16>(5, 8, Some(hard), &plan);
+        let limits = checked.ready_limits().expect("ready pressure graph");
+        assert_eq!(limits.target, Some(target));
+        assert_eq!(limits.live_count, target);
+        assert!(checked.ready_diagnostics().expect("ready diagnostics").structural.evictions > 0);
+        group.bench_function(case, |b| {
+            b.iter_batched(
+                || Plan::<u64, u64>::new().random_spray(42, 65_536, 6, 5_000),
+                |plan| support::replay::<u64, u64, 16>(5, 8, Some(hard), &plan),
+                criterion::BatchSize::SmallInput,
+            );
+        });
+    }
+    group.finish();
 }
 
 // ── Targeted / structural patterns ──────────────────────────────
@@ -167,7 +226,7 @@ fn bench_path_cousin_rivalry(c: &mut Criterion) {
         group.bench_with_input(BenchmarkId::from_parameter(n), &n, |b, &n| {
             b.iter_batched(
                 || plan_cousin_rivalry(n),
-                |plan| run::<u64, u64, 8>(default_config(), &plan),
+                |plan| support::replay::<u64, u64, 8>(5, 3, None, &plan),
                 criterion::BatchSize::SmallInput,
             );
         });
@@ -183,7 +242,7 @@ fn bench_path_phase_shifted(c: &mut Criterion) {
         group.bench_with_input(BenchmarkId::from_parameter(n), &n, |b, &n| {
             b.iter_batched(
                 || plan_phase_shifted(32, 96, n),
-                |plan| run::<u64, u64, 8>(default_config(), &plan),
+                |plan| support::replay::<u64, u64, 8>(5, 3, None, &plan),
                 criterion::BatchSize::SmallInput,
             );
         });
@@ -199,7 +258,7 @@ fn bench_path_fractal_fill(c: &mut Criterion) {
         group.bench_with_input(BenchmarkId::from_parameter(depth), &depth, |b, &depth| {
             b.iter_batched(
                 || plan_fractal_fill(256, depth),
-                |plan| run::<u64, u64, 8>(default_config(), &plan),
+                |plan| support::replay::<u64, u64, 8>(5, 3, None, &plan),
                 criterion::BatchSize::SmallInput,
             );
         });
@@ -215,7 +274,7 @@ fn bench_path_diamond(c: &mut Criterion) {
         group.bench_with_input(BenchmarkId::from_parameter(n), &n, |b, &n| {
             b.iter_batched(
                 || plan_diamond(256, n),
-                |plan| run::<u64, u64, 8>(default_config(), &plan),
+                |plan| support::replay::<u64, u64, 8>(5, 3, None, &plan),
                 criterion::BatchSize::SmallInput,
             );
         });
@@ -231,7 +290,7 @@ fn bench_path_gray_code(c: &mut Criterion) {
         group.bench_with_input(BenchmarkId::from_parameter(n), &n, |b, &n| {
             b.iter_batched(
                 || plan_gray_code(256, n),
-                |plan| run::<u64, u64, 8>(default_config(), &plan),
+                |plan| support::replay::<u64, u64, 8>(5, 3, None, &plan),
                 criterion::BatchSize::SmallInput,
             );
         });
@@ -244,7 +303,7 @@ fn bench_path_centroid_drift(c: &mut Criterion) {
     c.bench_function("pathological/centroid_drift", |b| {
         b.iter_batched(
             || Plan::<u64, u64>::new().centroid_drift(0, 200, 8, 20),
-            |plan| run::<u64, u64, 8>(default_config(), &plan),
+            |plan| support::replay::<u64, u64, 8>(5, 3, None, &plan),
             criterion::BatchSize::SmallInput,
         );
     });
@@ -257,7 +316,7 @@ fn bench_path_golden_spiral(c: &mut Criterion) {
         group.bench_with_input(BenchmarkId::from_parameter(n), &n, |b, &n| {
             b.iter_batched(
                 || Plan::<u64, u64>::new().golden_spiral(256, 6, n),
-                |plan| run::<u64, u64, 8>(default_config(), &plan),
+                |plan| support::replay::<u64, u64, 8>(5, 3, None, &plan),
                 criterion::BatchSize::SmallInput,
             );
         });
@@ -270,7 +329,7 @@ fn bench_path_pincer(c: &mut Criterion) {
     c.bench_function("pathological/pincer", |b| {
         b.iter_batched(
             || Plan::<u64, u64>::new().pincer(0, 255, 6, 10),
-            |plan| run::<u64, u64, 8>(default_config(), &plan),
+            |plan| support::replay::<u64, u64, 8>(5, 3, None, &plan),
             criterion::BatchSize::SmallInput,
         );
     });
@@ -311,9 +370,12 @@ criterion_group! {
     bench_path_spine,
     bench_path_single_hotspot,
     bench_path_budget_burst,
+    bench_path_budget_pressure_burst,
     bench_path_growth_pressure_relax,
     bench_path_oscillating_hotspot,
     bench_path_tight_budget_spray,
+    bench_path_tight_narrow_budget_pressure_spray,
+    bench_path_tight_budget_pressure_spray,
     bench_path_cousin_rivalry,
     bench_path_phase_shifted,
     bench_path_fractal_fill,

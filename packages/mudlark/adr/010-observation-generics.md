@@ -1,7 +1,7 @@
 # ADR-M-010: Observation Type Generics
 
 **Status:** Decided  
-**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected 2.0 amendment below is implemented; earlier mechanism descriptions are historical.
 
 **Date:** 2026-02-24  
 **Prior update:** 2026-03-04

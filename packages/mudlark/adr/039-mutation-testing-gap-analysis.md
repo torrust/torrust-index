@@ -240,4 +240,4 @@ The recommended implementation order, by risk and effort:
 
 ## Selected 2.0 amendment
 
-Configuration-boundary tests use checked limits and typed interruption outcomes. Public degraded-persistence witnesses await the archive surface. Historical test results remain historical rather than evidence for current ownership behavior.
+Configuration-boundary tests use checked limits and typed interruption outcomes. Public degraded-persistence witnesses exercise the shipped archive surface through `tests/degraded_persistence.rs` encode and decode. Historical test results remain historical rather than evidence for current ownership behavior.

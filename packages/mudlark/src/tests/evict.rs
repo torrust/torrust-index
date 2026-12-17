@@ -176,6 +176,8 @@ fn zero_child_preserves_parent_scalar_bits() {
     crate::gtree::take_refold_visits();
     #[cfg(feature = "dynamic-contour-tracking")]
     crate::graph_plateau::take_affected_path_visits();
+    #[cfg(feature = "dynamic-contour-tracking")]
+    crate::graph_plateau::take_absorption_translations();
 
     graph.with_test_mutation(|scope| evict_tip(scope, child_entry));
 
@@ -194,6 +196,8 @@ fn zero_child_preserves_parent_scalar_bits() {
     assert_eq!(crate::gtree::take_refold_visits(), 0);
     #[cfg(feature = "dynamic-contour-tracking")]
     assert_eq!(crate::graph_plateau::take_affected_path_visits(), 0);
+    #[cfg(feature = "dynamic-contour-tracking")]
+    assert_eq!(crate::graph_plateau::take_absorption_translations(), 0);
 
     let mut nonzero: GvGraph<u64, f64, 4> = GraphCreator::new(crate::testing::f64_default_config())
         .observe(3, 10.0)
@@ -210,10 +214,14 @@ fn zero_child_preserves_parent_scalar_bits() {
     crate::gtree::take_refold_visits();
     #[cfg(feature = "dynamic-contour-tracking")]
     crate::graph_plateau::take_affected_path_visits();
+    #[cfg(feature = "dynamic-contour-tracking")]
+    crate::graph_plateau::take_absorption_translations();
     nonzero.with_test_mutation(|scope| evict_tip(scope, source_entry));
     assert!(crate::gtree::take_refold_visits() > 0);
     #[cfg(feature = "dynamic-contour-tracking")]
     assert!(crate::graph_plateau::take_affected_path_visits() > 0);
+    #[cfg(feature = "dynamic-contour-tracking")]
+    assert!(crate::graph_plateau::take_absorption_translations() > 0);
 }
 
 #[test]

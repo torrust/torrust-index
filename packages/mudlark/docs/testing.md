@@ -1,6 +1,6 @@
 # Testing
 
-**Current suite.** The tests below exercise checked construction and owning mutation. A refusal before the first write preserves ready ownership; an interrupted commit retains degraded storage. Bulk insertion holds one outer boundary while each inner observation finishes repair and maintenance. The public fixtures cover checked limits, admission, current-terminal maintenance and ready/degraded outcomes. A policy contraction workload requests a lower target explicitly; automatic maintenance uses the committed target. Archive fixtures cover public round trips, allowance boundaries, refusals and inert import.
+**Current suite.** The tests below exercise checked construction and owning mutation. A refusal before the first write preserves ready ownership; an interrupted commit retains degraded storage. Bulk insertion holds one outer boundary while each inner observation finishes repair and maintenance. The public fixtures cover checked limits, admission, current-terminal maintenance and ready/degraded outcomes. A policy contraction workload requests a lower target explicitly; automatic maintenance uses the committed target. Archive fixtures cover public round trips, allowance boundaries, refusals and inert import. They assert byte-equal re-encoding of imported archives in this release; the public contract preserves supported records and degraded classification, not a byte-canonical representation or future decoder compatibility.
 
 This document describes the scope, style, and conventions of the
 `torrust-mudlark` test suite, and provides an index of every test
@@ -317,7 +317,26 @@ Governed by [ADR-M-034](../adr/034-doc-comment-and-doctest-policy.md):
 | `soft_limit_formula.rs`      | Committed operating-target derivation and source changes      |                                                           |
 | `stress_patterns.rs`         | High-volume adversarial and randomised workloads              |                                                           |
 
-### 5.3 Shared test support
+### 5.3 Release evidence disposition
+
+ADR-M-044's focused-witness table remains the acceptance inventory. The paths below identify existing evidence, not a claim that every construction in each row is covered. The remaining cases are checked before release rather than silently treated as completed or as part of the deferred comparative campaign.
+
+| ADR-M-044 focus | Existing evidence | Remaining check |
+| --- | --- | --- |
+| Small graph lifecycle | `src/tests/value_consistency.rs`, `tests/detached_reconstruction.rs` | Complete rational-reference and promotion variants |
+| Numeric boundaries | `src/tests/value_consistency.rs`, `tests/negative_f64.rs` | Consolidate the specified boundary matrix |
+| Finite binary32 amplification | `src/tests/value_consistency.rs` | Confirm last-infinity establishment path |
+| Exhausted count, useful radius | `src/tests/value_consistency.rs` | Run the separately timed long release history and retain the bounded ordinary history |
+| Signed cancellation | `src/tests/value_consistency.rs` | Confirm rational-reference reason and residual |
+| Images and binding | `src/tests/detached_reconstruction.rs`, `tests/detached_reconstruction.rs` | Review marked-producer exclusions |
+| Overlapping keys after eviction | `src/tests/value_consistency.rs`, `src/tests/evict.rs` | Complete key and exact-zero witnesses |
+| Exact runtime erasure | `src/tests/value_consistency.rs` | Verify operation and allocation entry points |
+| Regrouping governance | `src/tests/value_consistency.rs`, `src/tests/rebalance.rs` | Complete comparison-flip and return checks |
+| Incremental coverage and cache order | `src/tests/value_consistency.rs`, `src/tests/rebalance.rs` | Complete independent queue-scan and both-profile checks |
+
+The layout and allocation assessment, focused floating plateau comparison, ordinary-observation admission, a large policy contraction, and degraded encode/decode measurement remain release acceptance work. Broad comparative throughput and count-only campaigns are deferred (ADR-M-044). Under ADR-M-035 D8, a regression above 5% on any named benchmark must be acknowledged in the PR description with justification; a regression above 15% blocks merge unless explicitly approved.
+
+### 5.4 Shared test support
 
 | Path                   | Purpose                                                             |
 | ---------------------- | ------------------------------------------------------------------- |
@@ -325,7 +344,7 @@ Governed by [ADR-M-034](../adr/034-doc-comment-and-doctest-policy.md):
 | `src/testing/`         | `Plan`, builders, config presets, runners (§3.2)                    |
 | `src/invariants.rs`    | `assert_invariants()`, `check_all_invariants()`, diagnostic dumpers |
 
-### 5.4 Benchmarks — `benches/`
+### 5.5 Benchmarks — `benches/`
 
 | File              | What it measures                               |
 | ----------------- | ---------------------------------------------- |
@@ -337,7 +356,7 @@ Governed by [ADR-M-034](../adr/034-doc-comment-and-doctest-policy.md):
 | `pathological.rs` | Adversarial access patterns                    |
 | `bench_rng.rs`    | Release-mode LCG shared by all benchmarks      |
 
-### 5.5 Bench mirrors — `tests/bench_mirrors/`
+### 5.6 Bench mirrors — `tests/bench_mirrors/`
 
 Each file mirrors the corresponding benchmark family, replaying
 the same plan × config pair with full invariant checking in debug

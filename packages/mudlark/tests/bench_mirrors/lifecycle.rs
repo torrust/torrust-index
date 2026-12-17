@@ -1,8 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Torrust project contributors
 
-//! Mirror tests for Family 4 — Lifecycle benchmarks (decay + eviction).
+//! Mirror tests for Family 4 — Lifecycle benchmarks.
+//!
+//! | Test | Workload |
+//! | --- | --- |
+//! | `mirror_lifecycle_decay` | Spread then decay |
+//! | `mirror_lifecycle_policy_contraction` | Spread then removal to one |
+//! | `mirror_lifecycle_decay_then_contraction` | Spread, decay, then removal to one |
+//! | `mirror_lifecycle_decay_selective` | Selectivity sweep |
+//! | `mirror_lifecycle_decay_skewed` | Skewed decay |
+//! | `mirror_lifecycle_policy_contraction_skewed` | Skewed removal to one |
+//! | `mirror_lifecycle_policy_contraction_to_249` | Wide spread then representative removal |
 
+use torrust_mudlark::PolicyLimit;
 use torrust_mudlark::invariants::assert_invariants;
 use torrust_mudlark::testing::Plan;
 
@@ -31,24 +42,32 @@ fn mirror_lifecycle_decay() {
 }
 
 #[test]
-fn mirror_lifecycle_eviction() {
+fn mirror_lifecycle_policy_contraction() {
     let _t = init_tracing();
 
     let plan = Plan::<u64, u64>::new().spread(256, 6, 900);
-    let mut g = build(&plan, Some(500), 90);
-    g.maintain().expect("mirror maintenance");
+    let mut g = build(&plan, None, 90);
+    let report = g
+        .set_policy_limit(Some(PolicyLimit::new(1).expect("valid target")))
+        .expect("mirror contraction");
+    assert!(report.removed > 0);
+    assert_eq!(g.ready_limits().expect("ready graph").live_count, 1);
     assert_invariants(support::ready(&g));
 }
 
 #[test]
-fn mirror_lifecycle_decay_evict() {
+fn mirror_lifecycle_decay_then_contraction() {
     let _t = init_tracing();
 
     let plan = Plan::<u64, u64>::new().spread(256, 6, 1_000);
-    let mut g = build(&plan, Some(500), 100);
+    let mut g = build(&plan, None, 100);
     let root = support::ready(&g).g_root();
     g.decay(root, 0.95, 0.5).expect("mirror decay");
-    g.maintain().expect("mirror maintenance");
+    let report = g
+        .set_policy_limit(Some(PolicyLimit::new(1).expect("valid target")))
+        .expect("mirror contraction");
+    assert!(report.removed > 0);
+    assert_eq!(g.ready_limits().expect("ready graph").live_count, 1);
     assert_invariants(support::ready(&g));
 }
 
@@ -77,11 +96,34 @@ fn mirror_lifecycle_decay_skewed() {
 }
 
 #[test]
-fn mirror_lifecycle_eviction_skewed() {
+fn mirror_lifecycle_policy_contraction_skewed() {
     let _t = init_tracing();
 
     let plan = Plan::<u64, u64>::new().skewed(256, 900);
-    let mut g = build(&plan, Some(500), 90);
-    g.maintain().expect("mirror maintenance");
+    let mut g = build(&plan, None, 90);
+    let report = g
+        .set_policy_limit(Some(PolicyLimit::new(1).expect("valid target")))
+        .expect("mirror contraction");
+    assert!(report.removed > 0);
+    assert_eq!(g.ready_limits().expect("ready graph").live_count, 1);
     assert_invariants(support::ready(&g));
+}
+
+#[test]
+fn mirror_lifecycle_policy_contraction_to_249() {
+    let _t = init_tracing();
+    let plan = Plan::<u64, u64>::new().spread(65_536, 6, 5_000);
+    let mut graph = support::checked_owner::<u64, u64, 16>(5, 8, None);
+    for (index, &(coord, delta)) in plan.observations.iter().enumerate() {
+        graph.observe(coord, delta).expect("wide mirror observation");
+        if (index + 1) % 1_000 == 0 {
+            assert_invariants(support::ready(&graph));
+        }
+    }
+    let report = graph
+        .set_policy_limit(Some(PolicyLimit::new(249).expect("valid target")))
+        .expect("representative contraction");
+    assert!(report.removed > 0);
+    assert_eq!(graph.ready_limits().expect("ready graph").live_count, 249);
+    assert_invariants(support::ready(&graph));
 }

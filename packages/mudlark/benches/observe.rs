@@ -6,9 +6,10 @@
 //! Measures observation throughput across workload shapes and validates
 //! the amortised O(depth) claim.
 //!
-//! Four benchmark groups:
+//! Core benchmark groups:
 //! - `observe/spread`           — uniform spread, default config
-//! - `observe/spread_budgeted`  — uniform spread, budgeted config
+//! - `observe/spread_configured_ceiling` — historical spread with named hard ceilings and targets
+//! - `observe/spread_budget_pressure` — spread that reaches both operating targets
 //! - `observe/skewed`           — power-law skew, default config
 //! - `observe/deep`             — monotone sweep, deep config
 
@@ -19,6 +20,8 @@ use torrust_mudlark::testing::Plan;
 #[cfg(feature = "dynamic-contour-tracking")]
 use torrust_mudlark::{BasisEdge, Endpoint};
 
+#[path = "support/budget.rs"]
+mod budget;
 mod support;
 
 const SWEEP: [usize; 4] = [100, 1_000, 10_000, 100_000];
@@ -48,28 +51,53 @@ fn bench_observe_spread(c: &mut Criterion) {
     group.finish();
 }
 
-// ── observe/spread_budgeted ─────────────────────────────────────
+// ── observe/spread_configured_ceiling ────────────────────────────
 
 fn bench_observe_spread_budgeted(c: &mut Criterion) {
-    let mut group = c.benchmark_group("observe/spread_budgeted");
+    let mut group = c.benchmark_group("observe/spread_configured_ceiling");
 
-    for &n in &SWEEP {
-        group.throughput(Throughput::Elements(n as u64));
-        group.bench_with_input(BenchmarkId::from_parameter(n), &n, |b, &n| {
+    for (case, hard, target) in [("same_hard500_target249", 500, 249), ("matched_target419_hard839", 839, 419)] {
+        for &n in &SWEEP {
+            let plan = Plan::<u64, u64>::new().spread(256, 6, n);
+            let checked = support::replay::<u64, u64, 8>(5, 3, Some(hard), &plan);
+            budget::assert_budget_state(&checked, target, false);
+            group.throughput(Throughput::Elements(n as u64));
+            group.bench_with_input(BenchmarkId::new(case, n), &n, |b, &n| {
+                b.iter_batched(
+                    || Plan::<u64, u64>::new().spread(256, 6, n),
+                    |plan| support::replay::<u64, u64, 8>(5, 3, Some(hard), &plan),
+                    criterion::BatchSize::SmallInput,
+                );
+            });
+        }
+    }
+
+    group.finish();
+}
+
+// This separate geometry reaches the operating target in both cases. Its
+// 65,536-coordinate plan is intentionally distinct from the historical row.
+fn bench_observe_spread_budget_pressure(c: &mut Criterion) {
+    const OBSERVATIONS: usize = 5_000;
+    let mut group = c.benchmark_group("observe/spread_budget_pressure");
+    group.throughput(Throughput::Elements(OBSERVATIONS as u64));
+
+    for (case, hard, target) in [("same_hard500_target249", 500, 249), ("matched_target419_hard839", 839, 419)] {
+        let plan = Plan::<u64, u64>::new().spread(65_536, 6, OBSERVATIONS);
+        let checked = support::replay::<u64, u64, 16>(5, 8, Some(hard), &plan);
+        let limits = checked.ready_limits().expect("ready pressure graph");
+        assert_eq!(limits.target, Some(target));
+        assert_eq!(limits.live_count, target);
+        assert!(checked.ready_diagnostics().expect("ready diagnostics").structural.evictions > 0);
+
+        group.bench_function(case, |b| {
             b.iter_batched(
-                || Plan::<u64, u64>::new().spread(256, 6, n),
-                |plan| {
-                    let mut g = support::owner::<u64, u64, 8>(5, 3, Some(500));
-                    for &(coord, delta) in &plan.observations {
-                        g.observe(coord, delta).expect("benchmark observation");
-                    }
-                    g
-                },
+                || Plan::<u64, u64>::new().spread(65_536, 6, OBSERVATIONS),
+                |plan| support::replay::<u64, u64, 16>(5, 8, Some(hard), &plan),
                 criterion::BatchSize::SmallInput,
             );
         });
     }
-
     group.finish();
 }
 
@@ -337,6 +365,7 @@ criterion_group! {
     targets =
     bench_observe_spread,
     bench_observe_spread_budgeted,
+    bench_observe_spread_budget_pressure,
     bench_observe_skewed,
     bench_observe_deep,
     bench_observe_spread_f64,

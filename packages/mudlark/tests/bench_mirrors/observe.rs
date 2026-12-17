@@ -7,6 +7,7 @@
 //! | --- | --- |
 //! | `mirror_observe_spread` | Uniform unsigned observations |
 //! | `mirror_observe_spread_budgeted` | Uniform observations under a node budget |
+//! | `mirror_observe_wide_budget_pressure` | Wide spread at both operating targets |
 //! | `mirror_observe_skewed` | Skewed observations |
 //! | `mirror_observe_deep` | Deep sweep |
 //! | `mirror_observe_zigzag` | Alternating extremes |
@@ -14,11 +15,21 @@
 //! | `mirror_observe_golden_spiral` | Golden spiral walk |
 //! | `mirror_observe_plateau_f64` | Float observations on one- and three-member plateau bases |
 
+use torrust_mudlark::invariants::assert_invariants;
 use torrust_mudlark::testing::*;
 
-use crate::init_tracing;
-#[cfg(feature = "dynamic-contour-tracking")]
-use crate::support;
+use crate::{init_tracing, support};
+
+pub(super) fn checked_wide_pressure(plan: &Plan<u64, u64>, hard: u64) {
+    let mut owner = support::checked_owner::<u64, u64, 16>(5, 8, Some(hard));
+    for (index, &(coord, delta)) in plan.observations.iter().enumerate() {
+        owner.observe(coord, delta).expect("wide mirror observation");
+        if (index + 1) % 1_000 == 0 {
+            assert_invariants(support::ready(&owner));
+        }
+    }
+    assert_invariants(support::ready(&owner));
+}
 
 #[cfg(feature = "dynamic-contour-tracking")]
 #[test]
@@ -74,7 +85,18 @@ fn mirror_observe_spread_budgeted() {
     let _t = init_tracing();
 
     let plan = Plan::<u64, u64>::new().spread(256, 6, 1_400);
-    let _g = run_checked::<u64, u64, 8>(budget_config(500), &plan, 140);
+    for hard in [500, 839] {
+        let _g = run_checked::<u64, u64, 8>(budget_config(hard), &plan, 140);
+    }
+}
+
+#[test]
+fn mirror_observe_wide_budget_pressure() {
+    let _t = init_tracing();
+    let plan = Plan::<u64, u64>::new().spread(65_536, 6, 5_000);
+    for hard in [500, 839] {
+        checked_wide_pressure(&plan, hard);
+    }
 }
 
 #[test]

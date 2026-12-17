@@ -298,6 +298,6 @@ specifically to bound memory usage. Rejected.
 
 ## Selected 2.0 amendment
 
-Public handle resolution now checks physical slot addressability before generation and occupancy; an unknown slot follows the consuming method's non-live-handle contract. The G arena retires exhausted generations while the internal V arena continues to reuse them. Handle fields encoded in a degraded archive are inert identity data, never validated capabilities. The ready-owner mutation surface remains pending.
+Public handle resolution now checks physical slot addressability before generation and occupancy; an unknown slot follows the consuming method's non-live-handle contract. The G arena retires exhausted generations while the internal V arena continues to reuse them. Handle fields encoded in a degraded archive are inert identity data, never validated capabilities. The ready-owner mutation surface is implemented; only immutable ready graph borrows escape the owner.
 
 Retired slots remain physical and consume addressability over an exhausting lifetime even if few nodes remain live. A handle carries no cross-graph provenance: its index and generation are interpreted by whichever graph receives it, and a clone reissues the same identities.

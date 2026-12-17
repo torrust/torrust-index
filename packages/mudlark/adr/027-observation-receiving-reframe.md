@@ -1,7 +1,7 @@
 # ADR-M-027: Exposed / Evictable Flag Reframe and Legacy Promotion
 
 **Status:** Decided  
-**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected 2.0 amendment below is implemented; earlier mechanism descriptions are historical.
 
 **Date:** 2026-02-28  
 **Updated:** 2026-12-06

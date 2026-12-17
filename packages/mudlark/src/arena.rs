@@ -103,6 +103,17 @@ impl<T: Default> Arena<T> {
         }
     }
 
+    /// Capacities of the physical arrays, including unused backing storage.
+    #[cfg(test)]
+    pub(crate) const fn capacities_for_test(&self) -> (usize, usize, usize, usize) {
+        (
+            self.slots.capacity(),
+            self.occupied.capacity(),
+            self.free.capacity(),
+            self.generations.capacity(),
+        )
+    }
+
     /// Allocate a slot, returning its 0-based index and current generation.
     ///
     /// Reuses a previously freed slot if available, otherwise grows

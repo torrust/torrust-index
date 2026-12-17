@@ -9,6 +9,10 @@
 //! |------|-------|
 //! | [`exact_fraction_and_large_integer`] | Native exact folds avoid projection loss |
 //! | [`float_bound_and_exhaustion`] | Finite bound and binary32 exhaustion |
+//! | [`real_f32_count_history_prefix`] | Real observations advance the count while a bounded prefix stays coherent |
+//! | [`real_f32_count_history_sizing_prefix`] | Explicit audited prefix uses the full history's fixed leaves and zero observations |
+//! | [`real_f32_count_exhaustion_history`] | Explicit full history crosses the binary32 count boundary and retains radius checking |
+//! | [`opaque_zero_transfer_skips_added_refolds`] | Exact-zero transfer skips added G and contour refolds; an armed replay remains pending |
 //! | [`entry_radius_copy_is_checked_independently`] | G-entry radius copy |
 //! | [`cached_radius_copy_is_checked_independently`] | V-cache radius copy |
 //! | [`copy_failures_remain_visible_after_interruption`] | Entry and cache findings survive the common refusal |
@@ -44,6 +48,17 @@
 //! | [`decay_validates_whole_buffer_once`] | Uniform and selective attenuation are evaluated once and refused before any write |
 //! | [`exact_evidence_has_no_layout_cost`] | Evidence and node layouts |
 //! | [`node_layout_rows_cover_scalar_representations`] | Node and cache sizes and alignments across coordinate and value representations |
+//! | [`g_node_layout_crosses_coordinate_and_value_carriers`] | Every built-in coordinate and value pairing pins its physical G-node layout |
+//! | [`evidence_and_graph_headers_keep_separate_layout_budgets`] | Exact erasure, IEEE radius words and graph-level metadata are distinguished |
+//! | [`physical_arena_capacity_includes_free_and_retired_slots`] | Physical arrays exceed live entries after reuse and retirement |
+//! | [`graph_arena_capacity_covers_live_nodes`] | G/V backing-array requests account for every live node |
+//! | [`profile_idle_harness`] | Isolated allocation-profile control without graph storage |
+//! | [`profile_exact_live_storage`] | Isolated exact graph growth without invariant formatting |
+//! | [`profile_exact_extraction`] | Isolated exact extraction and reconstruction scratch |
+//! | [`profile_exact_bound_reconstruction`] | Graph-backed exact reconstruction with private bound scratch |
+//! | [`profile_float_live_storage`] | Isolated rounded graph growth without invariant formatting |
+//! | [`profile_float_extraction`] | Isolated rounded extraction and reconstruction scratch |
+//! | [`profile_float_bound_reconstruction`] | Graph-backed rounded reconstruction with private evidence scratch |
 //! | [`plateau_value_and_evidence_keys_survive_refolds`] | Multi-key normalization restores a missing value and evidence key before refolding |
 //! | [`diagnostic_folds_do_not_advance_mutation_count`] | Check arithmetic is excluded from mutation history |
 //! | [`sparse_reference_unavailability_is_indeterminate`] | Explicit fold orders separate unavailable checking from a completed mismatch |
@@ -1732,6 +1747,288 @@ fn float_bound_and_exhaustion() {
             && finding.context.contains("expected_interval=None")
             && finding.context.contains("radius_outcome=Some(Equal)")
     }));
+}
+
+fn f32_count_history_prefix(observations: usize, audit_every: usize) -> u64 {
+    let mut graph: GvGraph<u64, f32, 8> = checked_fixture(f32::INFINITY, 3, None);
+    let initial = graph.consistency_evidence.count.expect("fresh count is available");
+    for operation in 1..=observations {
+        graph.observe(42, 1.0_f32);
+        if operation % audit_every == 0 {
+            let report = crate::invariants::check_all_invariants(&graph);
+            assert!(report.violations.is_empty(), "coherent observation prefix: {report:?}");
+        }
+    }
+    let counted_stages = graph.consistency_evidence.count.expect("finite history keeps its count");
+    let stages_per_observation = if cfg!(feature = "dynamic-contour-tracking") { 5 } else { 4 };
+    assert_eq!(
+        counted_stages - initial,
+        (observations as u64) * stages_per_observation,
+        "every observation must account for all recorded stages"
+    );
+    assert!(counted_stages < 1 << 24, "bounded prefix precedes exhaustion");
+    counted_stages
+}
+
+#[test]
+fn real_f32_count_history_prefix() {
+    let operations = 64;
+    let counted_stages = f32_count_history_prefix(operations, 16);
+    assert_eq!(
+        counted_stages,
+        if cfg!(feature = "dynamic-contour-tracking") {
+            320
+        } else {
+            256
+        }
+    );
+}
+
+/// Build the fixed-leaf graph used by both the sizing prefix and full history.
+fn f32_count_fixed_leaf_graph() -> GvGraph<u64, f32, 8> {
+    let mut graph: GvGraph<u64, f32, 8> = checked_fixture(5.0, 3, None);
+    graph.observe(200, 16_777_216.0);
+    graph.observe(42, 1.0);
+    graph.observe(10, 4.0);
+    let root = graph.g_root.index();
+    assert!(graph.gnodes.get(root).left.is_some(), "the history needs fixed child leaves");
+    graph.split_threshold = f32::INFINITY;
+    graph
+}
+
+/// The fixed topology makes a measured prefix predictive of the full history.
+#[test]
+#[ignore = "explicit audited sizing prefix"]
+fn real_f32_count_history_sizing_prefix() {
+    let mut graph = f32_count_fixed_leaf_graph();
+    let initial = graph.consistency_evidence.count.expect("fixed leaves have a finite count");
+    assert_eq!(initial, if cfg!(feature = "dynamic-contour-tracking") { 37 } else { 34 });
+    let fixed_nodes = graph.node_count();
+    let stages_per_observation = if cfg!(feature = "dynamic-contour-tracking") { 11 } else { 10 };
+    let operations = 131_072_u64;
+    for operation in 1..=operations {
+        graph.observe(42, 0.0_f32);
+        if operation.is_multiple_of(16_384) {
+            let report = crate::invariants::check_all_invariants(&graph);
+            assert!(report.violations.is_empty(), "coherent fixed-leaf prefix: {report:?}");
+        }
+    }
+    let counted_stages = graph.consistency_evidence.count.expect("sizing prefix keeps its count");
+    assert_eq!(graph.node_count(), fixed_nodes, "sizing leaves stay fixed");
+    assert_eq!(
+        counted_stages - initial,
+        operations * stages_per_observation,
+        "the sizing prefix measures the full history's stage rate"
+    );
+    assert!(counted_stages < 1 << 24, "sizing prefix precedes exhaustion");
+}
+
+/// A count-only comparison must identify exhaustion, not a different kind of indeterminacy.
+fn assert_f32_count_exhausted(graph: &GvGraph<u64, f32, 8>, fixed_sum: f32, counted_stages: u64) {
+    assert!(matches!(
+        <crate::traits::IeeeF32 as SealedPolicy<f32>>::assess(
+            policy_permit(),
+            fixed_sum,
+            fixed_sum,
+            &graph.consistency_evidence,
+            0,
+            RelationKind::Sum,
+        ),
+        ConsistencyOutcome::Indeterminate(reason)
+            if reason == format!("numerical bound exhausted at {counted_stages} stages")
+    ));
+}
+
+/// A separately invoked history exercises the count boundary through real observations.
+#[test]
+#[ignore = "explicit full binary32 history and timing"]
+fn real_f32_count_exhaustion_history() {
+    let mut graph = f32_count_fixed_leaf_graph();
+    let root = graph.g_root.index();
+    let fixed_nodes = graph.node_count();
+    let fixed_sum = graph.gnodes.get(root).sum_value();
+    let start_count = graph.consistency_evidence.count.expect("fixed leaves have a finite count");
+    assert_eq!(start_count, if cfg!(feature = "dynamic-contour-tracking") { 37 } else { 34 });
+    let radius = f64::from_bits(
+        crate::traits::consistency::physical_radius_bits::<f32>(graph.gnodes.get(root).sum_pair().parts().1)
+            .expect("binary32 sum has a stored radius"),
+    );
+    assert!(radius.is_finite() && radius > 0.0, "fixed leaves need a useful finite radius");
+    graph.observe(42, 0.0_f32);
+    let after_first = graph
+        .consistency_evidence
+        .count
+        .expect("first zero observation records its stages");
+    let stages_per_observation = after_first - start_count;
+    assert_eq!(
+        stages_per_observation,
+        if cfg!(feature = "dynamic-contour-tracking") { 11 } else { 10 },
+        "the fixed-leaf operation records its performed additions"
+    );
+    let mut operations = 1usize;
+    // The topology is fixed and each zero observation records at least two
+    // stages, so the 2^23 guard cannot fire before the count reaches 2^24.
+    while graph.consistency_evidence.count.expect("finite count is available") < 1 << 24 {
+        assert!(operations < 1 << 23, "the history must reach the count boundary");
+        graph.observe(42, 0.0_f32);
+        operations += 1;
+        if operations.is_multiple_of(262_144) {
+            let report = crate::invariants::check_all_invariants(&graph);
+            assert!(report.violations.is_empty(), "coherent history: {report:?}");
+        }
+    }
+    let counted_stages = graph.consistency_evidence.count.expect("full history keeps its count");
+    assert_eq!(
+        counted_stages - start_count,
+        (operations as u64) * stages_per_observation,
+        "every fixed-leaf observation must record its measured stages"
+    );
+    let report = crate::invariants::check_all_invariants(&graph);
+    assert!(report.violations.is_empty(), "the intact history must remain coherent");
+    assert_eq!(
+        graph.node_count(),
+        fixed_nodes,
+        "zero observations must keep the topology fixed"
+    );
+    assert_eq!(
+        graph.gnodes.get(root).sum_value(),
+        fixed_sum,
+        "zero observations must keep the leaves fixed"
+    );
+    let node = graph.gnodes.get(root);
+    let actual_radius = f64::from_bits(
+        crate::traits::consistency::physical_radius_bits::<f32>(node.sum_pair().parts().1)
+            .expect("binary32 sum has a stored radius"),
+    );
+    let mut expected = crate::traits::consistency::Tracked::<f32>::zero().add(node.own_pair());
+    for child in [node.left, node.right].into_iter().flatten() {
+        expected = expected.add(graph.gnodes.get(child.index()).sum_pair());
+    }
+    let expected_radius = f64::from_bits(
+        crate::traits::consistency::physical_radius_bits::<f32>(expected.parts().1)
+            .expect("binary32 reference fold has a radius"),
+    );
+    let paired_radius = expected_radius + actual_radius;
+    assert!(
+        paired_radius.is_finite() && (2.0..200.0).contains(&paired_radius),
+        "the two C01 radii cover one binary32 step: expected={expected_radius}, actual={actual_radius}"
+    );
+    assert_f32_count_exhausted(&graph, fixed_sum, counted_stages);
+    assert!(report.assessments.iter().any(|finding| {
+        finding.site == "C01"
+            && finding.outcome == ConsistencyOutcome::Equal
+            && finding.context.contains("expected_interval=None")
+            && finding.context.contains("radius_outcome=Some(Equal)")
+    }));
+    let original = graph.gnodes.get(root).sum_value();
+    graph.gnodes.get_mut(root).set_sum_center_for_test(original + 2.0);
+    let bounded = crate::invariants::check_all_invariants(&graph);
+    assert!(bounded.assessments.iter().any(|finding| {
+        finding.site == "C01"
+            && finding.outcome == ConsistencyOutcome::WithinBound
+            && finding.context.contains("expected_interval=None")
+            && finding.context.contains("radius_outcome=Some(WithinBound)")
+    }));
+    graph.gnodes.get_mut(root).set_sum_center_for_test(original + 100.0);
+    let corrupt = crate::invariants::check_all_invariants(&graph);
+    assert!(
+        corrupt
+            .assessments
+            .iter()
+            .any(|finding| { finding.site == "C01" && finding.outcome == ConsistencyOutcome::Mismatch })
+    );
+}
+
+#[test]
+fn opaque_zero_transfer_skips_added_refolds() {
+    let mut zero: GvGraph<u64, Approx, 4> = checked_fixture(Approx(5), 3, None);
+    zero.observe(3, Approx(10));
+    zero.observe(7, Approx(1));
+    zero.observe(14, Approx(10));
+    zero.observe(10, Approx(100));
+    let root = zero.g_root;
+    let mut pending = vec![root];
+    let mut source = None;
+    while let Some(id) = pending.pop() {
+        let node = zero.gnodes.get(id.index());
+        if id != root && node.is_terminal() && node.own_value() == Approx(0) && node.sum_value() == Approx(0) {
+            source = node.entry;
+            if source.is_some() {
+                break;
+            }
+        }
+        pending.extend(node.left);
+        pending.extend(node.right);
+    }
+    let source = source.expect("split zero child with an entry");
+    #[cfg(feature = "dynamic-contour-tracking")]
+    assert!(!zero.plateaus.is_empty(), "the zero-transfer fixture needs a plateau");
+    let root_before = zero.gnodes.get(root.index()).sum_pair();
+    crate::gtree::take_refold_visits();
+    #[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
+    crate::graph_plateau::inject_consistency_fault(15);
+    zero.with_test_mutation(|scope| crate::evict::evict_tip(scope, source));
+    assert_invariants(&zero);
+    #[cfg(feature = "dynamic-contour-tracking")]
+    assert!(
+        zero.plateaus.values().any(|plateau| plateau.sum != Approx(0)),
+        "the replay control needs a surviving nonzero plateau: {:?}",
+        zero.plateaus
+    );
+    #[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
+    {
+        let prior: Vec<_> = zero.plateaus.iter().map(|(&key, plateau)| (key, plateau.sum)).collect();
+        zero.plateau_recompute_sums("zero-transfer control");
+        assert!(
+            prior
+                .iter()
+                .any(|(key, value)| *value != Approx(0) && zero.plateaus[key].sum == Approx(0)),
+            "the armed fault must remain pending until the explicit replay"
+        );
+    }
+    assert_eq!(zero.gnodes.get(root.index()).sum_pair().parts(), root_before.parts());
+    assert_eq!(crate::gtree::take_refold_visits(), 0);
+
+    let mut nonzero: GvGraph<u64, Approx, 4> = checked_fixture(Approx(5), 3, None);
+    nonzero.observe(3, Approx(10));
+    nonzero.observe(7, Approx(1));
+    nonzero.observe(14, Approx(10));
+    nonzero.observe(10, Approx(100));
+    let mut pending = vec![nonzero.g_root];
+    let mut source = None;
+    while let Some(id) = pending.pop() {
+        let node = nonzero.gnodes.get(id.index());
+        if id != nonzero.g_root && node.is_terminal() && node.own_value() != Approx(0) && node.sum_value() != Approx(0) {
+            source = node.entry;
+            if source.is_some() {
+                break;
+            }
+        }
+        pending.extend(node.left);
+        pending.extend(node.right);
+    }
+    let source = source.expect("split nonzero child with an entry");
+    crate::gtree::take_refold_visits();
+    #[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
+    crate::graph_plateau::inject_consistency_fault(15);
+    nonzero.with_test_mutation(|scope| crate::evict::evict_tip(scope, source));
+    assert!(crate::gtree::take_refold_visits() > 0);
+    #[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
+    {
+        let prior: Vec<_> = nonzero.plateaus.iter().map(|(&key, plateau)| (key, plateau.sum)).collect();
+        assert!(
+            prior.iter().any(|(_, value)| *value != Approx(0)),
+            "a nonzero plateau must survive eviction"
+        );
+        nonzero.plateau_recompute_sums("nonzero-transfer control");
+        assert!(
+            prior
+                .iter()
+                .filter(|(_, value)| *value != Approx(0))
+                .all(|(key, _)| nonzero.plateaus[key].sum != Approx(0)),
+            "nonzero transfer left the armed plateau replay pending"
+        );
+    }
 }
 
 #[test]
@@ -4054,6 +4351,284 @@ fn node_layout_rows_cover_scalar_representations() {
         (0, 1),
         "erased evidence gained storage or alignment"
     );
+}
+
+#[test]
+fn g_node_layout_crosses_coordinate_and_value_carriers() {
+    macro_rules! row {
+        ($coordinate:ty) => {
+            [
+                layout::<$coordinate, u8>(),
+                layout::<$coordinate, u16>(),
+                layout::<$coordinate, u32>(),
+                layout::<$coordinate, u64>(),
+                layout::<$coordinate, u128>(),
+                layout::<$coordinate, f32>(),
+                layout::<$coordinate, f64>(),
+                layout::<$coordinate, crate::SignedF32>(),
+                layout::<$coordinate, crate::SignedF64>(),
+            ]
+        };
+    }
+    fn layout<C: crate::Coordinate, V: Accumulator>() -> (usize, usize) {
+        (
+            std::mem::size_of::<crate::gnode::GNode<C, V>>(),
+            std::mem::align_of::<crate::gnode::GNode<C, V>>(),
+        )
+    }
+    const SMALL: [(usize, usize); 9] = [
+        (24, 4),
+        (28, 4),
+        (32, 4),
+        (40, 8),
+        (64, 16),
+        (48, 8),
+        (48, 8),
+        (48, 8),
+        (48, 8),
+    ];
+    const MEDIUM: [(usize, usize); 9] = [
+        (28, 4),
+        (28, 4),
+        (32, 4),
+        (40, 8),
+        (64, 16),
+        (48, 8),
+        (48, 8),
+        (48, 8),
+        (48, 8),
+    ];
+    const LARGE: [(usize, usize); 9] = [
+        (32, 8),
+        (32, 8),
+        (40, 8),
+        (48, 8),
+        (64, 16),
+        (48, 8),
+        (56, 8),
+        (48, 8),
+        (56, 8),
+    ];
+    const WIDE: [(usize, usize); 9] = [
+        (48, 16),
+        (48, 16),
+        (48, 16),
+        (64, 16),
+        (80, 16),
+        (64, 16),
+        (64, 16),
+        (64, 16),
+        (64, 16),
+    ];
+    assert_eq!(row!(u8), SMALL);
+    assert_eq!(row!(u16), SMALL);
+    assert_eq!(row!(u32), MEDIUM);
+    assert_eq!(row!(u64), LARGE);
+    assert_eq!(row!(u128), WIDE);
+    assert_eq!(row!(f32), MEDIUM);
+    assert_eq!(row!(f64), LARGE);
+}
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn evidence_and_graph_headers_keep_separate_layout_budgets() {
+    use crate::traits::consistency::{Erased, FloatEvidence, FloatPlateauRadii, Tracked};
+
+    assert_eq!((std::mem::size_of::<Erased>(), std::mem::align_of::<Erased>()), (0, 1));
+    assert_eq!(
+        (std::mem::size_of::<Tracked<u32>>(), std::mem::size_of::<Tracked<f32>>()),
+        (4, 16)
+    );
+    assert_eq!(
+        (std::mem::size_of::<Tracked<u64>>(), std::mem::size_of::<Tracked<f64>>()),
+        (8, 16)
+    );
+    assert_eq!(std::mem::size_of::<FloatEvidence>(), 48);
+    assert_eq!(std::mem::size_of::<FloatPlateauRadii<u64>>(), 24);
+
+    let exact = std::mem::size_of::<GvGraph<u64, u64, 8>>();
+    let rounded = std::mem::size_of::<GvGraph<u64, f64, 8>>();
+    assert_eq!(
+        exact,
+        if cfg!(feature = "dynamic-contour-tracking") {
+            488
+        } else {
+            368
+        }
+    );
+    assert_eq!(
+        rounded,
+        if cfg!(feature = "dynamic-contour-tracking") {
+            560
+        } else {
+            416
+        }
+    );
+    assert_eq!(
+        rounded - exact,
+        if cfg!(feature = "dynamic-contour-tracking") { 72 } else { 48 }
+    );
+    assert_eq!(std::mem::size_of::<GvGraph<u64, f32, 8>>(), rounded);
+    assert_eq!(std::mem::size_of::<GvGraph<u64, crate::SignedF32, 8>>(), rounded);
+    assert_eq!(std::mem::size_of::<GvGraph<u64, crate::SignedF64, 8>>(), rounded);
+}
+
+#[test]
+fn physical_arena_capacity_includes_free_and_retired_slots() {
+    let mut arena = crate::arena::Arena::<u64>::with_public_handles();
+    let (live, _) = arena.alloc(1);
+    let (free, _) = arena.alloc(2);
+    let (retired, _) = arena.alloc(3);
+    arena.set_generation_for_test(retired, u32::MAX);
+    assert_eq!(arena.dealloc(free), 2);
+    assert_eq!(arena.dealloc(retired), 3);
+    let physical = arena.physical();
+    assert_eq!(physical.count, 1);
+    assert_eq!(physical.slots.len(), 3);
+    assert_eq!(physical.free, &[u32::try_from(free).expect("fixture index fits")]);
+    assert_eq!(physical.slots.len() - physical.count as usize - physical.free.len(), 1);
+    assert!(physical.retire_exhausted);
+    assert_eq!(physical.generations.len(), physical.slots.len());
+    assert_eq!(physical.occupied.len(), 1);
+    let (slot_capacity, occupied_capacity, free_capacity, generation_capacity) = arena.capacities_for_test();
+    assert!(slot_capacity >= physical.slots.len());
+    assert!(generation_capacity >= physical.generations.len());
+    assert!(occupied_capacity >= physical.occupied.len());
+    assert!(free_capacity >= physical.free.len());
+    let requested_bytes = slot_capacity * std::mem::size_of::<u64>()
+        + generation_capacity * std::mem::size_of::<u32>()
+        + occupied_capacity * std::mem::size_of::<u64>()
+        + free_capacity * std::mem::size_of::<u32>();
+    assert!(requested_bytes > physical.count as usize * std::mem::size_of::<u64>());
+    assert_eq!(arena.generation(live), 0);
+}
+
+#[test]
+fn graph_arena_capacity_covers_live_nodes() {
+    fn accounted<T: Default>(arena: &crate::arena::Arena<T>) -> (usize, usize, usize) {
+        let physical = arena.physical();
+        let (slots, occupied, free, generations) = arena.capacities_for_test();
+        assert!(slots >= physical.slots.len());
+        assert!(occupied >= physical.occupied.len());
+        assert!(free >= physical.free.len());
+        assert!(generations >= physical.generations.len());
+        assert_eq!(physical.generations.len(), physical.slots.len());
+        let live = physical.count as usize * std::mem::size_of::<T>();
+        let capacity_bytes = slots * std::mem::size_of::<T>()
+            + occupied * std::mem::size_of::<u64>()
+            + free * std::mem::size_of::<u32>()
+            + generations * std::mem::size_of::<u32>();
+        (
+            live,
+            capacity_bytes,
+            physical.slots.len() - physical.count as usize - physical.free.len(),
+        )
+    }
+
+    let mut graph: GvGraph<u64, u64, 8> = checked_fixture(5, 3, None);
+    for step in 0..64 {
+        graph.observe(step % 16, 6);
+    }
+    let (g_live, g_capacity_bytes, g_retired) = accounted(&graph.gnodes);
+    let (v_live, v_capacity_bytes, v_retired) = accounted(&graph.vnodes);
+    assert_eq!(graph.gnodes.count(), graph.node_count());
+    assert!(g_live > 0 && v_live > 0);
+    assert!(g_capacity_bytes >= g_live && v_capacity_bytes >= v_live);
+    assert_eq!(g_retired + v_retired, 0, "ordinary growth does not retire public identities");
+    let mut rounded: GvGraph<u64, f64, 8> = checked_fixture(5.0, 3, None);
+    for step in 0..64 {
+        rounded.observe(step % 16, 6.0);
+    }
+    let rounded_spatial = accounted(&rounded.gnodes);
+    let rounded_value_tree = accounted(&rounded.vnodes);
+    assert_eq!(rounded.gnodes.count(), rounded.node_count());
+    assert!(rounded_spatial.0 > 0 && rounded_value_tree.0 > 0);
+    assert!(rounded_spatial.1 >= rounded_spatial.0 && rounded_value_tree.1 >= rounded_value_tree.0);
+    assert_eq!(rounded_spatial.2 + rounded_value_tree.2, 0);
+}
+
+// These ignored fixtures are selected one at a time by an external allocation
+// profiler. Their graph and extraction work is deliberately free of checker
+// formatting, so the resulting allocation stacks describe peaks during
+// growth in the named phase rather than only storage retained at its end.
+#[test]
+#[ignore = "external allocation profile control"]
+fn profile_idle_harness() {
+    std::hint::black_box(());
+}
+
+#[test]
+#[ignore = "external exact storage allocation profile"]
+fn profile_exact_live_storage() {
+    let mut owner = crate::GraphOwner::new(checked_fixture::<u64, u64, 8>(5, 3, None));
+    for step in 0..2_048_u64 {
+        owner.observe(step % 256, 6).expect("profile observation");
+    }
+    std::hint::black_box(owner);
+}
+
+#[test]
+#[ignore = "external exact extraction allocation profile"]
+fn profile_exact_extraction() {
+    let mut owner = crate::GraphOwner::new(checked_fixture::<u64, u64, 8>(5, 3, None));
+    for step in 0..2_048_u64 {
+        owner.observe(step % 256, 6).expect("profile observation");
+    }
+    let image = owner.ready().expect("ready profile graph").extract();
+    let reconstructed = image.reconstruct(8);
+    std::hint::black_box((owner, image, reconstructed));
+}
+
+#[test]
+#[ignore = "external exact bound reconstruction allocation profile"]
+fn profile_exact_bound_reconstruction() {
+    let mut owner = crate::GraphOwner::new(checked_fixture::<u64, u64, 8>(5, 3, None));
+    for step in 0..2_048_u64 {
+        owner.observe(step % 256, 6).expect("profile observation");
+    }
+    let reconstructed = owner
+        .ready()
+        .expect("ready profile graph")
+        .try_reconstruct(8)
+        .expect("profile reconstruction");
+    std::hint::black_box((owner, reconstructed));
+}
+
+#[test]
+#[ignore = "external rounded storage allocation profile"]
+fn profile_float_live_storage() {
+    let mut owner = crate::GraphOwner::new(checked_fixture::<u64, f64, 8>(5.0, 3, None));
+    for step in 0..2_048_u64 {
+        owner.observe(step % 256, 6.0).expect("profile observation");
+    }
+    std::hint::black_box(owner);
+}
+
+#[test]
+#[ignore = "external rounded extraction allocation profile"]
+fn profile_float_extraction() {
+    let mut owner = crate::GraphOwner::new(checked_fixture::<u64, f64, 8>(5.0, 3, None));
+    for step in 0..2_048_u64 {
+        owner.observe(step % 256, 6.0).expect("profile observation");
+    }
+    let image = owner.ready().expect("ready profile graph").extract();
+    let reconstructed = image.reconstruct(8);
+    std::hint::black_box((owner, image, reconstructed));
+}
+
+#[test]
+#[ignore = "external rounded bound reconstruction allocation profile"]
+fn profile_float_bound_reconstruction() {
+    let mut owner = crate::GraphOwner::new(checked_fixture::<u64, f64, 8>(5.0, 3, None));
+    for step in 0..2_048_u64 {
+        owner.observe(step % 256, 6.0).expect("profile observation");
+    }
+    let reconstructed = owner
+        .ready()
+        .expect("ready profile graph")
+        .try_reconstruct(8)
+        .expect("profile reconstruction");
+    std::hint::black_box((owner, reconstructed));
 }
 
 #[cfg(feature = "dynamic-contour-tracking")]

@@ -390,4 +390,4 @@ implementation backlog.
 
 ## Selected 2.0 amendment
 
-Executable README and source examples use checked configuration and owning mutation calls, including explicit degraded outcomes. Historical graph mutation excerpts in the API reference are marked as retired; its detailed method descriptions require revision while this documentation policy remains in force.
+Executable README and source examples use checked configuration and owning mutation calls, including explicit degraded outcomes. Historical graph mutation excerpts in the API reference are marked as retired; its detailed method descriptions now cover checked construction and owning mutation while this documentation policy remains in force.
