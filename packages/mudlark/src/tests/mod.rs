@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Torrust project contributors
 
+pub mod admission;
 pub mod arena;
+pub mod checked_config;
+pub mod checked_limits;
 pub mod config_validation;
 pub mod decay;
 #[cfg(feature = "dynamic-contour-tracking")]
@@ -18,6 +21,7 @@ pub mod gtree;
 pub mod handle;
 pub mod headroom;
 pub mod invariant_self;
+pub mod maintenance;
 pub mod observe;
 pub mod pewei;
 pub mod plan_builders;

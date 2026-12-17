@@ -31,6 +31,17 @@ struct PreparedObservation<V> {
 }
 
 impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N> {
+    fn validate_observation_coordinate(coord: C) -> Result<(), rebalance::RepairFailure> {
+        if coord.is_nan() {
+            Err(rebalance::RepairFailure::Validation {
+                operation: "observe()",
+                reason: "coordinate is NaN",
+            })
+        } else {
+            Ok(())
+        }
+    }
+
     /// Record an observation of `delta` at coordinate `coord`.
     ///
     /// Pipeline (§IDEA M-8, extended by implementation — see
@@ -99,30 +110,6 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
         scope.complete();
     }
 
-    /// Validate and stage both observation results before the first graph write.
-    fn prepare_observation<O: Observation<V>>(&self, receiver: GSlotPointer, delta: O) -> PreparedObservation<V> {
-        let old_own = self.gnodes.get(receiver.index()).own_value();
-        let prospective_own = crate::rounding_count::observation(O::ROUNDING_STAGES, || O::accumulate(old_own, delta));
-        crate::graph::validate_prospective_own(prospective_own);
-        let receiver_node = self.gnodes.get(receiver.index());
-        let child_sum = |id: Option<GSlotPointer>| id.map_or_else(V::zero, |id| self.gnodes.get(id.index()).sum_value());
-        let prospective_sum = gtree::checked_fold(prospective_own, child_sum(receiver_node.left), child_sum(receiver_node.right))
-            .and_then(|sum| gtree::checked_ancestor_total(&self.gnodes, receiver, sum));
-        assert!(prospective_sum.is_some(), "observe(): prospective total is not representable");
-        let value_v = crate::rounding_count::observation(O::ROUNDING_STAGES, || O::accumulate(V::zero(), delta));
-        let old_repair_candidates = self
-            .gnodes
-            .get(receiver.index())
-            .entry
-            .and_then(|entry| rebalance::snapshot_local_repair_candidates(&self.vnodes, entry));
-        PreparedObservation {
-            receiver,
-            prospective_own,
-            value_v,
-            old_repair_candidates,
-        }
-    }
-
     fn audit_after_observe(&self) {
         // The O(n) audit runs in debug builds and when DEBUG tracing is active.
         if cfg!(debug_assertions) || tracing::enabled!(tracing::Level::DEBUG) {
@@ -151,6 +138,39 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
 }
 
 impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_, C, V, N> {
+    /// Validate and stage both observation results before the first graph write.
+    fn prepare_observation<O: Observation<V>>(
+        &mut self,
+        receiver: GSlotPointer,
+        delta: O,
+    ) -> Result<PreparedObservation<V>, rebalance::RepairFailure> {
+        let old_own = self.gnodes.get(receiver.index()).own_value();
+        let prospective_own = crate::rounding_count::observation(O::ROUNDING_STAGES, || O::accumulate(old_own, delta));
+        self.validate_prospective_own(prospective_own)?;
+        let receiver_node = self.gnodes.get(receiver.index());
+        let child_sum = |id: Option<GSlotPointer>| id.map_or_else(V::zero, |id| self.gnodes.get(id.index()).sum_value());
+        let prospective_sum = gtree::checked_fold(prospective_own, child_sum(receiver_node.left), child_sum(receiver_node.right))
+            .and_then(|sum| gtree::checked_ancestor_total(&self.gnodes, receiver, sum));
+        if prospective_sum.is_none() {
+            return Err(rebalance::RepairFailure::Validation {
+                operation: "observe()",
+                reason: "prospective total is not representable",
+            });
+        }
+        let value_v = crate::rounding_count::observation(O::ROUNDING_STAGES, || O::accumulate(V::zero(), delta));
+        let old_repair_candidates = self
+            .gnodes
+            .get(receiver.index())
+            .entry
+            .and_then(|entry| rebalance::snapshot_local_repair_candidates(&self.vnodes, entry));
+        Ok(PreparedObservation {
+            receiver,
+            prospective_own,
+            value_v,
+            old_repair_candidates,
+        })
+    }
+
     /// Merge complete finite-governance coverage with already queued candidates.
     fn scan_and_merge_finite_candidates(&mut self) {
         #[cfg(test)]
@@ -164,7 +184,32 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
         ESTABLISHMENT_MERGED_QUEUE.with(|queue| *queue.borrow_mut() = self.violations.clone());
     }
 
-    fn evict_over_soft_limit(&mut self) {
+    /// Establish full finite coverage when this observation removes the last infinity.
+    fn scan_newly_finite_candidates(&mut self, prior_entries_finite: bool) {
+        if V::DOMAIN == crate::traits::ValueDomain::NonNegative && !prior_entries_finite && self.entries_finite() {
+            self.scan_and_merge_finite_candidates();
+        }
+    }
+
+    /// Drain observation repair with the graph's active creation permission.
+    fn rebalance_observation(&mut self) -> Result<Vec<crate::handle::GSlotPointer>, rebalance::RepairFailure> {
+        let all_entries_finite = self.entries_finite();
+        let admission = self.creation_admission(false);
+        let graph = &mut *self.graph;
+        let context = rebalance::RepairContext::new(admission, &mut graph.admission_diagnostics, &mut graph.node_count);
+        rebalance::rebalance_with_admission(
+            &mut graph.vnodes,
+            &mut graph.gnodes,
+            &mut graph.violations,
+            graph.live_depth_evict,
+            N,
+            all_entries_finite,
+            context,
+        )
+        .map(rebalance::DrainOutcome::into_new_gnodes)
+    }
+
+    fn evict_over_soft_limit(&mut self) -> Result<(), rebalance::RepairFailure> {
         if let Some(soft_limit) = self.soft_limit
             && self.node_count as usize > soft_limit
         {
@@ -177,13 +222,20 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
                 pending.set(count);
             });
             let stop_at = self.config.bounded_eviction.then_some(self.node_count as usize - soft_limit);
-            self.check_evictions_within_observe(stop_at);
+            self.try_check_evictions_within_observe(stop_at)?;
         }
+        Ok(())
     }
 
     /// Commit staged observation values and finish all trailing work under one authority.
     pub fn observe_inner<O: Observation<V>>(&mut self, coord: C, delta: O) {
-        assert!(!coord.is_nan(), "observe(): coordinate is NaN");
+        self.try_observe_inner(coord, delta)
+            .unwrap_or_else(|failure| self.panic_legacy_failure(failure));
+    }
+
+    /// Keep a normal pre-write refusal typed until the legacy boundary adapts it.
+    pub(crate) fn try_observe_inner<O: Observation<V>>(&mut self, coord: C, delta: O) -> Result<(), rebalance::RepairFailure> {
+        GvGraph::<C, V, N>::validate_observation_coordinate(coord)?;
         // 1. Route to receiver.
         let g_id = gtree::route_to_receiver(&self.gnodes, self.g_root, coord, N);
         let _span = tracing::debug_span!("observe", g = g_id.index()).entered();
@@ -193,7 +245,8 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
             prospective_own,
             value_v,
             old_repair_candidates,
-        } = self.prepare_observation(g_id, delta);
+        } = self.prepare_observation(g_id, delta)?;
+        #[cfg(feature = "dynamic-contour-tracking")]
         let prior_plateaus = self.snapshot_observation_plateaus(g_id);
         let prior_entries_finite = self.entries_finite();
 
@@ -253,14 +306,15 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
         }
 
         // 3. Recompute G-sums from receiver to root (ADR-M-012).
-        gtree::recompute_g_sums(&mut self.gnodes, g_id).unwrap_or_else(|error| error.panic_legacy());
+        gtree::recompute_g_sums(&mut self.gnodes, g_id)?;
 
         // 4. Replace captured plateau contributions or refold current bases.
         // A panic here is armed trailing work and leaves the graph interrupted.
+        #[cfg(feature = "dynamic-contour-tracking")]
         self.plateau_after_observe(g_id, prior_plateaus);
 
         // 5. Attempt split.
-        split::attempt_split(self, g_id);
+        split::try_attempt_split(self, g_id)?;
 
         self.audit_after_split();
 
@@ -273,22 +327,9 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
         // 6. A custom observation can turn the last infinite entry finite.
         // Establish complete finite-governance coverage before publishing
         // that state; ordinary already-finite observations keep local queues.
-        if V::DOMAIN == crate::traits::ValueDomain::NonNegative && !prior_entries_finite && self.entries_finite() {
-            self.scan_and_merge_finite_candidates();
-        }
+        self.scan_newly_finite_candidates(prior_entries_finite);
         // Drain violation queue.
-        let all_entries_finite = self.entries_finite();
-        let graph = &mut *self.graph;
-        let new_gnodes = rebalance::rebalance_with_entry_state(
-            &mut graph.vnodes,
-            &mut graph.gnodes,
-            &mut graph.violations,
-            graph.live_depth_evict,
-            N,
-            all_entries_finite,
-        )
-        .unwrap_or_else(|error| error.panic_legacy())
-        .into_new_gnodes();
+        let new_gnodes = self.rebalance_observation()?;
         if !new_gnodes.is_empty() {
             self.handle_legacy_promotes(&new_gnodes);
             self.repair_p_i4();
@@ -299,11 +340,14 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
             self.debug_assert_plateau_mirror_consistency("POST-REBALANCE");
         }
 
-        // 7. Dynamic depth control (§IDEA M-7.1, ADR-M-017).
-        self.adjust_depth_gates();
-
-        // 8. Budget-guarded eviction (ADR-M-015, ADR-M-018).
-        self.evict_over_soft_limit();
+        // Checked limits maintain the current target after each repair;
+        // public legacy construction retains its depth-gated reserve path.
+        if let Some(target) = self.checked_maintenance_target() {
+            self.try_maintain_to(target, false)?;
+        } else {
+            self.adjust_depth_gates();
+            self.evict_over_soft_limit()?;
+        }
 
         // 9. [ADR-M-031] Normalize plateau map — gated behind dirty
         //    flag so it's O(1) no-op for simple observations that
@@ -324,6 +368,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
 
         self.audit_after_observe();
         <V::Consistency as SealedPolicy<V>>::record(policy_permit(), &mut self.consistency_evidence, count_scope.finish());
+        Ok(())
     }
 }
 

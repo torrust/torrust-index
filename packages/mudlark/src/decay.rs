@@ -27,6 +27,9 @@ use crate::traits::consistency::private::SealedPolicy;
 use crate::traits::{Accumulator, Attenuatable, Coordinate, Inspectable};
 use crate::{gtree, rebalance, vtree};
 
+const INVALID_ATTENUATION_REASON: &str = "attenuation must be >= 0 and not NaN";
+const INVALID_SELECTIVITY_REASON: &str = "q must be in [0.0, 1.0] and not NaN";
+
 /// Ordered validated own values carried into the commit pass unchanged.
 struct PreparedDecay<V> {
     order: Vec<GSlotPointer>,
@@ -140,9 +143,6 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
                 (gid, own)
             })
             .collect();
-        for &(_, own) in &staged {
-            crate::graph::validate_prospective_own(own);
-        }
         PreparedDecay { order, staged }
     }
 
@@ -160,7 +160,12 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
     }
 
     /// Commit the staged uniform values without reevaluating attenuation.
-    fn commit_decay_uniform(&mut self, root: GSlotPointer, is_global: bool, prepared: PreparedDecay<V>) {
+    fn commit_decay_uniform(
+        &mut self,
+        root: GSlotPointer,
+        is_global: bool,
+        prepared: PreparedDecay<V>,
+    ) -> Result<(), crate::rebalance::RepairFailure> {
         let PreparedDecay { order, staged } = prepared;
         for &(gid, own) in &staged {
             let node = self.gnodes.get_mut(gid.index());
@@ -180,11 +185,11 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
         }
 
         // 2. Recompute g.sum bottom-up within subtree.
-        gtree::recompute_g_sums_subtree(&mut self.gnodes, &order).unwrap_or_else(|error| error.panic_legacy());
+        gtree::recompute_g_sums_subtree(&mut self.gnodes, &order)?;
 
         // 3. Fix G-sums above the subtree.
         if !is_global && let Some(parent) = self.gnodes.get(root.index()).parent {
-            gtree::recompute_g_sums(&mut self.gnodes, parent).unwrap_or_else(|error| error.panic_legacy());
+            gtree::recompute_g_sums(&mut self.gnodes, parent)?;
         }
 
         // 3. Recompute all V-structural intensities bottom-up.
@@ -199,15 +204,16 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
         //    uncertain IEEE comparisons also traverse represented leaves.
         self.violations = rebalance::find_violated_nodes_for_repair(&self.vnodes);
         let all_entries_finite = self.entries_finite();
-        let new_gnodes = rebalance::rebalance_with_entry_state(
+        let admission = self.creation_admission(false);
+        let new_gnodes = rebalance::rebalance_with_admission(
             &mut self.vnodes,
             &mut self.gnodes,
             &mut self.violations,
             self.live_depth_evict,
             N,
             all_entries_finite,
-        )
-        .unwrap_or_else(|error| error.panic_legacy())
+            rebalance::RepairContext::new(admission, &mut self.admission_diagnostics, &mut self.node_count),
+        )?
         .into_new_gnodes();
         if !new_gnodes.is_empty() {
             self.handle_legacy_promotes(&new_gnodes);
@@ -231,6 +237,7 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
         if cfg!(debug_assertions) || tracing::enabled!(tracing::Level::DEBUG) {
             self.debug_assert_plateau_mirror_consistency("POST-DECAY-UNIFORM");
         }
+        Ok(())
     }
 
     // ── Selective path (q > 0) ──────────────────────────────────
@@ -337,15 +344,17 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
                 (gid, new_own)
             })
             .collect();
-        for &(_, own) in &staged {
-            crate::graph::validate_prospective_own(own);
-        }
         PreparedDecay { order, staged }
     }
 
     /// Commit the staged selective values without reevaluating attenuation.
     #[allow(clippy::too_many_lines)]
-    fn commit_decay_selective(&mut self, root: GSlotPointer, is_global: bool, prepared: PreparedDecay<V>) {
+    fn commit_decay_selective(
+        &mut self,
+        root: GSlotPointer,
+        is_global: bool,
+        prepared: PreparedDecay<V>,
+    ) -> Result<(), crate::rebalance::RepairFailure> {
         let PreparedDecay { order, staged } = prepared;
         for &(gid, new_own) in &staged {
             self.gnodes.get_mut(gid.index()).set_own_value(new_own);
@@ -353,11 +362,11 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
         }
 
         // 4. Recompute g.sum bottom-up within subtree.
-        gtree::recompute_g_sums_subtree(&mut self.gnodes, &order).unwrap_or_else(|error| error.panic_legacy());
+        gtree::recompute_g_sums_subtree(&mut self.gnodes, &order)?;
 
         // 5. Propagate G-sums above the subtree.
         if !is_global && let Some(parent) = self.gnodes.get(root.index()).parent {
-            gtree::recompute_g_sums(&mut self.gnodes, parent).unwrap_or_else(|error| error.panic_legacy());
+            gtree::recompute_g_sums(&mut self.gnodes, parent)?;
         }
 
         // 6. Sync V-entry intensities from g.own.
@@ -388,15 +397,16 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
         let _ = is_global; // Both paths rebalance for selective.
         self.violations = rebalance::find_violated_nodes_for_repair(&self.vnodes);
         let all_entries_finite = self.entries_finite();
-        let new_gnodes = rebalance::rebalance_with_entry_state(
+        let admission = self.creation_admission(false);
+        let new_gnodes = rebalance::rebalance_with_admission(
             &mut self.vnodes,
             &mut self.gnodes,
             &mut self.violations,
             self.live_depth_evict,
             N,
             all_entries_finite,
-        )
-        .unwrap_or_else(|error| error.panic_legacy())
+            rebalance::RepairContext::new(admission, &mut self.admission_diagnostics, &mut self.node_count),
+        )?
         .into_new_gnodes();
         if !new_gnodes.is_empty() {
             self.handle_legacy_promotes(&new_gnodes);
@@ -420,11 +430,35 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
         if cfg!(debug_assertions) || tracing::enabled!(tracing::Level::DEBUG) {
             self.debug_assert_plateau_mirror_consistency("POST-DECAY-SELECTIVE");
         }
+        Ok(())
     }
 }
 
 impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> MutationScope<'_, C, V, N> {
     fn decay_inner(&mut self, root: GNodeId, attenuation: f64, q: f64) {
+        match self.try_decay_inner(root, attenuation, q) {
+            Ok(()) => {}
+            Err(crate::rebalance::RepairFailure::Validation {
+                operation: "decay",
+                reason,
+            }) if reason == INVALID_ATTENUATION_REASON => {
+                panic!("decay: {INVALID_ATTENUATION_REASON}, got {attenuation}")
+            }
+            Err(crate::rebalance::RepairFailure::Validation {
+                operation: "decay",
+                reason,
+            }) if reason == INVALID_SELECTIVITY_REASON => panic!("decay: {INVALID_SELECTIVITY_REASON}, got {q}"),
+            Err(failure) => self.panic_legacy_failure(failure),
+        }
+    }
+
+    /// Retain ordinary validation refusals before the first decay write.
+    pub(crate) fn try_decay_inner(
+        &mut self,
+        root: GNodeId,
+        attenuation: f64,
+        q: f64,
+    ) -> Result<(), crate::rebalance::RepairFailure> {
         let _span = tracing::debug_span!(
             "decay",
             root_index = root.index(),
@@ -443,19 +477,23 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> M
         });
 
         // ── Validation ──────────────────────────────────────────
-        assert!(
-            attenuation >= 0.0 && !attenuation.is_nan(),
-            "decay: attenuation must be >= 0 and not NaN, got {attenuation}"
-        );
-        assert!(
-            (0.0..=1.0).contains(&q) && !q.is_nan(),
-            "decay: q must be in [0.0, 1.0] and not NaN, got {q}"
-        );
+        if attenuation < 0.0 || attenuation.is_nan() {
+            return Err(crate::rebalance::RepairFailure::Validation {
+                operation: "decay",
+                reason: INVALID_ATTENUATION_REASON,
+            });
+        }
+        if !(0.0..=1.0).contains(&q) || q.is_nan() {
+            return Err(crate::rebalance::RepairFailure::Validation {
+                operation: "decay",
+                reason: INVALID_SELECTIVITY_REASON,
+            });
+        }
 
         // No-op: factor of exactly 1.0 changes nothing.
         #[allow(clippy::float_cmp)] // Intentional exact comparison for the no-op case.
         if attenuation == 1.0 {
-            return;
+            return Ok(());
         }
 
         let count_scope = crate::rounding_count::Scope::begin();
@@ -467,25 +505,38 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> M
         if q == 0.0 {
             let _span = tracing::debug_span!("decay_uniform", root = root.index(), att = attenuation, is_global).entered();
             let prepared = self.prepare_decay_uniform(root, attenuation);
-            assert!(
-                self.checked_decay_total(root, &prepared).is_some(),
-                "decay: prospective total is not representable"
-            );
+            for &(_, own) in &prepared.staged {
+                self.validate_prospective_own(own)?;
+            }
+            if self.checked_decay_total(root, &prepared).is_none() {
+                return Err(crate::rebalance::RepairFailure::Validation {
+                    operation: "decay",
+                    reason: "prospective total is not representable",
+                });
+            }
             self.arm();
-            self.commit_decay_uniform(root, is_global, prepared);
+            self.commit_decay_uniform(root, is_global, prepared)?;
         } else {
             let _span = tracing::debug_span!("decay_selective", root = root.index(), att = attenuation, q, is_global).entered();
             let prepared = self.prepare_decay_selective(root, attenuation, q);
-            assert!(
-                self.checked_decay_total(root, &prepared).is_some(),
-                "decay: prospective total is not representable"
-            );
+            for &(_, own) in &prepared.staged {
+                self.validate_prospective_own(own)?;
+            }
+            if self.checked_decay_total(root, &prepared).is_none() {
+                return Err(crate::rebalance::RepairFailure::Validation {
+                    operation: "decay",
+                    reason: "prospective total is not representable",
+                });
+            }
             self.arm();
-            self.commit_decay_selective(root, is_global, prepared);
+            self.commit_decay_selective(root, is_global, prepared)?;
+        }
+        if let Some(target) = self.checked_maintenance_target() {
+            self.try_maintain_to(target, false)?;
         }
         <V::Consistency as SealedPolicy<V>>::record(policy_permit(), &mut self.consistency_evidence, count_scope.finish());
         if !<V::Consistency as SealedPolicy<V>>::needs_restoration_scan(policy_permit()) {
-            return;
+            return Ok(());
         }
         let own_ok = self
             .gnodes
@@ -508,6 +559,7 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> M
             &mut self.consistency_evidence,
             own_ok && g_ok && v_ok && plateau_ok,
         );
+        Ok(())
     }
 }
 

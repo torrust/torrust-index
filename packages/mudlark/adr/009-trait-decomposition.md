@@ -7,7 +7,7 @@ identity checks: sealed policies compare native exact values or assess
 IEEE evidence. `Inspectable` remains for diagnostics and value synthesis.
 
 **Status:** Decided (trait surface revised — see Addendum 2;
-**Spec divergence:** Earlier sections preserve implementation and decision context. `Accumulator` declares sealed addition and difference laws, and `ExactRealisedAddition` and `ExactDifference` are derived-only refinements; `NonnegativeOrder` and `BoundedShare` remain direct implementations. Existing graph operations acquire no required property bound. Observation plateaus select checked replacement from both exact laws with a fresh-fold fallback; query-local overlap-provider traits are available under ADR-M-046 without new required `Accumulator` associations; contour consumers remain pending.
+**Spec divergence:** Earlier sections preserve implementation and decision context. `Accumulator` declares sealed addition and difference laws, and `ExactRealisedAddition` and `ExactDifference` are derived-only refinements; `NonnegativeOrder` and `BoundedShare` remain direct implementations. Existing graph operations acquire no required property bound. Observation plateaus select checked replacement from both exact laws with a fresh-fold fallback. Query-local overlap-provider traits and provider-enabled contour calls are available under ADR-M-046 without new required `Accumulator` associations.
 
 accumulator sub-traits added — see Addendum 3)  
 **Date:** 2026-02-24  

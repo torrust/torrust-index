@@ -59,7 +59,7 @@
 //! | Test | Focus |
 //! |------|-------|
 //! | [`contour_range_energy_matches_full`] | `contour_range_energy()` agrees with `contour_range()` |
-//! | [`sub_range_energies_are_positive`] | energy ≥ `plateau_energy` for all sub-ranges |
+//! | [`sub_range_overlap_identity`] | exact carrier identity holds across sub-ranges |
 //!
 //! ## Invalid endpoint rejection (CR-I1)
 //!
@@ -105,7 +105,7 @@
 #![cfg(feature = "dynamic-contour-tracking")]
 
 use crate::testing::GraphCreator;
-use crate::{BasisEdge, Config, GvGraph};
+use crate::{BasisEdge, Config, GvGraph, I128Overlap};
 
 // ── Helper: low-threshold config for controlled splits ──────────
 
@@ -253,10 +253,11 @@ fn assert_basis_properties<const N: u32>(g: &GvGraph<u64, u64, N>, start: BasisE
     let sum: u64 = cr.basis.iter().map(|b| b.sum).sum();
     assert_eq!(cr.energy, sum, "energy ≠ Σ basis.sum for [{}, {})", start.0, end.0);
 
-    // Cross-plateau identity (§CR.10.4).
+    // Cross-plateau identity is evaluated in the signed carrier (§CR.10.4).
+    let overlap = g.contour_range_with_exact(start, end, &I128Overlap).unwrap();
     assert_eq!(
-        cr.cross_plateau_energy,
-        cr.energy - cr.plateau_energy,
+        overlap.plateau_energy + overlap.cross_plateau_energy,
+        i128::from(cr.energy),
         "cross_plateau check failed for [{}, {})",
         start.0,
         end.0,
@@ -439,8 +440,8 @@ fn contour_range_energy_matches_full() {
 
     for (i, &start) in endpoints.iter().enumerate() {
         for &end in &endpoints[i + 1..] {
-            let cr = g.contour_range(start, end).unwrap();
-            let e = g.contour_range_energy(start, end).unwrap();
+            let cr = g.contour_range_with_exact(start, end, &I128Overlap).unwrap();
+            let e = g.contour_range_energy_with_exact(start, end, &I128Overlap).unwrap();
 
             assert_eq!(cr.energy, e.energy, "energy mismatch for [{}, {})", start.0, end.0);
             assert_eq!(
@@ -516,13 +517,13 @@ fn plateau_count_matches_range() {
     let first = *plateaus.keys().next().unwrap();
     let end = BasisEdge(crate::Endpoint::Value(256u64));
 
-    let cr = g.contour_range(first, end).unwrap();
+    let cr = g.contour_range_with_exact(first, end, &I128Overlap).unwrap();
 
     // Full domain: plateau_count should equal total number of plateaus.
     assert_eq!(cr.plateau_count, plateaus.len());
 
     // plateau_energy should equal the sum of all plateau sums.
-    let expected: u64 = plateaus.values().map(|p| p.sum).sum();
+    let expected: i128 = plateaus.values().map(|p| i128::from(p.sum)).sum();
     assert_eq!(cr.plateau_energy, expected);
 }
 
@@ -662,10 +663,10 @@ fn oscillating_hotspot_basis_integrity() {
     }
 }
 
-// ── Energy ordering for non-trivial sub-ranges ─────────────────
+// ── Carrier identity for non-trivial sub-ranges ─────────────────
 
 #[test]
-fn sub_range_energies_are_positive() {
+fn sub_range_overlap_identity() {
     let g = build_rich_n8_graph();
     let plateaus = g.plateaus();
 
@@ -676,16 +677,8 @@ fn sub_range_energies_are_positive() {
 
     for (i, &start) in endpoints.iter().enumerate() {
         for &end in &endpoints[i + 1..] {
-            let cr = g.contour_range(start, end).unwrap();
-            // energy >= plateau_energy (basis covers all plateaus in range).
-            assert!(
-                cr.energy >= cr.plateau_energy,
-                "energy ({}) < plateau_energy ({}) for [{}, {})",
-                cr.energy,
-                cr.plateau_energy,
-                start.0,
-                end.0,
-            );
+            let cr = g.contour_range_with_exact(start, end, &I128Overlap).unwrap();
+            assert_eq!(cr.plateau_energy + cr.cross_plateau_energy, i128::from(cr.energy));
         }
     }
 }

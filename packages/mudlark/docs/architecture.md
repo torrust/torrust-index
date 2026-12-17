@@ -4,7 +4,7 @@
 
 The selected plain-count relation needs $H\geq2N+1$ for an operating target $N$; admission checks the effective ceiling at creation, while maintenance restores the derived target before ready publication. A policy input alone derives $H=2Q+1$; an explicit input overrides its numeric ceiling but does not erase the policy. Limit publication records the source, binding status and current tuple separately from initial configuration. These budget and maintenance responsibilities are targets, not descriptions of the current gate fields below. The current bulk insertion path completes each inner observation's existing work before requesting the next item and publishes common readiness only after the whole iterator succeeds.
 
-Explicit hard-limit construction reports a visible addressability clamp before installation. Reconstruction partitions nonnegative integer background into complementary geometric halves to conserve represented mass for additive-consistent images with representable totals, while floating subdivision retains rounded halves and private evidence. Image validation checks both-visible totals under declared exact addition; rounded and undeclared carriers receive no exact-total certificate. Checked image totals, reconstruction additions and extraction child folds refuse unrepresentable performed arithmetic through their documented interfaces. The selected contour plateau and cross energy use a sufficient overlap carrier distinct from the ledger. The code map below still shows the current contour result fields until their target paths are implemented.
+Explicit hard-limit construction reports a visible addressability clamp before installation. Reconstruction partitions nonnegative integer background into complementary geometric halves to conserve represented mass for additive-consistent images with representable totals, while floating subdivision retains rounded halves and private evidence. Image validation checks both-visible totals under declared exact addition; rounded and undeclared carriers receive no exact-total certificate. Checked image totals, reconstruction additions and extraction child folds refuse unrepresentable performed arithmetic through their documented interfaces. Contour plateau and cross energy use a query-supplied sufficient overlap carrier distinct from the ledger; carrier-free calls leave both fields uncomputed.
 
 How the formal specification (`idea.md`) maps to Rust modules,
 types, and operations.
@@ -317,10 +317,17 @@ minimal G-node cover whose effective tiles are pairwise disjoint and
 contiguously tile the range (§CR.2). At most two basis elements are
 _boundary thatching_ semi-internals whose `.sum` leaks energy outside
 the range (§CR.3.2). `contour_range` returns the full
-`ContourRange<C, V>` (basis set + energy fields);
-`contour_range_energy` returns only the scalar `ContourRangeEnergy<V>`.
-Both share the same $O(N)$ G-Tree walk and require
-`V: Proratable + Inspectable`.
+`ContourRange<C, V, E>` (basis set + energy fields);
+`contour_range_energy` returns `ContourRangeEnergy<V, E>` without the basis.
+Carrier-free calls use `E = ()` and leave overlap values uncomputed.
+`contour_range_with_exact` and `contour_range_with_rounded`, and their
+energy-only counterparts, accept a query-local provider by reference.
+They embed selected plateau sums before checked carrier addition, then
+subtract from embedded ledger energy in that carrier. C11 replays the
+ledger basis fold and C12 replays the selected carrier arithmetic. The
+G-Tree decomposition is depth-bounded; selected plateau accumulation visits
+the plateau range, and obtaining plateaus may require an on-demand rebuild.
+The calls require `V: Proratable + Inspectable`.
 
 **`select_plateaus`** (§CR.12) — Given arbitrary dyadic coordinates
 `[lo, hi)`, snaps outward to the nearest lattice-aligned endpoints
@@ -633,8 +640,9 @@ pub trait Accumulator: Copy + PartialOrd + Debug + Default + Send + Sync + 'stat
 }
 ```
 
-Four independent sub-traits gate additional capabilities
-(ADR-M-009 Addendum 3, ADR-M-033):
+Four independent value sub-traits gate additional capabilities
+(ADR-M-009 Addendum 3, ADR-M-033); two provider traits supply
+query-local overlap arithmetic (ADR-M-046):
 
 | Sub-trait      | Method(s)                      | Required for                                                                |
 | -------------- | ------------------------------ | --------------------------------------------------------------------------- |
@@ -642,6 +650,8 @@ Four independent sub-traits gate additional capabilities
 | `Weighable`    | `weight(self) -> f64`          | `sample()` (`WeightedSampler` trait), PEWEI extraction                      |
 | `Proratable`   | `prorate(…)`, `scale_by(…)`    | `range_sum()`, exact energy in `contour_range()` / `contour_range_energy()` |
 | `Inspectable`  | `to_f64_approx(self) -> f64`   | Invariant checking, diagnostic display, `contour_range()` zero-pruning      |
+| `ExactOverlapCarrier<V>` | `embed`, `checked_add`, `checked_sub` | Query-local exact overlap fields in provider-enabled contour calls |
+| `RoundedOverlapCarrier<V>` | `embed`, `checked_add`, `checked_sub` | Query-local rounded overlap fields in provider-enabled contour calls |
 
 All seven built-in numeric types (`u8`–`u128`, `f32`, `f64`)
 implement `Accumulator` and all four sub-traits. A user-defined

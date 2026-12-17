@@ -112,9 +112,16 @@ pub(crate) mod plateau;
 pub(crate) mod view;
 
 // ── Surface 2 — Film (opaque operational types) ─────────────────
+// Checked limits compile with their private construction tests until graph
+// mutation consumes them in ordinary builds.
+#[cfg(test)]
+pub(crate) mod config;
 pub(crate) mod degraded;
 pub(crate) mod graph;
 pub(crate) mod graph_owner;
+// Physical storage encoding is compiled with its tests until archive ownership consumes it.
+#[cfg(test)]
+mod persistence;
 pub(crate) mod traits;
 
 // ── Surface 3 — Emulsion (internal machinery) ───────────────────

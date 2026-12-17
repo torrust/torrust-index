@@ -116,12 +116,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GraphOwner<C, V, N> {
     pub fn into_inner(self) -> GraphOwnership<C, V, N> {
         match self.state {
             OwnerState::Ready(graph) => GraphOwnership::Ready(graph),
-            OwnerState::Degraded(degraded) => {
-                // This is the field's only production read until owner-held
-                // mutation and persistence consume the retained storage.
-                let cause = degraded.cause();
-                GraphOwnership::Degraded(DegradedGraph::from_live(degraded.live, cause))
-            }
+            OwnerState::Degraded(degraded) => GraphOwnership::Degraded(degraded.move_storage()),
         }
     }
 }

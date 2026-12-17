@@ -422,13 +422,34 @@ fn contour_range_after_infinite_amplification() {
     g.decay(g.g_root(), f64::INFINITY, 0.0);
 
     // Contour range query should not panic.
-    let cr = g.contour_range(
+    let cr = g.contour_range_with_rounded(
         BasisEdge(torrust_mudlark::Endpoint::Value(0.0)),
         BasisEdge(torrust_mudlark::Endpoint::Value(16.0)),
+        &torrust_mudlark::F64Overlap,
     );
     let cr = cr.expect("contour range should be Some");
     assert!(!cr.basis.is_empty(), "contour range should have basis elements");
     assert!(cr.energy.is_infinite(), "energy should be ∞");
+    assert!(cr.cross_plateau_energy.is_nan(), "∞ − ∞ is undefined in the overlap carrier");
+    let lite = g
+        .contour_range_energy_with_rounded(
+            BasisEdge(torrust_mudlark::Endpoint::Value(0.0)),
+            BasisEdge(torrust_mudlark::Endpoint::Value(16.0)),
+            &torrust_mudlark::F64Overlap,
+        )
+        .expect("energy-only contour range should be Some");
+    assert_eq!(cr.energy, lite.energy);
+    assert_eq!(cr.exact_energy, lite.exact_energy);
+    assert_eq!(cr.plateau_energy, lite.plateau_energy);
+    assert!(lite.cross_plateau_energy.is_nan());
+    assert_eq!(cr.plateau_count, lite.plateau_count);
+    assert!(
+        g.contour_range(
+            BasisEdge(torrust_mudlark::Endpoint::Value(0.0)),
+            BasisEdge(torrust_mudlark::Endpoint::Value(16.0))
+        )
+        .is_some()
+    );
     assert_invariants(&g);
 }
 

@@ -1,6 +1,6 @@
 # Mudlark
 
-> **Current code and selected 2.0 target.** The executable examples and API inventory below describe the current graph, including `Config` fields, `check_evictions()` and mutable `GvGraph` operations. Common first-commit guarding and refusal after interrupted commits are implemented for every policy. Observation and decay check prospective whole totals before their first writes; required G/V refolds check each performed addition before publishing its paired value and evidence. Structural regrouping retains an enclosing sum only under declared exact addition and otherwise refolds current children. Absorption checks the receiving deposit before writing, retains unchanged exact-law sums or refolds current G and plateau values, and completes applicable repair. Graph extraction checks current child sums, and detached image totals, reconstruction and extraction refuse unrepresentable performed arithmetic. Derived G/V values and cached child copies now carry their evidence together internally; plateau value and evidence writes use one owner. Observation plateaus use checked replacement for carriers declaring both exact arithmetic laws and otherwise refold affected current bases. The selected 2.0 contract replaces the remaining surfaces with checked limit values, an effective ceiling and source, value-ordered maintenance, a persistent policy-limit setter, and an owning ready/degraded mutation surface. Explicit hard-limit construction visibly reports any addressability clamp; current reconstruction conserves represented nonnegative integer mass for additive-consistent images with representable totals through a complementary geometric partition; contour plateau and cross energy will use a distinct sufficient overlap carrier. Restricted owning and degraded types and consuming deliberate degradation are available; typed owning mutation outcomes, degraded persistence and the other target APIs and arithmetic changes are not implemented yet; use the current examples only with the current source. A ready graph has no direct continuation format, and the selected degraded archive is not available yet.
+> **Current code and selected 2.0 target.** The executable examples and API inventory below describe the current graph, including `Config` fields, `check_evictions()` and mutable `GvGraph` operations. Common first-commit guarding and refusal after interrupted commits are implemented for every policy. Observation and decay check prospective whole totals before their first writes; required G/V refolds check each performed addition before publishing its paired value and evidence. Structural regrouping retains an enclosing sum only under declared exact addition and otherwise refolds current children. Absorption checks the receiving deposit before writing, retains unchanged exact-law sums or refolds current G and plateau values, and completes applicable repair. Graph extraction checks current child sums, and detached image totals, reconstruction and extraction refuse unrepresentable performed arithmetic. Derived G/V values and cached child copies now carry their evidence together internally; plateau value and evidence writes use one owner. Observation plateaus use checked replacement for carriers declaring both exact arithmetic laws and otherwise refold affected current bases. The selected 2.0 contract replaces the remaining surfaces with checked limit values, an effective ceiling and source, value-ordered maintenance, a persistent policy-limit setter, and an owning ready/degraded mutation surface. Explicit hard-limit construction visibly reports any addressability clamp; current reconstruction conserves represented nonnegative integer mass for additive-consistent images with representable totals through a complementary geometric partition. Contour plateau and cross energy use a query-supplied distinct overlap carrier when requested; carrier-free calls leave both fields uncomputed. Restricted owning and degraded types and consuming deliberate degradation are available; typed owning mutation outcomes, degraded persistence and the other target APIs and arithmetic changes are not implemented yet; use the current examples only with the current source. A ready graph has no direct continuation format, and the selected degraded archive is not available yet.
 
 > Named after the Magpie-lark — a small Australian bird whose mated pairs
 > like to duet together.
@@ -318,13 +318,13 @@ individual plateau energies:
 let (lo, hi) = g.select_plateaus(2, torrust_mudlark::Endpoint::Value(6)).unwrap();
 
 // Decompose into a basis set with energy fields
-let cr = g.contour_range(lo, hi).unwrap();
+let cr = g.contour_range_with_exact(lo, hi, &torrust_mudlark::I128Overlap).unwrap();
 assert_eq!(cr.basis.len(), 2);     // [0,4) and [4,6) — the minimal cover
 assert_eq!(cr.energy, 41);         // Σ basis.sum: 21 + 20
 assert_eq!(cr.plateau_count, 2);
 
 // The algebraic identity always holds
-assert_eq!(cr.energy, cr.plateau_energy + cr.cross_plateau_energy);
+assert_eq!(i128::from(cr.energy), cr.plateau_energy + cr.cross_plateau_energy);
 
 // exact_energy = range_sum over the same interval (pro-rated at boundaries)
 assert_eq!(cr.exact_energy, g.range_sum(0u64..6));
@@ -544,8 +544,8 @@ canonical path per type.
 | `Terminal<C, V>`        | 1       | Leaf node — no further subdivision                                   |
 | `Plateau<C, V>`         | 1       | One contiguous region of uniform contour depth                       |
 | `BasisEdge<C>`          | 1       | `Ord`-providing newtype for plateau `BTreeMap` keys                  |
-| `ContourRange<C, V>`    | 1       | Full contour-range decomposition of a lattice-aligned interval       |
-| `ContourRangeEnergy<V>` | 1       | Energy-only result of a contour range query                          |
+| `ContourRange<C, V, E>`    | 1       | Full contour-range decomposition; `E` is the supplied overlap carrier, or `()` without one       |
+| `ContourRangeEnergy<V, E>` | 1       | Energy-only result with the same ledger and overlap distinction                          |
 | `BasisElement<C, V>`    | 1       | One element of the minimal G-node cover of a contour range           |
 | `GNodeId`                    | 1       | Opaque generational arena handle (ADR-M-040)                         |
 
@@ -561,8 +561,10 @@ canonical path per type.
 | `get(coord)`                       | Infallible point query — 𝒪(d_geo), at most 𝒪(N)                                                                                                       |
 | `plateaus()`                       | Spatial contour projection — 𝒪(1) borrowed (requires `V: Inspectable`)                                                                                |
 | `range_sum(range)`                 | Recursive G-Tree range sum — 𝒪(N) (requires `V: Proratable`)                                                                                          |
-| `contour_range(start, end)`        | Contour range decomposition — 𝒪(N) (requires `V: Proratable + Inspectable`)                                                                           |
-| `contour_range_energy(start, end)` | Energy-only contour range query — 𝒪(N) (requires `V: Proratable + Inspectable`)                                                                       |
+| `contour_range(start, end)`        | Contour decomposition and ledger fields; overlap fields are `()` — 𝒪(N + P) plus any plateau rebuild |
+| `contour_range_with_exact(start, end, &provider)` / `contour_range_with_rounded(start, end, &provider)` | Full result with carrier overlap fields; cross energy may be negative or undefined — 𝒪(N + P) plus any plateau rebuild |
+| `contour_range_energy(start, end)` | Energy-only result with uncomputed overlap fields — 𝒪(N + P) plus any plateau rebuild |
+| `contour_range_energy_with_exact(start, end, &provider)` / `contour_range_energy_with_rounded(start, end, &provider)` | Energy-only result with carrier overlap fields — 𝒪(N + P) plus any plateau rebuild |
 | `select_plateaus(lo, hi)`          | Plateau selection — snaps arbitrary coords to lattice endpoints — 𝒪(log P) (requires `V: Inspectable`)                                                |
 | `sample(rng)`                      | Proportional sampling — 𝒪(1.44 H + 1) expected (requires `V: Weighable`)                                                                              |
 | `extract()`                        | PEWEI extraction — 𝒪(n) where n = L + S (requires `V: Inspectable`)                                                                                   |

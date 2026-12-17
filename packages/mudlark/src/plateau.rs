@@ -423,6 +423,16 @@ impl<C: Coordinate> PlateauBasis<C> {
         &self.back
     }
 
+    #[cfg(test)]
+    pub(crate) fn insert_forward_only_for_test(&mut self, key: BasisEdge<C>, member: GSlotPointer) {
+        self.forward.entry(key).or_default().insert(member);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert_back_only_for_test(&mut self, member: GSlotPointer, key: BasisEdge<C>) {
+        self.back.insert(member, key);
+    }
+
     /// Rebuild both forward and back maps from an explicit list of
     /// `(plateau_key, gnode)` assignments.
     ///

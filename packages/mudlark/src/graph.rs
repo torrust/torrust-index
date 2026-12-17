@@ -9,6 +9,8 @@
 
 #[cfg(feature = "dynamic-contour-tracking")]
 use std::collections::BTreeMap;
+#[cfg(test)]
+use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 
 use crate::arena::Arena;
@@ -25,11 +27,14 @@ use crate::view::Node;
 use crate::vnode::VNode;
 use crate::{required_headroom, structural_headroom};
 
-pub fn validate_prospective_own<V: Accumulator>(value: V) {
-    assert!(
-        value.partial_cmp(&value).is_some() && (V::DOMAIN == ValueDomain::Signed || value >= V::zero()),
-        "stored own value is outside the declared domain: {value:?}",
-    );
+#[cfg(test)]
+thread_local! {
+    /// Isolate admission-only fixtures from the checked completion boundary.
+    pub(crate) static PAUSE_CHECKED_MAINTENANCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn prospective_own_is_valid<V: Accumulator>(value: V) -> bool {
+    value.partial_cmp(&value).is_some() && (V::DOMAIN == ValueDomain::Signed || value >= V::zero())
 }
 
 // ── Surface 1 view type (ADR-M-036 D2) ────────────────────────────
@@ -94,6 +99,56 @@ pub struct StructuralMutationCounts {
     pub evictions: u64,
     /// Missing child nodes recreated by legacy promotion.
     pub restorations: u64,
+}
+
+/// Private creation-decision diagnostics; saturation cannot change admission.
+///
+/// This provisional owner is separate from the public [`StructuralMutationCounts`].
+/// Its test-only fields join the library layout with checked limit construction;
+/// persistence cannot encode this layout as final yet. The public split,
+/// restoration and eviction counts currently saturate silently. Limit
+/// activation must put all diagnostic units under one observable saturation
+/// flag without changing the existing public count fields beforehand
+/// (AC-I1, DC-018-4).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct AdmissionDiagnostics {
+    pub(crate) split_budget_refusals: u64,
+    #[cfg(test)]
+    pub(crate) restoration_budget_refusals: u64,
+    #[cfg(test)]
+    pub(crate) maintenance_suppressions: u64,
+    #[cfg(test)]
+    pub(crate) split_policy_declines: u64,
+    pub(crate) count_saturated: bool,
+}
+
+impl AdmissionDiagnostics {
+    const fn increment(counter: &mut u64, saturated: &mut bool) {
+        if let Some(next) = counter.checked_add(1) {
+            *counter = next;
+        } else {
+            *saturated = true;
+        }
+    }
+
+    pub(crate) const fn split_refused(&mut self) {
+        Self::increment(&mut self.split_budget_refusals, &mut self.count_saturated);
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn restoration_refused(&mut self) {
+        Self::increment(&mut self.restoration_budget_refusals, &mut self.count_saturated);
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn restoration_suppressed(&mut self) {
+        Self::increment(&mut self.maintenance_suppressions, &mut self.count_saturated);
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn split_policy_declined(&mut self) {
+        Self::increment(&mut self.split_policy_declines, &mut self.count_saturated);
+    }
 }
 
 /// Configure how a [`GvGraph`] grows, splits, and prunes
@@ -460,6 +515,9 @@ pub struct GvGraph<C: Coordinate, V: Accumulator, const N: u32> {
     pub(crate) v_root: Option<VSlotPointer>,
     /// Runtime configuration.
     pub(crate) config: Config<V>,
+    /// Checked limits are active only on the private construction route.
+    #[cfg(test)]
+    pub(crate) committed_limits: Option<Arc<crate::config::LimitState>>,
     /// Violation work queue — scoped to one mutation batch (ADR-M-003).
     /// Built during propagation, drained by `rebalance()`, empty on
     /// return.
@@ -471,6 +529,8 @@ pub struct GvGraph<C: Coordinate, V: Accumulator, const N: u32> {
     pub(crate) terminal_count: u32,
     /// Monotonic totals for structural changes made since construction.
     pub(crate) structural_mutation_counts: StructuralMutationCounts,
+    /// Admission outcomes are distinct from created-child totals.
+    pub(crate) admission_diagnostics: AdmissionDiagnostics,
     /// Live `D_evict` — adjusted by `adjust_depth_gates()` (ADR-M-017).
     /// Initialized to `config.depth_evict`.
     pub(crate) live_depth_evict: u32,
@@ -545,22 +605,54 @@ pub struct MutationScope<'a, C: Coordinate, V: Accumulator + crate::traits::Insp
     pub(crate) graph: &'a mut GvGraph<C, V, N>,
     armed: bool,
     completed: bool,
+    pub(crate) maintenance_active: bool,
     governance_guard: Option<crate::traits::consistency::GovernanceGuard>,
+    legacy_invalid_own: Option<V>,
 }
 
 impl<'a, C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u32> MutationScope<'a, C, V, N> {
     /// Refuse an interrupted owner before preparation can publish a write.
     pub(crate) fn new(graph: &'a mut GvGraph<C, V, N>) -> Self {
-        assert!(
-            graph.commit_state == CommitState::Ready,
-            "graph mutation refused: interrupted commit"
-        );
-        Self {
+        Self::try_new(graph).unwrap_or_else(|failure| failure.panic_legacy())
+    }
+
+    /// Retain the pre-write ownership refusal for the owning mutation surface.
+    pub(crate) fn try_new(graph: &'a mut GvGraph<C, V, N>) -> Result<Self, crate::rebalance::RepairFailure> {
+        if graph.commit_state != CommitState::Ready {
+            return Err(crate::rebalance::RepairFailure::AlreadyDegraded);
+        }
+        Ok(Self {
             graph,
             armed: false,
             completed: false,
+            maintenance_active: false,
             governance_guard: None,
+            legacy_invalid_own: None,
+        })
+    }
+
+    /// Validate a staged own value without placing it in a typed refusal.
+    pub(crate) fn validate_prospective_own(&mut self, value: V) -> Result<(), crate::rebalance::RepairFailure> {
+        if prospective_own_is_valid(value) {
+            Ok(())
+        } else {
+            self.legacy_invalid_own = Some(value);
+            Err(crate::rebalance::RepairFailure::InvalidOwn)
         }
+    }
+
+    /// Adapt the value-free refusal at the legacy boundary using the staged value.
+    ///
+    /// # Panics
+    ///
+    /// Always panics with the declared legacy payload for the failure.
+    pub(crate) fn panic_legacy_failure(&self, failure: crate::rebalance::RepairFailure) -> ! {
+        if failure == crate::rebalance::RepairFailure::InvalidOwn
+            && let Some(value) = self.legacy_invalid_own
+        {
+            panic!("stored own value is outside the declared domain: {value:?}");
+        }
+        failure.panic_legacy()
     }
 
     /// Publish interruption before the first graph write; nested work shares this scope.
@@ -623,6 +715,57 @@ impl<C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u32> D
 }
 
 impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
+    /// The private checked route's committed operating target.
+    #[cfg(test)]
+    pub(crate) fn checked_maintenance_target(&self) -> Option<u32> {
+        if PAUSE_CHECKED_MAINTENANCE.with(std::cell::Cell::get) {
+            return None;
+        }
+        self.committed_limits.as_ref().and_then(|limits| limits.soft_target())
+    }
+
+    /// Public construction keeps legacy reserve maintenance until activation.
+    #[cfg(not(test))]
+    pub(crate) const fn checked_maintenance_target(&self) -> Option<u32> {
+        let _ = self;
+        None
+    }
+
+    /// The arena's occupied population is the creation authority.
+    #[cfg(test)]
+    pub(crate) fn admits_g_growth(&self, growth: u32) -> bool {
+        self.creation_admission(false).permits_growth(&self.gnodes, growth)
+    }
+
+    /// Carry the committed ceiling into repair without reading a delayed count.
+    #[cfg(test)]
+    pub(crate) fn creation_admission(&self, maintenance: bool) -> crate::rebalance::CreationAdmission {
+        if let Some(limits) = &self.committed_limits {
+            return crate::rebalance::CreationAdmission::Checked {
+                ceiling: limits.effective().map(crate::config::NodeBudget::ceiling),
+                maintenance,
+            };
+        }
+        crate::rebalance::CreationAdmission::Legacy
+    }
+
+    #[cfg(not(test))]
+    pub(crate) const fn creation_admission(&self, _maintenance: bool) -> crate::rebalance::CreationAdmission {
+        let _ = self;
+        crate::rebalance::CreationAdmission::Legacy
+    }
+
+    /// Keep a checked graph's stored population current at each allocation.
+    #[cfg(test)]
+    pub(crate) fn note_g_creation(&mut self) {
+        if self.committed_limits.is_some() {
+            self.node_count = self.gnodes.count();
+            if crate::graph_extract::CAPTURE_BULK_ITEM.with(std::cell::Cell::get) {
+                crate::graph_extract::BULK_CREATION_COUNTS.with(|counts| counts.borrow_mut().push(self.gnodes.count()));
+            }
+        }
+    }
+
     pub(crate) fn entries_finite(&self) -> bool {
         <V::Consistency as SealedPolicy<V>>::nonfinite_entries(policy_permit(), &self.consistency_evidence) == Some(0)
     }
@@ -791,10 +934,13 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
             g_root: g_root_slot,
             v_root: Some(v_root_id),
             config,
+            #[cfg(test)]
+            committed_limits: None,
             violations: Vec::new(),
             node_count: 1,
             terminal_count: 1,
             structural_mutation_counts: StructuralMutationCounts::default(),
+            admission_diagnostics: AdmissionDiagnostics::default(),
             live_depth_evict,
             live_depth_create,
             depth_buffer,
@@ -813,10 +959,29 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
         }
     }
 
+    /// Install checked limits without changing the public construction path.
+    #[cfg(test)]
+    pub(crate) fn new_with_checked_limits(checked: crate::config::CheckedConfig<C, V, N>) -> Self {
+        let (threshold, creation_depth, limits) = checked.into_parts();
+        // Checked limits govern creation admission. The legacy eviction depth
+        // still selects manual-sweep candidates and reaches every repair drain.
+        let mut graph = Self::new(Config {
+            split_threshold: threshold.value(),
+            depth_create: 1,
+            depth_evict: 2,
+            budget: None,
+            alpha_relax: 0.75,
+            bounded_eviction: true,
+        });
+        graph.live_depth_create = creation_depth.value();
+        graph.committed_limits = Some(Arc::new(limits));
+        graph
+    }
+
     /// Total number of live G-nodes.
     ///
-    /// Starts at 1 (the root) and increases by 1 for each split.
-    /// Decreases by 1 for each eviction. O(1).
+    /// Starts at 1 (the root), increases by 2 per split and by 1 per
+    /// restoration, and decreases by 1 per eviction. O(1).
     ///
     /// # Examples
     ///

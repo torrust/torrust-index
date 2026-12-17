@@ -1,6 +1,6 @@
 # Mudlark — Public API Reference
 
-**Current surface and selected target.** The signatures and compiling examples below describe the current code. A common first-commit guard refuses later mutation after an interrupted commit under every value policy. Observation and decay check prospective whole totals before their first writes. Required G/V mutation folds use checked arithmetic; structural regrouping retains an enclosing sum only under declared exact addition, while observation plateaus use two-law replacement or fresh current-basis folds. ADR-M-045 through ADR-M-050 also select checked configuration and limits, an independently controlled creation depth, complete value-ordered budget maintenance, an owning ready/degraded mutation surface, a distinct contour overlap carrier, and a degraded-only archive. The restricted `GraphOwner` and `DegradedGraph` types and consuming `GvGraph::degrade` operation are available; the other target APIs are not callable until implemented.
+**Current surface and selected target.** The signatures and compiling examples below describe the current code. A common first-commit guard refuses later mutation after an interrupted commit under every value policy. Observation and decay check prospective whole totals before their first writes. Required G/V mutation folds use checked arithmetic; structural regrouping retains an enclosing sum only under declared exact addition, while observation plateaus use two-law replacement or fresh current-basis folds. Query-local contour providers now supply a distinct overlap carrier for plateau and cross energy. ADR-M-045 through ADR-M-050 also select checked configuration and limits, an independently controlled creation depth, complete value-ordered budget maintenance, an owning ready/degraded mutation surface, and a degraded-only archive. The restricted `GraphOwner` and `DegradedGraph` types and consuming `GvGraph::degrade` operation are available; the other target APIs are not callable until implemented.
 
 A required G, V or plateau fold in the current mutable surface can panic in every build profile after the mutation is armed when an intermediate cannot be represented. This applies to observation, decay and eviction maintenance; earlier writes, if any, remain, and the graph is interrupted. Without live contour tracking, an on-demand `plateaus()` rebuild can panic on the same arithmetic refusal without mutating the graph.
 
@@ -10,7 +10,7 @@ The target removes public `Config` struct literals and its `budget`, `depth_evic
 
 For the selected plain-node-count policy, a target of $N$ nodes requires $H\geq2N+1$ to reserve room for structural creation and unrestricted restoration outside maintenance. A policy input $Q$ alone derives $H=2Q+1$ and $L=Q$; removing an explicit hard input retains that derived ceiling while $Q$ remains. The readout distinguishes explicit and derived sources even when their numeric ceilings are equal. Runtime hard-limit installation requires a policy input and checks the prospective pair before publication. A lower policy target completes maintenance before the new tuple is published. A refusal before the first write leaves ready ownership; an interruption after commit begins yields degraded ownership, including a reported failure distinct from an unwind. These are selected behavior, not current callable signatures.
 
-`NonnegativeOrder`, `ExactRealisedAddition`, `ExactDifference` and `BoundedShare` are available optional properties refining existing operations without changing their base contracts. Addition and difference properties are derived from required sealed law associations; unsigned built-ins declare both exact laws. Observation plateau replacement requires both exact arithmetic declarations; retaining unchanged enclosing structural sums requires exact addition alone. Other required structural folds use current children. The sealed consistency policy controls numerical evidence, and sampling depends on its weight capability separately. Query-local `ExactOverlapCarrier` and `RoundedOverlapCarrier` providers are available; contour result and consumer migration remain selected targets. Integer reconstruction now conserves represented mass for additive-consistent images with representable totals by assigning an odd remainder to the geometric right half. Validation checks both-visible total identity for declared exact addition; other carriers receive no exact-total certificate. The selected contour result embeds ledger energy into a sufficient overlap carrier before accumulating plateau energy or computing cross energy; current fields still use the ledger type.
+`NonnegativeOrder`, `ExactRealisedAddition`, `ExactDifference` and `BoundedShare` are available optional properties refining existing operations without changing their base contracts. Addition and difference properties are derived from required sealed law associations; unsigned built-ins declare both exact laws. Observation plateau replacement requires both exact arithmetic declarations; retaining unchanged enclosing structural sums requires exact addition alone. Other required structural folds use current children. The sealed consistency policy controls numerical evidence, and sampling depends on its weight capability separately. Query-local `ExactOverlapCarrier` and `RoundedOverlapCarrier` providers compute contour overlap fields in their carrier without changing ledger energy. Integer reconstruction now conserves represented mass for additive-consistent images with representable totals by assigning an odd remainder to the geometric right half. Validation checks both-visible total identity for declared exact addition; other carriers receive no exact-total certificate.
 
 The definitive specification for the public surface of the `torrust-mudlark` crate.
 Everything listed here is intentionally public. Everything else is
@@ -612,20 +612,20 @@ pub struct BasisElement<C: Coordinate, V: Accumulator> {
 }
 ```
 
-#### `ContourRange<C, V>` — `Clone`
+#### `ContourRange<C, V, E = ()>` — conditional `Clone`
 
 Full basis-set decomposition of a lattice-aligned half-open interval,
 plus pre-computed energy fields (§CR.6, §CR.10.4, §CR.13).
 
 ```rust
-pub struct ContourRange<C: Coordinate, V: Accumulator> {
+pub struct ContourRange<C: Coordinate, V: Accumulator, E = ()> {
     pub start: C,
     pub end: Endpoint<C>,
     pub basis: Vec<BasisElement<C, V>>,
     pub energy: V,
     pub exact_energy: V,
-    pub plateau_energy: V,
-    pub cross_plateau_energy: V,
+    pub plateau_energy: E,
+    pub cross_plateau_energy: E,
     pub plateau_count: usize,
 }
 ```
@@ -637,33 +637,33 @@ pub struct ContourRange<C: Coordinate, V: Accumulator> {
 | `basis`                | Basis set: minimal G-node cover of `[start, end)` (§CR.2)                                                                                                                                                                                                                                                            |
 | `energy`               | Contour range energy (§CR.6): `Σ basis[i].sum`. Includes boundary thatching; does not double-count interior thatching (resolved by basis consolidation)                                                                                                                                                              |
 | `exact_energy`         | Exact energy (§CR.13): `range_sum(start..end)`. Pro-rates boundary G-nodes under the uniform-within-cell assumption. Not generally ordered relative to `energy` (§CR.13.6)                                                                                                                                           |
-| `plateau_energy`       | Sum of individual plateau energies within the range (§CR.10.4): `Σ P_j.sum` for every plateau whose basis edge lies in `[start, end)`. Each plateau's `.sum` is the energy of its own leaf-level basis, computed independently — it does not include ancestor `.own` energy or thatching from neighbouring plateaus  |
-| `cross_plateau_energy` | Cross-plateau energy (§CR.10.4): `energy − plateau_energy`. Captures the net effect of basis consolidation (ancestor `.own` energy gained when the multi-plateau decomposition selects spanning nodes) minus interior thatching resolved by that consolidation. Sign is **indeterminate** under non-negative `g.own` |
+| `plateau_energy`       | With a provider: sum of each selected plateau's energy after embedding into `E`. Without one: `()`, meaning not computed. A plateau's `.sum` is computed from its own leaf-level basis, independently of neighbours. |
+| `cross_plateau_energy` | With a provider: carrier subtraction `embed(energy) − plateau_energy`; this can be negative or undefined. Without one: `()`, meaning not computed. |
 | `plateau_count`        | Number of plateaus whose basis edge lies in `[start, end)` — i.e. `plateaus.range(start..end).count()`. Every plateau fully contained in the range is counted; boundary semantics follow the half-open interval (start-inclusive, end-exclusive)                                                                     |
 
-`cross_plateau_energy` is computed by subtraction from `energy`.
+`cross_plateau_energy` is computed by subtraction in the selected carrier from embedded `energy`.
 The corresponding additive identity is exact only where the value
 arithmetic supports it; IEEE rounding and nonfinite values can prevent
 native scalar equality. The name `exact_energy` refers to the requested
 spatial interval rather than exact arithmetic: boundary pro-rating can
 truncate or round.
 
-#### `ContourRangeEnergy<V>` — `Copy`
+#### `ContourRangeEnergy<V, E = ()>` — conditional `Copy`
 
 Energy-only result — lightweight alternative to `ContourRange` that
 carries only the scalar energy fields, no basis set.
 
 ```rust
-pub struct ContourRangeEnergy<V: Accumulator> {
+pub struct ContourRangeEnergy<V: Accumulator, E = ()> {
     pub energy: V,
     pub exact_energy: V,
-    pub plateau_energy: V,
-    pub cross_plateau_energy: V,
+    pub plateau_energy: E,
+    pub cross_plateau_energy: E,
     pub plateau_count: usize,
 }
 ```
 
-Field semantics are identical to `ContourRange` — see the table above.
+Field semantics are identical to `ContourRange` — see the table above. `Clone`, `Copy`, equality and serde implementations require the corresponding capabilities on the carrier; a custom provider need not offer them to perform a query.
 
 ### 4.4 Structural snapshot
 
@@ -909,8 +909,10 @@ asymptotic cost at a glance.
 | `get`                         | —             | Point query        | $O(d)$                                                         | Cell at coordinate                                                                                               |
 | `plateaus`                    | `Insp`        | Projection         | $O(1)$ / $O(G)$^[4]^                                           | Bottom-contour `BTreeMap`                                                                                        |
 | `range_sum`                   | `Pror`        | Projection         | $O(N)$                                                         | Pro-rated sum over arbitrary range                                                                               |
-| `contour_range`               | `Pror + Insp` | Projection         | $O(N)$                                                         | Basis decomposition of lattice interval                                                                          |
-| `contour_range_energy`        | `Pror + Insp` | Projection         | $O(N)$                                                         | Energy-only variant                                                                                              |
+| `contour_range`               | `Pror + Insp` | Projection         | $O(N + P)$ plus plateau rebuild                                  | Basis decomposition and ledger fields; overlap is uncomputed                                      |
+| `contour_range_with_exact` / `contour_range_with_rounded` | `Pror + Insp` | Projection | $O(N + P)$ plus plateau rebuild | Full result with query-selected carrier overlap values |
+| `contour_range_energy`        | `Pror + Insp` | Projection         | $O(N + P)$ plus plateau rebuild                                  | Energy-only variant with uncomputed overlap                                            |
+| `contour_range_energy_with_exact` / `contour_range_energy_with_rounded` | `Pror + Insp` | Projection | $O(N + P)$ plus plateau rebuild | Energy-only result with carrier overlap values |
 | `select_plateaus`             | `Insp`        | Projection support | $O(\log P)$                                                    | Snap coordinates to lattice endpoints                                                                            |
 | `sample`                      | `Weigh`       | Stochastic         | $\leq 1.44H + 1$ exp.                                          | Weighted random cell                                                                                             |
 | `extract`                     | `Insp`        | Snapshot           | $O(\lvert V\rvert)$                                            | Full PEWEI                                                                                                       |
@@ -1077,11 +1079,10 @@ lattice — the set of plateau basis edges plus the domain sentinel
 `2^N`. Returns `None` if either endpoint is not in the lattice or
 `start >= end`.
 
-The result contains the basis set (§CR.2) plus pre-computed energy
-fields: contour range energy (§CR.6, `Σ basis.sum`), exact energy
-(§CR.13, `range_sum`), plateau energy (`Σ P_j.sum` over constituent
-plateaus, §CR.10.4), and cross-plateau energy (`energy − plateau_energy`,
-§CR.10.4). See the `ContourRange` field table above for full definitions.
+The result contains the basis set (§CR.2), ledger contour energy
+(§CR.6, `Σ basis.sum`) and ledger exact energy (§CR.13, `range_sum`).
+Its overlap fields are `()` because no provider was selected. See the
+`ContourRange` field table above for their provider-enabled meanings.
 
 The ledger basis fold uses checked addition and panics in every profile
 with `contour_range(): unrepresentable basis addition` if a required
@@ -1089,13 +1090,38 @@ intermediate is unavailable. The exact-energy `range_sum` pass can also
 panic with `range_sum(): unrepresentable query addition`. Without dynamic
 contour tracking, acquiring plateaus can independently refuse an
 unrepresentable on-demand fold. These are read failures; they do not
-change graph readiness. The current plateau fold and cross subtraction
-retain their ledger arithmetic until the overlap carrier migration. The
-ledger cross subtraction can panic, for example on unsigned underflow.
+change graph readiness. A carrier-free call performs no overlap embedding,
+addition or subtraction.
 
 Cost: $O(N + P)$ for the depth-bounded decomposition and the selected
 plateau range of $P$ entries, plus on-demand plateau rebuild when tracking
 is disabled.
+
+Provider-enabled full calls have these signatures:
+
+```rust
+pub fn contour_range_with_exact<P: ExactOverlapCarrier<V>>(
+    &self, start: BasisEdge<C>, end: BasisEdge<C>, provider: &P,
+) -> Option<ContourRange<C, V, P::Carrier>>
+where V: ExactRealisedAddition;
+pub fn contour_range_with_rounded<P: RoundedOverlapCarrier<V>>(
+    &self, start: BasisEdge<C>, end: BasisEdge<C>, provider: &P,
+) -> Option<ContourRange<C, V, P::Carrier>>;
+```
+
+They embed every selected plateau sum before checked carrier addition,
+then embed the completed ledger energy and subtract in the carrier.
+An unavailable required step panics respectively with
+`contour_range(): unrepresentable overlap embedding`,
+`contour_range(): unrepresentable plateau overlap addition`, or
+`contour_range(): unrepresentable cross overlap subtraction`.
+These are read refusals and leave graph readiness unchanged. `I128Overlap`
+supports unsigned ledgers through `u64`; `F64Overlap` supports built-in
+and signed-wrapper floats. Rounded `F64Overlap` returns NaN for an undefined
+derived result, including infinity minus infinity. A custom rounded provider
+may report unavailability through the same declared failure path. Neither
+an undefined overlap nor an unavailable independent replay implies corrupt
+stored graph state.
 
 ```rust
 pub fn contour_range_energy(
@@ -1111,6 +1137,12 @@ computed but not exposed. (A dedicated fast path that skips the
 allocation is a natural future optimisation.)
 
 Cost: $O(N + P)$, plus on-demand plateau rebuild when tracking is disabled.
+
+The corresponding `contour_range_energy_with_exact` and
+`contour_range_energy_with_rounded` methods accept the same provider
+reference and return `Option<ContourRangeEnergy<V, P::Carrier>>`.
+Each delegates to its provider-enabled full call and has the same arithmetic
+failure and undefined-result behavior.
 
 #### Plateau selection
 
@@ -1558,8 +1590,7 @@ not acquire the Standard nonnegative governance guarantees.
 The checker returns `InvariantReport { violations: Vec<String>,
 assessments: Vec<ConsistencyFinding> }`. Each finding has a predicate
 `site`, arithmetic `context` and `ConsistencyOutcome`: `Equal`,
-`WithinBound`, `Mismatch`, `InvalidArithmetic(String)` or
-`Indeterminate(String)`. The current checker does not construct `InvalidArithmetic`; the public variant remains spellable. An unavailable intermediate in an independent reference fold yields an `Indeterminate` finding with its site and arithmetic reason, without adding a violation solely for that failure; it is not a successful certificate. A completed wrong-total comparison or structural or copy failure retains its failure assessment. C12 separately reports an unrepresentable cross-energy difference as a violation. Callers must inspect both fields. The
+`WithinBound`, `Mismatch` or `Indeterminate(String)`. The enum is non-exhaustive, so external matches require a wildcard arm. An unavailable intermediate in an independent reference fold yields an `Indeterminate` finding with its site and arithmetic reason, without adding a violation solely for that failure; it is not a successful certificate. A completed wrong-total comparison or structural or copy failure retains its failure assessment. C11 replays the ledger basis fold; C12 replays checked embedding and subtraction in the selected overlap carrier. Unavailable or undefined carrier reference arithmetic is indeterminate; a completed assessable mismatch is a violation. Callers must inspect both fields. The
 signature is:
 
 ```rust
@@ -1646,7 +1677,7 @@ pub trait Proratable: Accumulator {
 
 #### Overlap providers
 
-`ExactOverlapCarrier<V>` and `RoundedOverlapCarrier<V>` are public query-local capabilities. They supply a carrier, zero, embedding, checked addition and checked subtraction without a graph-wide association on `Accumulator`. The exact provider requires declared exact realised ledger addition and a carrier sufficient for every admitted plateau and cross-plateau energy. `I128Overlap` serves unsigned ledgers through `u64`; `F64Overlap` serves `f32`, `f64`, `SignedF32` and `SignedF64`. A built-in `u128` ledger can use a sufficiently wide provider implemented on a local type. The current contour result fields still use the ledger type until the query surface moves.
+`ExactOverlapCarrier<V>` and `RoundedOverlapCarrier<V>` are public query-local capabilities. They supply a carrier, zero, embedding, checked addition and checked subtraction without a graph-wide association on `Accumulator`. The exact provider requires declared exact realised ledger addition and a carrier sufficient for every admitted plateau and cross-plateau energy. `I128Overlap` serves unsigned ledgers through `u64`; `F64Overlap` serves `f32`, `f64`, `SignedF32` and `SignedF64`. A built-in `u128` ledger can use a sufficiently wide provider implemented on a local type. Provider-enabled contour calls return overlap fields in that carrier; carrier-free calls return `()` in those fields.
 
 #### `Inspectable`
 

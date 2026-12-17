@@ -7,15 +7,20 @@
 //! Extracted from `graph.rs` per ADR-M-030 Phase C.
 //! Contour range queries follow ADR-M-037's decomposition and result contracts.
 
+use std::collections::BTreeMap;
+
 use crate::Endpoint;
+use crate::contour_range::{BasisElement, ContourRange, ContourRangeEnergy, compute_plateau_overlap, validate_endpoints};
 #[cfg(debug_assertions)]
-use crate::contour_range::debug_assert_contour_range_invariants;
-use crate::contour_range::{BasisElement, ContourRange, ContourRangeEnergy, compute_plateau_energy, validate_endpoints};
+use crate::contour_range::{assess_contour_overlap, debug_assert_contour_range_invariants};
 use crate::gnode::GNode;
 use crate::graph::GvGraph;
 use crate::handle::{GSlotPointer, VSlotPointer};
-use crate::plateau::BasisEdge;
-use crate::traits::{Accumulator, Coordinate, Inspectable, Proratable, Weighable};
+use crate::plateau::{BasisEdge, Plateau};
+use crate::traits::{
+    Accumulator, Coordinate, ExactOverlapCarrier, ExactRealisedAddition, Inspectable, Proratable, RoundedOverlapCarrier,
+    Weighable,
+};
 
 impl<C: Coordinate, V: Accumulator + Weighable, const N: u32> GvGraph<C, V, N> {
     // ── Sampling (Phase 4, Step 1 — ADR-M-019) ───────────────────
@@ -470,7 +475,8 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
     /// Full contour-range decomposition (§CR.2–§CR.6).
     ///
     /// Returns the basis set (minimal G-node cover of the range) and
-    /// pre-computed energy fields.  Endpoints must lie on the
+    /// pre-computed ledger energy fields. The overlap fields are `()`, meaning
+    /// they were not computed. Endpoints must lie on the
     /// endpoint lattice (CR-I1).
     ///
     /// Cost: O(N + P) for decomposition, exact-energy descent, and the
@@ -487,8 +493,7 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
     /// required basis fold is unavailable. Exact-energy computation can also
     /// panic with `range_sum(): unrepresentable query addition`. Without
     /// dynamic contour tracking, acquiring plateaus can independently panic
-    /// if its on-demand fold is unavailable. The ledger cross subtraction
-    /// can also panic, for example on unsigned underflow. These read failures
+    /// if its on-demand fold is unavailable. These read failures
     /// do not change graph readiness.
     ///
     /// # Examples
@@ -522,21 +527,29 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
     /// ```
     #[must_use]
     pub fn contour_range(&self, start: BasisEdge<C>, end: BasisEdge<C>) -> Option<ContourRange<C, V>> {
+        self.contour_range_inner(start, end, |plateaus, start, end, _| {
+            ((), (), plateaus.range(start..end).count())
+        })
+    }
+
+    fn contour_range_inner<E>(
+        &self,
+        start: BasisEdge<C>,
+        end: BasisEdge<C>,
+        overlap: impl FnOnce(&BTreeMap<BasisEdge<C>, Plateau<C, V>>, BasisEdge<C>, BasisEdge<C>, V) -> (E, E, usize),
+    ) -> Option<ContourRange<C, V, E>> {
         // 1. Obtain plateau map.
         let plateaus = self.plateaus();
 
         // 2. Validate endpoints (CR-I1).
         validate_endpoints(&plateaus, start, end, C::domain_end(N))?;
 
-        // 3. Compute plateau energy.
-        let (plateau_energy, plateau_count) = compute_plateau_energy(&plateaus, start, end);
-
-        // 4. Collect basis set.
+        // 3. Collect basis set.
         let mut basis = Vec::new();
         let query_start = start.0.value().expect("validated range start is finite");
         self.decompose_basis(self.g_root, query_start, end.0, &mut basis);
 
-        // 5. Compute energy fields.
+        // 4. Compute ledger energy fields.
         //
         // §CR.6: contour range energy = Σ basis[i].sum
         let energy = basis.iter().fold(V::zero(), |total, element| {
@@ -548,10 +561,10 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
         // §CR.13: exact energy = range_sum(start..end)
         let exact_energy = self.range_sum_inner(self.g_root, query_start, end.0);
         //
-        // §CR.10.4: cross-plateau energy
-        let cross_plateau_energy = V::sub(energy, plateau_energy);
+        // 5. Compute overlap only when a provider was selected.
+        let (plateau_energy, cross_plateau_energy, plateau_count) = overlap(&plateaus, start, end, energy);
 
-        // 6. Assemble result.
+        // 6. Assemble after every required operation succeeds.
         let result = ContourRange {
             start: query_start,
             end: end.0,
@@ -570,12 +583,109 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
         Some(result)
     }
 
+    /// Contour decomposition with exact overlap arithmetic supplied for this query.
+    /// Ledger `energy` and `exact_energy` remain in `V`; the plateau and cross
+    /// fields use the provider's signed carrier.
+    ///
+    /// # Panics
+    ///
+    /// Panics with `contour_range(): unrepresentable overlap embedding`,
+    /// `contour_range(): unrepresentable plateau overlap addition`, or
+    /// `contour_range(): unrepresentable cross overlap subtraction` when the
+    /// provider refuses a required step. It can also panic with the declared
+    /// basis, range, or on-demand plateau refusal of [`contour_range`](Self::contour_range).
+    /// These reads leave the graph unchanged.
+    #[must_use]
+    pub fn contour_range_with_exact<P: ExactOverlapCarrier<V>>(
+        &self,
+        start: BasisEdge<C>,
+        end: BasisEdge<C>,
+        provider: &P,
+    ) -> Option<ContourRange<C, V, P::Carrier>>
+    where
+        V: ExactRealisedAddition,
+    {
+        let result = self.contour_range_inner(start, end, |plateaus, start, end, energy| {
+            let (plateau_energy, plateau_count) = compute_plateau_overlap(
+                plateaus,
+                start,
+                end,
+                provider.zero(),
+                |value| provider.embed(value),
+                |left, right| provider.checked_add(left, right),
+            );
+            let embedded_energy = provider
+                .embed(energy)
+                .expect("contour_range(): unrepresentable overlap embedding");
+            let cross = provider
+                .checked_sub(&embedded_energy, &plateau_energy)
+                .expect("contour_range(): unrepresentable cross overlap subtraction");
+            (plateau_energy, cross, plateau_count)
+        })?;
+        #[cfg(debug_assertions)]
+        {
+            let report = assess_contour_overlap(
+                &result,
+                |value| provider.embed(value),
+                |left, right| provider.checked_sub(left, right),
+            );
+            crate::invariants::emit_mutation_report(&report, "contour overlap");
+        }
+        Some(result)
+    }
+
+    /// Contour decomposition with rounded overlap arithmetic supplied for this query.
+    /// Undefined derived arithmetic may be returned as NaN. A provider that
+    /// reports unavailability instead uses the same operation-specific panic
+    /// messages as the exact query.
+    ///
+    /// # Panics
+    ///
+    /// Panics with the overlap embedding, addition, or subtraction refusal
+    /// messages declared by [`contour_range_with_exact`](Self::contour_range_with_exact),
+    /// or with the basis, range, and on-demand plateau refusals of
+    /// [`contour_range`](Self::contour_range). Reads do not change graph readiness.
+    #[must_use]
+    pub fn contour_range_with_rounded<P: RoundedOverlapCarrier<V>>(
+        &self,
+        start: BasisEdge<C>,
+        end: BasisEdge<C>,
+        provider: &P,
+    ) -> Option<ContourRange<C, V, P::Carrier>> {
+        let result = self.contour_range_inner(start, end, |plateaus, start, end, energy| {
+            let (plateau_energy, plateau_count) = compute_plateau_overlap(
+                plateaus,
+                start,
+                end,
+                provider.zero(),
+                |value| provider.embed(value),
+                |left, right| provider.checked_add(left, right),
+            );
+            let embedded_energy = provider
+                .embed(energy)
+                .expect("contour_range(): unrepresentable overlap embedding");
+            let cross = provider
+                .checked_sub(&embedded_energy, &plateau_energy)
+                .expect("contour_range(): unrepresentable cross overlap subtraction");
+            (plateau_energy, cross, plateau_count)
+        })?;
+        #[cfg(debug_assertions)]
+        {
+            let report = assess_contour_overlap(
+                &result,
+                |value| provider.embed(value),
+                |left, right| provider.checked_sub(left, right),
+            );
+            crate::invariants::emit_mutation_report(&report, "contour overlap");
+        }
+        Some(result)
+    }
+
     /// Energy-only contour-range query (§CR.6, §CR.13).
     ///
     /// Same lattice-endpoint requirement and O(N + P) cost as
     /// [`contour_range()`](Self::contour_range) — the basis set is
-    /// computed internally but not exposed.  Returns only the scalar
-    /// energy fields.
+    /// computed internally but not exposed. The overlap fields are `()`.
     ///
     /// Returns `None` if either endpoint is not in the endpoint lattice
     /// or `start >= end`.
@@ -585,8 +695,7 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
     /// Delegates to [`contour_range()`](Self::contour_range) and can panic
     /// with `contour_range(): unrepresentable basis addition` or
     /// `range_sum(): unrepresentable query addition`. Without dynamic contour
-    /// tracking, its on-demand plateau fold can also refuse. The delegated
-    /// ledger cross subtraction can also panic on unsigned underflow. These
+    /// tracking, its on-demand plateau fold can also refuse. These
     /// read failures leave graph readiness unchanged.
     ///
     /// # Examples
@@ -620,13 +729,52 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
     #[must_use]
     pub fn contour_range_energy(&self, start: BasisEdge<C>, end: BasisEdge<C>) -> Option<ContourRangeEnergy<V>> {
         let cr = self.contour_range(start, end)?;
-        Some(ContourRangeEnergy {
+        Some(Self::energy_only(cr))
+    }
+
+    fn energy_only<E>(cr: ContourRange<C, V, E>) -> ContourRangeEnergy<V, E> {
+        ContourRangeEnergy {
             energy: cr.energy,
             exact_energy: cr.exact_energy,
             plateau_energy: cr.plateau_energy,
             cross_plateau_energy: cr.cross_plateau_energy,
             plateau_count: cr.plateau_count,
-        })
+        }
+    }
+
+    /// Energy-only exact overlap query. Delegates to the full exact query.
+    ///
+    /// # Panics
+    ///
+    /// Has the same declared read failures as
+    /// [`contour_range_with_exact`](Self::contour_range_with_exact).
+    #[must_use]
+    pub fn contour_range_energy_with_exact<P: ExactOverlapCarrier<V>>(
+        &self,
+        start: BasisEdge<C>,
+        end: BasisEdge<C>,
+        provider: &P,
+    ) -> Option<ContourRangeEnergy<V, P::Carrier>>
+    where
+        V: ExactRealisedAddition,
+    {
+        self.contour_range_with_exact(start, end, provider).map(Self::energy_only)
+    }
+
+    /// Energy-only rounded overlap query. Delegates to the full rounded query.
+    ///
+    /// # Panics
+    ///
+    /// Has the same declared read failures as
+    /// [`contour_range_with_rounded`](Self::contour_range_with_rounded).
+    #[must_use]
+    pub fn contour_range_energy_with_rounded<P: RoundedOverlapCarrier<V>>(
+        &self,
+        start: BasisEdge<C>,
+        end: BasisEdge<C>,
+        provider: &P,
+    ) -> Option<ContourRangeEnergy<V, P::Carrier>> {
+        self.contour_range_with_rounded(start, end, provider).map(Self::energy_only)
     }
 
     /// Recursive G-Tree descent for basis set collection (§CR.8.1).

@@ -8,6 +8,9 @@
 
 use std::fmt;
 
+/// Maximum physical slots supported by the arena's count and slot index.
+pub const MAX_ADDRESSABLE_SLOTS: u32 = u32::MAX;
+
 /// A dense, reusable arena for cache-line-sized node types.
 ///
 /// Reusable slots are held on a free list; exhausted public-handle slots
@@ -30,6 +33,20 @@ pub struct Arena<T: Default> {
     retire_exhausted: bool,
     #[cfg(test)]
     slot_limit_for_test: Option<usize>,
+}
+
+/// Borrowed physical storage for the archive's independent arena sections.
+///
+/// This view is compiled with the wire tests until physical export connects it.
+/// No field is derived from occupancy or a recorded count.
+#[cfg(test)]
+pub struct PhysicalArena<'a, T: Default> {
+    pub(crate) slots: &'a [T],
+    pub(crate) occupied: &'a [u64],
+    pub(crate) free: &'a [u32],
+    pub(crate) count: u32,
+    pub(crate) generations: &'a [u32],
+    pub(crate) retire_exhausted: bool,
 }
 
 impl<T: Default> Arena<T> {
@@ -76,6 +93,19 @@ impl<T: Default> Arena<T> {
         self.count
     }
 
+    /// Borrow every physical array without interpreting slot identities.
+    #[cfg(test)]
+    pub(crate) fn physical(&self) -> PhysicalArena<'_, T> {
+        PhysicalArena {
+            slots: &self.slots,
+            occupied: &self.occupied,
+            free: &self.free,
+            count: self.count,
+            generations: &self.generations,
+            retire_exhausted: self.retire_exhausted,
+        }
+    }
+
     /// Allocate a slot, returning its 0-based index and current generation.
     ///
     /// Reuses a previously freed slot if available, otherwise grows
@@ -86,28 +116,34 @@ impl<T: Default> Arena<T> {
     /// Panics with `graph allocation refused: …` if the next count or slot
     /// cannot be represented, or backing storage cannot be reserved.
     pub fn alloc(&mut self, value: T) -> (usize, u32) {
+        self.try_alloc(value).unwrap_or_else(|failure| failure.panic_legacy())
+    }
+
+    /// Reserve and install a slot, retaining the reason for a normal refusal.
+    pub fn try_alloc(&mut self, value: T) -> Result<(usize, u32), crate::rebalance::RepairFailure> {
+        use crate::rebalance::RepairFailure;
         let next_count = self
             .count
             .checked_add(1)
-            .unwrap_or_else(|| allocation_refused("live count exhausted"));
+            .ok_or(RepairFailure::Allocation("live count exhausted"))?;
         if self.free.is_empty() {
             let index = self.slots.len();
-            let max_slots = u32::MAX as usize;
+            let max_slots = MAX_ADDRESSABLE_SLOTS as usize;
             #[cfg(test)]
             let max_slots = self.slot_limit_for_test.map_or(max_slots, |limit| limit.min(max_slots));
             if index >= max_slots {
-                allocation_refused("slot index exhausted");
+                return Err(RepairFailure::Allocation("slot index exhausted"));
             }
             self.slots
                 .try_reserve(1)
-                .unwrap_or_else(|_| allocation_refused("slot capacity unavailable"));
+                .map_err(|_| RepairFailure::Allocation("slot capacity unavailable"))?;
             self.generations
                 .try_reserve(1)
-                .unwrap_or_else(|_| allocation_refused("generation capacity unavailable"));
+                .map_err(|_| RepairFailure::Allocation("generation capacity unavailable"))?;
             if index / 64 >= self.occupied.len() {
                 self.occupied
                     .try_reserve(1)
-                    .unwrap_or_else(|_| allocation_refused("occupancy capacity unavailable"));
+                    .map_err(|_| RepairFailure::Allocation("occupancy capacity unavailable"))?;
             }
         }
         let index = if let Some(idx) = self.free.pop() {
@@ -131,7 +167,7 @@ impl<T: Default> Arena<T> {
         self.set_occupied(index, true);
         self.count = next_count;
         let generation = self.generations[index];
-        (index, generation)
+        Ok((index, generation))
     }
 
     /// Deallocate the slot at `index`, returning the stored value
@@ -143,16 +179,27 @@ impl<T: Default> Arena<T> {
     ///
     /// # Panics
     ///
-    /// Panics if the slot is not occupied in debug builds, or if free-list
-    /// capacity cannot be reserved for a reusable slot. The index conversion
-    /// panics only if an allocated index exceeds `u32`, which `alloc` cannot arrange.
+    /// Panics on an allocation failure returned by [`try_dealloc`](Self::try_dealloc),
+    /// and on the debug or index checks documented there.
+    #[cfg(test)]
     pub fn dealloc(&mut self, index: usize) -> T {
+        self.try_dealloc(index).unwrap_or_else(|failure| failure.panic_legacy())
+    }
+
+    /// Remove a slot after checking the required free-list capacity.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `index` is outside the arena, or if its slot is not occupied
+    /// in debug builds. The index conversion panics only if an allocated
+    /// index exceeds `u32`, which allocation cannot arrange.
+    pub fn try_dealloc(&mut self, index: usize) -> Result<T, crate::rebalance::RepairFailure> {
         debug_assert!(self.is_occupied(index), "Arena::dealloc: slot {index} is not occupied");
         let retire = self.retire_exhausted && self.generations[index] == u32::MAX;
         if !retire {
             self.free
                 .try_reserve(1)
-                .unwrap_or_else(|_| allocation_refused("free-list capacity unavailable"));
+                .map_err(|_| crate::rebalance::RepairFailure::Allocation("free-list capacity unavailable"))?;
         }
         let removed = std::mem::take(&mut self.slots[index]);
         self.set_occupied(index, false);
@@ -161,7 +208,7 @@ impl<T: Default> Arena<T> {
             self.generations[index] = self.generations[index].wrapping_add(1);
             self.free.push(u32::try_from(index).expect("allocated arena index fits u32"));
         }
-        removed
+        Ok(removed)
     }
 
     /// Immutable access to the slot at `index`.
@@ -270,10 +317,6 @@ impl<T: Default + Clone> Clone for Arena<T> {
             slot_limit_for_test: self.slot_limit_for_test,
         }
     }
-}
-
-fn allocation_refused(reason: &str) -> ! {
-    panic!("graph allocation refused: {reason}")
 }
 
 #[cfg(test)]

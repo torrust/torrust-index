@@ -239,7 +239,7 @@ fn bench_observe_plateau_f64(c: &mut Criterion) {
 }
 
 #[cfg(not(feature = "dynamic-contour-tracking"))]
-fn bench_observe_plateau_f64(_: &mut Criterion) {}
+const fn bench_observe_plateau_f64(_: &mut Criterion) {}
 
 // ── observe/zigzag ──────────────────────────────────────────────
 //

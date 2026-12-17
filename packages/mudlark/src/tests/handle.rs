@@ -227,6 +227,16 @@ fn public_handle_resolution_checks_addressability_and_generation() {
 
 #[test]
 fn allocation_refusal_keeps_the_commit_boundary() {
+    let mut typed = GvGraph::<u64, u64, 4>::new(handle_config());
+    typed.gnodes.limit_new_slots_for_test(typed.gnodes.slot_len());
+    let typed_result = typed.with_test_mutation(|scope| scope.try_observe_inner(3, 10));
+    assert_eq!(
+        typed_result,
+        Err(crate::rebalance::RepairFailure::Allocation("slot index exhausted"))
+    );
+    assert_eq!(typed.commit_state, CommitState::Interrupted);
+    assert_eq!(typed.gnodes.slot_len(), 1);
+
     let mut graph = GvGraph::<u64, u64, 4>::new(handle_config());
     graph.gnodes.limit_new_slots_for_test(graph.gnodes.slot_len());
     let after = catch_unwind(AssertUnwindSafe(|| graph.observe(3, 10)))

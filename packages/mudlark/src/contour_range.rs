@@ -15,18 +15,20 @@
 //!
 //! [`ContourRange`] captures the full decomposition together with
 //! pre-computed energy fields.  [`ContourRangeEnergy`] is a
-//! lightweight `Copy` alternative that carries only the energy
-//! scalars.
+//! smaller alternative that carries only the energy fields. It is `Copy`
+//! when its fields are `Copy`.
 //!
 //! All three public types are re-exported flat from the crate root.
 //!
 //! | Type                          | Visibility | Purpose                                   |
 //! |-------------------------------|------------|-------------------------------------------|
 //! | [`BasisElement<C, V>`]        | `pub`      | One element of the basis set (§CR.2)      |
-//! | [`ContourRange<C, V>`]        | `pub`      | Full decomposition + energy (§CR.2–§CR.6) |
-//! | [`ContourRangeEnergy<V>`]     | `pub`      | Energy-only result (`Copy`)               |
+//! | [`ContourRange<C, V, E>`]     | `pub`      | Full decomposition + energy (§CR.2–§CR.6) |
+//! | [`ContourRangeEnergy<V, E>`]  | `pub`      | Energy-only result                        |
 
 use std::collections::BTreeMap;
+#[cfg(debug_assertions)]
+use std::fmt::Debug;
 
 use crate::Endpoint;
 use crate::handle::GNodeId;
@@ -82,7 +84,7 @@ use crate::traits::{Accumulator, Coordinate};
 ///
 /// // Full-domain range: the G-root is the single basis element.
 /// let first = *g.plateaus().keys().next().unwrap();
-/// let cr = g.contour_range(first, BasisEdge(torrust_mudlark::Endpoint::Value(256u64))).unwrap();
+/// let cr = g.contour_range_with_exact(first, BasisEdge(torrust_mudlark::Endpoint::Value(256u64)), &torrust_mudlark::I128Overlap).unwrap();
 ///
 /// assert!(!cr.basis.is_empty());
 /// let elem = &cr.basis[0];
@@ -159,7 +161,7 @@ pub struct BasisElement<C: Coordinate, V: Accumulator> {
 ///
 /// // Full-domain contour range.
 /// let first = *g.plateaus().keys().next().unwrap();
-/// let cr = g.contour_range(first, BasisEdge(torrust_mudlark::Endpoint::Value(256u64))).unwrap();
+/// let cr = g.contour_range_with_exact(first, BasisEdge(torrust_mudlark::Endpoint::Value(256u64)), &torrust_mudlark::I128Overlap).unwrap();
 ///
 /// assert_eq!(torrust_mudlark::Endpoint::Value(cr.start), first.0);
 /// assert_eq!(cr.end, torrust_mudlark::Endpoint::Value(256));
@@ -168,11 +170,11 @@ pub struct BasisElement<C: Coordinate, V: Accumulator> {
 /// // for the full-domain case they are equal (no boundary thatching).
 /// assert_eq!(cr.energy, cr.exact_energy);
 /// assert!(cr.basis.iter().filter(|b| b.is_boundary_thatch).count() <= 2);
-/// assert_eq!(cr.cross_plateau_energy, cr.energy - cr.plateau_energy);
+/// assert_eq!(cr.plateau_energy + cr.cross_plateau_energy, i128::from(cr.energy));
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct ContourRange<C: Coordinate, V: Accumulator> {
+pub struct ContourRange<C: Coordinate, V: Accumulator, E = ()> {
     /// Range start (inclusive).  Lies on the endpoint lattice.
     pub start: C,
     /// Range end (exclusive).  Lies on the endpoint lattice.
@@ -202,11 +204,12 @@ pub struct ContourRange<C: Coordinate, V: Accumulator> {
     /// both non-negative under P1 but with indeterminate net sign.
     pub exact_energy: V,
 
-    /// Sum of individual plateau energies within the range (§CR.10.4).
-    pub plateau_energy: V,
+    /// Sum of embedded plateau energies, or `()` when no provider was supplied.
+    pub plateau_energy: E,
 
-    /// Cross-plateau energy (§CR.10.4): `energy − plateau_energy`.
-    pub cross_plateau_energy: V,
+    /// Carrier subtraction of embedded `energy` and `plateau_energy`, or `()`
+    /// when no provider was supplied. The result can be negative or undefined.
+    pub cross_plateau_energy: E,
 
     /// Number of constituent plateaus.
     pub plateau_count: usize,
@@ -216,8 +219,8 @@ pub struct ContourRange<C: Coordinate, V: Accumulator> {
 
 /// Energy-only result of a contour range query (§CR.6, §CR.13).
 ///
-/// Lightweight [`Copy`] alternative to [`ContourRange`] that carries
-/// only the scalar energy fields, not the basis set.
+/// Smaller alternative to [`ContourRange`] that carries only the energy
+/// fields, not the basis set. It is `Copy` when its fields are `Copy`.
 /// Obtain one by calling
 /// [`GvGraph::contour_range_energy()`](crate::GvGraph::contour_range_energy).
 ///
@@ -264,15 +267,15 @@ pub struct ContourRange<C: Coordinate, V: Accumulator> {
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct ContourRangeEnergy<V: Accumulator> {
+pub struct ContourRangeEnergy<V: Accumulator, E = ()> {
     /// Contour range energy (§CR.6): `Σ basis[i].sum`.
     pub energy: V,
     /// Exact energy (§CR.13): `range_sum(start..end)`.
     pub exact_energy: V,
-    /// Sum of individual plateau energies within the range.
-    pub plateau_energy: V,
-    /// Cross-plateau energy (§CR.10.4): `energy − plateau_energy`.
-    pub cross_plateau_energy: V,
+    /// Sum of embedded plateau energies, or `()` when no provider was supplied.
+    pub plateau_energy: E,
+    /// Carrier cross-plateau energy, or `()` when no provider was supplied.
+    pub cross_plateau_energy: E,
     /// Number of constituent plateaus.
     pub plateau_count: usize,
 }
@@ -316,18 +319,22 @@ pub fn validate_endpoints<C: Coordinate, V: Accumulator>(
 /// Sum of individual plateau energies within `[start, end)`.
 ///
 /// Collects plateaus whose basis edge `a_j ∈ [start, end)` and
-/// returns `(Σ P.sum, count)`.
+/// returns the checked carrier sum of embedded plateau energies and the count.
 ///
 /// **plateaus(𝓡)** = `{ P_j : a_j ∈ 𝓔 ∩ [start, end) }`
-pub fn compute_plateau_energy<C: Coordinate, V: Accumulator>(
+pub fn compute_plateau_overlap<C: Coordinate, V: Accumulator, E>(
     plateaus: &BTreeMap<BasisEdge<C>, Plateau<C, V>>,
     start: BasisEdge<C>,
     end: BasisEdge<C>,
-) -> (V, usize) {
-    let mut sum = V::zero();
+    zero: E,
+    embed: impl Fn(V) -> Option<E>,
+    add: impl Fn(&E, &E) -> Option<E>,
+) -> (E, usize) {
+    let mut sum = zero;
     let mut count = 0usize;
     for (_, p) in plateaus.range(start..end) {
-        sum = V::add(sum, p.sum);
+        let value = embed(p.sum).expect("contour_range(): unrepresentable overlap embedding");
+        sum = add(&sum, &value).expect("contour_range(): unrepresentable plateau overlap addition");
         count += 1;
     }
     (sum, count)
@@ -348,11 +355,12 @@ pub fn compute_plateau_energy<C: Coordinate, V: Accumulator>(
 /// - **§CR.6 (Energy)** — `energy == Σ basis.sum`.
 /// - **§CR.13.6** — `energy` vs `exact_energy` gap is *indeterminate*
 ///   (no universal ordering under P1; structural identity only).
-/// - **§CR.10.4** — `cross_plateau_energy == energy − plateau_energy`.
+///
+/// Carrier overlap replay is assessed separately when a provider is supplied.
 ///
 /// Skipped in release builds.
 #[cfg(debug_assertions)]
-pub fn debug_assert_contour_range_invariants<C, V>(cr: &ContourRange<C, V>)
+pub fn debug_assert_contour_range_invariants<C, V, E>(cr: &ContourRange<C, V, E>)
 where
     C: Coordinate,
     V: Accumulator,
@@ -416,21 +424,61 @@ where
     // B, A ≥ 0 under P1).  Verifying this requires computing B
     // and A separately, deferred to dedicated tests (test 17).
 
-    // ── §CR.10.4: cross_plateau_energy consistency ──────────
-    if let Some(expected_cross) = cr.energy.checked_sub(cr.plateau_energy) {
-        crate::invariants::assess(
-            "C12",
-            expected_cross,
-            cr.cross_plateau_energy,
-            &evidence,
-            1,
-            crate::traits::consistency::RelationKind::Replay,
-            &mut report,
-        );
-    } else {
-        report
-            .violations
-            .push("C12: unrepresentable cross energy difference".to_string());
-    }
     crate::invariants::emit_mutation_report(&report, "contour range");
+}
+
+/// Replay carrier embedding and subtraction without treating unavailable
+/// reference arithmetic or undefined rounded values as corruption.
+#[cfg(debug_assertions)]
+pub fn assess_contour_overlap<C, V, E>(
+    cr: &ContourRange<C, V, E>,
+    embed: impl Fn(V) -> Option<E>,
+    subtract: impl Fn(&E, &E) -> Option<E>,
+) -> crate::invariants::InvariantReport
+where
+    C: Coordinate,
+    V: Accumulator,
+    E: Debug + PartialEq,
+{
+    use crate::invariants::{ConsistencyFinding, ConsistencyOutcome, InvariantReport};
+    use crate::traits::consistency::policy_permit;
+    use crate::traits::consistency::private::SealedPolicy;
+
+    let mut report = InvariantReport::default();
+    let outcome = embed(cr.energy).map_or_else(
+        || ConsistencyOutcome::Indeterminate("overlap embedding is not representable".to_string()),
+        |embedded_energy| {
+            subtract(&embedded_energy, &cr.plateau_energy).map_or_else(
+                || ConsistencyOutcome::Indeterminate("cross overlap subtraction is not representable".to_string()),
+                |expected| {
+                    let undefined = |value: &E| value.ne(value);
+                    if undefined(&expected) {
+                        ConsistencyOutcome::Indeterminate("undefined rounded overlap reference".to_string())
+                    } else if !<V::Consistency as SealedPolicy<V>>::overlap_replay_certified(policy_permit()) {
+                        ConsistencyOutcome::Indeterminate("opaque sum relation".to_string())
+                    } else if expected == cr.cross_plateau_energy {
+                        ConsistencyOutcome::Equal
+                    } else {
+                        ConsistencyOutcome::Mismatch
+                    }
+                },
+            )
+        },
+    );
+    let context = format!(
+        "energy={:?}, plateau_energy={:?}, cross_plateau_energy={:?}",
+        cr.energy, cr.plateau_energy, cr.cross_plateau_energy
+    );
+    match &outcome {
+        ConsistencyOutcome::Mismatch => {
+            report.violations.push(format!("C12: {context}: {outcome:?}"));
+        }
+        ConsistencyOutcome::Equal | ConsistencyOutcome::WithinBound | ConsistencyOutcome::Indeterminate(_) => {}
+    }
+    report.assessments.push(ConsistencyFinding {
+        site: "C12",
+        context,
+        outcome,
+    });
+    report
 }

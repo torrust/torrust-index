@@ -16,6 +16,7 @@
 //! | Test | Focus |
 //! |------|-------|
 //! | [`alloc_and_get`] | basic alloc + read-back |
+//! | [`allocation_refusal_keeps_slot_state`] | typed addressability refusal leaves allocation state intact |
 //! | [`get_mut_updates_value`] | in-place mutation via `get_mut` |
 //!
 //! ## Deallocation & free-list reuse
@@ -58,6 +59,7 @@
 //! | [`double_dealloc_panics_in_debug`] | double-free panics |
 
 use crate::arena::Arena;
+use crate::rebalance::RepairFailure;
 
 // ── Allocation & access ─────────────────────────────────────────
 
@@ -67,6 +69,15 @@ fn alloc_and_get() {
     let (i, _gen) = arena.alloc(42);
     assert_eq!(*arena.get(i), 42);
     assert_eq!(arena.count(), 1);
+}
+
+#[test]
+fn allocation_refusal_keeps_slot_state() {
+    let mut arena = Arena::<u64>::with_public_handles();
+    arena.limit_new_slots_for_test(0);
+    assert_eq!(arena.try_alloc(42), Err(RepairFailure::Allocation("slot index exhausted")));
+    assert_eq!(arena.count(), 0);
+    assert_eq!(arena.slot_len(), 0);
 }
 
 #[test]

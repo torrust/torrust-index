@@ -26,6 +26,8 @@ A hard limit reserves space for the transient. A policy limit can request a smal
 
 Setting a lower policy limit derives a prospective soft limit and removes current weakest eligible terminals until node count is at or below that target. It uses BM-I1 and BM-I2, including rediscovery and suppression through trailing repair. No separate value threshold is introduced.
 
+Current-terminal rediscovery uses the `O(k·n)` selection bound for `k` removals stated in ADR-M-048, DC-048-4; repair adds its own work.
+
 The setter runs as an outer mutation under ADR-M-047. It stages the requested limit and, where its source is policy-derived, the prospective effective hard limit. It performs any required maintenance under the old committed limit state and publishes the new state only after the target is satisfied. Successful finalization returns ready ownership.
 
 If interrupted before publication, the degraded object retains the old committed limits and whatever removals occurred. If interrupted after publication, it retains the new committed limits. Neither case provides rollback or a 2.0 path to finish the request.

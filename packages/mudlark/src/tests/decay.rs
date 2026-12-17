@@ -180,6 +180,21 @@ fn decay_refuses_unrepresentable_whole_total_before_write() {
         let before_own = g.gnodes.get(right.index()).own_value();
         let before_queue = g.violations.clone();
 
+        let typed = g.with_test_mutation(|scope| scope.try_decay_inner(right_id, 2.0, q));
+        assert_eq!(
+            typed,
+            Err(crate::rebalance::RepairFailure::Validation {
+                operation: "decay",
+                reason: "prospective total is not representable",
+            })
+        );
+        assert_eq!(
+            g.commit_state,
+            crate::graph::CommitState::Ready,
+            "typed refusal wrote before arming"
+        );
+        assert_eq!(g.gnodes.get(right.index()).own_value(), before_own);
+
         let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| g.decay(right_id, 2.0, q)));
         let payload = refused.expect_err("whole-total refusal");
         let message = payload
@@ -527,10 +542,15 @@ fn decay_annihilation_selective_mid_q() {
 // ── Panics ──────────────────────────────────────────────────
 
 #[test]
-#[should_panic(expected = "attenuation must be >= 0")]
 fn decay_panics_negative_attenuation() {
     let mut g = make_populated_graph();
-    g.decay(g.g_root(), -0.5, 0.0);
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| g.decay(g.g_root(), -0.5, 0.0)));
+    let payload = refused.expect_err("negative attenuation must refuse");
+    let message = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied());
+    assert_eq!(message, Some("decay: attenuation must be >= 0 and not NaN, got -0.5"));
 }
 
 #[test]
@@ -541,10 +561,15 @@ fn decay_panics_nan_attenuation() {
 }
 
 #[test]
-#[should_panic(expected = "q must be in")]
 fn decay_panics_negative_q() {
     let mut g = make_populated_graph();
-    g.decay(g.g_root(), 0.5, -0.1);
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| g.decay(g.g_root(), 0.5, -0.1)));
+    let payload = refused.expect_err("negative selectivity must refuse");
+    let message = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied());
+    assert_eq!(message, Some("decay: q must be in [0.0, 1.0] and not NaN, got -0.1"));
 }
 
 #[test]

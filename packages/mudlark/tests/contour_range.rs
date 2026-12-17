@@ -41,9 +41,10 @@
 //!
 //! | Test | Focus |
 //! |------|-------|
-//! | [`energy_ordering`]                  | `plateau_energy <= energy`, structural identity |
+//! | [`carrier_identity`]                 | exact carrier identity across lattice ranges |
 //! | [`energy_equals_basis_sum`]          | `energy == Σ basis.sum` (§CR.6) |
-//! | [`cross_plateau_energy_non_negative`] | `cross_plateau_energy <= energy` (no underflow) |
+//! | [`cross_plateau_energy_can_be_negative`] | cross energy has a signed carrier result |
+//! | [`overlap_widens_before_plateau_summation`] | overlap can exceed the ledger width while its total fits |
 //! | [`energy_only_matches_full`]         | `contour_range_energy()` matches full decomposition |
 //! | [`energy_exact_gap`]                 | full-domain: `energy == exact_energy`; general: `exact_energy == range_sum` |
 //!
@@ -79,7 +80,7 @@ mod support;
 use support::init_tracing;
 use torrust_mudlark::invariants::assert_invariants;
 use torrust_mudlark::testing::{Plan, contour_range_config, default_config, plan_multi_plateau, run_checked};
-use torrust_mudlark::{BasisEdge, GvGraph};
+use torrust_mudlark::{BasisEdge, GvGraph, I128Overlap};
 
 // ── Helpers ─────────────────────────────────────────────────────
 
@@ -468,35 +469,22 @@ fn empty_range_rejected() {
 // Energy field invariants (tests 9–12, 17)
 // ════════════════════════════════════════════════════════════════════
 
-// ── Test 9: energy_ordering ─────────────────────────────────────
+// ── Test 9: carrier_identity ────────────────────────────────────
 
-/// `plateau_energy <= energy` for every valid contour range with
-/// non-negative observations.
+/// Exact carrier addition reconstructs embedded ledger energy.
 #[test]
-fn energy_ordering() {
+fn carrier_identity() {
     let _t = init_tracing();
     let g = build_multi_plateau_tree();
     let endpoints = lattice_endpoints(&g);
 
     for i in 0..endpoints.len() {
         for j in (i + 1)..endpoints.len() {
-            let cr = g.contour_range(endpoints[i], endpoints[j]).unwrap();
-
-            // Plateau energy ≤ energy (cross_plateau_energy ≥ 0 under P1).
-            assert!(
-                cr.plateau_energy <= cr.energy,
-                "plateau_energy {} > energy {} for [{}, {})",
-                cr.plateau_energy,
-                cr.energy,
-                endpoints[i].0,
-                endpoints[j].0,
-            );
-
-            // cross_plateau_energy = energy - plateau_energy (structural).
+            let cr = g.contour_range_with_exact(endpoints[i], endpoints[j], &I128Overlap).unwrap();
             assert_eq!(
-                cr.cross_plateau_energy,
-                cr.energy - cr.plateau_energy,
-                "cross_plateau_energy mismatch for [{}, {})",
+                cr.plateau_energy + cr.cross_plateau_energy,
+                i128::from(cr.energy),
+                "carrier identity failed for [{}, {})",
                 endpoints[i].0,
                 endpoints[j].0,
             );
@@ -529,32 +517,74 @@ fn energy_equals_basis_sum() {
     }
 }
 
-// ── Test 11: cross_plateau_energy_non_negative ──────────────────
+// ── Test 11: cross_plateau_energy_can_be_negative ───────────────
 
-/// `cross_plateau_energy <= energy` (i.e. non-negative for unsigned).
-///
-/// For unsigned integer accumulators the type prevents negatives,
-/// but we assert the computation didn't underflow via wrapping.
+/// The carrier represents signed differences even for an unsigned ledger.
 #[test]
-fn cross_plateau_energy_non_negative() {
+fn cross_plateau_energy_can_be_negative() {
     let _t = init_tracing();
-    let g = build_multi_plateau_tree();
-    let endpoints = lattice_endpoints(&g);
-
-    for i in 0..endpoints.len() {
-        for j in (i + 1)..endpoints.len() {
-            let cr = g.contour_range(endpoints[i], endpoints[j]).unwrap();
-
-            assert!(
-                cr.cross_plateau_energy <= cr.energy,
-                "cross_plateau_energy {} > energy {} for [{}, {}) — possible underflow",
-                cr.cross_plateau_energy,
-                cr.energy,
-                endpoints[i].0,
-                endpoints[j].0,
-            );
-        }
+    let mut config = contour_range_config();
+    config.split_threshold = 1;
+    config.depth_evict = 4;
+    config.budget = Some(15);
+    let mut g = GvGraph::<u64, u64, 8>::new(config);
+    let mut removed = 0;
+    for step in 0..96u64 {
+        g.observe((step.wrapping_mul(73)) % 256, 1);
+        removed += g.check_evictions();
     }
+    assert!(removed > 0, "fixture needs a publicly evicted semi-internal contour");
+    assert_invariants(&g);
+    let start = BasisEdge(torrust_mudlark::Endpoint::Value(0));
+    let end = BasisEdge(torrust_mudlark::Endpoint::Value(128));
+    let plateaus = g.plateaus();
+    assert!(plateaus.contains_key(&start) && plateaus.contains_key(&end));
+    let cr = g
+        .contour_range_with_exact(start, end, &I128Overlap)
+        .expect("valid lattice range");
+    let expected_plateau: i128 = plateaus.range(start..end).map(|(_, p)| i128::from(p.sum)).sum();
+    let expected_basis: u64 = cr.basis.iter().map(|basis| basis.sum).sum();
+    assert_eq!(cr.plateau_energy, expected_plateau);
+    assert_eq!(cr.energy, expected_basis);
+    assert!(
+        expected_plateau > i128::from(expected_basis),
+        "fixture needs resolved thatching exceeding consolidation"
+    );
+    assert_eq!(cr.cross_plateau_energy, i128::from(expected_basis) - expected_plateau);
+    assert_eq!(cr.cross_plateau_energy, -1);
+}
+
+#[test]
+fn overlap_widens_before_plateau_summation() {
+    let mut g = GvGraph::<u64, u8, 8>::new(torrust_mudlark::Config {
+        split_threshold: 1,
+        depth_create: 3,
+        depth_evict: 4,
+        budget: Some(15),
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    });
+    for step in 0..96u64 {
+        g.observe((step.wrapping_mul(73)) % 256, 1);
+        g.check_evictions();
+    }
+    g.observe(0, 159);
+    assert_eq!(g.total_sum(), u8::MAX);
+    assert_invariants(&g);
+    let start = BasisEdge(torrust_mudlark::Endpoint::Value(0));
+    let end = BasisEdge(torrust_mudlark::Endpoint::Value(224));
+    let plateaus = g.plateaus();
+    assert!(plateaus.contains_key(&start) && plateaus.contains_key(&end));
+    let expected_plateau: i128 = plateaus.range(start..end).map(|(_, p)| i128::from(p.sum)).sum();
+    assert!(expected_plateau > i128::from(u8::MAX), "fixture needs a wider plateau total");
+    let cr = g
+        .contour_range_with_exact(start, end, &I128Overlap)
+        .expect("valid lattice range");
+    let expected_basis: u8 = cr.basis.iter().map(|basis| basis.sum).sum();
+    assert_eq!(cr.plateau_energy, expected_plateau);
+    assert_eq!(cr.energy, expected_basis);
+    assert_eq!(cr.cross_plateau_energy, i128::from(expected_basis) - expected_plateau);
+    assert_eq!(cr.cross_plateau_energy, -26);
 }
 
 // ── Test 12: energy_only_matches_full ───────────────────────────
@@ -572,8 +602,8 @@ fn energy_only_matches_full() {
             let start = endpoints[i];
             let end = endpoints[j];
 
-            let full = g.contour_range(start, end).unwrap();
-            let energy = g.contour_range_energy(start, end).unwrap();
+            let full = g.contour_range_with_exact(start, end, &I128Overlap).unwrap();
+            let energy = g.contour_range_energy_with_exact(start, end, &I128Overlap).unwrap();
 
             assert_eq!(full.energy, energy.energy, "energy mismatch for [{}, {})", start.0, end.0);
             assert_eq!(
@@ -1050,7 +1080,7 @@ fn empty_tree_returns_none() {
 
     // Full-domain range on a zero-sum tree should succeed with zero energy.
     let cr = g
-        .contour_range(first, end)
+        .contour_range_with_exact(first, end, &I128Overlap)
         .expect("full-domain on fresh graph should succeed");
     assert_eq!(cr.energy, 0, "fresh graph energy should be 0");
     assert_eq!(cr.exact_energy, 0, "fresh graph exact_energy should be 0");
@@ -1183,11 +1213,11 @@ fn diverse_topology_invariants() {
             assert_eq!(cr.basis.first().unwrap().start, start.0.value().unwrap());
             assert_eq!(cr.basis.last().unwrap().end, end.0);
 
-            // plateau_energy ≤ energy.
-            assert!(cr.plateau_energy <= cr.energy);
-
-            // cross_plateau_energy = energy - plateau_energy.
-            assert_eq!(cr.cross_plateau_energy, cr.energy - cr.plateau_energy);
+            let overlap = g.contour_range_with_exact(start, end, &I128Overlap).unwrap();
+            assert_eq!(
+                overlap.plateau_energy + overlap.cross_plateau_energy,
+                i128::from(overlap.energy)
+            );
 
             // contour_range_energy matches.
             let e = g.contour_range_energy(start, end).unwrap();
