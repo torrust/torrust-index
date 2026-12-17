@@ -378,7 +378,7 @@ fn cell_inspection_json_round_trip() {
 fn member_score_json_round_trip() {
     let ms = MemberScore::<u128> {
         cell_start: 0,
-        cell_end: u128::MAX / 2,
+        cell_end: torrust_mudlark::Endpoint::Value(u128::MAX / 2),
         cell_depth: 1,
         novelty: 0.5,
         displacement: 0.3,

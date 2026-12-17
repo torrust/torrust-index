@@ -1,5 +1,7 @@
 # Testing
 
+**Current suite and selected target.** The test names and fixtures indexed below exercise the current API. Common first-commit guarding now covers all value policies: pre-commit refusal preserves usability, while an interrupted commit refuses later legacy mutations and graph-backed reconstruction. Bulk insertion holds one outer boundary while each inner observation finishes its present repair and evidence work. The selected public budget and ownership contract still requires migrated fixtures for checked limits, admission outcomes, complete maintenance, ready/degraded mutation results and degraded archives. Existing depth-gate and manual-sweep expectations are historical test subjects until replaced; their presence does not verify the selected target. A policy contraction workload must request a lower target explicitly, while automatic maintenance is checked at the current derived target.
+
 This document describes the scope, style, and conventions of the
 `torrust-mudlark` test suite, and provides an index of every test
 file and benchmark.
@@ -12,10 +14,7 @@ file and benchmark.
 
 The test suite validates:
 
-- **Structural invariants** — every invariant defined in idea.md is
-  checked as a post-condition after every mutation in every test
-  via `assert_invariants()` (or `check_all_invariants()` for
-  diagnostic tests that need the error list).
+- **Structural invariants** — focused tests invoke `assert_invariants()` or `check_all_invariants()` at chosen coherent boundaries and inspect the relevant findings. A degraded target outcome has no graph-read invariant check; its retention and archive are tested through their own APIs when implemented.
 
 - **Correctness of the public API** — all Surface 1 (Prints) and
   Surface 2 (Film) operations specified in
@@ -46,6 +45,8 @@ The test suite validates:
 - **Doc-tests** — every public item carries a compiled-and-executed
   example per the coverage rule in
   [ADR-M-034](../adr/034-doc-comment-and-doctest-policy.md).
+
+- **Arithmetic declarations** — downstream examples compile all-unspecified, qualified Opaque and mixed custom carriers; compile-fail examples reject a missing association and manual implementations of derived properties. Crate tests check law-selected scalar replacement independently of the graph dispatch. The compile-fail examples state the expected nightly error codes for manual inspection; the repository's doctest run checks that compilation fails, without matching those codes.
 
 ### 1.2 What is not tested here
 
@@ -118,10 +119,12 @@ infrastructure used by both unit and integration tests:
 | `.cousin_rivalry()`            | Two adjacent subtrees competing for weight |
 | `.adversarial_cousins()`       | Cousin rivalry with escalating deltas      |
 | `.phase_shifted_oscillation()` | Two coords with out-of-phase high/low      |
-| `.neighborhood_burst()`        | Burst around a centre within a radius      |
+| `.neighborhood_burst()`        | Burst around a center within a radius      |
 | `.fractal_spray()`             | Recursive dyadic subdivision               |
 | `.nested_bursts()`             | Multi-level nested burst hierarchy         |
 | `.then()`                      | Concatenate two plans                      |
+
+Builders that divide by a domain or width reject a zero divisor at entry; the two-half builders require a domain of at least two. `pulse_decay` requires a positive domain and an in-domain center. `fractal_spray` and `nested_bursts` accept at most 63 levels, and `depth_ladder` accepts at most 64 bits. Interleaved hotspots, cousin regions and staircases validate their declared included endpoints even for short or zero-output requests; repulsion validates its upper extent, and pulse neighborhoods clip in wide arithmetic. These checks also apply when the requested output count is zero; valid zero-count requests still produce an empty phase. `GraphCreator` delegates these contracts to `Plan`. The checks do not promise successful allocation or bound generation time.
 
 #### Preset plans (`presets.rs`)
 
@@ -270,7 +273,7 @@ Governed by [ADR-M-034](../adr/034-doc-comment-and-doctest-policy.md):
 | `handle.rs`                | Handle (GNodeId, GSlotPointer, VSlotPointer) identity and validity      |
 | `invariant_self.rs`        | Invariant checker self-tests (ADR-M-039 §D5)         |
 | `observe.rs`               | Observation pipeline internals                       |
-| `pewei.rs`                 | PEWEI extraction, reconstruction, and depth-limited extraction (ADR-M-041) |
+| `pewei.rs`                 | PEWEI extraction, conserving integer reconstruction, partition refusal, and depth-limited extraction (ADR-M-041) |
 | `plan_builders.rs`         | Test-plan builder method correctness                 |
 | `plateau.rs`               | Plateau projection, basis edges, thatching           |
 | `rebalance.rs`             | V-tree rebalancing (2–3 rotations, promotions)       |
@@ -283,6 +286,7 @@ Governed by [ADR-M-034](../adr/034-doc-comment-and-doctest-policy.md):
 | `view.rs`                  | Cell, Span, Node view-type accessors                 |
 | `vnode.rs`                 | V-node kind, entry/structural fields                 |
 | `vtree.rs`                 | V-tree traversal, layer iteration                    |
+| `value_consistency.rs`     | Numerical certificates and common interruption refusal across policies |
 | `worked_example.rs`        | End-to-end worked example from idea.md               |
 
 ### 5.2 Integration tests — `tests/`
@@ -323,7 +327,7 @@ Governed by [ADR-M-034](../adr/034-doc-comment-and-doctest-policy.md):
 
 | File              | What it measures                               |
 | ----------------- | ---------------------------------------------- |
-| `observe.rs`      | Observation throughput                         |
+| `observe.rs`      | Observation and float plateau-basis cost      |
 | `query.rs`        | Point and range query latency                  |
 | `extract.rs`      | PEWEI extraction cost                          |
 | `lifecycle.rs`    | Full create → populate → query → extract cycle |
@@ -339,6 +343,8 @@ mode ([ADR-M-035](../adr/035-benchmarking-framework.md)):
 
 `extract.rs`, `lifecycle.rs`, `observe.rs`, `pathological.rs`,
 `query.rs`, `spray.rs`.
+
+The focused floating plateau comparison runs `cargo bench --locked -p torrust-mudlark --bench observe --all-features -- observe/plateau_f64` with `dynamic-contour-tracking` enabled. Its prepared spread graph supplies the earlier one- and three-member comparisons; a separate deterministic random-spray graph supplies one-, three- and five-member affected bases within the same graph shape. Both graphs are zeroed before timed observations. Each timed sample performs a fixed batch of value-changing observations on a clone; construction, basis inspection and invariant checks stay outside that batch. The untimed check confirms retained node count and basis size, equality of the stored plateau with a current contour fold, and no invariant violations. Compare the same harness on the earlier incremental producer and the fresh-fold producer, reporting time per observation, basis sizes, graph shape, repair differences and node load with each run. These figures describe the measured host and build profile, not a performance threshold.
 
 ---
 

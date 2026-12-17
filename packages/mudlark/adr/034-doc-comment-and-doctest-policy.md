@@ -1,7 +1,11 @@
 # ADR-M-034: Doc-Comment and Doc-Test Policy
 
 **Status:** Decided  
+**Spec divergence:** Earlier sections preserve implementation and decision context. Documentation of the exported arithmetic-property traits and the guarded legacy graph behavior is current. The selected migrations of examples to checked configuration, owning mutation calls and explicit degraded outcomes remain targets.
+
 **Date:** 2026-03-04  
+**Updated:** 2026-12-06
+
 **Relates to:** [ADR-M-025](025-public-api-surface.md) (public API
 surface), [ADR-M-032](032-three-surface-model.md) (three-surface
 model), [ADR-M-033](033-v-generic-importance-properties.md) (V generic bounds)  
@@ -59,7 +63,7 @@ The coverage mandate applies to:
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Structs**          | `Span`, `Cell`, `Node`, `Pewei`, `Layer`, `Transition`, `Terminal`, `BasisEdge`, `Plateau`, `GSlotPointer`, `VSlotPointer`, `Config`, `GvGraph`                                          |
 | **Enums**            | `GState`                                                                                                                                                                       |
-| **Traits**           | `Coordinate`, `Accumulator`, `Attenuatable`, `Weighable`, `Proratable`, `Inspectable`, `Observation`, `Rng`, `SpatialRead`, `SpatialWrite`, `TemporalDecay`, `WeightedSampler` |
+| **Traits**           | `Coordinate`, `Accumulator`, `Attenuatable`, `Weighable`, `Proratable`, `Inspectable`, `NonnegativeOrder`, `ExactDifference`, `BoundedShare`, `Observation`, `Rng`, `SpatialRead`, `SpatialWrite`, `TemporalDecay`, `WeightedSampler` |
 | **Inherent methods** | Every `pub fn` and `pub const fn` on the above types                                                                                                                           |
 | **Trait methods**    | Every required and provided method on the above traits                                                                                                                         |
 
@@ -154,11 +158,7 @@ newtype accessor), but Part 1 is always required.
 
 - **Method doc-comment:** Show the method call and its return value.
 
-- **Trait definition doc-comment:** Show a usage pattern that exercises
-  the trait bound (e.g. `fn process<V: Accumulator>(…)`), **not** a
-  manual implementation. The blanket impls cover all built-in types;
-  doc-tests should not encourage users to write their own unless the
-  trait is designed for extension (only `Rng` and `Observation<V>` are).
+- **Trait definition doc-comment:** Show a usage pattern exercising the trait bound, rather than a manual implementation, unless demonstrating a trait designed for extension. `Rng`, `Observation<V>` and the optional arithmetic-property traits support user extensions. Do not imply that every built-in value type asserts every property.
 
 ### D5. Module-level (`//!`) doc-comments
 
@@ -398,3 +398,7 @@ implementation backlog.
   transition is a single reviewable PR (or a batch per module). No
   design decisions remain — this is mechanical work guided by the
   style rules above.
+
+## Selected 2.0 amendment
+
+The public reference migrates examples to checked configuration, owning mutation calls and explicit degraded outcomes while retaining the documentation policy for each exposed item.

@@ -29,6 +29,7 @@ use crate::gnode::{GNode, GState};
 use crate::handle::GSlotPointer;
 use crate::traits::{Accumulator, Coordinate};
 use crate::view::Span;
+use crate::{Endpoint, Extent};
 
 // ── BasisEdge ────────────────────────────────────────────────────────
 
@@ -61,11 +62,11 @@ use crate::view::Span;
 /// ```
 /// use torrust_mudlark::BasisEdge;
 ///
-/// let a = BasisEdge(10u64);
-/// let b = BasisEdge(20u64);
+/// let a = BasisEdge(torrust_mudlark::Endpoint::Value(10u64));
+/// let b = BasisEdge(torrust_mudlark::Endpoint::Value(20u64));
 /// assert!(a < b);
-/// assert_eq!(a, BasisEdge(10u64));
-/// assert_eq!(a.0, 10);   // inner coordinate is public
+/// assert_eq!(a, BasisEdge(torrust_mudlark::Endpoint::Value(10u64)));
+/// assert_eq!(a.0, torrust_mudlark::Endpoint::Value(10));   // inner endpoint is public
 /// ```
 ///
 /// **Floor-key lookup** — find which plateau contains a given point:
@@ -88,18 +89,23 @@ use crate::view::Span;
 ///
 /// // The entry whose key is ≤ 42 owns the plateau containing it.
 /// let (_edge, plateau) = plateaus
-///     .range(..=BasisEdge(42u64))
+///     .range(..=BasisEdge(torrust_mudlark::Endpoint::Value(42u64)))
 ///     .next_back()
 ///     .unwrap();
-/// assert!(plateau.start <= 42 && 42 < plateau.end);
+/// assert!(plateau.end.contains_from(plateau.start, 42));
 /// ```
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct BasisEdge<C: Coordinate>(pub C);
+pub struct BasisEdge<C: Coordinate>(pub Endpoint<C>);
 
 impl<C: Coordinate> Ord for BasisEdge<C> {
     fn cmp(&self, other: &Self) -> Ordering {
-        self.0.total_cmp(&other.0)
+        match (self.0, other.0) {
+            (Endpoint::Value(a), Endpoint::Value(b)) => a.total_cmp(&b),
+            (Endpoint::Value(_), Endpoint::AboveMax) => Ordering::Less,
+            (Endpoint::AboveMax, Endpoint::Value(_)) => Ordering::Greater,
+            (Endpoint::AboveMax, Endpoint::AboveMax) => Ordering::Equal,
+        }
     }
 }
 
@@ -176,7 +182,7 @@ impl<C: Coordinate> Eq for BasisEdge<C> {}
 /// assert_eq!(p.len(), 1);
 /// let only = p.values().next().unwrap();
 /// assert_eq!(only.start, 0);
-/// assert_eq!(only.end, 256);   // 2^8
+/// assert_eq!(only.end, torrust_mudlark::Endpoint::Value(256));   // 2^8
 ///
 /// // Observations that exceed the split threshold refine the contour.
 /// for i in 0..10 {
@@ -187,7 +193,7 @@ impl<C: Coordinate> Eq for BasisEdge<C> {}
 ///
 /// // Every plateau covers a non-empty range and is self-describing.
 /// for (&edge, plateau) in p.iter() {
-///     assert!(plateau.start < plateau.end);
+///     assert!(torrust_mudlark::Endpoint::Value(plateau.start) < plateau.end);
 ///     assert_eq!(edge, plateau.basis_edge);
 /// }
 /// ```
@@ -222,7 +228,7 @@ pub struct Plateau<C: Coordinate, V: Accumulator> {
     /// Spatial range start (inclusive).
     pub start: C,
     /// Spatial range end (exclusive).
-    pub end: C,
+    pub end: Endpoint<C>,
     /// G-Tree depth of every leaf node in this plateau.
     /// Higher depth means finer spatial resolution.
     pub depth: u32,
@@ -248,12 +254,12 @@ impl<C: Coordinate, V: Accumulator> Plateau<C, V> {
     /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
     /// # g.observe(42, 10u64);
     /// for plateau in g.plateaus().values() {
-    ///     assert_eq!(plateau.width(), plateau.end - plateau.start);
+    ///     assert_eq!(plateau.width(), torrust_mudlark::Extent::Value(plateau.end.value().unwrap() - plateau.start));
     /// }
     /// ```
     #[inline]
     #[must_use]
-    pub fn width(&self) -> C {
+    pub fn width(&self) -> Extent<C> {
         C::width(self.start, self.end)
     }
 
@@ -447,20 +453,20 @@ impl<C: Coordinate> PlateauBasis<C> {
 ///
 /// This helper is used by every mutation path (split, evict) when
 /// creating or updating basis elements.
-pub fn basis_edge_of<C, V>(g: &GNode<C, V>) -> BasisEdge<C>
+pub fn basis_edge_of<C, V>(g: &GNode<C, V>, n: u32) -> BasisEdge<C>
 where
     C: Coordinate,
     V: Accumulator,
 {
     match g.state() {
-        GState::Terminal | GState::Internal => BasisEdge(g.lo),
+        GState::Terminal | GState::Internal => BasisEdge(Endpoint::Value(g.lo)),
         GState::SemiInternal => {
             if g.left.is_some() {
                 // Child on left [l, m) → uncovered half is [m, r)
-                BasisEdge(C::midpoint(g.lo, g.hi))
+                BasisEdge(Endpoint::Value(g.midpoint(n)))
             } else {
                 // Child on right [m, r) → uncovered half is [l, m)
-                BasisEdge(g.lo)
+                BasisEdge(Endpoint::Value(g.lo))
             }
         }
     }

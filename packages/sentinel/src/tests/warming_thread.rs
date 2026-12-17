@@ -236,7 +236,7 @@ fn selection_refresh_survives_warming_handoffs() {
         depth: 1,
         width: 4,
         start: 0_u128,
-        end: 16,
+        end: torrust_mudlark::Endpoint::Value(16),
         is_competitive: false,
     };
     let gnode = torrust_mudlark::GNodeId::from_parts(1, 0);

@@ -18,7 +18,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use torrust_mudlark::{Accumulator, Coordinate, GNodeId, GvGraph, Inspectable};
+use torrust_mudlark::{Accumulator, Coordinate, Endpoint, GNodeId, GvGraph, Inspectable};
 
 use crate::report::AnalysisSetSummary;
 
@@ -42,14 +42,9 @@ pub struct AnalysisEntry<C: Coordinate, V: Accumulator> {
     pub importance: V,
     /// Lower bound of the dyadic interval (inclusive).
     pub start: C,
-    /// Upper bound of the dyadic interval, exclusive everywhere except at the
-    /// top of the domain: an entry bounded by the domain's last value owns
-    /// that value instead of excluding it. The domain has a last value only
-    /// where the coordinate type cannot represent `2^N` at its full width and
-    /// its domain maximum stands in for the bound that does not exist; where
-    /// `2^N` is representable the bound stays exclusive at every width, the
-    /// full one included.
-    pub end: C,
+    /// Exclusive upper bound of the dyadic interval. `AboveMax` is the
+    /// boundary beyond the largest unsigned coordinate at full width.
+    pub end: Endpoint<C>,
     /// Whether this entry is competitively selected (vs ancestor-only).
     pub is_competitive: bool,
 }

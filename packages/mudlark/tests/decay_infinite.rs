@@ -274,6 +274,9 @@ fn infinite_uniform_f64_extract_succeeds() {
 
     let pewei = g.extract();
     assert!(!pewei.layers.is_empty(), "PEWEI should have layers");
+    pewei.validate().expect("IEEE float subtraction accepts infinite energy");
+    let spans = pewei.reconstruct(pewei.layer_count().saturating_sub(1));
+    assert_eq!(spans.first().expect("reconstruction covers the domain").start, 0.0);
     assert_invariants(&g);
 }
 
@@ -419,7 +422,10 @@ fn contour_range_after_infinite_amplification() {
     g.decay(g.g_root(), f64::INFINITY, 0.0);
 
     // Contour range query should not panic.
-    let cr = g.contour_range(BasisEdge(0.0), BasisEdge(16.0));
+    let cr = g.contour_range(
+        BasisEdge(torrust_mudlark::Endpoint::Value(0.0)),
+        BasisEdge(torrust_mudlark::Endpoint::Value(16.0)),
+    );
     let cr = cr.expect("contour range should be Some");
     assert!(!cr.basis.is_empty(), "contour range should have basis elements");
     assert!(cr.energy.is_infinite(), "energy should be ∞");

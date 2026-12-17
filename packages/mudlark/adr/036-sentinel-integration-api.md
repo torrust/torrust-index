@@ -1,7 +1,11 @@
 # ADR-M-036: Sentinel Integration API
 
 **Status:** Implemented
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+
 **Date:** 2026-03-08
+**Updated:** 2026-12-06
+
 **Decided:** 2026-03-08
 **Implemented:** 2026-03-08
 **Relates to:** [ADR-M-032](032-three-surface-model.md) (three-surface model),
@@ -533,3 +537,7 @@ than `BTreeSet`, because `GSlotPointer` implements `Hash + Eq` but not
   analysis set recomputation at high node counts, §A5 (change
   notifications) can be revisited. The API established here remains
   valid — notifications would be an optimisation, not a replacement.
+
+## Selected 2.0 amendment
+
+Integration signatures migrate to consuming ready-owner mutation and explicit degraded handling. No continuation of the earlier call surface is promised to external consumers.

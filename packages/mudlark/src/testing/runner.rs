@@ -13,11 +13,19 @@ use std::fmt::Display;
 
 use super::plan::Plan;
 use crate::graph::{Config, GvGraph};
-use crate::invariants::{assert_invariants, check_all_invariants};
+use crate::invariants::{InvariantReport, assert_invariants, check_all_invariants};
 use crate::traits::{Accumulator, Coordinate, Inspectable};
 
 /// Invariant violations keyed by 1-based observation step.
-pub type SoftErrors = Vec<(usize, Vec<String>)>;
+pub type SoftErrors = Vec<(usize, InvariantReport)>;
+
+fn print_indeterminate(report: &InvariantReport) {
+    for finding in &report.assessments {
+        if matches!(finding.outcome, crate::ConsistencyOutcome::Indeterminate(_)) {
+            eprintln!("{finding:?}");
+        }
+    }
+}
 
 // ── Unchecked run ───────────────────────────────────────────────
 
@@ -85,7 +93,8 @@ where
         g.observe(coord, delta);
         if (i + 1) % k == 0 {
             let errs = check_all_invariants(&g);
-            if !errs.is_empty() {
+            print_indeterminate(&errs);
+            if !errs.violations.is_empty() {
                 all_errors.push((i + 1, errs));
             }
         }
@@ -158,7 +167,8 @@ where
         g.observe(coord, delta);
 
         let errors = check_all_invariants::<C, V, N>(&g);
-        if !errors.is_empty() {
+        print_indeterminate(&errors);
+        if !errors.violations.is_empty() {
             let post_gtree = dump_gtree::<C, V, N>(&g);
             let post_plateaus = dump_plateaus::<C, V, N>(&g);
             eprintln!("\n╔══════════════════════════════════════════════════╗");
@@ -168,15 +178,15 @@ where
             eprintln!("╚══════════════════════════════════════════════════╝");
             eprintln!("\n── BEFORE observation #{i} ──\n{pre_gtree}\n{pre_plateaus}");
             eprintln!("\n── AFTER observation #{i} ──\n{post_gtree}\n{post_plateaus}");
-            eprintln!("\n── Violations ({}) ──", errors.len());
-            for e in &errors {
+            eprintln!("\n── Violations ({}) ──", errors.violations.len());
+            for e in &errors.violations {
                 eprintln!("  • {e}");
             }
             panic!(
                 "[{label}] invariant violated after observation #{i}: \
                  observe({coord}, {delta}). {} violations. \
                  See stderr for full dump.",
-                errors.len()
+                errors.violations.len()
             );
         }
     }
@@ -215,7 +225,8 @@ where
 
         // Check after observe, before eviction.
         let errors = check_all_invariants::<C, V, N>(&g);
-        if !errors.is_empty() {
+        print_indeterminate(&errors);
+        if !errors.violations.is_empty() {
             let post_gtree = dump_gtree::<C, V, N>(&g);
             let post_plateaus = dump_plateaus::<C, V, N>(&g);
             eprintln!("\n╔══════════════════════════════════════════════════╗");
@@ -224,13 +235,13 @@ where
             eprintln!("╚══════════════════════════════════════════════════╝");
             eprintln!("\n── BEFORE ──\n{pre_gtree}\n{pre_plateaus}");
             eprintln!("\n── AFTER observe ──\n{post_gtree}\n{post_plateaus}");
-            eprintln!("\n── Violations ({}) ──", errors.len());
-            for e in &errors {
+            eprintln!("\n── Violations ({}) ──", errors.violations.len());
+            for e in &errors.violations {
                 eprintln!("  • {e}");
             }
             panic!(
                 "[{label}] invariant violated after observe #{i}. {} violations.",
-                errors.len()
+                errors.violations.len()
             );
         }
 
@@ -242,7 +253,8 @@ where
             g.check_evictions();
 
             let evict_errors = check_all_invariants::<C, V, N>(&g);
-            if !evict_errors.is_empty() {
+            print_indeterminate(&evict_errors);
+            if !evict_errors.violations.is_empty() {
                 let post_evict_gtree = dump_gtree::<C, V, N>(&g);
                 let post_evict_plateaus = dump_plateaus::<C, V, N>(&g);
                 eprintln!("\n╔══════════════════════════════════════════════════╗");
@@ -251,14 +263,14 @@ where
                 eprintln!("╚══════════════════════════════════════════════════╝");
                 eprintln!("\n── BEFORE eviction ──\n{pre_evict_gtree}\n{pre_evict_plateaus}");
                 eprintln!("\n── AFTER eviction ──\n{post_evict_gtree}\n{post_evict_plateaus}");
-                eprintln!("\n── Violations ({}) ──", evict_errors.len());
-                for e in &evict_errors {
+                eprintln!("\n── Violations ({}) ──", evict_errors.violations.len());
+                for e in &evict_errors.violations {
                     eprintln!("  • {e}");
                 }
                 panic!(
                     "[{label}] invariant violated after check_evictions at obs #{i}. \
                      {} violations.",
-                    evict_errors.len()
+                    evict_errors.violations.len()
                 );
             }
         }

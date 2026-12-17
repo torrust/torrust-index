@@ -5,7 +5,123 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.0] - Unreleased
+
+### Breaking changes
+
+- Interrupted graph commits permanently refuse subsequent mutation under every value policy. Automatic IEEE recovery on reuse is removed. Validation failure before the first commit leaves the graph usable.
+- Bulk insertion has one outer interruption boundary. A later refused observation or iterator failure after an earlier observation commits leaves the graph unusable for further mutation.
+- Graph construction rejects zero, negative and unordered split thresholds. Positive infinity remains valid and is never crossed.
+- Hidden workload builders reject invalid divisors, shift counts and unrepresentable declared coordinate extents explicitly in every profile, including invalid parameter sets with zero requested output. Their consuming signatures remain unchanged.
+- Require `Accumulator::checked_add`, `Accumulator::DOMAIN` and a sealed consistency policy; `check_all_invariants` now returns `InvariantReport` rather than a list of strings. Nonnegative graphs refuse negative or unordered prospective own values in every profile, and the refusal panic text now names the declared domain. Use `SignedF32` or `SignedF64` for signed floating observations.
+- Observation and decay refuse an unrepresentable prospective total before the first graph write. A later refused item in an already-committed bulk insertion still interrupts the outer operation.
+- `Pewei::total_energy` delegates to checked image-total arithmetic. For unsigned overflow, its panic message changes from `attempt to add with overflow` to `Pewei::total_energy(): unrepresentable detached addition`.
+- Custom `Accumulator` implementations must now declare `Addition` and `Difference` using the sealed library law types. `ExactDifference` is derived from the difference declaration and cannot be implemented by hand; `ExactRealisedAddition` is derived from the addition declaration. Choose `Unspecified` for either law when its assertion is not justified. `NonnegativeOrder` and `BoundedShare` remain direct implementations.
+- Remove `Observation::represented_float_increment` and its `KnownIncrement` marker. Plateau updates use actual stored contributions; rounded observations no longer translate an incremental radius through this hook.
+
+- Integer reconstruction conserves represented mass for additive-consistent images with representable totals; an odd background unit goes to the geometric right half. Both-visible totals are checked under declared exact addition; rounded and undeclared carriers receive no exact-total certificate.
+- Scalar extraction refuses an unrepresentable transition-child fold with its documented arithmetic panic.
+
+#### Selected contract pending implementation
+
+- Configuration literals migrate to checked `SplitThreshold<V>`, `NodeBudget` and `PolicyLimit` values. Public `Config` fields `budget`, `depth_evict`, `alpha_relax` and `bounded_eviction` are removed in the selected contract; `depth_create` becomes an independent validated creation-policy input. Checked runtime hard/policy-limit setters replace direct field changes, and accessors expose the effective ceiling, its source and the derived operating target. These APIs are selected targets and are not callable yet.
+- The selected `NodeBudget` enum carries a checked ceiling and admission policy; its initial plain-count case needs a hard limit of at least `2N+1` for an `N`-node operating target. `soft_limit()` becomes the derived current target and `config()` no longer substitutes initial settings for committed runtime limits. A policy alone derives a hard limit of `2Q+1`; removing an explicit input restores that derivation. Runtime hard-limit installation requires a policy input and cannot publish a ceiling below the retained graph. Lower policy targets contract before publication; an explicit hard-limit move does not contract. These semantics are pending implementation.
+- `GvGraph::check_evictions`, `depth_evict` and `depth_buffer` are removed in the selected contract. Automatic maintenance restores the derived target, while a lower persistent policy limit requests contraction. Terminal eligibility has no depth floor; V-depth ranks current candidates, and repair completes before ready publication. The existing methods and depth-gated behavior remain in the current code until that migration lands.
+- A hot terminal can be removed when required maintenance reaches it; the former protected-depth behavior is withdrawn. This selected maintenance contract awaits implementation.
+- Direct `&mut GvGraph` mutation, `Extend` and mutation-trait calls migrate to an owning ready/degraded handle with typed success, pre-write refusal and interrupted outcomes. All numerical policies lose ordinary graph capability after an interrupted commit; there is no recovery or graph-read API for degraded state in 2.0. A ready graph may be deliberately degraded by consuming it. A true unwind after commit begins transfers degraded ownership; an ordinary returned refusal or failure follows its typed result and does not by itself mean unwinding. The current mutable graph remains until the owning implementation lands.
+- A degraded-only archive is selected for retained records, with fallible canonical encoding and bounded decoding into degraded state. It is separate from the existing feature-gated Serde snapshots and does not provide ready-graph deserialization or exact continuation. It is not implemented yet.
+- Contour `plateau_energy` and `cross_plateau_energy` will move to a distinct sufficient overlap carrier in both full and energy-only results; `energy` and eligible `exact_energy` keep their ledger meanings. These result migrations are targets, not current output contracts.
+
+### Changed
+
+- Internal G/V derived values and cached child copies now move with their numerical evidence; plateau normalization and refolding update value and evidence through one owner. Public scalar layouts and count evidence remain unchanged.
+- Graph-extracted refinement is folded from current child sums; rounded bits can differ from detached `sum - own`. Detached reconstruction reports an unrepresentable performed addition instead of an arithmetic panic.
+- Graph-backed fallible reconstruction refuses interrupted graphs under every policy. The compatibility error `GraphNeedsRevalidation` no longer implies an available revalidation operation.
+- Remove the redundant normalization-total consistency check C09; retain per-key normalization and independent plateau consistency checks.
+- Bound unsigned scaling by the input for ratios in `[0,1]`, including values near the integer limit.
+- Eviction withdraws a terminal child's V-entry before raising its parent's entry, so transferring a representable maximum value no longer overflows a transient V-tree sum.
+- Eviction now physically removes the child's V leaf and refolds its removal path before the adjacent G unlink and deposit, then updates the receiving V path. Nonzero IEEE absorption reconciles all old and surviving affected plateau keys, translating unchanged references and rebuilding changed expressions; exact-zero terminal absorption keeps its numerical fast path.
+- Partial range sums cap a rounded nonnegative cell contribution at that cell's stored own value, avoiding overflow when an overlap ratio rounds upward near an integer limit.
+- Nonamplifying `u128::prorate` uses quotient and remainder so a representable result no longer overflows its intermediate product; narrower integer implementations retain their arithmetic path.
+- A decreasing observation on an exact nonnegative graph now schedules weakened-uncle ordering checks, preventing a surviving V-I3 violation.
+- Observation plateaus follow the values actually stored. Carriers declaring exact cancellative addition and exact represented difference use checked replacement of captured contributions, with a current-basis fold when arithmetic refuses. Other declarations, including built-in floats, fold every affected current basis. The additional work can grow with the affected basis population; rounded centers and their radii can change from earlier incremental results.
+- An independent invariant reference fold whose intermediate cannot be represented now reports a located `Indeterminate` assessment with the arithmetic reason, without declaring the stored sum corrupt solely on that failure. A completed mismatch remains a violation; the current checker does not emit the retained public `InvalidArithmetic` outcome. Required plateau folds in observation, decay and normalization panic in every profile when an intermediate cannot be represented, publishing no partial value or evidence for the failing key. Earlier writes are not rolled back; after commit begins, the graph remains interrupted. An on-demand plateau rebuild also panics with its declared payload when its required fold cannot complete.
+- Current implementation only: the stored soft limit describes the live depth gates after an observation changes them, matching its documented budget formula at the end of the call. Eviction in that same call uses the recomputed limit: tightening can reduce eviction, while relaxation near the hysteresis threshold can trigger eviction immediately. The selected contract replaces this gate feedback with a derived target.
+- Hidden workload builders form dyadic midpoints in wide arithmetic and clip neighborhood endpoints, so valid top-of-domain coordinates do not overflow intermediate products or sums.
+- Reconstruction partitions expanded nonnegative integer backgrounds into complementary geometric parts. Floating subdivision retains rounded halves and private evidence.
+- Built-in floats use per-derived-value error radii and companion count evidence; exact values use checked native equality. Each externally invoked mutation counts in its own frame, including a mutation invoked by a callback on the same thread; budget eviction inside `observe` shares that observation's frame, while a public eviction call owns its batch frame. Checker reports retain indeterminate assessments beside established violations. Unknown history and signed cancellation do not become numerical successes.
+- Refuse negative or unordered prospective own values in nonnegative graphs before writes in every profile. Signed float wrappers admit negative values while retaining the existing signed governance limitations. Decay validates all prospective own values before committing them.
+- Preserve admitted infinite decay and report infinity-dependent consistency relations as indeterminate. Unknown observation work prevents plateau certification until a completed decay rebuild restores its history.
+- Add fallible scalar and graph-backed reconstruction. Nonnegative rounded spans clamp certified negative rounding noise silently and refuse larger or unsupported negatives; exact nonnegative values refuse negative spans, while signed residuals remain computed. A scalar image carries no certificate: a nonnegative float span that rounds negative now panics through `Pewei::reconstruct` even on an untouched in-memory extraction. Use `GvGraph::try_reconstruct` to retain the private bound, or handle refusal through `Pewei::try_reconstruct`; serde round trips likewise cannot recover evidence.
+- Check float cell alignment from exponent and significand bits, avoiding runtime powers and remainders during geometry queries.
+- Current implementation only: budgeted depth-gate relaxation stops before the next creation depth would consume the positive dynamic soft limit. This removes the later `soft_limit must be >= 1` panic under repeated quiet observations; the selected contract uses independent creation depth and no relaxation factor.
+- Release tracing reports plateau and rebalance findings without panicking; explicit invariant assertions still panic on established violations.
+- Current implementation only: a pre-commit validation refusal leaves the graph usable. After a caught committed mutation panic, partial writes remain and later mutation is refused for every policy. Graph-backed fallible reconstruction refuses without traversal; other reads of interrupted legacy graphs are unsupported. Public ready/degraded ownership and degraded persistence remain selected targets.
+- Depth-limited fallible graph-backed reconstruction traverses and validates only the requested layers; malformed layers below the requested depth are outside that result.
+
+### Fixed
+
+- Reject a both-visible detached transition whose stored total differs from its checked contributions when addition is declared exact. An unavailable required fold refuses validation without claiming corruption.
+- Mark all later structural and numerical checks as withheld when G geometry is rejected.
+- Validate subtraction of either visible child from the post-baseline remainder independently, as well as the combined children.
+- Report invalid G geometry after checking occupancy and identity, without panic-catching traversal; stop dependent checks on rejected links.
+- Keep native-order residual audits diagnostic for every signed graph in both profiles. Release emits them only with DEBUG tracing; `check_all_invariants` reports them explicitly without tracing.
+- Refuse corrupt eviction membership before removing either represented source. A first-candidate refusal in `check_evictions` leaves the graph ready and unchanged; a later refusal after an earlier eviction interrupts the batch.
+- Prevent coordinate overflow in workload endpoint, clipping and progression calculations.
+
+### Added
+
+- Add provided `Proratable::checked_partition_half`, with explicit floating behavior.
+- Add `ReconstructionError::UnrepresentablePartition` for an unavailable selected subdivision.
+- Add `Pewei::try_total_energy()` and `ReconstructionError::UnrepresentableAddition` for checked detached image arithmetic.
+- Add optional `NonnegativeOrder`, `ExactDifference` and `BoundedShare` contracts, independent of consistency policy; unsigned built-ins implement them. Property assertions refine existing operations; numerical consistency policy and sampling capabilities remain separate.
+- Add sealed `AdditionLaw` and `DifferenceLaw` selections (`Unspecified`, `ExactCancellativeAddition`, `ExactRepresentedDifference`) and the derived-only `ExactRealisedAddition` assertion. Unsigned built-ins declare both exact laws; floats and signed wrappers leave both unspecified. Numerical policy does not infer a law.
+- `Endpoint<C>` and `Extent<C>` now implement `Hash` when `C` does, so tagged integer boundaries and widths can be map or set keys without losing their variant.
+- `SignedF32` and `SignedF64` now implement `Display` by formatting their inner float, including in diagnostic plan runners.
+
+### Geometry
+
+#### Changed
+
+- Derive dyadic cell boundaries from each node's start and depth, including the full unsigned domain.
+- Publish tagged exclusive endpoints and exact extents for cells, snapshots and contour ranges.
+- Limit float graph resolution to exactly representable boundaries and stop subdivision at unit cells.
+- Validate detached image geometry and refuse older stored geometry; rebuild affected state from observations.
+- Refuse detached image entries under a terminal or with transition energy that cannot be subtracted safely during reconstruction.
+- Pass `(start, depth, resolution)` to `Coordinate::midpoint` and use `Endpoint` and `Extent` for public interval bounds and widths.
+- Reject not-a-number coordinates in `observe` and select infinite-weight children uniformly while preserving proportional sampling when finite weights overflow their sum.
+
+#### Added
+
+- Add required `Accumulator::checked_sub` so custom accumulator implementations can report unrepresentable subtraction without panicking; float implementations preserve IEEE infinity and NaN results.
+
+#### Removed
+
+- Remove `Coordinate::domain_max` and `Coordinate::is_final`. Use `domain_end` and compare a validated cell's depth with the graph resolution. Float `BITS` is now 24 or 53, so callers must use unit-cell resolution or lower.
+
+### Withdrawn or narrowed 1.x promises
+
+- Integer reconstruction conserves represented mass for additive-consistent images with representable totals, correcting the earlier odd-half loss. IEEE subtraction, subdivision and folding can still round scalar centers. Reconstruction tiles the valid domain and retains ancestral baselines.
+- `energy = plateau_energy + cross_plateau_energy` is no longer promised as native scalar equality for all values: subtraction followed by addition can round or become nonfinite. `exact_energy` names the requested spatial interval, not exact numerical arithmetic.
+- The Fibonacci depth and entropy-ordering claims require the exact nonnegative Standard premises. Signed values lack the nonnegative premise; IEEE addition lacks exact associativity, and rounded scalar sampling probabilities do not inherit an exact bound. Finite nonnegative IEEE governance instead orders exact represented-leaf keys.
+- The earlier README's complexity classes and relative timings are not general 2.0 latency guarantees: G/V refolding, evidence maintenance, actual repair and near-tie exact fallback add work. There is no height-only repair bound.
+- Normal-range float representation alone no longer qualifies a coordinate resolution: right-edge integer midpoints above 24 (`f32`) or 53 (`f64`) significand bits can round to an endpoint. Full-width unsigned saturation is also withdrawn because it shifted cell seams and excluded the top point from published half-open bounds.
+
+### Migration from 1.x
+
+- Revalidate stored `Pewei` images before reuse. `Pewei::validate` and Serde decoding now refuse both-visible totals that differ from their checked contributions under declared exact addition, and unavailable independent single-child subtractions for custom carriers. Detached `Pewei::try_reconstruct` validates the full image and reports `InvalidGeometry`; `Pewei::reconstruct` panics on that refusal. Graph-backed `GvGraph::try_reconstruct` validates its requested extracted prefix and refuses interrupted graph state before extraction. Images extracted from a ready graph satisfy the new checks; hand-built or edited images, and scalar images taken from interrupted graph state, may now be refused. Rebuild affected images from original observations or a ready graph where possible.
+- Float cell starts of negative zero are rejected by `Coordinate::midpoint` and `cell_end` in every profile, including final cells; generated starts remain positive zero.
+- Expect changed results for odd-integer reconstruction: the extra unit now goes to the geometric right half. `Proratable::checked_partition_half` is provided; custom exact carriers may override it for their realised arithmetic, and rounded carriers may override it to preserve their halving behavior for nonfinite values. Scalar images remain distinct from graph-backed numerical evidence.
+- Add `type Addition = Unspecified; type Difference = Unspecified;` to a custom `Accumulator` when no optional arithmetic law is established, or choose the matching exact law types where their full contracts hold. Remove manual `ExactDifference` implementations and express that assertion through the associated type. Ensure every value comparing equal to `zero()` acts as an additive identity for every represented sum; eviction applies the zero shortcut to all carriers.
+- Remove custom `Observation::represented_float_increment` overrides. `accumulate` and any justified `ROUNDING_STAGES` declaration remain; the graph no longer consults an additive-bridge marker.
+- Do not catch a committed mutation panic and continue using the same graph. Discard it; an independent clone or detached image created before the interruption remains independent. A demonstrated pre-commit validation refusal permits continued use. Public owning outcomes and degraded persistence remain unavailable until their implementations land.
+- Replace zero split thresholds with positive values suited to the scale of the observations; construction now rejects zero, negative and unordered thresholds. Positive infinity is a never-crossed threshold, not a way to disable all creation or maintenance.
+- Replace custom `Coordinate::domain_max`, two-argument `midpoint`, width and finality implementations with depth-derived `midpoint`/`cell_end`, tagged `Endpoint`/`Extent` and tagged `next_value`. Handle `AboveMax` explicitly: a full-width `MAX` coordinate is in the domain, while `Value(MAX)` excludes it as an end. Use `<u64 as Coordinate>::midpoint(lo, depth, n)` when the inherent primitive method would shadow the trait call. Float graphs above exact resolution 24 (`f32`) or 53 (`f64`) must reduce `N` or use an explicit integer address mapping; sub-unit refinement is unavailable in this graph type.
+- Wrap plateau-map and contour-range keys in `BasisEdge(Endpoint::Value(coord))`, and use `BasisEdge(Endpoint::AboveMax)` for a full-width domain end. `BasisEdge` now holds `Endpoint<C>`; a bare `BasisEdge(coord)` from 1.x does not compile. Floor lookups use `plateaus.range(..=BasisEdge(Endpoint::Value(coord))).next_back()`.
+- Add `checked_add`, `checked_sub`, `type Consistency` and `const DOMAIN` to custom accumulators. Choose `Exact` for canonical `Eq` values and `Opaque` for custom values whose sums cannot be certified. Built-in floats select nonnegative IEEE policies; use signed wrappers for negative own values. Negative or unordered prospective own values in a nonnegative graph panic before the write in every profile. Signed graphs retain arithmetic expressibility without the Standard nonnegative sampling, depth or violation-free governance guarantees.
+- Handle both `violations` and `assessments` in `InvariantReport`. `Equal` and `WithinBound` have different meanings; `Indeterminate` means no numerical certificate, including unsupported or missing history. Per-value radii enclose sums of currently represented leaves, not original observation deltas. Count and flags remain companion evidence in the graph. Evidence values shown by `Debug` or findings are diagnostic and have no stable parse format; no public bound reading is available.
+- Treat an unavailable independent reference fold as `Indeterminate`, even for an exact carrier; inspect its site and reason instead of treating an empty violation list as a successful sum certificate. A required producer fallback can independently fail when a partial sum is unrepresentable.
+- Select a stored container version before decoding a positional `Pewei` payload. Version 2 requires `geometry_version`, `domain_bits` and tagged ends; old full-width aggregates cannot be relabelled because their seams moved. Rebuild graph state and Sentinel trained cells from original observations or start a new epoch. A detached image is a scalar reading, not exact continuation; no exact-image API or public evidence extension exists. Use `GvGraph::try_reconstruct` while the graph is live for a certified nonnegative rounded clamp, and handle `Pewei::try_reconstruct` refusal for scalar or deserialized images. Assayer's absent source requires its own rebuild and integration verification.
 
 ## [1.1.0] - 2026-09-18
 

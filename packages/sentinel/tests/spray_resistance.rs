@@ -282,7 +282,9 @@ fn concentrated_range_survives_spray() {
     // batch, so accepting it would accept a report in which range A had lost
     // every cell of its own.
     let range_a = cell_values(0xA, 1)[0];
-    let covers_range_a = |cr: &CellReport<u128>| cr.depth > 0 && cr.sample_count > 0 && cr.start <= range_a && range_a < cr.end;
+    let covers_range_a = |cr: &CellReport<u128>| {
+        cr.depth > 0 && cr.sample_count > 0 && cr.start <= range_a && cr.end.contains_from(cr.start, range_a)
+    };
     let has_range_a = report
         .cell_reports
         .iter()

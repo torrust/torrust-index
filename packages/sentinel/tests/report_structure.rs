@@ -388,7 +388,10 @@ fn member_score_identifies_cell() {
     for cr in &report.coordination_reports {
         if let Some(members) = &cr.per_member {
             for ms in members {
-                assert!(ms.cell_start < ms.cell_end, "MemberScore must have cell_start < cell_end");
+                assert!(
+                    ms.cell_end.contains_from(ms.cell_start, ms.cell_start),
+                    "MemberScore must have cell_start < cell_end"
+                );
             }
         }
     }

@@ -97,7 +97,17 @@ The input domain is $[0, 2^N)$, where $N$ is the domain bit-width. A scoring cel
 
 A value outside that domain is not an observation of it, and membership is decided once — at the ingestion boundary, before Step 2 of §9.1 — rather than layer by layer. Each layer would otherwise read such a value differently and the readings would not agree: the spatial layer routes by comparison against interval midpoints, so a coordinate at or above $2^N$ goes rightward at every level and accumulates in the topmost cell while one below the origin goes leftward and accumulates in the bottom-most, and neither cell's interval contains the value it received; the centred bit representation (§2.3) is defined on the low $N$ bits and returns the vector of the in-domain value the arrival is congruent to; and the scoring intervals contain it nowhere, not even at the root, so no tracker is shown it. The lifetime observation count would then record an arrival that no tracker ever saw, which is exactly the divergence the mandatory delivery of §9.3 exists to rule out. A value outside $[0, 2^N)$ therefore raises no total, moves no partition and reaches no tracker; the system records how many values a batch lost this way, and a batch left with nothing returns the empty report of §9.1. Membership is decided by comparison against the domain's own bounds rather than inferred from the width: the width names the upper bound, but says nothing about whether a coordinate type's values can fall below the origin, or compare with nothing at all as a NaN does. Those bounds are the system's own, which is why it decides membership rather than leaving it to the host, as it must leave the structural property of §2.2; and because the comparison is the root cell's containment test, whatever the boundary admits the partition delivers, for any coordinate type a host may bring.
 
-At full integer coordinate width, Mudlark represents the root's upper bound by the integer maximum, $2^N-1$. Its floor midpoints place each interior depth-$d$ boundary at $q2^{N-d}-1$. Sentinel uses that boundary's successor for the scoring interval, routing the boundary value to the lower cell and restoring the constant binary prefix at every depth. Cell and coordination scoring reports carry these adjusted bounds; the root endpoints remain unchanged and the final cell includes the domain maximum. Mudlark's partition, importance accounting and selection entries retain their original bounds. At narrower integer widths the exclusive bound $2^N$ is representable and no adjustment is needed; continuous-coordinate bounds are also unchanged.
+Mudlark identifies each cell by its aligned start and geometric depth.
+At full unsigned width, the root ends at `Endpoint::AboveMax`, the finite
+exclusive boundary above `MAX`. Its depth-$d$ seams are exact multiples
+of $2^{N-d}$; equality at a seam routes right. Sentinel uses the same
+starts and tagged exclusive ends for scoring, analysis and reports.
+`MAX` is an ordinary member of the rightmost final cell. The suffix
+dimension remains $N-d$, and the selected analysis set remains closed
+under ancestry. No successor adjustment or special top-coordinate
+routing is part of scoring. Hosts must rebuild trained cell state and
+seam-sensitive aggregates made under the earlier geometry from raw
+observations; relabelling old cell bounds cannot recover their history.
 
 **Example depths at $N = 128$:**
 
@@ -123,9 +133,9 @@ Values with pseudo-random bit distributions (cryptographic hashes, random nonces
 
 ### 2.3 Centred Bit Representation · `sec:sentinel:algorithm-centred-bit-representation`
 
-Each raw coordinate value $v$ of type $C$ becomes a centred bit vector $\mathbf{x} \in \{-0.5, +0.5\}^{N}$:
+Each raw coordinate value $v$ of type $C$ becomes a centred bit vector $\mathbf{x} \in \lbrace-0.5, +0.5\rbrace^{N}$:
 
-$$x_i = \begin{cases} +0.5 & \text{if bit } (N - 1 - i) \text{ of } v \text{ is 1} \\ -0.5 & \text{otherwise} \end{cases} \qquad i = 0, \ldots, N-1$$
+$$x_i = \begin{cases} +0.5 & \text{if bit } (N - 1 - i) \text{ of } v \text{ is 1} \cr -0.5 & \text{otherwise} \end{cases} \qquad i = 0, \ldots, N-1$$
 
 Index 0 is the most significant bit. Centring gives $\mathbb{E}[x_i] = 0$ under a uniform bit distribution — a prerequisite for subspace analysis without explicit mean subtraction.
 
@@ -139,11 +149,11 @@ The coordinate type $C$ must support:
 
 For a cell at depth $d$, the first $d$ prefix bits are constant — resolved by routing. The working observation is the **suffix**:
 
-$$\mathbf{x}^{(\text{cell})} = (x_d, \ldots, x_{N-1}) \in \{-0.5, +0.5\}^w, \quad w = N - d$$
+$$\mathbf{x}^{(\text{cell})} = (x_d, \ldots, x_{N-1}) \in \lbrace-0.5, +0.5\rbrace^w, \quad w = N - d$$
 
 ### 2.5 Constant-Norm Property · `sec:sentinel:algorithm-constant-norm-property`
 
-Every suffix vector at width $w$ satisfies $\|\mathbf{x}^{(\text{cell})}\|^2 = w/4$. This fixed-energy property means that total observation energy is constant and carries no information. By the Pythagorean theorem, projection energy $\|\hat{\mathbf{x}}_i\|^2/k$ is a perfect affine function of novelty (Pearson $r = -1$). The system therefore uses four independent scoring axes rather than five (§5).
+Every suffix vector at width $w$ satisfies $\Vert\mathbf{x}^{(\text{cell})}\Vert^2 = w/4$. This fixed-energy property means that total observation energy is constant and carries no information. By the Pythagorean theorem, projection energy $\Vert\hat{\mathbf{x}}_i\Vert^2/k$ is a perfect affine function of novelty (Pearson $r = -1$). The system therefore uses four independent scoring axes rather than five (§5).
 
 > _Note._ This constraint is specific to centred binary inputs. Continuous-valued inputs with variable norms would decouple projection energy from novelty.
 
@@ -154,13 +164,13 @@ Every suffix vector at width $w$ satisfies $\|\mathbf{x}^{(\text{cell})}\|^2 = w
 | $N$                   | $\mathbb{Z}_{>0}$                           | Domain bit-width; spatial tree height                                                                                                                                                                                   |
 | $C$                   | —                                           | Coordinate type; spatial addressing, interval bounds (§2.3)                                                                                                                                                             |
 | $V$                   | —                                           | Accumulator type; importance accounting in the spatial layer (§3.3)                                                                                                                                                     |
-| $d$                   | $\{0, \ldots, N\}$                          | Spatial tree depth of a cell (prefix length in bits)                                                                                                                                                                    |
-| $w$                   | $\{0, \ldots, N\}$                          | Analysis width; $w = N - d$ (suffix length)                                                                                                                                                                             |
+| $d$                   | $\lbrace 0, \ldots, N\rbrace$                          | Spatial tree depth of a cell (prefix length in bits)                                                                                                                                                                    |
+| $w$                   | $\lbrace 0, \ldots, N\rbrace$                          | Analysis width; $w = N - d$ (suffix length)                                                                                                                                                                             |
 | $n$                   | $\mathbb{Z}_{\geq 0}$                       | Ingestion batch size (coordinate values per `SentinelIngest` call)                                                                                                                                                      |
 | $b$                   | $\mathbb{Z}_{>0}$                           | Per-tracker batch size (rows of $X$ fed to one tracker in one call; see batch-size note below)                                                                                                                          |
 | $b_{\text{noise}}$    | $\mathbb{Z}_{>0}$                           | Noise batch size (synthetic samples per warm-up round; §11.1)                                                                                                                                                           |
-| $k$                   | $\{1, \ldots, \text{cap}\}$                 | Current active rank of the learned subspace (§4)                                                                                                                                                                        |
-| $\text{cap}$          | $\{1, \ldots, \min(w, r_{\max})\}^\dagger$  | Hard ceiling on rank; $r_{\max}$ is the maximum rank parameter                                                                                                                                                          |
+| $k$                   | $\lbrace 1, \ldots, \text{cap}\rbrace$                 | Current active rank of the learned subspace (§4)                                                                                                                                                                        |
+| $\text{cap}$          | $\lbrace 1, \ldots, \min(w, r_{\max})\rbrace^\dagger$  | Hard ceiling on rank; $r_{\max}$ is the maximum rank parameter                                                                                                                                                          |
 | $\lambda$             | $(0, 1)$                                    | Forgetting factor                                                                                                                                                                                                       |
 | $\alpha$              | $(0, 1)$                                    | Learning rate; $\alpha = 1 - \lambda$                                                                                                                                                                                   |
 | $\varepsilon$         | $\mathbb{R}_{>0}$                           | Numerical stability constant                                                                                                                                                                                            |
@@ -196,9 +206,9 @@ Every suffix vector at width $w$ satisfies $\|\mathbf{x}^{(\text{cell})}\|^2 = w
 | $d_{\text{geo}}$      | $\mathbb{Z}_{\geq 0}$                       | G-Tree depth of a node: the number of materialised ancestors on the path from the node to the root (= prefix depth $d$) (§3.1).                                                                                         |
 | $\bar{D}$             | $\mathbb{R}_{\geq 0}$                       | Average G-Tree depth of competitive targets; $\bar{D} = \frac{1}{K}\sum_{i=1}^{K} d_i$. Typical values 2–6 under default parameters (§3.1). The worst-case investment set size is $1 + K\bar{D}$ before sharing (§8.2). |
 
-$^\dagger$ The domain $\{1, \ldots, \min(w, r_{\max})\}$ is non-empty only when $w \geq 1$. Tracker creation requires $w \geq 2$ (§4.1); cells below this threshold are excluded from $\mathcal{I}$.
+$^\dagger$ The domain $\lbrace 1, \ldots, \min(w, r_{\max})\rbrace$ is non-empty only when $w \geq 1$. Tracker creation requires $w \geq 2$ (§4.1); cells below this threshold are excluded from $\mathcal{I}$.
 
-> **Batch-size note.** Three distinct quantities govern how many rows a tracker processes per call. **Ingestion batch size** ($n$) is caller-controlled: the number of coordinate values submitted in one `SentinelIngest` call. **Per-tracker batch size** ($b$) is the row count of $X$ at a given tracker. At the root, $b = n$ (every observation routes through the root). At non-root cells during live operation, $b$ is the number of ingestion-batch observations whose spatial routing passes through that cell; $b \in \{0, \ldots, n\}$ depending on the batch's spatial distribution. Cells with $b = 0$ receive no observations and skip the core loop entirely. **Noise batch size** ($b_{\text{noise}}$) is a configured parameter (§11.1) controlling synthetic samples per warm-up round. All core-loop formulas (§4–§6) are parametric in $b$; the distinction matters for cost analysis (§12) and warm-up calibration (§11.9, Appendix A).
+> **Batch-size note.** Three distinct quantities govern how many rows a tracker processes per call. **Ingestion batch size** ($n$) is caller-controlled: the number of coordinate values submitted in one `SentinelIngest` call. **Per-tracker batch size** ($b$) is the row count of $X$ at a given tracker. At the root, $b = n$ (every observation routes through the root). At non-root cells during live operation, $b$ is the number of ingestion-batch observations whose spatial routing passes through that cell; $b \in \lbrace 0, \ldots, n\rbrace$ depending on the batch's spatial distribution. Cells with $b = 0$ receive no observations and skip the core loop entirely. **Noise batch size** ($b_{\text{noise}}$) is a configured parameter (§11.1) controlling synthetic samples per warm-up round. All core-loop formulas (§4–§6) are parametric in $b$; the distinction matters for cost analysis (§12) and warm-up calibration (§11.9, Appendix A).
 
 Vectors are row vectors when they represent observations and column vectors when they represent basis directions. Subscript $i$ indexes samples; subscript $j$ indexes subspace dimensions.
 
@@ -224,7 +234,7 @@ Both trees reference the same underlying nodes. A node exists simultaneously in 
 
 **Uncompressed materialisation.** The G-Tree is a fully materialised binary trie: every node on the path from a leaf to the root exists as a distinct materialised node. A cell at G-Tree depth $d$ has exactly $d$ materialised ancestors. Catalytic bisection (§3.5) creates children at depth $d + 1$; tip-only eviction (§3.12, property 5) removes leaves but never compresses interior chains. Ancestor walks — for sum propagation, investment-set closure (§8.2), and multi-scale delivery (§9.3) — visit every materialised level.
 
-> _Ancestor cost._ A selected target at G-tree depth $d$ retains its complete path to the root. Sharing can reduce the union of these paths, but does not impose a depth-independent bound. For current selected depths $d_i$, the investment set has at most $1 + \sum_i d_i$ entries; supported engines further bound this by $1 + \texttt{analysis\_k}(N-2)$ (§8.2).
+> _Ancestor cost._ A selected target at G-tree depth $d$ retains its complete path to the root. Sharing can reduce the union of these paths, but does not impose a depth-independent bound. For current selected depths $d_i$, the investment set has at most $1 + \sum_i d_i$ entries; supported engines further bound this by $1 + \texttt{analysis\char95 k}(N-2)$ (§8.2).
 
 ### 3.2 Domain and Spatial Partitioning · `sec:sentinel:algorithm-spatial-domain-and-partitioning`
 
@@ -417,7 +427,7 @@ A tracker at analysis width $w$ with capacity $\text{cap} = \min(w, r_{\max})$ m
 - Step counter $= 0$. This triggers the first-batch direct seeding path (Phase 3 below, $t = 0$), which overwrites $\mu^{(z)}$, $\nu^{(z)}$, and $\Gamma$ from data. The pre-seeding values above are therefore transient — they affect at most one scoring pass before being replaced.
 - Baselines uninitialised. Noise influence $\eta = 1.0$.
 
-> _Design note (rank convergence coupling)._ During noise injection (§11.1), rank adaptation fires every $T_{\text{rank}}$ batches and moves rank by at most 1. The rank at the end of noise injection is $k_{\text{post-noise}} = \min(1 + \lfloor\text{noise rounds} / T_{\text{rank}}\rfloor, \; \text{cap})$. At $T_{\text{rank}} = 100$ with 450 noise rounds at root, the tracker enters real-traffic service at $k \approx 5$–$6$, substantially below capacity. This is by design: the noise schedule is calibrated for baseline convergence (§11.9), not rank convergence; rank continues climbing under real traffic. The coherence axis (requiring $k \geq 2$) activates after $T_{\text{rank}}$ batches, contributing to the coherence convergence bottleneck documented in §11.9.
+> _Design note (rank convergence coupling)._ During noise injection (§11.1), rank adaptation fires every $T_{\text{rank}}$ batches and moves rank by at most 1. The rank at the end of noise injection is $k_{\text{post-noise}} = \min(1 + \lfloor\text{noise rounds} / T_{\text{rank}}\rfloor, \mskip 5mu \text{cap})$. At $T_{\text{rank}} = 100$ with 450 noise rounds at root, the tracker enters real-traffic service at $k \approx 5$–$6$, substantially below capacity. This is by design: the noise schedule is calibrated for baseline convergence (§11.9), not rank convergence; rank continues climbing under real traffic. The coherence axis (requiring $k \geq 2$) activates after $T_{\text{rank}}$ batches, contributing to the coherence convergence bottleneck documented in §11.9.
 
 ### 4.2 The Core Loop · `sec:sentinel:algorithm-core-loop`
 
@@ -425,7 +435,7 @@ Each tracker processes a batch $X \in \mathbb{R}^{b \times w}$ in five strictly 
 
 #### Phase 1 — Score · `sec:sentinel:algorithm-core-loop-score`
 
-$$Z = X \, U_k \qquad \hat{X} = Z \, U_k^\top \qquad R = X - \hat{X}$$
+$$Z = X \thinspace U_k \qquad \hat{X} = Z \thinspace U_k^\top \qquad R = X - \hat{X}$$
 
 Compute four per-sample scores from $Z$, $\hat{X}$, and $R$ (§5). Assemble batch summary statistics.
 
@@ -433,17 +443,17 @@ Compute four per-sample scores from $Z$, $\hat{X}$, and $R$ (§5). Assemble batc
 
 Construct the combined matrix:
 
-$$M = \begin{bmatrix} \sqrt{\lambda} \; U_k \, \operatorname{diag}(\sigma_{1:k}) & \Big| & X^\top \end{bmatrix} \in \mathbb{R}^{w \times (k + b)}$$
+$$M = \begin{bmatrix} \sqrt{\lambda} \mskip 5mu U_k \thinspace \mathop{\mathrm{diag}}(\sigma_{1:k}) & \Big| & X^\top \end{bmatrix} \in \mathbb{R}^{w \times (k + b)}$$
 
-Compute the thin SVD $M = \tilde{U} \, \tilde{S} \, \tilde{V}^\top$. Retain the top $n = \min(\min(w, k+b), \; \text{cap})$ components:
+Compute the thin SVD $M = \tilde{U} \thinspace \tilde{S} \thinspace \tilde{V}^\top$. Retain the top $n = \min(\min(w, k+b), \mskip 5mu \text{cap})$ components:
 
-$$U_{:, 1:n} \leftarrow \tilde{U}_{:, 1:n} \qquad \sigma_{1:n} \leftarrow \operatorname{diag}(\tilde{S})_{1:n} \qquad \sigma_{n+1:\text{cap}} \leftarrow 0$$
+$$U_{:, 1:n} \leftarrow \tilde{U}_{:, 1:n} \qquad \sigma_{1:n} \leftarrow \mathop{\mathrm{diag}}(\tilde{S})_{1:n} \qquad \sigma_{n+1:\text{cap}} \leftarrow 0$$
 
 The zeroing of trailing entries is semantically compelled: $M$ has rank at most $n$, so components beyond this index carry no energy from either the attenuated history or the current batch.
 
 $\tilde{V}$ is discarded.
 
-**Decay profile.** Without reinforcement, $\sigma^{(t)} = \lambda^{t/2} \, \sigma^{(0)}$. Energy half-life: $t_{1/2} = \ln 2 / \ln(1/\lambda)$.
+**Decay profile.** Without reinforcement, $\sigma^{(t)} = \lambda^{t/2} \thinspace \sigma^{(0)}$. Energy half-life: $t_{1/2} = \ln 2 / \ln(1/\lambda)$.
 
 | $\lambda$ | Half-life (steps) | Character   |
 | --------- | ----------------- | ----------- |
@@ -463,11 +473,11 @@ $Z$ is the projection matrix computed in Phase 1 (prior-basis projection). Phase
 
 **First batch ($t = 0$).** On the tracker's very first batch, seed the latent statistics directly from data rather than blending with initial values. The seeding uses the pre-allocated $\mu^{(z)} = \mathbf{0}$ as the centring reference:
 
-$$\nu^{(z)}_j \leftarrow \max\!\left(\frac{1}{b}\sum_{i=1}^{b} z_{ij}^2,\;\varepsilon\right)$$
+$$\nu^{(z)}_j \leftarrow \max\negthinspace\left(\frac{1}{b}\sum_{i=1}^{b} z_{ij}^2,\mskip 5mu\varepsilon\right)$$
 
 $$\mu^{(z)}_j \leftarrow \bar{Z}_j$$
 
-$$\Gamma_{jl} \leftarrow \frac{1}{b}\sum_{i=1}^{b} z_{ij}\,z_{il}$$
+$$\Gamma_{jl} \leftarrow \frac{1}{b}\sum_{i=1}^{b} z_{ij}\thinspace z_{il}$$
 
 No batch-size-conditional branching is needed within the $t = 0$ seeding path. At $b = 1$, the variance seed is $z_{1j}^2$ — noisy but correctly scaled ($\mathbb{E}[z_j^2] = \sigma^2 \approx 0.25$ under centred binary inputs with approximately zero-mean latent projections). The EWMA smooths the noise within $O(t_{1/2})$ subsequent batches.
 
@@ -475,19 +485,19 @@ No batch-size-conditional branching is needed within the $t = 0$ seeding path. A
 
 **Subsequent batches ($t > 0$).** Compute the variance update first, using the pre-update mean:
 
-$$\nu^{(z)}_j \leftarrow \lambda\,\nu^{(z)}_j + \alpha \cdot \max\!\left(\frac{1}{b}\sum_{i=1}^{b}(z_{ij} - \mu^{(z)}_j)^2,\;\varepsilon\right) \qquad j = 1,\ldots,k$$
+$$\nu^{(z)}_j \leftarrow \lambda\thinspace\nu^{(z)}_j + \alpha \cdot \max\negthinspace\left(\frac{1}{b}\sum_{i=1}^{b}(z_{ij} - \mu^{(z)}_j)^2,\mskip 5mu\varepsilon\right) \qquad j = 1,\ldots,k$$
 
 Then update the mean:
 
-$$\mu^{(z)}_j \leftarrow \lambda\,\mu^{(z)}_j + \alpha\,\bar{Z}_j \qquad j = 1, \ldots, k$$
+$$\mu^{(z)}_j \leftarrow \lambda\thinspace\mu^{(z)}_j + \alpha\thinspace\bar{Z}_j \qquad j = 1, \ldots, k$$
 
 Then update the second-moment matrix:
 
-$$\Gamma_{jl} \leftarrow \lambda\,\Gamma_{jl} + \alpha\,\frac{1}{b} \sum_{i=1}^{b} z_{ij}\,z_{il} \qquad j < l$$
+$$\Gamma_{jl} \leftarrow \lambda\thinspace\Gamma_{jl} + \alpha\thinspace\frac{1}{b} \sum_{i=1}^{b} z_{ij}\thinspace z_{il} \qquad j < l$$
 
 Only the upper triangle is stored.
 
-**Runtime floor.** After each update (including $t = 0$ seeding), clamp $\nu^{(z)}_j \leftarrow \max(\nu^{(z)}_j, 10^{-2})$. For centred-bit cell inputs $x \in \{-1/2,1/2\}^{d}$ and unit basis columns, Cauchy–Schwarz gives $|z_j| \leq \sqrt{d}/2$. A mean initialized at zero and then seeded or convexly averaged from these coordinates obeys the same bound, so $(z_j-\mu_j)^2 \leq d$. With $\varepsilon>0$ and variance at least $0.01$, each surprise contribution and their rank average are at most $d/(0.01+\varepsilon) \leq 100d$, up to floating-point roundoff. The floor may bind on degenerate streams; this finite input bound does not apply to unbounded coordination-score vectors.
+**Runtime floor.** After each update (including $t = 0$ seeding), clamp $\nu^{(z)}_j \leftarrow \max(\nu^{(z)}_j, 10^{-2})$. For centred-bit cell inputs $x \in \lbrace-1/2,1/2\rbrace^{d}$ and unit basis columns, Cauchy–Schwarz gives $|z_j| \leq \sqrt{d}/2$. A mean initialized at zero and then seeded or convexly averaged from these coordinates obeys the same bound, so $(z_j-\mu_j)^2 \leq d$. With $\varepsilon>0$ and variance at least $0.01$, each surprise contribution and their rank average are at most $d/(0.01+\varepsilon) \leq 100d$, up to floating-point roundoff. The floor may bind on degenerate streams; this finite input bound does not apply to unbounded coordination-score vectors.
 
 The inner $\max(\cdot, \varepsilon)$ and the runtime $\max(\cdot, 10^{-2})$ are complementary: the inner floor prevents a zero-energy EWMA _input_ (from identical observations within a batch); the runtime floor prevents the _accumulated EWMA value_ from being too small due to a prolonged sequence of near-$\varepsilon$ inputs. Neither is redundant.
 
@@ -505,7 +515,7 @@ When rank decreases, outer entries of all three statistics ($\mu^{(z)}$, $\nu^{(
 
 > _Design note (why EWMA-mean-centred variance)._ The variance update uses deviations from $\mu^{(z)}_j$ rather than deviations from the batch mean $\bar{Z}_j$. This makes $\nu^{(z)}_j$ a direct estimator of the surprise numerator's expected value, yielding a self-consistent ratio at every batch size.
 >
-> The within-batch population variance $\operatorname{Var}(Z_{:,j})$ has a systematic negative bias of $\frac{b-1}{b}$ that is catastrophic at $b = 1$ (erosion to $\varepsilon$, surprise inflation to $O(10^5)$), severe at $b = 2$ ($-50\%$), and materially significant below $b \approx 16$. The EWMA-mean-centred formula eliminates this entire bias class through exact cancellation: the within-batch component contributes $\frac{b-1}{b}\sigma^2$ and the batch-mean-vs-EWMA-mean component contributes $\frac{\sigma^2}{b}$, summing to $\sigma^2$ regardless of $b$. The residual bias is $\operatorname{Var}(\mu^{(z)}_j) \approx \frac{\alpha}{b(1+\lambda)}\sigma^2$ — positive (safe direction: dampens surprise), small, and decreasing as $1/b$ with worst case $+0.5\%$ at $b = 1$ and $\lambda = 0.99$. Both the surprise numerator and the $\nu$ input share the same $\mu^{(z)}_j$ reference with identical bias, so the expected surprise ratio is $1 + O(\alpha^2)$ regardless of $b$ — the self-consistency property.
+> The within-batch population variance $\mathop{\mathrm{Var}}(Z_{:,j})$ has a systematic negative bias of $\frac{b-1}{b}$ that is catastrophic at $b = 1$ (erosion to $\varepsilon$, surprise inflation to $O(10^5)$), severe at $b = 2$ ($-50\char37$), and materially significant below $b \approx 16$. The EWMA-mean-centred formula eliminates this entire bias class through exact cancellation: the within-batch component contributes $\frac{b-1}{b}\sigma^2$ and the batch-mean-vs-EWMA-mean component contributes $\frac{\sigma^2}{b}$, summing to $\sigma^2$ regardless of $b$. The residual bias is $\mathop{\mathrm{Var}}(\mu^{(z)}_j) \approx \frac{\alpha}{b(1+\lambda)}\sigma^2$ — positive (safe direction: dampens surprise), small, and decreasing as $1/b$ with worst case $+0.5\char37$ at $b = 1$ and $\lambda = 0.99$. Both the surprise numerator and the $\nu$ input share the same $\mu^{(z)}_j$ reference with identical bias, so the expected surprise ratio is $1 + O(\alpha^2)$ regardless of $b$ — the self-consistency property.
 >
 > When per-tracker batch size $b$ varies across ingestion cycles (as it does in practice, depending on the spatial distribution of observations), self-consistency is preserved: each batch's $\nu$ input uses the same $\mu^{(z)}$ reference as that batch's surprise computation.
 >
@@ -513,7 +523,7 @@ When rank decreases, outer entries of all three statistics ($\mu^{(z)}$, $\nu^{(
 >
 > The original formula's within-batch variance was invariant to Phase 2 basis rotations (re-centring on $\bar{Z}_j$ subtracted out any mean shift caused by the rotated projection). The EWMA-mean-centred formula is not: after a basis rotation, $z_{ij}$ are projections onto the new basis while $\mu^{(z)}_j$ reflects the old basis, inflating $(z_{ij} - \mu^{(z)}_j)^2$ and therefore $\nu^{(z)}_j$. This sensitivity is in the safe direction (dampening surprise through $\nu$ inflation), is transient ($O(t_{1/2})$ batches), and is precisely the automatic gain control described above.
 
-> _Design note (raw second moments vs. centred covariances in $\Gamma$)._ $\Gamma$ tracks raw second moments $\mathbb{E}[z_j z_l]$, not centred covariances $\operatorname{Cov}(z_j, z_l)$. The coherence score (§5.5) compares against $\Gamma_{jl}$ directly. Since $\mathbb{E}[z_j z_l] = \operatorname{Cov}(z_j, z_l) + \mu_j^{(z)} \mu_l^{(z)}$, a shift in the latent mean changes $\Gamma_{jl}$ even when the correlation structure is perfectly stable. The alternative — using centred products $(z_j - \mu_j^{(z)})(z_l - \mu_l^{(z)})$ in both the score and the $\Gamma$ update — would isolate coherence to detect only correlation structure changes. This section analyses the trade-off and explains why raw second moments are retained.
+> _Design note (raw second moments vs. centred covariances in $\Gamma$)._ $\Gamma$ tracks raw second moments $\mathbb{E}[z_j z_l]$, not centred covariances $\mathop{\mathrm{Cov}}(z_j, z_l)$. The coherence score (§5.5) compares against $\Gamma_{jl}$ directly. Since $\mathbb{E}[z_j z_l] = \mathop{\mathrm{Cov}}(z_j, z_l) + \mu_j^{(z)} \mu_l^{(z)}$, a shift in the latent mean changes $\Gamma_{jl}$ even when the correlation structure is perfectly stable. The alternative — using centred products $(z_j - \mu_j^{(z)})(z_l - \mu_l^{(z)})$ in both the score and the $\Gamma$ update — would isolate coherence to detect only correlation structure changes. This section analyses the trade-off and explains why raw second moments are retained.
 >
 > **Steady-state behaviour: the coupling is invisible.** At steady state, the $\mu_j \mu_l$ contribution to $\Gamma_{jl}$ is constant and perfectly absorbed by the coherence fast baseline $\bar{s}_{\text{coh}}$. The host-facing z-scores are computed against this baseline, so the permanent coupling between mean-structure and coherence-structure produces no observable effect. The coupling manifests _only_ during transitions — which is exactly the regime where the two formulations differ.
 >
@@ -521,7 +531,7 @@ When rank decreases, outer entries of all three statistics ($\mu^{(z)}$, $\nu^{(
 >
 > The centred formulation has a qualitatively worse transient. Staleness enters the _score computation itself_: the centred product $(z_j - \mu_j^{(\text{old})})(z_l - \mu_l^{(\text{old})})$ injects a ghost correlation $(\mu_j^{(\text{new})} - \mu_j^{(\text{old})})(\mu_l^{(\text{new})} - \mu_l^{(\text{old})})$ with a specific directional pattern in the $k \times k$ upper triangle determined by which dimensions shifted most. This ghost correlation is indistinguishable, from the baseline's perspective, from a genuine correlation structure change. The baseline _learns_ the ghost as if it were real, then must _unlearn_ it as $\mu^{(z)}$ converges — creating a **non-monotonic** transient. The raw formulation's monotonic, cleanly interpretable transient is a strictly better property, even though both have $O(t_{1/2})$ timescale.
 >
-> **Magnitude bound under centred binary inputs.** The input encoding (§2.3) is $\{-0.5, +0.5\}^w$ with $\mathbb{E}[x_i] = 0$ under uniform bits. Latent means $\mu_j^{(z)}$ are projections onto learned basis directions — they are tightly bounded and typically small. The cross-product $\mu_j \mu_l$ is therefore small relative to $\operatorname{Cov}(z_j, z_l)$ at steady state. A distributional shift large enough to make $\mu_j \mu_l$ dominate $\Gamma_{jl}$ is a violent regime change that should maximally alarm on every available axis.
+> **Magnitude bound under centred binary inputs.** The input encoding (§2.3) is $\lbrace-0.5, +0.5\rbrace^w$ with $\mathbb{E}[x_i] = 0$ under uniform bits. Latent means $\mu_j^{(z)}$ are projections onto learned basis directions — they are tightly bounded and typically small. The cross-product $\mu_j \mu_l$ is therefore small relative to $\mathop{\mathrm{Cov}}(z_j, z_l)$ at steady state. A distributional shift large enough to make $\mu_j \mu_l$ dominate $\Gamma_{jl}$ is a violent regime change that should maximally alarm on every available axis.
 >
 > **State coupling.** With raw second moments, $\Gamma$ is a self-contained EWMA depending only on its own history and the observed products $z_j z_l$. With centred products, both the score and the baseline update depend on $\mu^{(z)}$, creating a hidden coupling between the surprise axis (which uses $\mu^{(z)}$ for scoring) and the coherence axis (which would use it for both scoring and baseline computation). A convergence artefact in the mean estimate would simultaneously corrupt two axes instead of one. The raw formulation keeps the axes' state dependencies more separated.
 >
@@ -531,7 +541,7 @@ When rank decreases, outer entries of all three statistics ($\mu^{(z)}$, $\nu^{(
 
 > _Design note (subspace energy weighting vs. latent EWMA weighting)._ Phase 2 and Phase 3 apply different effective weightings to new data, and this is a deliberate design choice whose consequences bear understanding.
 >
-> **The apparent asymmetry.** In the combined matrix $M = [\sqrt{\lambda}\, U_k \operatorname{diag}(\sigma) \mid X^\top]$, new observations enter at full energy ($\|x_i\|^2 = w/4$ each), while old structure is attenuated by $\sqrt{\lambda}$. In Phase 3, the standard EWMA $\mu \leftarrow \lambda\mu + \alpha\bar{Z}$ weights new data at $\alpha = 1 - \lambda$. At first glance, the subspace gives the current batch weight $\sim 1$ while the latent statistics give it weight $\alpha$ — a factor-of-$1/\alpha$ mismatch.
+> **The apparent asymmetry.** In the combined matrix $M = [\sqrt{\lambda}\thinspace U_k \mathop{\mathrm{diag}}(\sigma) \mid X^\top]$, new observations enter at full energy ($\Vert x_i\Vert^2 = w/4$ each), while old structure is attenuated by $\sqrt{\lambda}$. In Phase 3, the standard EWMA $\mu \leftarrow \lambda\mu + \alpha\bar{Z}$ weights new data at $\alpha = 1 - \lambda$. At first glance, the subspace gives the current batch weight $\sim 1$ while the latent statistics give it weight $\alpha$ — a factor-of-$1/\alpha$ mismatch.
 >
 > **At energy steady state, there is no mismatch.** The SVD operates on the Frobenius norm of $M$. In the steady state where total singular-value energy $\Sigma = \sum \sigma_j^2$ has stabilised, $\Sigma = bw/(4\alpha)$. The new batch's fraction of total energy in $M$ is $(bw/4)/\Sigma = \alpha$ — exactly the EWMA learning rate. Both mechanisms forget old information at rate $\lambda^t$ per step and weight new information at effective fraction $\alpha$. The energy half-lives are identical: $t_{1/2} = \ln 2 / \ln(1/\lambda)$.
 >
@@ -545,7 +555,7 @@ When rank decreases, outer entries of all three statistics ($\mu^{(z)}$, $\nu^{(
 >
 > Second, the subspace _must_ adapt its directions faster than the EWMA adapts its scalars. An incorrect basis direction wastes an entire detection axis — every projection onto a stale direction is uninformative. An incorrect latent mean is a quantitative error within a still-meaningful projection. The SVD's ability to rapidly discover new structure is why it is used instead of a linear update for the subspace.
 >
-> Third, matching the rates would be strictly worse. Scaling new data by $\alpha$ in $M$ (giving $M = [\sqrt{\lambda}\, U_k \operatorname{diag}(\sigma) \mid \sqrt{\alpha}\, X^\top]$) would require $\sim 1/\alpha$ batches of coherent new-direction data before the SVD even recognised its existence — eliminating the system's ability to detect emerging structure promptly.
+> Third, matching the rates would be strictly worse. Scaling new data by $\alpha$ in $M$ (giving $M = [\sqrt{\lambda}\thinspace U_k \mathop{\mathrm{diag}}(\sigma) \mid \sqrt{\alpha}\thinspace X^\top]$) would require $\sim 1/\alpha$ batches of coherent new-direction data before the SVD even recognised its existence — eliminating the system's ability to detect emerging structure promptly.
 >
 > **Consequences for the host.** During regime transitions, expect elevated surprise z-scores for $O(t_{1/2})$ batches as the latent statistics reconverge. The fast EWMA baseline (§6.1) absorbs this transient — the z-scores are computed against the fast baseline, which itself adapts at rate $\lambda$. The drift accumulator may register modest growth during the transient, bounded by $\sim t_{1/2} \times (\text{spike magnitude} - \kappa)$; the slow baseline (§6.2) eventually absorbs the shift and the accumulator returns to zero. Hosts that expect frequent regime changes (e.g., diurnal patterns) should interpret surprise drift accumulation in light of the known transition schedule.
 >
@@ -567,9 +577,9 @@ $$c_i = \frac{\sum_{j=1}^{i} \sigma_j^2}{\sum_{j=1}^{\text{cap}} \sigma_j^2 + \v
 
 2. Find the target rank:
 
-$$k^* = \min\!\big\{i : c_i \geq \tau\big\} + 1 \qquad \text{clamped to } [1, \text{cap}]$$
+$$k^* = \min\negthinspace\big\lbrace i : c_i \geq \tau\big\rbrace + 1 \qquad \text{clamped to } [1, \text{cap}]$$
 
-If the set $\{i : c_i \geq \tau\}$ is empty, then $k^* = \text{cap}$. This requires total energy $\sum \sigma_j^2 < \varepsilon \tau / (1 - \tau)$ — with the default $\varepsilon = 10^{-6}$ and $\tau = 0.9$, total energy below $9 \times 10^{-6}$. Since each Phase 2 evolve step injects fresh batch energy into the SVD, this threshold is not reachable during normal operation; the fallback exists as a safety net against numerical edge cases or future algorithm changes. (Approximately equal nonzero singular values produce a _non-empty_ set — the threshold is met at high index, yielding $k^* \approx \text{cap}$ via the normal path; see §A.5.)
+If the set $\lbrace i : c_i \geq \tau\rbrace$ is empty, then $k^* = \text{cap}$. This requires total energy $\sum \sigma_j^2 < \varepsilon \tau / (1 - \tau)$ — with the default $\varepsilon = 10^{-6}$ and $\tau = 0.9$, total energy below $9 \times 10^{-6}$. Since each Phase 2 evolve step injects fresh batch energy into the SVD, this threshold is not reachable during normal operation; the fallback exists as a safety net against numerical edge cases or future algorithm changes. (Approximately equal nonzero singular values produce a _non-empty_ set — the threshold is met at high index, yielding $k^* \approx \text{cap}$ via the normal path; see §A.5.)
 
 > _Design note (the $+1$ buffer dimension)._ The $+1$ ensures the active subspace always extends one dimension beyond the energy threshold. This serves three purposes.
 >
@@ -581,7 +591,7 @@ If the set $\{i : c_i \geq \tau\}$ is empty, then $k^* = \text{cap}$. This requi
 
 3. Move rank by at most one step:
 
-$$k \leftarrow k + \operatorname{clamp}(k^* - k, \; -1, \; +1)$$
+$$k \leftarrow k + \mathop{\mathrm{clamp}}(k^* - k, \mskip 5mu -1, \mskip 5mu +1)$$
 
 **On rank drop from $\geq 2$ to $1$:** destroy coherence baselines — return the fast EWMA, slow EWMA, drift accumulator, **and clip-pressure EWMA** for the coherence axis to their uninitialised state ($\bar{\rho} = 0$). This prevents stale state from a previous $k \geq 2$ epoch from contaminating a future one. Note: under the current rank formula, $k^* \geq 2$ whenever $\text{cap} \geq 2$ (the $+1$ buffer ensures this — see design note above), so this clause cannot fire during normal operation for any tracker with $\text{cap} \geq 2$. It exists as a safety net against implementation defects or future algorithm changes that might introduce a pathway to $k = 1$ from above.
 
@@ -612,7 +622,7 @@ This invariant is essential for the baseline tracking mechanism (§6): the upper
 
 ### 5.2 Novelty · `sec:sentinel:algorithm-scoring-novelty`
 
-$$\text{novelty}_i = \frac{\|\mathbf{x}_i - \hat{\mathbf{x}}_i\|^2}{w - k}$$
+$$\text{novelty}_i = \frac{\Vert\mathbf{x}_i - \hat{\mathbf{x}}_i\Vert^2}{w - k}$$
 
 Average residual energy per orthogonal degree of freedom. **Measures:** unexplained structure — energy outside the learned subspace. **Range:** $[0, \infty)$. **Requires:** $k \geq 1$.
 
@@ -620,11 +630,11 @@ Average residual energy per orthogonal degree of freedom. **Measures:** unexplai
 
 ### 5.3 Displacement · `sec:sentinel:algorithm-scoring-displacement`
 
-$$\text{displacement}_i = \frac{\|\mathbf{z}_i\|^2}{k + \|\mathbf{z}_i\|^2}$$
+$$\text{displacement}_i = \frac{\Vert\mathbf{z}_i\Vert^2}{k + \Vert\mathbf{z}_i\Vert^2}$$
 
 Bounded distance from the subspace origin. **Measures:** total within-subspace energy — how far the observation sits from the learned centre. **Range:** $[0, 1)$. **Requires:** $k \geq 1$.
 
-> _Design note (polarity)._ The natural measure of proximity is $q_i = k / (k + \|\mathbf{z}_i\|^2)$, where anomalies push $q$ downward. This violates the polarity invariant: anomalous values (low $q$) would pass the upper-tail filter (§6.2) and gradually drag the baseline downward, making the departure invisible. The complement $1 - q_i$ restores correct polarity.
+> _Design note (polarity)._ The natural measure of proximity is $q_i = k / (k + \Vert\mathbf{z}_i\Vert^2)$, where anomalies push $q$ downward. This violates the polarity invariant: anomalous values (low $q$) would pass the upper-tail filter (§6.2) and gradually drag the baseline downward, making the departure invisible. The complement $1 - q_i$ restores correct polarity.
 
 ### 5.4 Surprise · `sec:sentinel:algorithm-scoring-surprise`
 
@@ -636,7 +646,7 @@ Complementary to displacement: an observation can have normal total energy but u
 
 ### 5.5 Coherence · `sec:sentinel:algorithm-scoring-coherence`
 
-$$\text{coherence}_i = \frac{2}{k(k-1)} \sum_{j < l} \big(z_{ij} \, z_{il} - \Gamma_{jl}\big)^2$$
+$$\text{coherence}_i = \frac{2}{k(k-1)} \sum_{j < l} \big(z_{ij} \thinspace z_{il} - \Gamma_{jl}\big)^2$$
 
 Average squared deviation of pairwise latent products from their learned second moments. **Measures:** off-diagonal covariance deviation — unusual combinations of co-activation. **Range:** $[0, \infty)$. **Requires:** $k \geq 2$.
 
@@ -676,13 +686,13 @@ The three within-subspace scores decompose the latent activation pattern along o
 
 | Score        | Input                                   | Covariance structure  |
 | ------------ | --------------------------------------- | --------------------- |
-| Displacement | $\|\mathbf{z}\|^2$                      | Total energy (scalar) |
+| Displacement | $\Vert\mathbf{z}\Vert^2$                      | Total energy (scalar) |
 | Surprise     | $(z_j - \mu_j)^2/\nu_j$ per $j$         | Diagonal              |
 | Coherence    | $(z_j z_l - \Gamma_{jl})^2$ per $j < l$ | Off-diagonal          |
 
 Together they cover the full covariance structure without assembling or inverting a dense $k \times k$ matrix.
 
-A fifth axis — projection energy $\|\hat{\mathbf{x}}_i\|^2/k$ — is omitted because the constant-norm property (§2.5) makes it a perfect affine function of novelty. It carries zero independent information and violates the polarity invariant.
+A fifth axis — projection energy $\Vert\hat{\mathbf{x}}_i\Vert^2/k$ — is omitted because the constant-norm property (§2.5) makes it a perfect affine function of novelty. It carries zero independent information and violates the polarity invariant.
 
 ---
 
@@ -716,27 +726,27 @@ Retain samples with $s_i < c_{\text{clip}}$. Compute the batch clip ratio $\rho_
 
 Update the clip-pressure EWMA:
 
-$$\bar{\rho} \leftarrow \lambda_\rho \, \bar{\rho} + (1 - \lambda_\rho) \, \rho_t$$
+$$\bar{\rho} \leftarrow \lambda_\rho \thinspace \bar{\rho} + (1 - \lambda_\rho) \thinspace \rho_t$$
 
 The filter is **upper-tail only** because all four scoring axes are non-negative, right-skewed, and satisfy the polarity invariant (§5.1): anomalous departure inflates scores, never deflates. The clip ceiling prevents sustained high scores from poisoning the baseline upward.
 
 **2. Fast EWMA update.** When at least one sample is retained, let $\bar{s}_{\text{batch}}$ be the mean of **retained** samples and update the fast mean as follows. When no samples are retained, hold the fast mean unchanged.
 
 - _Uninitialised → initialised:_ $\bar{s} \leftarrow \bar{s}_{\text{batch}}$
-- _Subsequent:_ $\bar{s} \leftarrow \lambda \, \bar{s} + \alpha \, \bar{s}_{\text{batch}}$
+- _Subsequent:_ $\bar{s} \leftarrow \lambda \thinspace \bar{s} + \alpha \thinspace \bar{s}_{\text{batch}}$
 
 **3. Variance update.** Let $\bar{v}_{\text{batch}}$ be the population variance of **retained** samples (requires $\geq 2$ retained; otherwise **freeze**: leave $\bar{v}$ unchanged — see design note below).
 
-- _Uninitialised → initialised:_ $\bar{v} \leftarrow \max(\bar{v}_{\text{batch}}, \; 10^{-4})$
-- _Subsequent:_ $\bar{v} \leftarrow \lambda \, \bar{v} + \alpha \, \max(\bar{v}_{\text{batch}}, \; 10^{-4})$
+- _Uninitialised → initialised:_ $\bar{v} \leftarrow \max(\bar{v}_{\text{batch}}, \mskip 5mu 10^{-4})$
+- _Subsequent:_ $\bar{v} \leftarrow \lambda \thinspace \bar{v} + \alpha \thinspace \max(\bar{v}_{\text{batch}}, \mskip 5mu 10^{-4})$
 
 The $10^{-4}$ floor prevents degenerate zero-variance baselines.
 
 > _Design note (variance freeze on < 2 retained)._ When clipping retains fewer than 2 samples, $\bar{v}$ is neither updated nor decayed — it holds its last successfully computed value. Three alternatives were considered:
 >
-> 1. **Pure decay** ($\bar{v} \leftarrow \lambda\,\bar{v}$). This creates a positive feedback loop: shrinking variance → tighter clip ceiling → more clipping → fewer retained → more decay. The loop is self-reinforcing and can collapse variance to near-zero, worsening the very lockout condition that caused the skip.
-> 2. **Decay with floor injection** ($\bar{v} \leftarrow \lambda\,\bar{v} + \alpha \cdot 10^{-4}$). The steady-state variance converges to $10^{-4}$ regardless of $\lambda$, which is 1–3 orders of magnitude below realistic axis variances ($\sim 0.001$–$0.1$). The collapse from $\bar{v} = 0.01$ to $\bar{v} = 0.0001$ inflates z-scores by $\sim$10× and tightens the clip ceiling by nearly the same factor — a milder but structurally similar failure to pure decay. Making the injection proportional to the current $\bar{v}$ approximates a freeze with extra arithmetic and a slow downward bias.
-> 3. **Single-sample deviation proxy** ($\bar{v} \leftarrow \lambda\,\bar{v} + \alpha \cdot \max\!\big((s_{\text{retained}} - \bar{s})^2,\; 10^{-4}\big)$). This tracks the right order of magnitude during regime transitions. However, the retained sample passed the clip filter and is bounded by $c_{\text{clip}} - \bar{s} = n_\sigma^{\text{eff}}\sqrt{\bar{v}}$, so the proxy is bounded by $(n_\sigma^{\text{eff}})^2 \bar{v}$. During early lockout (before clip-pressure has risen, $n_\sigma^{\text{eff}} \approx n_\sigma$), the retained sample is likely near $\bar{s}$, causing systematic variance underestimation — a mild version of option 1's failure mode in exactly the phase where it is least tolerable. This alternative merits evaluation if small-batch deployments reveal the freeze to be problematic; it is not adopted here.
+> 1. **Pure decay** ($\bar{v} \leftarrow \lambda\thinspace\bar{v}$). This creates a positive feedback loop: shrinking variance → tighter clip ceiling → more clipping → fewer retained → more decay. The loop is self-reinforcing and can collapse variance to near-zero, worsening the very lockout condition that caused the skip.
+> 2. **Decay with floor injection** ($\bar{v} \leftarrow \lambda\thinspace\bar{v} + \alpha \cdot 10^{-4}$). The steady-state variance converges to $10^{-4}$ regardless of $\lambda$, which is 1–3 orders of magnitude below realistic axis variances ($\sim 0.001$–$0.1$). The collapse from $\bar{v} = 0.01$ to $\bar{v} = 0.0001$ inflates z-scores by $\sim$10× and tightens the clip ceiling by nearly the same factor — a milder but structurally similar failure to pure decay. Making the injection proportional to the current $\bar{v}$ approximates a freeze with extra arithmetic and a slow downward bias.
+> 3. **Single-sample deviation proxy** ($\bar{v} \leftarrow \lambda\thinspace\bar{v} + \alpha \cdot \max\negthinspace\big((s_{\text{retained}} - \bar{s})^2,\mskip 5mu 10^{-4}\big)$). This tracks the right order of magnitude during regime transitions. However, the retained sample passed the clip filter and is bounded by $c_{\text{clip}} - \bar{s} = n_\sigma^{\text{eff}}\sqrt{\bar{v}}$, so the proxy is bounded by $(n_\sigma^{\text{eff}})^2 \bar{v}$. During early lockout (before clip-pressure has risen, $n_\sigma^{\text{eff}} \approx n_\sigma$), the retained sample is likely near $\bar{s}$, causing systematic variance underestimation — a mild version of option 1's failure mode in exactly the phase where it is least tolerable. This alternative merits evaluation if small-batch deployments reveal the freeze to be problematic; it is not adopted here.
 >
 > The freeze produces a stale-but-data-derived estimate rather than a convergence target that is aggressively wrong. Its failure mode is **directionally asymmetric**: if the old regime had high variance, the frozen $\bar{v}$ suppresses z-scores and reduces detection sensitivity in the new regime; if the old regime had low variance, the frozen $\bar{v}$ inflates z-scores and false alarms. The freeze is least-bad _on average_ across regime transitions precisely because you do not know which direction the regime shifted.
 >
@@ -746,7 +756,7 @@ The $10^{-4}$ floor prevents degenerate zero-variance baselines.
 
 **5. Drift accumulator update.** Using the **raw** batch mean $\bar{s}_{\text{raw}} = \frac{1}{b}\sum_{i=1}^b s_i$ (all $b$ samples, no clipping):
 
-$$S_t = \max\!\Big(0, \; S_{t-1} + \big(\bar{s}_{\text{raw}} - \bar{s}_{\text{slow}}\big) - \kappa_\sigma \sqrt{\bar{v}_{\text{slow}}}\Big)$$
+$$S_t = \max\negthinspace\Big(0, \mskip 5mu S_{t-1} + \big(\bar{s}_{\text{raw}} - \bar{s}_{\text{slow}}\big) - \kappa_\sigma \sqrt{\bar{v}_{\text{slow}}}\Big)$$
 
 > _Design note (single shared clip filter)._ Both the fast and slow EWMAs receive samples from the same clip filter, computed against the fast EWMA's clip-pressure-adjusted ceiling. This is a deliberate departure from independent per-EWMA clipping. The slow EWMA's conservatism is provided by its longer time constant ($\lambda_s > \lambda$), not by independent input filtering. Independent slow-EWMA clipping would create a secondary lockout surface that the clip-pressure mechanism cannot reach. See §6.4 for the contamination analysis.
 
@@ -778,7 +788,7 @@ The constraint $\lambda_s > \lambda$ is structural — the slow baseline must ha
 
 One-sided Page's test detecting sustained upward drift of raw batch means from the slow baseline:
 
-$$S_t = \max\!\Big(0,\; S_{t-1} + \big(\bar{s}_{\text{raw},t} - \bar{s}_{\text{slow},t}\big) - \kappa\Big)$$
+$$S_t = \max\negthinspace\Big(0,\mskip 5mu S_{t-1} + \big(\bar{s}_{\text{raw},t} - \bar{s}_{\text{slow},t}\big) - \kappa\Big)$$
 
 where $\bar{s}_{\text{raw},t}$ is the **raw** (pre-clip) batch mean of all $b$ samples, and $\kappa = \kappa_\sigma \cdot \sqrt{\bar{v}_{\text{slow},t}}$ is the noise allowance. [This formula is repeated from §6.1.1, step 5 for self-contained reference.]
 
@@ -839,7 +849,7 @@ When a regime shift clips a substantial fraction but not all samples (e.g., 50�
 
 The oscillation is inherent when $\lambda_\rho < \lambda$: the ceiling responds faster than the baseline adapts. Each cycle moves the baseline closer to the new regime. The baseline converges monotonically through the oscillation — only the ceiling oscillates.
 
-At $\lambda_\rho = 0.95$ and $\lambda = 0.99$, each ceiling-open cycle lasts approximately 14 batches (the clip-pressure half-life), during which the baseline absorbs $1 - \lambda^{14} \approx 13\%$ of the remaining gap. Typical moderate shifts (initial clip rate 40–70%) converge within 3–5 oscillatory cycles (~60–100 batches). Near-total lockout shifts (initial clip rate above 90%) take proportionally longer — roughly 8–12 cycles (~120–170 batches) — because the ceiling must open much wider before substantial data passes.
+At $\lambda_\rho = 0.95$ and $\lambda = 0.99$, each ceiling-open cycle lasts approximately 14 batches (the clip-pressure half-life), during which the baseline absorbs $1 - \lambda^{14} \approx 13\char37$ of the remaining gap. Typical moderate shifts (initial clip rate 40–70%) converge within 3–5 oscillatory cycles (~60–100 batches). Near-total lockout shifts (initial clip rate above 90%) take proportionally longer — roughly 8–12 cycles (~120–170 batches) — because the ceiling must open much wider before substantial data passes.
 
 The damping condition for non-oscillatory convergence is $\lambda_\rho \geq \lambda$, but satisfying this at $\lambda = 0.99$ would require $\lambda_\rho \geq 0.99$ (half-life ~69 batches), making lockout recovery unacceptably slow. The oscillatory regime at $\lambda_\rho = 0.95$ is the correct trade-off.
 
@@ -903,7 +913,7 @@ Every internal node of the spatial tree whose subtree contains **competitively s
 
 The **coordination group** at context $g$:
 
-$$\mathcal{C}(g) = \big\{c \in \mathcal{A} : c \text{ is in the subtree of } g\big\}$$
+$$\mathcal{C}(g) = \big\lbrace c \in \mathcal{A} : c \text{ is in the subtree of } g\big\rbrace$$
 
 A context is **active** when both subtrees contribute: $\mathcal{C}(g.\text{left}) \neq \emptyset$ and $\mathcal{C}(g.\text{right}) \neq \emptyset$.
 
@@ -917,13 +927,13 @@ A context is **active** when both subtrees contribute: $\mathcal{C}(g.\text{left
 
 After per-cell scoring (§4.2, Phase 1), each **competitive** cell $c \in \mathcal{A}$ that processed observations has a 4-dimensional summary:
 
-$$\mathbf{o}_c = \big(\bar{s}_{c,\text{nov}},\; \bar{s}_{c,\text{disp}},\; \bar{s}_{c,\text{surp}},\; \bar{s}_{c,\text{coh}}\big) \in \mathbb{R}^4$$
+$$\mathbf{o}_c = \big(\bar{s}_{c,\text{nov}},\mskip 5mu \bar{s}_{c,\text{disp}},\mskip 5mu \bar{s}_{c,\text{surp}},\mskip 5mu \bar{s}_{c,\text{coh}}\big) \in \mathbb{R}^4$$
 
 These are **raw batch mean scores** — not z-scores. The coordination tracker learns its own normalisation.
 
-For each active context $g$ with reporting group $\mathcal{C}_{\text{active}}(g) = \{c \in \mathcal{C}(g) : c \text{ has scores this batch}\}$, assemble:
+For each active context $g$ with reporting group $\mathcal{C}_{\text{active}}(g) = \lbrace c \in \mathcal{C}(g) : c \text{ has scores this batch}\rbrace$, assemble:
 
-$$O_g = \begin{pmatrix} \mathbf{o}_{c_1} \\ \vdots \\ \mathbf{o}_{c_m} \end{pmatrix} \in \mathbb{R}^{m \times 4}$$
+$$O_g = \begin{pmatrix} \mathbf{o}_{c_1} \cr \vdots \cr \mathbf{o}_{c_m} \end{pmatrix} \in \mathbb{R}^{m \times 4}$$
 
 **Cells with no observations in a given batch are excluded.** Only cells that processed at least one observation contribute rows. The group size $m$ may vary batch to batch. A context with $m < 2$ reporting cells in a given batch skips coordination for that batch.
 
@@ -937,7 +947,7 @@ $$O_g^{(\text{c})} = O_g - \mathbf{1}_m \cdot \big(\mu^{(\text{in})}_g\big)^\top
 
 After feeding the tracker, update:
 
-$$\mu^{(\text{in})}_g \leftarrow \lambda \, \mu^{(\text{in})}_g + (1 - \lambda) \, \text{colmeans}(O_g)$$
+$$\mu^{(\text{in})}_g \leftarrow \lambda \thinspace \mu^{(\text{in})}_g + (1 - \lambda) \thinspace \text{colmeans}(O_g)$$
 
 On the first batch, $\mu^{(\text{in})}_g \leftarrow \text{colmeans}(O_g)$.
 
@@ -1081,9 +1091,9 @@ The analysis selector determines which cells from the spatial layer receive stat
 
 ### 8.1 Competitive Selection · `sec:sentinel:algorithm-competitive-selection`
 
-Let $\mathcal{E} = \{v \in \text{V-entries} : v \neq \mathrm{root} \;\wedge\; \text{depth}_V(v) \leq L \;\wedge\; w(v) \geq 2\}$ be the **eligible set** — all V-entries other than the root, within the depth cutoff, whose analysis width $w = N - d$ is at least 2. The $w \geq 2$ predicate excludes cells where the subspace algebra is undefined (§4.1). The **competitive targets** are:
+Let $\mathcal{E} = \lbrace v \in \text{V-entries} : v \neq \mathrm{root} \mskip 5mu\wedge\mskip 5mu \text{depth}_V(v) \leq L \mskip 5mu\wedge\mskip 5mu w(v) \geq 2\rbrace$ be the **eligible set** — all V-entries other than the root, within the depth cutoff, whose analysis width $w = N - d$ is at least 2. The $w \geq 2$ predicate excludes cells where the subspace algebra is undefined (§4.1). The **competitive targets** are:
 
-$$\mathcal{T} = \text{top}_K\!\big(\mathcal{E},\; v.\text{importance}\big)$$
+$$\mathcal{T} = \text{top}_K\negthinspace\big(\mathcal{E},\mskip 5mu v.\text{importance}\big)$$
 
 If $|\mathcal{E}| \leq K$, then $\mathcal{T} = \mathcal{E}$.
 
@@ -1106,13 +1116,13 @@ The selection criteria use V-Tree ranking (depth and importance) as the sole com
 > 2. **The transient is the V-Tree working correctly.** The frozen parent holds a shallow V-Tree position because it _earned_ that position through sustained observation volume. Its children start at zero importance and have not yet demonstrated significance. Selecting the parent during this period is the V-Tree making a factually correct statement: this region has proven importance; its subdivisions have not. The max-uncle constraint (§3.4) and temporal decay (§3.6, §3.8) organically resolve the situation — children's importance grows, the frozen benchmark weakens, the V-Tree restructures, and the parent sinks past $L$ or out of the top-$K$.
 > 3. **Coordination coverage during transition.** If the parent were immediately ejected from $\mathcal{A}$ upon splitting, the highest-importance region in the system would have _no competitive-level representation_ in the coordination tier (§7) until its children earn entry. Retaining the parent provides the only coordination-tier coverage of that region during the transition. Its tracker is fully active — the multi-scale delivery mechanism (§9.3) feeds it every observation in its subtree — so the slot is not dormant.
 >
-> The cost of this choice is that during the transient, one $K$-slot is occupied by a node whose tracker does the same work an ancestor tracker would do for free. This cost is bounded: it persists only until the V-Tree's competitive dynamics push the frozen entry below the selection threshold, which is proportional to $O(\theta / \text{observation\_rate})$ batches under typical decay. At small $K$ the cost is one displaced contour cell; at large $K$ it is negligible. The organic resolution — without cross-layer intervention — is the preferred design.
+> The cost of this choice is that during the transient, one $K$-slot is occupied by a node whose tracker does the same work an ancestor tracker would do for free. This cost is bounded: it persists only until the V-Tree's competitive dynamics push the frozen entry below the selection threshold, which is proportional to $O(\theta / \text{observation\char95 rate})$ batches under typical decay. At small $K$ the cost is one displaced contour cell; at large $K$ it is negligible. The organic resolution — without cross-layer intervention — is the preferred design.
 
 ### 8.2 The Investment Set · `sec:sentinel:algorithm-investment-set`
 
 The **investment set** closes the competitive targets under spatial tree ancestry:
 
-$$\mathcal{I} = \{\mathrm{root}\} \;\cup\; \mathcal{T} \;\cup\; \bigcup_{v \in \mathcal{T}} \text{Ancestors}(v.\text{node})$$
+$$\mathcal{I} = \lbrace\mathrm{root}\rbrace \mskip 5mu\cup\mskip 5mu \mathcal{T} \mskip 5mu\cup\mskip 5mu \bigcup_{v \in \mathcal{T}} \text{Ancestors}(v.\text{node})$$
 
 where $\text{Ancestors}(g)$ is the set of all materialised G-Tree nodes on the path from $g$ to the G-Tree root, inclusive. Since the G-Tree is fully materialised (§3.1), a target at depth $d$ contributes ancestors at depths $0, 1, \ldots, d - 1$. Every competitive target receives a **complete chain of allocated trackers** from itself to the root.
 
@@ -1124,7 +1134,7 @@ The investment set forms a **Steiner tree** connecting the competitive targets t
 
 $$|\mathcal{I}| \leq 1 + \sum_{i=1}^{K} d_i = 1 + K\bar{D}$$
 
-The bound is attained when the target paths share only the root; further sharing only reduces it. The permanent root remains even when $K=0$, giving one entry. Eligibility requires suffix width $N-d_i \geq 2$, so supported engines satisfy $|\mathcal{I}| \leq 1 + \texttt{analysis\_k}(N-2)$. This counts selected online and warming cell trackers; coordination trackers and an evicted model still held by the background warming worker are separate resource commitments.
+The bound is attained when the target paths share only the root; further sharing only reduces it. The permanent root remains even when $K=0$, giving one entry. Eligibility requires suffix width $N-d_i \geq 2$, so supported engines satisfy $|\mathcal{I}| \leq 1 + \texttt{analysis\char95 k}(N-2)$. This counts selected online and warming cell trackers; coordination trackers and an evicted model still held by the background warming worker are separate resource commitments.
 
 **Example 1 (typical, `depth_create = 3`):**
 
@@ -1218,7 +1228,7 @@ Destruction is **eager** — it occurs within the Step 3 reconciliation that dis
 
 The budget parameter $K$ governs the **competitive target** selection. Ancestor trackers are not counted against $K$.
 
-**Investment set size.** $|\mathcal{I}| \leq 1 + \sum_i d_i \leq 1 + \texttt{analysis\_k}(N-2)$ for supported engines, including the permanent root (§8.2). This counts the current selected cell trackers, online or warming. The reduced Steiner tree suppresses unary intermediates that the implementation retains, so its bound cannot size the full investment set; coordination trackers and an evicted in-flight warming model are separate.
+**Investment set size.** $|\mathcal{I}| \leq 1 + \sum_i d_i \leq 1 + \texttt{analysis\char95 k}(N-2)$ for supported engines, including the permanent root (§8.2). This counts the current selected cell trackers, online or warming. The reduced Steiner tree suppresses unary intermediates that the implementation retains, so its bound cannot size the full investment set; coordination trackers and an evicted in-flight warming model are separate.
 
 **Producing set size.** $|\mathcal{A}^*| \leq |\mathcal{I}|$, with equality in steady state (no warming cells).
 
@@ -1247,7 +1257,7 @@ This is a configuration refinement. The default — same parameters everywhere �
 
 **Internal G-Tree nodes in the competitive targets.** An internal G-Tree node (both children present) receives no observations via normal spatial routing (§3.10) — its importance is frozen from the moment of its second child's creation (§3.7). However, the competitive selection (§8.1) does not filter by G-Tree state: the V-Tree ranking is the sole eligibility criterion. A freshly-split internal node with high historical importance can therefore occupy a competitive target slot.
 
-This is not a defect. The node's tracker is fully active: the multi-scale delivery mechanism (§9.3) feeds it every observation in its subtree, it scores them, and it participates in coordination (§7). Its analysis is identical to what an ancestor tracker would provide — the cost is one $K$-slot that duplicates the ancestor closure's work. The V-Tree's competitive dynamics (§3.4) resolve this organically: children's importance grows from live observations, the frozen benchmark decays under temporal attenuation (§3.8), the max-uncle constraint triggers restructuring, and the parent sinks below the selection threshold. The transient duration is bounded by $O(\theta / \text{observation\_rate})$ batches under typical decay.
+This is not a defect. The node's tracker is fully active: the multi-scale delivery mechanism (§9.3) feeds it every observation in its subtree, it scores them, and it participates in coordination (§7). Its analysis is identical to what an ancestor tracker would provide — the cost is one $K$-slot that duplicates the ancestor closure's work. The V-Tree's competitive dynamics (§3.4) resolve this organically: children's importance grows from live observations, the frozen benchmark decays under temporal attenuation (§3.8), the max-uncle constraint triggers restructuring, and the parent sinks below the selection threshold. The transient duration is bounded by $O(\theta / \text{observation\char95 rate})$ batches under typical decay.
 
 The alternative — filtering by G-Tree state to eject internal nodes immediately — was considered and rejected. It would create cross-layer coupling (the analysis selector inspecting spatial-layer structural state) and would leave the highest-importance region with no competitive-level coordination representation during the transition. See the design note in §8.1.
 
@@ -1338,7 +1348,7 @@ procedure SentinelIngest(Batch):
                           CoordinationReports)
 ```
 
-> **Per-cell batch size.** For each cell $c$ in the producing set $\mathcal{A}^*$, the per-tracker batch size $b$ equals the number of ingestion-batch observations whose spatial routing passes through $c$. At the root, $b = n$; at non-root cells, $b \in \{0, \ldots, n\}$ depends on the spatial distribution of the current batch. Cells with $b = 0$ accumulate no pending observations and are skipped by the `if cell.PendingBatch is empty: continue` guard in Step 4. The effective per-batch work is therefore $\sum_{c \in \mathcal{A}^* :\, b_c > 0} O\!\big(\min(w_c,\, k_c + b_c)^2 \cdot \max(w_c,\, k_c + b_c)\big)$, which may be substantially less than the worst-case bound in §12.7 when observations are spatially concentrated.
+> **Per-cell batch size.** For each cell $c$ in the producing set $\mathcal{A}^*$, the per-tracker batch size $b$ equals the number of ingestion-batch observations whose spatial routing passes through $c$. At the root, $b = n$; at non-root cells, $b \in \lbrace 0, \ldots, n\rbrace$ depends on the spatial distribution of the current batch. Cells with $b = 0$ accumulate no pending observations and are skipped by the `if cell.PendingBatch is empty: continue` guard in Step 4. The effective per-batch work is therefore $\sum_{c \in \mathcal{A}^* :\thinspace b_c > 0} O\negthinspace\big(\min(w_c,\thinspace k_c + b_c)^2 \cdot \max(w_c,\thinspace k_c + b_c)\big)$, which may be substantially less than the worst-case bound in §12.7 when observations are spatially concentrated.
 
 ### 9.2 Step Ordering · `sec:sentinel:algorithm-observation-step-ordering`
 
@@ -1473,7 +1483,7 @@ A newly created tracker has an orthonormal basis (§4.1) and uninitialised basel
 
 Noise injection feeds synthetic uniformly random centred bit vectors through the tracker's standard observation path (§4.2) to **warm the EWMA baselines** so they reflect structureless-noise score distributions rather than uninitialised placeholders.
 
-> _Design note._ Noise injection's primary value is baseline warming, not subspace shaping. Random bit vectors in $\{-0.5, +0.5\}^w$ have no dominant direction — after injection, singular values are roughly equal, similar to the initial state. The subspace acquires meaningful structure only once real observations arrive.
+> _Design note._ Noise injection's primary value is baseline warming, not subspace shaping. Random bit vectors in $\lbrace-0.5, +0.5\rbrace^w$ have no dominant direction — after injection, singular values are roughly equal, similar to the initial state. The subspace acquires meaningful structure only once real observations arrive.
 
 #### 11.1.2 Trigger Events · `sec:sentinel:algorithm-noise-injection-trigger-events`
 
@@ -1491,7 +1501,7 @@ Noise injection fires on every new tracker creation: competitive set entry, ance
 
 The noise schedule determines how many synthetic batches each tracker receives before transitioning to real observations. Two schedule forms are supported:
 
-- **Geometric.** Parameterised by a root count, a per-depth decay factor, and a minimum: $\text{rounds}(d) = \max(\text{minimum}, \; \lfloor\text{root} \times \text{decay}^d + 0.5\rfloor)$
+- **Geometric.** Parameterised by a root count, a per-depth decay factor, and a minimum: $\text{rounds}(d) = \max(\text{minimum}, \mskip 5mu \lfloor\text{root} \times \text{decay}^d + 0.5\rfloor)$
 - **Explicit.** A sequence of per-depth round counts; the last entry repeats for all deeper levels.
 
 The schedule must produce enough rounds for worst-case baseline convergence at each depth (see §11.9 for empirical convergence data; the same schedule parameterises coordination warm-up in §11.7).
@@ -1538,7 +1548,7 @@ Each tracker records:
 
 The noise influence advances once per tracker batch, at the same forgetting cadence as the SVD, latent statistics, and score baselines. Observation counters still advance by the number of rows in the batch:
 
-$$\eta_{t+1} = \begin{cases} \lambda \, \eta_t + (1 - \lambda) & \text{noise batch} \\ \lambda \, \eta_t & \text{real batch} \end{cases}$$
+$$\eta_{t+1} = \begin{cases} \lambda \thinspace \eta_t + (1 - \lambda) & \text{noise batch} \cr \lambda \thinspace \eta_t & \text{real batch} \end{cases}$$
 
 After $k$ real batches: $\eta_k = \lambda^k \eta_0$, independent of batch size. The system reports $\eta$ without interpretation. The host should treat scores from trackers with high $\eta$ (e.g., $> 0.5$) as preliminary.
 
@@ -1551,7 +1561,7 @@ The system has three distinct notions of convergence, operating at different tim
 | Convergence type                                        | Definition                                    | Timescale                                    | Notes                                                                       |
 | ------------------------------------------------------- | --------------------------------------------- | -------------------------------------------- | --------------------------------------------------------------------------- |
 | **$\eta$-convergence** (maturity)                       | $\eta_k = \lambda^k < \epsilon$               | $\lceil\ln\epsilon/\ln\lambda\rceil$ batches | Exact closed-form                                                           |
-| **Trajectory convergence** (EWMA mean)                  | $\|\bar{\mu}_n - \bar{\mu}_\infty\| < \delta$ | Tens to hundreds of rounds                   | With clip-pressure modulation (§6.1.1, §6.4) and cold-start seeding (§11.2) |
+| **Trajectory convergence** (EWMA mean)                  | $\Vert\bar{\mu}_n - \bar{\mu}_\infty\Vert < \delta$ | Tens to hundreds of rounds                   | With clip-pressure modulation (§6.1.1, §6.4) and cold-start seeding (§11.2) |
 | **Distributional stationarity** (baseline distribution) | Windowed-mean comparison $< \epsilon$         | Per-axis; varies by batch size               | Baselines wander even at true steady state                                  |
 
 $\eta$-convergence is a **necessary but not sufficient** indicator of system readiness. EWMA baselines follow the same per-batch decay but their observed convergence also depends on cascaded interactions, clipping policy, batch size, and axis-specific score distributions; $\eta_k = \lambda^k$ measures forgetting cadence rather than distributional stationarity.
@@ -1585,7 +1595,7 @@ Noise injection is performed **outside** the main observation path. New trackers
 
 The warm-up pipeline always works on whichever member of the investment set's warming subset is greatest under the priority key, compared lexicographically:
 
-$$\text{priority}(c) = \big(\text{g.sum}(c.\text{node}),\; -\text{depth}(c.\text{node}),\; -\text{id}(c.\text{node})\big)$$
+$$\text{priority}(c) = \big(\text{g.sum}(c.\text{node}),\mskip 5mu -\text{depth}(c.\text{node}),\mskip 5mu -\text{id}(c.\text{node})\big)$$
 
 where g.sum is the G-Tree node sum (§3.12 property 2) — the node's own accumulation plus all descendant sums — and the two negated components select, among cells of equal g.sum, first the shallowest and then the one with the smallest node identifier. Volume decides every pair whose sums differ; the lower two components exist for the pairs whose sums are equal, and consequence 2 gives the reason each is needed.
 
@@ -1725,8 +1735,8 @@ Per-axis empirical coefficients of variation at steady state (windowed-mean):
 | ---------- | ------------------------- | -------------------- | ----------------- |
 | $G_{\max}$ | Hard spatial node ceiling | Total spatial nodes  | Spatial Layer     |
 | $K$        | Analysis budget           | Competitive trackers | Analysis Selector |
-| $\|\mathcal{I}\|$ | (derived)                 | $\leq 1 + K\bar{D}$ before sharing; dominated by $2K$ in practice (§8.2) | Analysis Selector |
-| $\|\mathcal{A}^\*\|$ | (derived)                 | $\leq \|\mathcal{I}\|$; equals $\|\mathcal{I}\|$ in steady state | Analysis Selector |
+| $\Vert\mathcal{I}\Vert$ | (derived)                 | $\leq 1 + K\bar{D}$ before sharing; dominated by $2K$ in practice (§8.2) | Analysis Selector |
+| $\Vert\mathcal{A}^\ast\Vert$ | (derived)                 | $\leq \Vert\mathcal{I}\Vert$; equals $\Vert\mathcal{I}\Vert$ in steady state | Analysis Selector |
 
 The budget $K$ governs competitive selection; ancestor trackers are not counted against the budget. Total invested tracker count $|\mathcal{I}|$ is bounded by $1 + K\bar{D}$ before sharing (§8.2), where $\bar{D}$ is the average G-Tree depth of competitive targets. Because the competitive mechanism and depth gate keep trees shallow (§3.1), $\bar{D}$ is typically 2–6, and ancestor sharing under concentration brings the practical size close to $2K$. Peak memory is determined by $|\mathcal{I}|$ (including warming trackers); per-batch computation is determined by $|\mathcal{A}^*|$ (online trackers only). Total memory: $G_{\max} \times (\text{per-node size}) + |\mathcal{I}| \times (\text{max per-tracker size})$. Both terms are hard-bounded.
 
@@ -1762,7 +1772,7 @@ An adversary can influence _which_ cells occupy the $K$ competitive slots by gen
 | Novelty                       | $O(bw)$                                                  | Residual norm     |
 | Displacement and surprise     | $O(bk)$                                                  | Latent space      |
 | Coherence                     | $O(bk^2)$                                                | Pairwise products |
-| Streaming SVD                 | $O\!\big(\min(w,\, k{+}b)^2 \cdot \max(w,\, k{+}b)\big)$ | **Dominant**      |
+| Streaming SVD                 | $O\negthinspace\big(\min(w,\thinspace k{+}b)^2 \cdot \max(w,\thinspace k{+}b)\big)$ | **Dominant**      |
 | Second-moment update          | $O(bk^2)$                                                | Upper triangle    |
 | Baselines and drift detection | $O(1)$ per axis                                          |                   |
 
@@ -1772,7 +1782,7 @@ The SVD input $M \in \mathbb{R}^{w \times (k+b)}$ is a thin SVD whose cost depen
 
 **Step 2 (spatial layer).** Per observation: $O(d_{\text{geo}} + h_V)$. Per batch: $O(n(d_{\text{geo}} + h_V))$ plus amortised structural operations.
 
-**Step 4 (per-cell scoring, all online trackers in $\mathcal{A}^*$).** Each tracker's cost depends on its per-tracker batch size $b$, which varies by cell (§2.6 batch-size note). Only trackers with $b > 0$ execute the core loop; the effective cost is $\sum_{c \in \mathcal{A}^* :\, b_c > 0} O\!\big(\min(w_c,\, k_c + b_c)^2 \cdot \max(w_c,\, k_c + b_c)\big)$, dominated by SVD. The worst-case bound, assuming all trackers receive observations, is $O\!\big(|\mathcal{A}^*| \cdot \min(w_{\max},\, k + b_{\max})^2 \cdot \max(w_{\max},\, k + b_{\max})\big)$. In steady state $|\mathcal{A}^*| = |\mathcal{I}| \leq 1 + K\bar{D}$ before sharing (§8.2); under realistic observation distributions with concentration-driven sharing, the effective size approaches $2K$.
+**Step 4 (per-cell scoring, all online trackers in $\mathcal{A}^*$).** Each tracker's cost depends on its per-tracker batch size $b$, which varies by cell (§2.6 batch-size note). Only trackers with $b > 0$ execute the core loop; the effective cost is $\sum_{c \in \mathcal{A}^* :\thinspace b_c > 0} O\negthinspace\big(\min(w_c,\thinspace k_c + b_c)^2 \cdot \max(w_c,\thinspace k_c + b_c)\big)$, dominated by SVD. The worst-case bound, assuming all trackers receive observations, is $O\negthinspace\big(|\mathcal{A}^*| \cdot \min(w_{\max},\thinspace k + b_{\max})^2 \cdot \max(w_{\max},\thinspace k + b_{\max})\big)$. In steady state $|\mathcal{A}^*| = |\mathcal{I}| \leq 1 + K\bar{D}$ before sharing (§8.2); under realistic observation distributions with concentration-driven sharing, the effective size approaches $2K$.
 
 **Ancestor chain cost.** Each observation is processed by every tracker on its ancestor path. The dominant term is the **root tracker**: it has the widest suffix ($w = N$) and sees the full ingestion batch ($b = n$). Its SVD input is $\mathbb{R}^{N \times (k_0 + n)}$. For $N = 128$, $k_0 = 16$, and $n = 64$, this is a $(128, 80)$ matrix — in the tall regime ($w > k + b$), costing $O(128 \times 80^2) \approx 819\text{K}$. At deeper competitive cells the SVD input is in the wide regime ($k + b > w$); for example, a depth-96 cell has $w = 32$, and with $k = 16$, $b = 64$, the $(32, 80)$ matrix costs $O(32^2 \times 80) \approx 82\text{K}$ — not $O(32 \times 80^2) \approx 205\text{K}$. Callers ingesting large batches ($n > N - k$) push even the root into the wide regime.
 
@@ -1793,7 +1803,7 @@ Intermediate ancestor levels use narrower suffixes and see only observations in 
 | $Z$             | $(b, k)$          |
 | $M$ (SVD input) | $(w, k+b)$        |
 
-Typical competitive: $w \in \{32, \ldots, 112\}$, $k \leq 16$, $b \leq 64$. Largest competitive SVD: approximately $(112, 80)$. Note: $b$ here is the per-tracker count of observations routing to the cell (§2.6 batch-size note); at deep competitive cells, $b$ may be substantially smaller than the ingestion batch size $n$.
+Typical competitive: $w \in \lbrace 32, \ldots, 112\rbrace$, $k \leq 16$, $b \leq 64$. Largest competitive SVD: approximately $(112, 80)$. Note: $b$ here is the per-tracker count of observations routing to the cell (§2.6 batch-size note); at deep competitive cells, $b$ may be substantially smaller than the ingestion batch size $n$.
 
 **Root tracker:** $w = N$, $b = n$ (full ingestion batch). SVD input $(N, k + n)$. For $N = 128$, $k = 16$, $n = 64$: $(128, 80)$.
 
@@ -1810,7 +1820,7 @@ The coordination SVD is at most $(4, K + 4)$ — trivial.
 
 With deferred warm-up (§11.6), the per-call cost of the observation algorithm is bounded by:
 
-$$O\!\Big(n(d_{\text{geo}} + h_V) \;+\; |\mathcal{A}^*| \cdot \min(w_{\max},\, k + b)^2 \cdot \max(w_{\max},\, k + b) \;+\; |\mathcal{E}|\log|\mathcal{E}| \;+\; |\mathcal{I}|\log|\mathcal{I}| \;+\; |\mathcal{I}| \cdot w_{\max}\min(w_{\max},\, r_{\max})\Big)$$
+$$O\negthinspace\Big(n(d_{\text{geo}} + h_V) \mskip 5mu+\mskip 5mu |\mathcal{A}^*| \cdot \min(w_{\max},\thinspace k + b)^2 \cdot \max(w_{\max},\thinspace k + b) \mskip 5mu+\mskip 5mu |\mathcal{E}|\log|\mathcal{E}| \mskip 5mu+\mskip 5mu |\mathcal{I}|\log|\mathcal{I}| \mskip 5mu+\mskip 5mu |\mathcal{I}| \cdot w_{\max}\min(w_{\max},\thinspace r_{\max})\Big)$$
 
 on **every** call. (The previous expression $|\mathcal{A}^*| \cdot w_{\max} \cdot (k + b)^2$ is a valid but loose upper bound for the scoring term; the $\min/\max$ form is tight in both the tall-matrix and wide-matrix regimes — see §12.6.) Noise injection contributes zero cost to an observation call: deferred warm-up moves it to the background worker. Cell creation does not — the selection that identifies a new cell and the tracker allocated for it stay on the call, and they are the last three terms. Selection is recomputed after each observation pass, changed or unchanged (§8.1): the eligible set $\mathcal{E}$ is ranked by importance for the top-$K$ cut and closed under ancestry into $\mathcal{I}$ (§8.2), with the entry and exit bookkeeping over both sets absorbed in the $|\mathcal{I}|\log|\mathcal{I}|$ term. The $|\mathcal{E}|\log|\mathcal{E}|$ ranking term is the cost of that recomputation; an implementation maintaining $\mathcal{T}$ incrementally (§8.1) pays for the ranking during rebalancing instead. Allocation gives each cell entering $\mathcal{I}$ a $w \times \text{cap}$ basis and the latent state beside it (§4.1), $\text{cap} = \min(w, r_{\max})$; its multiplier is the number of cells entering on the call — none on a typical call, at most $|\mathcal{I}| \leq 1 + K\bar{D}$ when the selection turns over entirely (§8.2). The call-to-call variance arises from:
 
@@ -2085,10 +2095,10 @@ Available both inline in the batch report (for batch-level completeness) and via
 | ---------------------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Total spatial nodes          | non-negative integer                    | Current materialised G-Tree node count                                                                                                                                                                     |
 | Semi-internal count          | non-negative integer                    | One-child spatial nodes                                                                                                                                                                                    |
-| Active competitive trackers  | non-negative integer                    | $                                                                                                                                                                                                          \| \mathcal{A}                          \| $                                                          |
-| Active ancestor trackers     | non-negative integer                    | $                                                                                                                                                                                                          \| \mathcal{A}^\* \setminus \mathcal{A} \| $                                                          |
+| Active competitive trackers  | non-negative integer                    | $                                                                                                                                                                                                          \Vert \mathcal{A}                          \Vert $                                                          |
+| Active ancestor trackers     | non-negative integer                    | $                                                                                                                                                                                                          \Vert \mathcal{A}^\ast \setminus \mathcal{A} \Vert $                                                          |
 | Active coordination contexts | non-negative integer                    | Currently active coordination contexts (§7.1)                                                                                                                                                              |
-| Investment set size          | non-negative integer                    | $                                                                                                                                                                                                          \| \mathcal{I}                          \| $ — total cells with allocated trackers (online + warming) |
+| Investment set size          | non-negative integer                    | $                                                                                                                                                                                                          \Vert \mathcal{I}                          \Vert $ — total cells with allocated trackers (online + warming) |
 | Warming trackers             | non-negative integer                    | Members of $\mathcal{I}$ currently in the warm-up pipeline (§11.6)                                                                                                                                         |
 | Warming competitive targets  | non-negative integer                    | Competitive targets in $\mathcal{I}$ not yet promoted to $\mathcal{A}$                                                                                                                                     |
 | Lifetime observations        | non-negative integer                    | Total observations processed since system creation                                                                                                                                                         |
@@ -2111,9 +2121,9 @@ Summarises the structural reliability of scoring axes across all active per-cell
 
 | Field                      | Type                          | Description                                                       |
 | -------------------------- | ----------------------------- | ----------------------------------------------------------------- |
-| Investment set size        | non-negative integer          | $                                                                 \| \mathcal{I}    \| $ (competitive targets + ancestors, online + warming) |
-| Producing competitive size | non-negative integer          | $                                                                 \| \mathcal{A}    \| $ (online competitive targets)                        |
-| Producing full size        | non-negative integer          | $                                                                 \| \mathcal{A}^\* \| $ (online investment members)                         |
+| Investment set size        | non-negative integer          | $                                                                 \Vert \mathcal{I}    \Vert $ (competitive targets + ancestors, online + warming) |
+| Producing competitive size | non-negative integer          | $                                                                 \Vert \mathcal{A}    \Vert $ (online competitive targets)                        |
+| Producing full size        | non-negative integer          | $                                                                 \Vert \mathcal{A}^\ast \Vert $ (online investment members)                         |
 | Depth range                | pair of non-negative integers | (minimum depth, maximum depth) across competitive cells           |
 | Importance range           | pair of floats                | (minimum importance, maximum importance) across competitive cells |
 | V-Tree depth range         | pair of non-negative integers | (minimum V-depth, maximum V-depth) across competitive cells       |
@@ -2227,8 +2237,8 @@ The four scoring axes (§5) decompose the observation's relationship to the lear
 
 | Score        | Input                                   | Covariance structure                            |
 | ------------ | --------------------------------------- | ----------------------------------------------- |
-| Novelty      | $\|R_i\|^2 / (w - k)$                   | Residual energy (scalar, orthogonal complement) |
-| Displacement | $\|z_i\|^2 / (k + \|z_i\|^2)$           | Total latent energy (scalar)                    |
+| Novelty      | $\Vert R_i\Vert^2 / (w - k)$                   | Residual energy (scalar, orthogonal complement) |
+| Displacement | $\Vert z_i\Vert^2 / (k + \Vert z_i\Vert^2)$           | Total latent energy (scalar)                    |
 | Surprise     | $(z_j - \mu_j)^2 / \nu_j$ per $j$       | Diagonal of latent covariance                   |
 | Coherence    | $(z_j z_l - \Gamma_{jl})^2$ per $j < l$ | Off-diagonal of latent covariance               |
 
@@ -2241,13 +2251,13 @@ Together they cover the full covariance structure of the latent space without as
 
 ### 15.2 Projection Energy Redundancy · `sec:sentinel:algorithm-scoring-properties-projection-energy-redundancy`
 
-Under the centred binary encoding (§2.3), $\|\mathbf{x}_i\|^2 = w/4$ for every suffix vector (§2.5). By the Pythagorean theorem:
+Under the centred binary encoding (§2.3), $\Vert\mathbf{x}_i\Vert^2 = w/4$ for every suffix vector (§2.5). By the Pythagorean theorem:
 
-$$\|\hat{\mathbf{x}}_i\|^2 + \|R_i\|^2 = \|\mathbf{x}_i\|^2 = w/4$$
+$$\Vert\hat{\mathbf{x}}_i\Vert^2 + \Vert R_i\Vert^2 = \Vert\mathbf{x}_i\Vert^2 = w/4$$
 
-Therefore projection energy $\|\hat{\mathbf{x}}_i\|^2 / k$ is a perfect affine function of novelty $\|R_i\|^2 / (w - k)$:
+Therefore projection energy $\Vert\hat{\mathbf{x}}_i\Vert^2 / k$ is a perfect affine function of novelty $\Vert R_i\Vert^2 / (w - k)$:
 
-$$\frac{\|\hat{\mathbf{x}}_i\|^2}{k} = \frac{w/4 - (w - k) \cdot \text{novelty}_i}{k}$$
+$$\frac{\Vert\hat{\mathbf{x}}_i\Vert^2}{k} = \frac{w/4 - (w - k) \cdot \text{novelty}_i}{k}$$
 
 Pearson correlation $r = -1$. A fifth axis based on projection energy would carry zero independent information and would violate the polarity invariant (§5.1) — low projection energy would indicate anomaly, but the upper-tail filter (§6.1.1) would fail to protect the baseline.
 
@@ -2426,11 +2436,11 @@ The ancestor chain and coordination tier do not merely add constraints — they 
 
 This appendix provides the methodology and extended data behind the convergence times reported in §11.9. These results characterise the interaction between the cold-start mitigations (§11.2–11.4) and the baseline tracking machinery (§6), and inform the noise schedule parameters recommended in §13.5.
 
-**Data currency note.** The convergence times below were measured before the EWMA-mean-centred variance formula ([ADR-S-021](../adr/021-ewma-mean-centred-variance.md)) was implemented. Post-implementation measurements show a modest improvement: worst-case convergence at the production configuration ($\lambda = 0.99$, $b = 16$) improved from 289 to 282 rounds, consistent with the elimination of the original formula's $-6.25\%$ variance bias at $b = 16$. The absolute convergence times reported below remain valid as conservative upper bounds.
+**Data currency note.** The convergence times below were measured before the EWMA-mean-centred variance formula ([ADR-S-021](../adr/021-ewma-mean-centred-variance.md)) was implemented. Post-implementation measurements show a modest improvement: worst-case convergence at the production configuration ($\lambda = 0.99$, $b = 16$) improved from 289 to 282 rounds, consistent with the elimination of the original formula's $-6.25\char37$ variance bias at $b = 16$. The absolute convergence times reported below remain valid as conservative upper bounds.
 
 ### A.1 Methodology · `sec:sentinel:algorithm-empirical-warmup-methodology`
 
-**Setup.** A single subspace tracker at analysis width $w = 96$ and capacity $\text{cap} = 16$ is created, noise-injected according to the configured schedule, and then fed uniformly random centred bit vectors ($\{-0.5, +0.5\}^{96}$, independent and identically distributed) for a sustained observation period. The structureless input ensures that all observed convergence dynamics are properties of the tracker machinery, not of input structure.
+**Setup.** A single subspace tracker at analysis width $w = 96$ and capacity $\text{cap} = 16$ is created, noise-injected according to the configured schedule, and then fed uniformly random centred bit vectors ($\lbrace-0.5, +0.5\rbrace^{96}$, independent and identically distributed) for a sustained observation period. The structureless input ensures that all observed convergence dynamics are properties of the tracker machinery, not of input structure.
 
 **Measurement.** For each scoring axis, the fast EWMA mean $\bar{s}$ is recorded after every batch. A windowed mean over the last 50 batches is computed and compared against a reference value obtained from a long burn-in run (10,000+ batches). Trajectory convergence is declared when the windowed mean enters and remains within a tolerance band (1% relative error for novelty and displacement; 5% for surprise and coherence, reflecting their higher intrinsic variability).
 
@@ -2541,7 +2551,7 @@ These values include a $\sim$13–15% margin above the measured worst-case conve
 | Analysis width ($w$)                      | Number of suffix bits available for statistical analysis at a given cell; $w = N - d$                                                                                            | §2.4           |
 | Ancestor closure                          | The operation that extends the competitive targets to include all spatial ancestors, forming the investment set $\mathcal{I}$                                                    | §8.2           |
 | Baseline                                  | Running mean and variance of a scoring axis, maintained by EWMA, against which z-scores are computed                                                                             | §6.1           |
-| Centred bit vector                        | Representation of a coordinate value as a vector in $\{-0.5, +0.5\}^N$                                                                                                           | §2.3           |
+| Centred bit vector                        | Representation of a coordinate value as a vector in $\lbrace-0.5, +0.5\rbrace^N$                                                                                                           | §2.3           |
 | Coherence                                 | Scoring axis measuring departure of pairwise latent products from their learned second moments                                                                                   | §5.5           |
 | Competitive targets ($\mathcal{T}$)       | The top $K$ V-entries by importance within the depth cutoff; the selection that drives the investment set                                                                        | §8.1           |
 | Constant-norm property                    | The fact that every centred binary suffix vector has squared norm $w/4$                                                                                                          | §2.5           |
@@ -2573,7 +2583,7 @@ These values include a $\sim$13–15% margin above the measured worst-case conve
 | Producing full set ($\mathcal{A}^*$)      | Online members of the investment set; $\mathcal{I} \cap \text{Online}$                                                                                                           | §8.3           |
 | Root tracker                              | The permanent subspace tracker at the G-Tree root ($w = N$), seeing every observation                                                                                            | §8.4           |
 | Slow EWMA                                 | EWMA at decay $\lambda_s > \lambda$ providing a long-memory reference for the drift accumulator                                                                                  | §6.2           |
-| Steiner tree property | The current investment set retains all ancestor paths and the permanent root: $\lVert\mathcal{I}\rVert \leq 1 + \sum_i d_i \leq 1 + \texttt{analysis\_k}(N-2)$ for supported engines. Suppressing unmarked unary intermediates yields at most $2K$ reduced nodes for $K \geq 1$ targets, but those intermediates still require cell trackers. | §8.2, §8.6 |
+| Steiner tree property | The current investment set retains all ancestor paths and the permanent root: $\lVert\mathcal{I}\rVert \leq 1 + \sum_i d_i \leq 1 + \texttt{analysis\char95 k}(N-2)$ for supported engines. Suppressing unmarked unary intermediates yields at most $2K$ reduced nodes for $K \geq 1$ targets, but those intermediates still require cell trackers. | §8.2, §8.6 |
 | Subspace tracker                          | The per-cell statistical model maintaining a low-rank subspace, latent statistics, baselines, and drift accumulators                                                             | §4             |
 | Suffix                                    | The trailing $w = N - d$ bits of an observation's centred bit vector, after the $d$ routing prefix bits are removed                                                              | §2.4           |
 | Surprise                                  | Scoring axis measuring average diagonal Mahalanobis deviation of latent coordinates from their learned means                                                                     | §5.4           |
@@ -2588,13 +2598,13 @@ Reproduced from §2.6 for convenience.
 | Symbol                | Domain                                      | Definition                                                                                    |
 | --------------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | $N$                   | $\mathbb{Z}_{>0}$                           | Domain bit-width; spatial tree height                                                         |
-| $d$                   | $\{0, \ldots, N\}$                          | Spatial tree depth of a cell (prefix length in bits)                                          |
-| $w$                   | $\{0, \ldots, N\}$                          | Analysis width; $w = N - d$ (suffix length)                                                   |
+| $d$                   | $\lbrace 0, \ldots, N\rbrace$                          | Spatial tree depth of a cell (prefix length in bits)                                          |
+| $w$                   | $\lbrace 0, \ldots, N\rbrace$                          | Analysis width; $w = N - d$ (suffix length)                                                   |
 | $n$                   | $\mathbb{Z}_{\geq 0}$                       | Ingestion batch size (coordinate values per `SentinelIngest` call)                            |
 | $b$                   | $\mathbb{Z}_{>0}$                           | Per-tracker batch size (rows of $X$ fed to one tracker in one call; see §2.6 batch-size note) |
 | $b_{\text{noise}}$    | $\mathbb{Z}_{>0}$                           | Noise batch size (synthetic samples per warm-up round; §11.1)                                 |
-| $k$                   | $\{1, \ldots, \text{cap}\}$                 | Current active rank of the learned subspace                                                   |
-| $\text{cap}$          | $\{1, \ldots, \min(w, r_{\max})\}^\dagger$  | Hard ceiling on rank                                                                          |
+| $k$                   | $\lbrace 1, \ldots, \text{cap}\rbrace$                 | Current active rank of the learned subspace                                                   |
+| $\text{cap}$          | $\lbrace 1, \ldots, \min(w, r_{\max})\rbrace^\dagger$  | Hard ceiling on rank                                                                          |
 | $\lambda$             | $(0, 1)$                                    | Forgetting factor                                                                             |
 | $\alpha$              | $(0, 1)$                                    | Learning rate; $\alpha = 1 - \lambda$                                                         |
 | $\varepsilon$         | $\mathbb{R}_{>0}$                           | Numerical stability constant                                                                  |
@@ -2628,6 +2638,6 @@ Reproduced from §2.6 for convenience.
 | $\lambda_{\text{sp}}$ | $[0, \infty)$                               | Spatial decay attenuation factor                                                              |
 | $h_V$                 | $\mathbb{Z}_{\geq 0}$                       | V-Tree height (maximum root-to-leaf path length in the V-Tree)                                |
 
-$^\dagger$ The domain $\{1, \ldots, \min(w, r_{\max})\}$ is non-empty only when $w \geq 1$. Tracker creation requires $w \geq 2$ (§4.1); cells below this threshold are excluded from $\mathcal{I}$.
+$^\dagger$ The domain $\lbrace 1, \ldots, \min(w, r_{\max})\rbrace$ is non-empty only when $w \geq 1$. Tracker creation requires $w \geq 2$ (§4.1); cells below this threshold are excluded from $\mathcal{I}$.
 
 Vectors are row vectors when representing observations and column vectors when representing basis directions. Subscript $i$ indexes samples; subscript $j$ indexes subspace dimensions.

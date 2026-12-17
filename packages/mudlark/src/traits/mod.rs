@@ -10,10 +10,19 @@
 //! coordinate spaces (`C`), intensity types (`V`), and observation
 //! types are compatible with `GvGraph<C, V, N>`.
 //!
-//! Blanket implementations cover all standard integer (`u8`–`u128`)
-//! and float (`f32`, `f64`) primitives — **most users never implement
-//! these traits**, they just pick a concrete type like `u64` and all
-//! capabilities are available immediately.
+//! The declarations below describe the current API. [`NonnegativeOrder`],
+//! [`ExactRealisedAddition`], [`ExactDifference`] and [`BoundedShare`] are available as optional
+//! refinements of existing operations; declaring a property does not change
+//! an operation's base contract. Numerical consistency policy controls
+//! evidence and diagnostics, while sampling uses its own weight capability.
+//! The overlap-provider traits and owning mutation surface remain selected
+//! targets and are not implemented here.
+//!
+//! Built-in unsigned integers and floats implement the operation capabilities
+//! listed here. Optional arithmetic properties are separate assertions with
+//! per-type implementations. Unsigned built-ins assert [`NonnegativeOrder`],
+//! [`ExactRealisedAddition`], [`ExactDifference`] and [`BoundedShare`]; this does not imply that floats
+//! or signed wrappers assert them.
 //!
 //! # Analogy
 //!
@@ -44,7 +53,11 @@
 //! | [`Attenuatable`] | Thermal sensitivity | How a crystal's latent image responds to scaling — regression, intensification, or annihilation |
 //! | [`Weighable`] | Developability measure | Scalar weight projection (`f64`) for proportional sampling |
 //! | [`Proratable`] | Partial-grain densitometry | Fractional subdivision for range-query overlap |
-//! | [`Inspectable`] | Lab densitometer calibration | Diagnostic `f64` projection for logging and invariant checks |
+//! | [`NonnegativeOrder`] | Ordered nonnegative chemistry | Mathematical order and realised comparison laws |
+//! | [`ExactRealisedAddition`] | Exact combination | Represented addition under cancellative mathematical addition |
+//! | [`ExactDifference`] | Exact material difference | Represented subtraction under exact addition |
+//! | [`BoundedShare`] | Bounded portion | Nonamplifying pro-ration and scaling |
+//! | [`Inspectable`] | Lab densitometer calibration | Diagnostic `f64` projection for logging and synthesis |
 //! | [`Observation`] | Photon characteristics (wavelength, energy) | How a single event affects the accumulator |
 //! | [`ScalableObservation`] | Photon attenuation characteristics | How an observation can scale (multiply) the accumulator — cross-type only |
 //! | [`Rng`] | Developer diffusion — thermal Brownian motion | Randomness source for proportional sampling |
@@ -87,10 +100,11 @@
 //!
 //! # Which traits do I need?
 //!
-//! All built-in types (`u8`–`u128`, `f32`, `f64`) implement every
-//! sub-trait, so if you use one of those you get all operations for
-//! free.  For **custom accumulator types**, implement only what you
-//! need:
+//! Built-in unsigned integers and floats implement the operation sub-traits,
+//! so they provide the listed operations. The optional arithmetic properties
+//! are separate assertions; unsigned built-ins declare the two exact laws and
+//! directly implement the nonnegative and bounded-share properties. For
+//! **custom accumulator types**, implement only what you need:
 //!
 //! | I want to…                                       | Required bounds on `V`                    |
 //! |--------------------------------------------------|-------------------------------------------|
@@ -100,7 +114,11 @@
 //! | …plus `range_sum()` / `reconstruct()`            | + [`Proratable`]                          |
 //! | All operations                                   | All four (any built-in type satisfies all) |
 //!
-//! Only [`Rng`] and [`Observation`] are designed for user extension.
+//! [`Rng`], [`Observation`] and the optional arithmetic-property traits
+//! support user extensions. The addition and difference traits are derived
+//! from [`Accumulator`] law associations and cannot be implemented by hand;
+//! [`NonnegativeOrder`] and [`BoundedShare`] remain direct assertions. None
+//! changes the underlying operation contract.
 //!
 //! # Examples
 //!
@@ -172,6 +190,19 @@ pub use coordinate::Coordinate;
 mod accumulator;
 pub use accumulator::Accumulator;
 
+mod laws;
+#[cfg(any(test, feature = "dynamic-contour-tracking"))]
+pub use laws::checked_replacement;
+pub use laws::{
+    AdditionLaw, DifferenceLaw, ExactCancellativeAddition, ExactRepresentedDifference, Unspecified, exact_addition_declared,
+};
+
+pub mod consistency;
+pub use consistency::{ConsistencyPolicy, Exact, IeeeF32, IeeeF64, Opaque, ValueDomain};
+
+mod signed;
+pub use signed::{SignedF32, SignedF64};
+
 mod attenuatable;
 pub use attenuatable::Attenuatable;
 
@@ -180,6 +211,9 @@ pub use weighable::Weighable;
 
 mod proratable;
 pub use proratable::Proratable;
+
+mod properties;
+pub use properties::{BoundedShare, ExactDifference, ExactRealisedAddition, NonnegativeOrder};
 
 mod inspectable;
 pub use inspectable::Inspectable;

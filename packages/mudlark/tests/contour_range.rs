@@ -98,7 +98,7 @@ fn build_multi_plateau_tree() -> GvGraph<u64, u64, 8> {
 fn lattice_endpoints(g: &GvGraph<u64, u64, 8>) -> Vec<BasisEdge<u64>> {
     let plateaus = g.plateaus();
     let mut eps: Vec<BasisEdge<u64>> = plateaus.keys().copied().collect();
-    eps.push(BasisEdge(256u64)); // domain sentinel 2^8
+    eps.push(BasisEdge(torrust_mudlark::Endpoint::Value(256u64))); // domain sentinel 2^8
     eps
 }
 
@@ -137,7 +137,7 @@ fn single_plateau_range() {
         // All basis elements should have tiles within [start, end).
         for b in &cr.basis {
             assert!(
-                b.start >= start.0 && b.end <= end.0,
+                torrust_mudlark::Endpoint::Value(b.start) >= start.0 && b.end <= end.0,
                 "basis element [{}, {}) not within [{}, {})",
                 b.start,
                 b.end,
@@ -159,7 +159,7 @@ fn full_domain_range() {
     let plateaus = g.plateaus();
 
     let start = *plateaus.keys().next().unwrap();
-    let end = BasisEdge(256u64);
+    let end = BasisEdge(torrust_mudlark::Endpoint::Value(256u64));
 
     let cr = g.contour_range(start, end).expect("full domain range is valid");
 
@@ -199,7 +199,7 @@ fn two_plateau_concatenation() {
         let combined = g.contour_range(a, c).unwrap();
 
         // The concatenated range's exact_energy should equal `range_sum(a..c)`.
-        let expected_energy = g.range_sum(a.0..c.0);
+        let expected_energy = g.range_sum(a.0.value().unwrap()..c.0.value().unwrap());
         assert_eq!(
             combined.exact_energy, expected_energy,
             "concatenated range [{}, {}) exact_energy mismatch",
@@ -349,7 +349,7 @@ fn invalid_endpoint_returns_none() {
 
     // A coordinate that is not a plateau basis edge and not the
     // domain sentinel.
-    let non_lattice = BasisEdge(7u64);
+    let non_lattice = BasisEdge(torrust_mudlark::Endpoint::Value(7u64));
 
     assert!(
         !plateaus.contains_key(&non_lattice),
@@ -358,7 +358,8 @@ fn invalid_endpoint_returns_none() {
 
     // Non-lattice start.
     assert!(
-        g.contour_range(non_lattice, BasisEdge(256u64)).is_none(),
+        g.contour_range(non_lattice, BasisEdge(torrust_mudlark::Endpoint::Value(256u64)))
+            .is_none(),
         "non-lattice start should return None",
     );
 
@@ -370,13 +371,15 @@ fn invalid_endpoint_returns_none() {
 
     // Both non-lattice.
     assert!(
-        g.contour_range(non_lattice, BasisEdge(13u64)).is_none(),
+        g.contour_range(non_lattice, BasisEdge(torrust_mudlark::Endpoint::Value(13u64)))
+            .is_none(),
         "both non-lattice should return None",
     );
 
     // contour_range_energy should also return None.
     assert!(
-        g.contour_range_energy(non_lattice, BasisEdge(256u64)).is_none(),
+        g.contour_range_energy(non_lattice, BasisEdge(torrust_mudlark::Endpoint::Value(256u64)))
+            .is_none(),
         "contour_range_energy with non-lattice start should return None",
     );
 }
@@ -407,8 +410,8 @@ fn stale_endpoint_returns_none() {
     // Any old endpoint that is no longer on the lattice should
     // cause `None`.
     for ep in &endpoints_before {
-        if *ep != BasisEdge(256u64) && !g.plateaus().contains_key(ep) {
-            let result = g.contour_range(*ep, BasisEdge(256u64));
+        if *ep != BasisEdge(torrust_mudlark::Endpoint::Value(256u64)) && !g.plateaus().contains_key(ep) {
+            let result = g.contour_range(*ep, BasisEdge(torrust_mudlark::Endpoint::Value(256u64)));
             assert!(result.is_none(), "stale endpoint {} should return None after mutation", ep.0);
         }
     }
@@ -628,7 +631,7 @@ fn energy_exact_gap() {
             let start = endpoints[i];
             let end = endpoints[j];
             let cr = g.contour_range(start, end).unwrap();
-            let rs = g.range_sum(start.0..end.0);
+            let rs = g.range_sum(start.0.value().unwrap()..end.0.value().unwrap());
             assert_eq!(
                 cr.exact_energy, rs,
                 "exact_energy ({}) != range_sum ({}) for [{}, {})",
@@ -691,7 +694,7 @@ fn basis_is_flat_list() {
             // Every element has start < end.
             for b in &cr.basis {
                 assert!(
-                    b.start < b.end,
+                    torrust_mudlark::Endpoint::Value(b.start) < b.end,
                     "basis element has start ({}) >= end ({}) for range [{}, {})",
                     b.start,
                     b.end,
@@ -715,16 +718,20 @@ fn basis_is_flat_list() {
             // Contiguous: each element's end == next element's start.
             for pair in cr.basis.windows(2) {
                 assert_eq!(
-                    pair[0].end, pair[1].start,
+                    pair[0].end,
+                    torrust_mudlark::Endpoint::Value(pair[1].start),
                     "gap in basis tiling: [{}, {}) then [{}, {})",
-                    pair[0].start, pair[0].end, pair[1].start, pair[1].end,
+                    pair[0].start,
+                    pair[0].end,
+                    torrust_mudlark::Endpoint::Value(pair[1].start),
+                    pair[1].end,
                 );
             }
 
             // First element starts at range start, last ends at range end.
             assert_eq!(
                 cr.basis.first().unwrap().start,
-                start.0,
+                start.0.value().unwrap(),
                 "first basis element doesn't start at range start for [{}, {})",
                 start.0,
                 end.0,
@@ -848,11 +855,23 @@ fn select_plateaus_basic() {
     let test_pairs: &[(u64, u64)] = &[(10, 60), (30, 200), (1, 255)];
 
     for &(lo, hi) in test_pairs {
-        if let Some((start, end)) = g.select_plateaus(lo, hi) {
+        if let Some((start, end)) = g.select_plateaus(lo, torrust_mudlark::Endpoint::Value(hi)) {
             // Start ≤ lo (outward snap left).
-            assert!(start.0 <= lo, "select_plateaus({}, {}): start {} > lo", lo, hi, start.0);
+            assert!(
+                start.0 <= torrust_mudlark::Endpoint::Value(lo),
+                "select_plateaus({}, {}): start {} > lo",
+                lo,
+                hi,
+                start.0
+            );
             // End ≥ hi (outward snap right).
-            assert!(end.0 >= hi, "select_plateaus({}, {}): end {} < hi", lo, hi, end.0);
+            assert!(
+                end.0 >= torrust_mudlark::Endpoint::Value(hi),
+                "select_plateaus({}, {}): end {} < hi",
+                lo,
+                hi,
+                end.0
+            );
 
             // Returned endpoints are valid for contour_range().
             let cr = g.contour_range(start, end);
@@ -879,14 +898,17 @@ fn select_plateaus_aligned() {
 
     for i in 0..endpoints.len() {
         for j in (i + 1)..endpoints.len() {
-            let lo = endpoints[i].0;
+            let lo = endpoints[i].0.value().unwrap();
             let hi = endpoints[j].0;
 
             if let Some((start, end)) = g.select_plateaus(lo, hi) {
                 assert_eq!(
-                    start.0, lo,
+                    start.0,
+                    torrust_mudlark::Endpoint::Value(lo),
                     "aligned select_plateaus({}, {}): start {} != lo",
-                    lo, hi, start.0,
+                    lo,
+                    hi,
+                    start.0,
                 );
                 assert_eq!(end.0, hi, "aligned select_plateaus({}, {}): end {} != hi", lo, hi, end.0);
             }
@@ -905,32 +927,32 @@ fn select_plateaus_single_plateau() {
     let endpoints = lattice_endpoints(&g);
 
     for pair in endpoints.windows(2) {
-        let plateau_start = pair[0].0;
-        let plateau_end = pair[1].0;
+        let plateau_start = pair[0].0.value().unwrap();
+        let plateau_end = pair[1].0.value().unwrap();
 
         if plateau_end - plateau_start < 2 {
             continue; // Too narrow to pick a strict interior point.
         }
         let mid = plateau_start + (plateau_end - plateau_start) / 2;
 
-        if let Some((start, end)) = g.select_plateaus(mid, mid + 1) {
+        if let Some((start, end)) = g.select_plateaus(mid, torrust_mudlark::Endpoint::Value(mid + 1)) {
             assert_eq!(
                 start.0,
-                plateau_start,
+                torrust_mudlark::Endpoint::Value(plateau_start),
                 "single-plateau select_plateaus({}, {}): start {} != plateau start {}",
                 mid,
                 mid + 1,
                 start.0,
-                plateau_start,
+                torrust_mudlark::Endpoint::Value(plateau_start),
             );
             assert_eq!(
                 end.0,
-                plateau_end,
+                torrust_mudlark::Endpoint::Value(plateau_end),
                 "single-plateau select_plateaus({}, {}): end {} != plateau end {}",
                 mid,
                 mid + 1,
                 end.0,
-                plateau_end,
+                torrust_mudlark::Endpoint::Value(plateau_end),
             );
         }
     }
@@ -945,15 +967,23 @@ fn select_plateaus_full_domain() {
     let g = build_multi_plateau_tree();
     let endpoints = lattice_endpoints(&g);
 
-    if let Some((start, end)) = g.select_plateaus(0, 256) {
+    if let Some((start, end)) = g.select_plateaus(0, torrust_mudlark::Endpoint::Value(256)) {
         assert_eq!(start.0, endpoints[0].0, "full-domain start mismatch");
-        assert_eq!(end.0, 256, "full-domain end mismatch");
+        assert_eq!(end.0, torrust_mudlark::Endpoint::Value(256), "full-domain end mismatch");
 
         let cr = g.contour_range(start, end).unwrap();
         assert_eq!(cr.energy, g.total_sum(), "full-domain energy mismatch");
     } else {
         panic!("select_plateaus(0, 256) returned None on non-empty tree");
     }
+}
+
+#[test]
+fn select_plateaus_clips_above_max_to_narrow_domain() {
+    let g = build_multi_plateau_tree();
+    let finite = g.select_plateaus(0, torrust_mudlark::Endpoint::Value(256));
+    let extended = g.select_plateaus(0, torrust_mudlark::Endpoint::AboveMax);
+    assert_eq!(extended, finite);
 }
 
 // ── Test 23: select_plateaus_compose ────────────────────────────
@@ -968,7 +998,7 @@ fn select_plateaus_compose() {
     let test_pairs: &[(u64, u64)] = &[(10, 60), (0, 256), (30, 200), (128, 255)];
 
     for &(lo, hi) in test_pairs {
-        if let Some((start, end)) = g.select_plateaus(lo, hi) {
+        if let Some((start, end)) = g.select_plateaus(lo, torrust_mudlark::Endpoint::Value(hi)) {
             let cr = g.contour_range(start, end);
             assert!(
                 cr.is_some(),
@@ -979,8 +1009,18 @@ fn select_plateaus_compose() {
                 end.0,
             );
 
-            assert!(start.0 <= lo, "start {} > lo {}", start.0, lo);
-            assert!(end.0 >= hi, "end {} < hi {}", end.0, hi);
+            assert!(
+                start.0 <= torrust_mudlark::Endpoint::Value(lo),
+                "start {} > lo {}",
+                start.0,
+                torrust_mudlark::Endpoint::Value(lo)
+            );
+            assert!(
+                end.0 >= torrust_mudlark::Endpoint::Value(hi),
+                "end {} < hi {}",
+                end.0,
+                torrust_mudlark::Endpoint::Value(hi)
+            );
 
             let cr = cr.unwrap();
             assert!(!cr.basis.is_empty(), "select_plateaus({lo}, {hi}) produced empty basis");
@@ -1006,7 +1046,7 @@ fn empty_tree_returns_none() {
     assert_eq!(plateaus.len(), 1, "fresh graph should have exactly one plateau");
 
     let first = *plateaus.keys().next().unwrap();
-    let end = BasisEdge(256u64);
+    let end = BasisEdge(torrust_mudlark::Endpoint::Value(256u64));
 
     // Full-domain range on a zero-sum tree should succeed with zero energy.
     let cr = g
@@ -1018,7 +1058,7 @@ fn empty_tree_returns_none() {
     assert_eq!(cr.cross_plateau_energy, 0, "fresh graph cross_plateau_energy should be 0");
 
     // select_plateaus should also work on a fresh graph.
-    if let Some((start, sp_end)) = g.select_plateaus(0, 256) {
+    if let Some((start, sp_end)) = g.select_plateaus(0, torrust_mudlark::Endpoint::Value(256)) {
         let cr2 = g.contour_range(start, sp_end);
         assert!(cr2.is_some(), "select_plateaus round-trip failed on fresh graph");
     }
@@ -1033,14 +1073,26 @@ fn select_plateaus_reversed_returns_none() {
     let g = build_multi_plateau_tree();
 
     // lo == hi → empty interval.
-    assert!(g.select_plateaus(100, 100).is_none(), "lo == hi should return None");
+    assert!(
+        g.select_plateaus(100, torrust_mudlark::Endpoint::Value(100)).is_none(),
+        "lo == hi should return None"
+    );
 
     // lo > hi → reversed interval.
-    assert!(g.select_plateaus(200, 50).is_none(), "lo > hi should return None");
+    assert!(
+        g.select_plateaus(200, torrust_mudlark::Endpoint::Value(50)).is_none(),
+        "lo > hi should return None"
+    );
 
     // Zero-width at domain boundary.
-    assert!(g.select_plateaus(0, 0).is_none(), "lo == hi == 0 should return None");
-    assert!(g.select_plateaus(256, 256).is_none(), "lo == hi == 256 should return None");
+    assert!(
+        g.select_plateaus(0, torrust_mudlark::Endpoint::Value(0)).is_none(),
+        "lo == hi == 0 should return None"
+    );
+    assert!(
+        g.select_plateaus(256, torrust_mudlark::Endpoint::Value(256)).is_none(),
+        "lo == hi == 256 should return None"
+    );
 }
 
 // ── Test 26: plateau_count_matches_lattice ──────────────────────
@@ -1087,7 +1139,7 @@ fn diverse_topology_invariants() {
 
     let plateaus = g.plateaus();
     let mut eps: Vec<BasisEdge<u64>> = plateaus.keys().copied().collect();
-    eps.push(BasisEdge(256u64));
+    eps.push(BasisEdge(torrust_mudlark::Endpoint::Value(256u64)));
 
     for i in 0..eps.len() {
         for j in (i + 1)..eps.len() {
@@ -1100,7 +1152,7 @@ fn diverse_topology_invariants() {
             assert_eq!(cr.energy, sum, "diverse: energy mismatch for [{}, {})", start.0, end.0);
 
             // §CR.13: exact_energy == range_sum
-            let rs = g.range_sum(start.0..end.0);
+            let rs = g.range_sum(start.0.value().unwrap()..end.0.value().unwrap());
             assert_eq!(
                 cr.exact_energy, rs,
                 "diverse: exact_energy mismatch for [{}, {})",
@@ -1120,11 +1172,15 @@ fn diverse_topology_invariants() {
             // Structural: basis sorted, contiguous.
             for pair in cr.basis.windows(2) {
                 assert!(pair[0].start < pair[1].start, "diverse: basis not sorted");
-                assert_eq!(pair[0].end, pair[1].start, "diverse: gap in basis tiling");
+                assert_eq!(
+                    pair[0].end,
+                    torrust_mudlark::Endpoint::Value(pair[1].start),
+                    "diverse: gap in basis tiling"
+                );
             }
 
             // Boundary alignment.
-            assert_eq!(cr.basis.first().unwrap().start, start.0);
+            assert_eq!(cr.basis.first().unwrap().start, start.0.value().unwrap());
             assert_eq!(cr.basis.last().unwrap().end, end.0);
 
             // plateau_energy ≤ energy.

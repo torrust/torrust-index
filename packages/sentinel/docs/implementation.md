@@ -193,9 +193,9 @@ All four axes satisfy the polarity invariant: **higher = more anomalous** (§ALG
 
 | Axis         | Formula                              | Bounds        | Specification |
 | ------------ | ------------------------------------ | ------------- | ------------- |
-| Novelty      | $\|r\|^2 / (d - k)$                  | $[0, \infty)$ | §ALGO S-5.2   |
-| Displacement | $\|z\|^2 / (k + \|z\|^2)$            | $[0, 1)$      | §ALGO S-5.3   |
-| Surprise     | diagonal Mahalanobis $/\, k$         | $[0, \infty)$ | §ALGO S-5.4   |
+| Novelty      | $\Vert r\Vert^2 / (d - k)$                  | $[0, \infty)$ | §ALGO S-5.2   |
+| Displacement | $\Vert z\Vert^2 / (k + \Vert z\Vert^2)$            | $[0, 1)$      | §ALGO S-5.3   |
+| Surprise     | diagonal Mahalanobis $/\thinspace k$         | $[0, \infty)$ | §ALGO S-5.4   |
 | Coherence    | pairwise cross-correlation deviation | $[0, \infty)$ | §ALGO S-5.5   |
 
 Each raw score is transformed into a z-score via:

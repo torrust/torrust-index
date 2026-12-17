@@ -158,7 +158,7 @@ fn two_sibling_cells_fire_parent_context() {
     );
     for cr in &report.coordination_reports {
         assert!(cr.cells_reporting >= 2, "coordination needs ≥ 2 cells");
-        assert!(cr.start < cr.end, "start should be < end");
+        assert!(cr.end.contains_from(cr.start, cr.start), "start should be < end");
     }
     assert_invariants(&s, &report);
 }
@@ -694,7 +694,10 @@ fn per_member_scores_present_when_enabled() {
             assert!(ms.displacement.is_finite());
             assert!(ms.surprise.is_finite());
             assert!(ms.coherence.is_finite());
-            assert!(ms.cell_start < ms.cell_end, "member cell interval must be non-empty");
+            assert!(
+                ms.cell_end.contains_from(ms.cell_start, ms.cell_start),
+                "member cell interval must be non-empty"
+            );
         }
     }
     assert_invariants(&s, &report);

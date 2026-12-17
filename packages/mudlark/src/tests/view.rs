@@ -77,29 +77,29 @@ use crate::{Cell, Node, Span};
 fn span_width_u64() {
     let s = Span::<u64, u64> {
         start: 4,
-        end: 8,
+        end: crate::Endpoint::Value(8),
         intensity: 100,
         depth: 2,
     };
-    assert_eq!(s.width(), 4);
+    assert_eq!(s.width(), crate::Extent::Value(4));
 }
 
 #[test]
 fn span_width_f64() {
     let s = Span::<f64, f64> {
         start: 0.0,
-        end: 16.0,
+        end: crate::Endpoint::Value(16.0),
         intensity: 3.5,
         depth: 0,
     };
-    assert!((s.width() - 16.0).abs() < f64::EPSILON);
+    assert!((s.width().to_f64() - 16.0).abs() < f64::EPSILON);
 }
 
 #[test]
 fn span_copy_semantics() {
     let a = Span::<u64, u64> {
         start: 0,
-        end: 4,
+        end: crate::Endpoint::Value(4),
         intensity: 10,
         depth: 1,
     };
@@ -113,13 +113,13 @@ fn span_copy_semantics() {
 fn cell_to_span() {
     let cell = Cell::<u64, u64> {
         start: 2,
-        end: 4,
+        end: crate::Endpoint::Value(4),
         intensity: 50,
         depth: 3,
     };
     let span = cell.to_span();
     assert_eq!(span.start, 2);
-    assert_eq!(span.end, 4);
+    assert_eq!(span.end, crate::Endpoint::Value(4));
     assert_eq!(span.intensity, 50);
     assert_eq!(span.depth, 3);
 }
@@ -128,13 +128,13 @@ fn cell_to_span() {
 fn cell_to_span_f64() {
     let cell = Cell::<f64, f64> {
         start: 1.5,
-        end: 3.0,
+        end: crate::Endpoint::Value(3.0),
         intensity: 7.25,
         depth: 2,
     };
     let span = cell.to_span();
     assert!((span.start - 1.5).abs() < f64::EPSILON);
-    assert!((span.end - 3.0).abs() < f64::EPSILON);
+    assert!((span.end.value().expect("finite end") - 3.0).abs() < f64::EPSILON);
     assert!((span.intensity - 7.25).abs() < f64::EPSILON);
     assert_eq!(span.depth, 2);
 }
@@ -143,19 +143,19 @@ fn cell_to_span_f64() {
 fn cell_width() {
     let cell = Cell::<u64, u64> {
         start: 0,
-        end: 8,
+        end: crate::Endpoint::Value(8),
         intensity: 1,
         depth: 1,
     };
-    assert_eq!(cell.width(), 8);
+    assert_eq!(cell.width(), crate::Extent::Value(8));
 }
 
 #[test]
 fn cell_is_final_true() {
-    // Width-1 integer cell at any depth → final.
+    // A unit cell at the configured final depth is final.
     let cell = Cell::<u64, u64> {
         start: 5,
-        end: 6,
+        end: crate::Endpoint::Value(6),
         intensity: 10,
         depth: 4,
     };
@@ -166,7 +166,7 @@ fn cell_is_final_true() {
 fn cell_is_final_false() {
     let cell = Cell::<u64, u64> {
         start: 4,
-        end: 8,
+        end: crate::Endpoint::Value(8),
         intensity: 10,
         depth: 2,
     };
@@ -177,7 +177,7 @@ fn cell_is_final_false() {
 fn cell_is_final_f64() {
     let cell = Cell::<f64, f64> {
         start: 0.0,
-        end: 1.0,
+        end: crate::Endpoint::Value(1.0),
         intensity: 1.0,
         depth: 8,
     };
@@ -191,7 +191,7 @@ fn cell_is_final_f64() {
 fn cell_copy_semantics() {
     let a = Cell::<u64, u64> {
         start: 0,
-        end: 1,
+        end: crate::Endpoint::Value(1),
         intensity: 42,
         depth: 5,
     };
@@ -205,7 +205,7 @@ fn cell_copy_semantics() {
 fn node_terminal_to_cell() {
     let node = Node::<u64, u64> {
         start: 0,
-        end: 4,
+        end: crate::Endpoint::Value(4),
         own: 10,
         sum: 10,
         depth: 2,
@@ -215,7 +215,7 @@ fn node_terminal_to_cell() {
     };
     let cell = node.to_cell().expect("terminal → Some(Cell)");
     assert_eq!(cell.start, 0);
-    assert_eq!(cell.end, 4);
+    assert_eq!(cell.end, crate::Endpoint::Value(4));
     assert_eq!(cell.intensity, 10);
     assert_eq!(cell.depth, 2);
 }
@@ -224,7 +224,7 @@ fn node_terminal_to_cell() {
 fn node_internal_to_cell_none() {
     let node = Node::<u64, u64> {
         start: 0,
-        end: 8,
+        end: crate::Endpoint::Value(8),
         own: 5,
         sum: 25,
         depth: 1,
@@ -239,7 +239,7 @@ fn node_internal_to_cell_none() {
 fn node_semi_internal_to_cell_none() {
     let node = Node::<u64, u64> {
         start: 0,
-        end: 8,
+        end: crate::Endpoint::Value(8),
         own: 5,
         sum: 15,
         depth: 1,
@@ -254,7 +254,7 @@ fn node_semi_internal_to_cell_none() {
 fn node_is_terminal() {
     let terminal = Node::<u64, u64> {
         start: 0,
-        end: 1,
+        end: crate::Endpoint::Value(1),
         own: 1,
         sum: 1,
         depth: 3,
@@ -266,7 +266,7 @@ fn node_is_terminal() {
 
     let internal = Node::<u64, u64> {
         start: 0,
-        end: 4,
+        end: crate::Endpoint::Value(4),
         own: 1,
         sum: 10,
         depth: 1,
@@ -281,7 +281,7 @@ fn node_is_terminal() {
 fn node_is_root_true() {
     let node = Node::<u64, u64> {
         start: 0,
-        end: 256,
+        end: crate::Endpoint::Value(256),
         own: 10,
         sum: 100,
         depth: 0,
@@ -296,7 +296,7 @@ fn node_is_root_true() {
 fn node_is_root_false() {
     let node = Node::<u64, u64> {
         start: 0,
-        end: 128,
+        end: crate::Endpoint::Value(128),
         own: 5,
         sum: 50,
         depth: 1,
@@ -311,7 +311,7 @@ fn node_is_root_false() {
 fn node_to_span_uses_sum() {
     let node = Node::<u64, u64> {
         start: 0,
-        end: 16,
+        end: crate::Endpoint::Value(16),
         own: 3,
         sum: 42,
         depth: 0,
@@ -327,7 +327,7 @@ fn node_to_span_uses_sum() {
 fn node_width() {
     let node = Node::<u64, u64> {
         start: 8,
-        end: 16,
+        end: crate::Endpoint::Value(16),
         own: 0,
         sum: 0,
         depth: 1,
@@ -335,14 +335,14 @@ fn node_width() {
         gnode_id: GNodeId::from_parts(0, 0),
         parent: None,
     };
-    assert_eq!(node.width(), 8);
+    assert_eq!(node.width(), crate::Extent::Value(8));
 }
 
 #[test]
 fn node_copy_semantics() {
     let a = Node::<u64, u64> {
         start: 0,
-        end: 8,
+        end: crate::Endpoint::Value(8),
         own: 5,
         sum: 20,
         depth: 1,
@@ -358,7 +358,7 @@ fn node_copy_semantics() {
 fn node_f64_types() {
     let node = Node::<f64, f64> {
         start: 0.0,
-        end: 8.0,
+        end: crate::Endpoint::Value(8.0),
         own: 1.5,
         sum: 4.5,
         depth: 1,
@@ -366,7 +366,7 @@ fn node_f64_types() {
         gnode_id: GNodeId::from_parts(0, 0),
         parent: None,
     };
-    assert!((node.width() - 8.0).abs() < f64::EPSILON);
+    assert!((node.width().to_f64() - 8.0).abs() < f64::EPSILON);
     assert!(node.to_cell().is_none());
     let span = node.to_span();
     assert!((span.intensity - 4.5).abs() < f64::EPSILON);
@@ -378,7 +378,7 @@ fn node_f64_types() {
 fn node_refinement_internal() {
     let node = Node::<u64, u64> {
         start: 0,
-        end: 8,
+        end: crate::Endpoint::Value(8),
         own: 5,
         sum: 25,
         depth: 1,
@@ -393,7 +393,7 @@ fn node_refinement_internal() {
 fn node_refinement_terminal_is_zero() {
     let node = Node::<u64, u64> {
         start: 0,
-        end: 4,
+        end: crate::Endpoint::Value(4),
         own: 10,
         sum: 10,
         depth: 2,
@@ -408,7 +408,7 @@ fn node_refinement_terminal_is_zero() {
 fn node_refinement_f64() {
     let node = Node::<f64, f64> {
         start: 0.0,
-        end: 8.0,
+        end: crate::Endpoint::Value(8.0),
         own: 1.5,
         sum: 4.5,
         depth: 1,
@@ -426,9 +426,9 @@ fn get_returns_valid_cell() {
     let g = GraphCreator::default_u64().hotspot(42, 10, 6).spread(256, 1, 20).build::<8>();
 
     let cell = g.get(42);
-    assert!(cell.start <= 42 && 42 < cell.end);
+    assert!(cell.end.contains_from(cell.start, 42));
     assert!(cell.intensity > 0);
-    assert!(cell.width() > 0);
+    assert!(cell.width().to_f64() > 0.0);
 
     // to_span preserves all fields.
     let span = cell.to_span();
@@ -458,7 +458,7 @@ fn layers_terminals_have_zero_refinement() {
             assert_eq!(
                 node.refinement(),
                 0,
-                "terminal at [{}, {}) depth {} should have zero refinement",
+                "terminal at [{}, {:?}) depth {} should have zero refinement",
                 node.start,
                 node.end,
                 node.depth,

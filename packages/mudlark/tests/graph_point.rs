@@ -105,7 +105,7 @@ fn get_single_node_returns_root() {
     let g: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
     let cell = g.get(0u64);
     assert_eq!(cell.start, 0);
-    assert_eq!(cell.end, 256); // 2^8
+    assert_eq!(cell.end, torrust_mudlark::Endpoint::Value(256)); // 2^8
     assert_eq!(cell.intensity, 0);
     assert_eq!(cell.depth, 0);
 }
@@ -117,7 +117,7 @@ fn get_single_node_any_coord() {
     for &c in &[0u64, 42, 128, 255] {
         let cell = g.get(c);
         assert_eq!(cell.start, 0);
-        assert_eq!(cell.end, 256);
+        assert_eq!(cell.end, torrust_mudlark::Endpoint::Value(256));
         assert_eq!(cell.intensity, 0);
         assert_eq!(cell.depth, 0);
     }
@@ -131,7 +131,7 @@ fn get_after_observe_returns_receiver() {
     let g = run::<u64, u64, 8>(no_split_config(), &plan);
     assert_invariants(&g);
     let cell = g.get(42u64);
-    assert!(cell.start <= 42 && 42 < cell.end);
+    assert!(cell.end.contains_from(cell.start, 42));
     assert_eq!(cell.intensity, 10);
 }
 
@@ -155,10 +155,13 @@ fn get_after_split_returns_child() {
     assert!(g.node_count() > 1);
     let left_cell = g.get(10u64);
     let right_cell = g.get(200u64);
-    assert!(left_cell.start <= 10 && 10 < left_cell.end);
-    assert!(right_cell.start <= 200 && 200 < right_cell.end);
+    assert!(left_cell.end.contains_from(left_cell.start, 10));
+    assert!(right_cell.end.contains_from(right_cell.start, 200));
     // They should be in different cells.
-    assert!(left_cell.end <= right_cell.start || right_cell.end <= left_cell.start);
+    assert!(
+        left_cell.end <= torrust_mudlark::Endpoint::Value(right_cell.start)
+            || right_cell.end <= torrust_mudlark::Endpoint::Value(left_cell.start)
+    );
 }
 
 #[test]
@@ -168,9 +171,9 @@ fn get_deep_tree_narrows_interval() {
     let g = run_checked::<u64, u64, 8>(low_threshold_config(), &plan, 20);
     let cell = g.get(42u64);
     // Cell must still contain the coordinate…
-    assert!(cell.start <= 42 && 42 < cell.end);
+    assert!(cell.end.contains_from(cell.start, 42));
     // …but should be narrower than the full domain.
-    assert!(cell.end - cell.start < 256);
+    assert!(cell.width().value().unwrap() < 256);
     assert!(cell.depth > 0);
 }
 
@@ -182,8 +185,8 @@ fn get_range_tree_preset() {
     for &coord in &[32u64, 96, 200] {
         let cell = g.get(coord);
         assert!(
-            cell.start <= coord && coord < cell.end,
-            "cell [{}, {}) does not contain {coord}",
+            cell.end.contains_from(cell.start, coord),
+            "cell [{}, {:?}) does not contain {coord}",
             cell.start,
             cell.end
         );
@@ -196,7 +199,7 @@ fn get_domain_midpoint_routes_correctly() {
     let plan = Plan::new().observe_n(10u64, 1u64, 6).observe_n(200u64, 1u64, 6);
     let g = run_checked::<u64, u64, 8>(default_config(), &plan, 1);
     let cell = g.get(128u64);
-    assert!(cell.start <= 128 && 128 < cell.end);
+    assert!(cell.end.contains_from(cell.start, 128));
 }
 
 // ── Boundary / clamping ─────────────────────────────────────────
@@ -217,7 +220,7 @@ fn get_domain_boundary_max_minus_one() {
     let g = run::<u64, u64, 8>(no_split_config(), &plan);
     assert_invariants(&g);
     let cell = g.get(255u64);
-    assert!(cell.start <= 255 && 255 < cell.end);
+    assert!(cell.end.contains_from(cell.start, 255));
     assert!(cell.intensity >= 10);
 }
 
@@ -229,7 +232,7 @@ fn get_out_of_domain_high_clamps() {
     assert_invariants(&g);
     // 256 is out of domain [0, 256). Should clamp and return a valid cell.
     let cell = g.get(256u64);
-    assert!(cell.start < cell.end);
+    assert!(torrust_mudlark::Endpoint::Value(cell.start) < cell.end);
     // Should be same as getting the rightmost valid coordinate.
     let cell_max = g.get(255u64);
     assert_eq!(cell.start, cell_max.start);
@@ -249,6 +252,18 @@ fn get_out_of_domain_low_clamps_f64() {
         assert_eq!(cell_neg.start, cell_zero.start);
         assert_eq!(cell_neg.end, cell_zero.end);
     }
+}
+
+#[test]
+fn get_out_of_domain_high_clamps_f64() {
+    let plan = Plan::new().observe(15.0_f64, 10.0_f64);
+    let g = run::<f64, f64, 4>(f64_default_config(), &plan);
+    assert_invariants(&g);
+    let excluded_high = g.get(16.0_f64);
+    let rightmost = g.get(15.0_f64);
+    assert_eq!(excluded_high.start, rightmost.start);
+    assert_eq!(excluded_high.end, rightmost.end);
+    assert!(!excluded_high.end.contains_from(excluded_high.start, 16.0));
 }
 
 #[test]
@@ -272,7 +287,7 @@ fn get_consistent_with_sample() {
         // interval contains that start.
         let cell = g.get(sampled.start);
         assert!(cell.start <= sampled.start);
-        assert!(sampled.start < cell.end);
+        assert!(cell.end.contains_from(cell.start, sampled.start));
     }
 }
 
@@ -287,8 +302,8 @@ fn get_cell_contains_queried_coordinate() {
     for coord in (0u64..256).step_by(7) {
         let cell = g.get(coord);
         assert!(
-            cell.start <= coord && coord < cell.end,
-            "cell [{}, {}) does not contain {coord}",
+            cell.end.contains_from(cell.start, coord),
+            "cell [{}, {:?}) does not contain {coord}",
             cell.start,
             cell.end
         );
@@ -302,10 +317,10 @@ fn get_cell_interval_is_dyadic() {
     let g = run_checked::<u64, u64, 8>(default_config(), &plan, 25);
     for coord in (0u64..256).step_by(13) {
         let cell = g.get(coord);
-        let width = cell.end - cell.start;
+        let width = cell.width().value().unwrap();
         assert!(
             width.is_power_of_two(),
-            "cell [{}, {}) has non-power-of-2 width {width}",
+            "cell [{}, {:?}) has non-power-of-2 width {width}",
             cell.start,
             cell.end
         );
@@ -313,7 +328,7 @@ fn get_cell_interval_is_dyadic() {
         assert_eq!(
             cell.start % width,
             0,
-            "cell [{}, {}) is not aligned to width {width}",
+            "cell [{}, {:?}) is not aligned to width {width}",
             cell.start,
             cell.end
         );
@@ -336,7 +351,7 @@ fn get_after_eviction() {
 
     // get() should still work and return a valid cell.
     let cell = g.get(deep_coord);
-    assert!(cell.start <= deep_coord && deep_coord < cell.end);
+    assert!(cell.end.contains_from(cell.start, deep_coord));
 }
 
 // ── Type coverage ───────────────────────────────────────────────
@@ -352,7 +367,7 @@ fn get_u32_coordinates() {
         bounded_eviction: true,
     });
     let cell = g.get(42u32);
-    assert!(cell.start <= 42 && 42 < cell.end);
+    assert!(cell.end.contains_from(cell.start, 42));
     assert_eq!(cell.depth, 0);
 }
 
@@ -362,5 +377,5 @@ fn get_f64_coordinates() {
     let g = run::<f64, f64, 4>(f64_default_config(), &plan);
     assert_invariants(&g);
     let cell = g.get(2.5_f64);
-    assert!(cell.start <= 2.5 && 2.5 < cell.end);
+    assert!(cell.end.contains_from(cell.start, 2.5));
 }

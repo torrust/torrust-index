@@ -72,8 +72,8 @@ See §ALGO S-1.4–1.5 for the full architecture specification.
 pub type Sentinel128 = SpectralSentinel<u128, u64, 128>;
 pub type Sentinel64 = SpectralSentinel<u64, u64, 64>;
 
-// Re-exported from mudlark for decay_subtree() handles.
-pub use torrust_mudlark::GNodeId;
+// Re-exported from mudlark for decay_subtree() handles and report boundaries.
+pub use torrust_mudlark::{Endpoint, GNodeId};
 
 // Modules are crate-private.
 pub(crate) mod analysis_set;
@@ -167,7 +167,7 @@ Statistics for a single analysis cell after processing one batch.
 pub struct CellReport<C: Copy + Debug> {
     pub gnode_id: GNodeId,
     pub start: C,
-    pub end: C,
+    pub end: Endpoint<C>,
     pub depth: u32,
     pub analysis_width: usize,
     pub is_competitive: bool,
@@ -185,7 +185,7 @@ pub struct CellReport<C: Copy + Debug> {
 | Field               | Content                                              |
 | ------------------- | ---------------------------------------------------- |
 | `gnode_id`          | Arena handle of the backing G-node                   |
-| `start`, `end`      | Dyadic interval `[start, end)`; `end` belongs to the cell only when it is the domain's last value, which is the case for a coordinate type that cannot represent `2^N` at its full width and so names its domain maximum as the bound. A type that can represent `2^N` excludes `end` at every width |
+| `start`, `end`      | Dyadic interval `[start, end)` with tagged exclusive `Endpoint<C>` end. `AboveMax` is the finite boundary above an unsigned maximum, so `MAX` belongs to the rightmost full-width cell; `Value(MAX)` excludes it. |
 | `depth`             | G-tree depth of this cell                            |
 | `analysis_width`    | Suffix width: `N - depth`                            |
 | `is_competitive`    | `true` if competitively selected                     |
@@ -210,7 +210,7 @@ The coordination tracker operates at $w = 4$, consuming running-mean-centred cel
 pub struct CoordinationReport<C: Copy + Debug> {
     pub gnode_id: GNodeId,
     pub start: C,
-    pub end: C,
+    pub end: Endpoint<C>,
     pub depth: u32,
     pub cells_reporting: usize,
     pub rank: usize,
@@ -480,7 +480,7 @@ Detailed snapshot of a cell's tracker state. Returned by `SpectralSentinel::insp
 pub struct CellInspection<C: Copy + Debug> {
     pub gnode_id: GNodeId,
     pub start: C,
-    pub end: C,
+    pub end: Endpoint<C>,
     pub depth: u32,
     pub analysis_width: usize,
     pub is_competitive: bool,
@@ -623,17 +623,17 @@ where
 | ------------------------- | ------------- | --------------------- | ------------------------------------------- |
 | `new`                     | Construction  | $O(w)$ noise          | Validated config → warmed root tracker      |
 | `ingest`                  | Observation   | $O(n × \text{cells})$ | Batch processing, returns `BatchReport`     |
-| `decay`                   | Temporal      | $O(\|G\|)$            | Global importance attenuation               |
-| `decay_subtree`           | Temporal      | $O(\|G_{sub}\|)$      | Subtree importance attenuation              |
+| `decay`                   | Temporal      | $O(\Vert G\Vert)$            | Global importance attenuation               |
+| `decay_subtree`           | Temporal      | $O(\Vert G_{sub}\Vert)$      | Subtree importance attenuation              |
 | `reset`                   | Lifecycle     | $O(w)$                | Re-initialise to fresh state                |
-| `health`                  | Diagnostic    | $O(\|cells\|)$        | Operational health snapshot                 |
+| `health`                  | Diagnostic    | $O(\Vert cells\Vert)$        | Operational health snapshot                 |
 | `config`                  | Accessor      | $O(1)$                | Read-only config reference                  |
 | `graph`                   | Accessor      | $O(1)$                | Read-only G-V Graph reference               |
 | `analysis_set`            | Accessor      | $O(1)$                | Current analysis set                        |
 | `cells_tracked`           | Accessor      | $O(1)$                | Number of active trackers                   |
 | `lifetime_observations`   | Accessor      | $O(1)$                | Total real observations                     |
 | `degenerate_cells_skipped`| Accessor      | $O(1)$                | Cells excluded for width < 2                |
-| `cell_gnodes`             | Accessor      | $O(\|cells\|)$        | List all tracked cell handles               |
+| `cell_gnodes`             | Accessor      | $O(\Vert cells\Vert)$        | List all tracked cell handles               |
 | `inspect_cell`            | Diagnostic    | $O(1)$                | Detailed cell state snapshot                |
 
 #### `new(config: SentinelConfig<V>) -> Result<Self, ConfigErrors>` · `sec:sentinel:api-spectral-sentinel-new`
@@ -696,7 +696,7 @@ pub struct AnalysisEntry<C: Coordinate, V: Accumulator> {
     pub v_depth: usize,
     pub importance: V,
     pub start: C,
-    pub end: C,
+    pub end: Endpoint<C>,
     pub is_competitive: bool,
 }
 ```

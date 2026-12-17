@@ -39,6 +39,8 @@
 //! |------|-------|
 //! | [`observe_routes_after_split`] | second observation routes to correct child |
 //! | [`observe_propagates_g_sums_correctly`] | g-sums propagate up through left and right children |
+//! | [`observe_refuses_unrepresentable_whole_total_before_write`] | a fitting receiver cannot overflow an unaffected sibling's fold |
+//! | [`bulk_total_refusal_interrupts_after_committed_prefix`] | a later preflight refusal preserves the outer interruption boundary |
 //!
 //! ## Split triggers
 //!
@@ -104,8 +106,8 @@ fn observe_accumulates_own() {
     g.observe(5u64, 7u64);
 
     let root = g.gnodes.get(g.g_root.index());
-    assert_eq!(root.own, 7);
-    assert_eq!(root.sum, 7);
+    assert_eq!(root.own_value(), 7);
+    assert_eq!(root.sum_value(), 7);
     crate::invariants::assert_invariants(&g);
 }
 
@@ -116,7 +118,7 @@ fn observe_updates_v_entry_intensity() {
 
     let entry_id = g.gnodes.get(g.g_root.index()).entry.unwrap();
     let v = g.vnodes.get(entry_id.index());
-    assert_eq!(v.intensity, 7);
+    assert_eq!(v.intensity_value(), 7);
     crate::invariants::assert_invariants(&g);
 }
 
@@ -127,11 +129,11 @@ fn observe_accumulates_additively() {
     g.observe(5u64, 4u64);
 
     let root = g.gnodes.get(g.g_root.index());
-    assert_eq!(root.own, 7);
-    assert_eq!(root.sum, 7);
+    assert_eq!(root.own_value(), 7);
+    assert_eq!(root.sum_value(), 7);
 
     let entry_id = root.entry.unwrap();
-    assert_eq!(g.vnodes.get(entry_id.index()).intensity, 7);
+    assert_eq!(g.vnodes.get(entry_id.index()).intensity_value(), 7);
     crate::invariants::assert_invariants(&g);
 }
 
@@ -143,8 +145,8 @@ fn observe_accumulates_distinct_coordinates() {
 
     // Both observations land in the root (no split).
     let root = g.gnodes.get(g.g_root.index());
-    assert_eq!(root.own, 13);
-    assert_eq!(root.sum, 13);
+    assert_eq!(root.own_value(), 13);
+    assert_eq!(root.sum_value(), 13);
     assert_eq!(g.total_sum(), 13);
     assert_eq!(g.node_count(), 1);
     crate::invariants::assert_invariants(&g);
@@ -162,9 +164,9 @@ fn observe_routes_after_split() {
 
     let root = g.gnodes.get(g.g_root.index());
     let left = g.gnodes.get(root.left.unwrap().index());
-    assert_eq!(left.own, 4);
+    assert_eq!(left.own_value(), 4);
     // Root's sum = own(10) + left.sum(4) + right.sum(0) = 14.
-    assert_eq!(root.sum, 14);
+    assert_eq!(root.sum_value(), 14);
     crate::invariants::assert_invariants(&g);
 }
 
@@ -177,16 +179,16 @@ fn observe_propagates_g_sums_correctly() {
 
     let root = g.gnodes.get(g.g_root.index());
     // root.sum = root.own(10) + left.sum(2) + right.sum(3) = 15
-    assert_eq!(root.sum, 15);
-    assert_eq!(root.own, 10);
+    assert_eq!(root.sum_value(), 15);
+    assert_eq!(root.own_value(), 10);
 
     let left = g.gnodes.get(root.left.unwrap().index());
-    assert_eq!(left.own, 2);
-    assert_eq!(left.sum, 2);
+    assert_eq!(left.own_value(), 2);
+    assert_eq!(left.sum_value(), 2);
 
     let right = g.gnodes.get(root.right.unwrap().index());
-    assert_eq!(right.own, 3);
-    assert_eq!(right.sum, 3);
+    assert_eq!(right.own_value(), 3);
+    assert_eq!(right.sum_value(), 3);
 
     assert_eq!(g.total_sum(), 15);
     crate::invariants::assert_invariants(&g);
@@ -221,8 +223,8 @@ fn observe_triggers_bootstrap_split() {
     // Children cover [0,8) and [8,16).
     let left = g.gnodes.get(root.left.unwrap().index());
     let right = g.gnodes.get(root.right.unwrap().index());
-    assert_eq!((left.lo, left.hi), (0, 8));
-    assert_eq!((right.lo, right.hi), (8, 16));
+    assert_eq!((left.lo, left.end(4)), (0, crate::Endpoint::Value(8)));
+    assert_eq!((right.lo, right.end(4)), (8, crate::Endpoint::Value(16)));
 
     assert_eq!(g.node_count(), 3);
     crate::invariants::assert_invariants(&g);
@@ -247,8 +249,8 @@ fn cascading_splits() {
 
     let ll = g.gnodes.get(left.left.unwrap().index());
     let lr = g.gnodes.get(left.right.unwrap().index());
-    assert_eq!((ll.lo, ll.hi), (0, 4));
-    assert_eq!((lr.lo, lr.hi), (4, 8));
+    assert_eq!((ll.lo, ll.end(4)), (0, crate::Endpoint::Value(4)));
+    assert_eq!((lr.lo, lr.end(4)), (4, crate::Endpoint::Value(8)));
     crate::invariants::assert_invariants(&g);
 }
 
@@ -386,7 +388,7 @@ fn observe_at_domain_boundary_zero() {
     // Observation at coord 0 lands in the left child.
     let root = g.gnodes.get(g.g_root.index());
     let left = g.gnodes.get(root.left.unwrap().index());
-    assert_eq!(left.own, 5);
+    assert_eq!(left.own_value(), 5);
 }
 
 #[test]
@@ -401,7 +403,7 @@ fn observe_at_domain_boundary_max() {
     // Observation at coord 15 lands in the right child.
     let root = g.gnodes.get(g.g_root.index());
     let right = g.gnodes.get(root.right.unwrap().index());
-    assert_eq!(right.own, 5);
+    assert_eq!(right.own_value(), 5);
 }
 
 // ── Public API consistency ──────────────────────────────────────
@@ -414,10 +416,75 @@ fn observe_total_sum_matches_root_sum() {
     g.observe(10u64, 3u64);
     g.observe(7u64, 1u64);
 
-    let root_sum = g.gnodes.get(g.g_root.index()).sum;
+    let root_sum = g.gnodes.get(g.g_root.index()).sum_value();
     assert_eq!(g.total_sum(), root_sum);
     assert_eq!(g.total_sum(), 16);
     crate::invariants::assert_invariants(&g);
+}
+
+#[test]
+fn observe_refuses_unrepresentable_whole_total_before_write() {
+    let mut g = GvGraph::<u8, u8, 8>::new(crate::Config {
+        split_threshold: 1,
+        depth_create: 1,
+        depth_evict: 2,
+        budget: None,
+        alpha_relax: 0.5,
+        bounded_eviction: true,
+    });
+    g.observe(0, 100u8);
+    g.observe(128, 100u8);
+    assert_eq!(g.total_sum(), 200);
+    let receiver = crate::gtree::route_to_receiver(&g.gnodes, g.g_root, 128, 8);
+    let before_own = g.gnodes.get(receiver.index()).own_value();
+    let before_queue = g.violations.clone();
+
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| g.observe(128, 60u8)));
+    let payload = refused.expect_err("whole-total refusal");
+    let message = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied());
+    assert_eq!(message, Some("observe(): prospective total is not representable"));
+    assert_eq!(g.commit_state, crate::graph::CommitState::Ready);
+    assert_eq!(g.gnodes.get(receiver.index()).own_value(), before_own);
+    assert_eq!(g.total_sum(), 200);
+    assert_eq!(g.violations, before_queue);
+    crate::invariants::assert_invariants(&g);
+
+    g.observe(128, 10u8);
+    assert_eq!(g.total_sum(), 210);
+    crate::invariants::assert_invariants(&g);
+}
+
+#[test]
+fn bulk_total_refusal_interrupts_after_committed_prefix() {
+    let mut g = GvGraph::<u8, u8, 8>::new(crate::Config {
+        split_threshold: 1,
+        depth_create: 1,
+        depth_evict: 2,
+        budget: None,
+        alpha_relax: 0.5,
+        bounded_eviction: true,
+    });
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        g.extend([(0, 100u8), (128, 100u8), (128, 60u8)]);
+    }));
+    let payload = refused.expect_err("later prospective-total refusal");
+    let message = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied());
+    assert_eq!(message, Some("observe(): prospective total is not representable"));
+    assert_eq!(g.commit_state, crate::graph::CommitState::Interrupted);
+
+    let later_mutation = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| g.observe(0, 0u8)));
+    let payload = later_mutation.expect_err("interrupted graph refuses mutation");
+    let message = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied());
+    assert_eq!(message, Some("graph mutation refused: interrupted commit"));
 }
 
 // ── Plateau unit tests (Step 2G) ────────────────────────────────
@@ -430,11 +497,11 @@ fn observe_updates_plateau_sum() {
     crate::invariants::assert_invariants(&g);
 
     // Single plateau; its sum should equal root.sum.
-    let p = &g.plateaus()[&crate::plateau::BasisEdge(0u64)];
+    let p = &g.plateaus()[&crate::plateau::BasisEdge(crate::Endpoint::Value(0u64))];
     assert_eq!(p.sum, 7u64);
 
     g.observe(5u64, 3u64);
-    let p = &g.plateaus()[&crate::plateau::BasisEdge(0u64)];
+    let p = &g.plateaus()[&crate::plateau::BasisEdge(crate::Endpoint::Value(0u64))];
     assert_eq!(p.sum, 10u64);
 }
 

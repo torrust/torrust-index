@@ -1,8 +1,13 @@
 # ADR-M-010: Observation Type Generics
 
 **Status:** Decided  
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+
 **Date:** 2026-02-24  
-**Updated:** 2026-03-04  
+**Prior update:** 2026-03-04
+
+**Updated:** 2026-12-06
+
 **Relates to:** [ADR-M-006](006-generic-parameters.md) (generic parameters),
 [ADR-M-009](009-trait-decomposition.md) (`SpatialWrite::observe` signature,
 accumulator sub-traits),
@@ -139,3 +144,7 @@ tree.decay(tree.g_root(), 0.9, 0.0);  // uniform decay at 0.9×
 - Cross-type narrowing uses truncation by default (see ADR-M-011).
   Users who need different policies implement the trait on newtype
   wrappers.
+
+## Selected 2.0 amendment
+
+Observation accounting follows actual stored replacements, including narrowing and saturation. A supplied mathematical delta is not automatically the difference between old and new stored values.

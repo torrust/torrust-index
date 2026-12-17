@@ -1,0 +1,3064 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-FileCopyrightText: 2026 Torrust project contributors
+
+//! Value policy witnesses.
+//!
+//! # Test index
+//!
+//! | Test | Focus |
+//! |------|-------|
+//! | [`exact_fraction_and_large_integer`] | Native exact folds avoid projection loss |
+//! | [`float_bound_and_exhaustion`] | Finite bound and binary32 exhaustion |
+//! | [`entry_radius_copy_is_checked_independently`] | G-entry radius copy |
+//! | [`cached_radius_copy_is_checked_independently`] | V-cache radius copy |
+//! | [`copy_failures_remain_visible_after_interruption`] | Entry and cache findings survive the common refusal |
+//! | [`caught_graph_mutation_refuses_later_observation`] | A committed interruption refuses later observation |
+//! | [`interrupted_mutation_retains_count_without_certification`] | Retained count is unavailable to checker snapshots |
+//! | [`interrupted_mutation_refuses_reuse_without_refolding`] | Interrupted folds cannot authorize reuse |
+//! | [`eviction_refuses_interrupted_graph_without_eligible_tip`] | Eviction refuses even without an eligible tip |
+//! | [`ineligible_graph_mutations_complete_without_numerical_governance`] | Signed and nonfinite mutations complete under common readiness; zero decay scans every V node before finite governance |
+//! | [`signed_opposite_infinities_keep_cache_copying`] | NaN sums remain copyable after opposite signed infinities meet |
+//! | [`opaque_signed_nan_sum_keeps_cache_copying`] | An unordered custom scalar does not make cache copying panic |
+//! | [`signed_opposite_infinities_keep_native_residuals_diagnostic`] | Signed native residuals remain diagnostic through observation and eviction |
+//! | [`coherence_partition_separates_numerical_findings_from_storage_failures`] | Numerical findings do not erase storage checks |
+//! | [`queue_oracle_covers_observation_raise_and_lower`] | Candidate coverage across local entry changes |
+//! | [`queue_oracle_covers_absorption_and_removal`] | Candidate coverage across entry replacement and removal |
+//! | [`queue_oracle_covers_parent_contraction`] | A live violation remains covered through a separate terminal removal and repair |
+//! | [`queue_oracle_covers_repair_regrouping`] | Candidate coverage across repair topology changes |
+//! | [`queue_oracle_covers_bootstrap_split_and_decay`] | Zero insertion without a split, bootstrap split and bulk replacement |
+//! | [`queue_oracle_covers_legacy_promotion`] | One scoped split, absorption and drained violated-entry repair reaches legacy promotion |
+//! | [`queue_oracle_covers_clone`] | Pending key repair survives a graph clone |
+//! | [`pending_queue_drains_without_eligible_tip`] | Pending key work drains within one active scope even with no removable tip |
+//! | [`missing_plateau_radius_owner_is_reported`] | Plateau evidence map coherence |
+//! | [`opaque_copy_and_sum`] | Copy mismatch without sum certification |
+//! | [`nan_copy_is_mismatch`] | NaN cannot establish copy coherence |
+//! | [`signed_indeterminacy_does_not_panic`] | Assertions print uncertainty without panic |
+//! | [`unknown_observation_keeps_g_v_checks`] | Unknown count history does not erase a fresh plateau radius |
+//! | [`cross_type_large_integer_uses_stored_change`] | A rounded large integer replacement follows the stored own value |
+//! | [`cross_type_negative_fraction_uses_stored_change`] | Fractional decrease follows the stored integer own value |
+//! | [`negative_increment_and_decay_restoration`] | No-op preserves and rebuild restores plateau evidence |
+//! | [`cancellation_refold_keeps_radius_after_count_history_expires`] | Cancellation refolds current bases while count history remains unavailable |
+//! | [`opaque_graph_reports_copy_and_unknown_sums`] | Graph copy mismatch with opaque sums |
+//! | [`observation_commits_own_to_entry`] | Validated own/entry copy coherence |
+//! | [`count_is_monotonic_and_clone_preserves_it`] | Lifetime count and no-op decay |
+//! | [`decay_validates_whole_buffer_once`] | Uniform and selective attenuation are evaluated once and refused before any write |
+//! | [`exact_evidence_has_no_layout_cost`] | Evidence and node layouts |
+//! | [`plateau_value_and_evidence_keys_survive_refolds`] | Multi-key normalization restores a missing value and evidence key before refolding |
+//! | [`diagnostic_folds_do_not_advance_mutation_count`] | Check arithmetic is excluded from mutation history |
+//! | [`sparse_reference_unavailability_is_indeterminate`] | Explicit fold orders separate unavailable checking from a completed mismatch |
+//! | [`scalar_reference_unavailability_is_indeterminate`] | The scalar checker also reports an unavailable reference without claiming corruption |
+//! | [`signed_replacement_survives_unavailable_reference_order`] | A valid signed replacement can coexist with an unavailable independent reference order |
+//! | [`unavailable_plateau_refold_interrupts_without_publication`] | A required unrepresentable fold reports its payload and retains an interrupted owner without publishing the key |
+//! | [`plateau_reference_rebuild_reports_unavailable_fold`] | The independent plateau merge refuses an unavailable ordered prefix without calling unchecked addition |
+//! | [`decay_plateau_refold_refuses_unavailable_sum`] | A decay fold refuses an unrepresented prefix without publishing its key |
+//! | [`normalization_refuses_unavailable_sweep`] | A temporary normalization sweep refuses before replacing the maintained maps |
+//! | [`nested_observation_preserves_outer_count`] | A callback's second graph keeps its own count frame |
+//! | [`nested_count_scope_restores_after_unwind`] | Unwinding restores an enclosing frame |
+//! | [`nested_count_scope_restores_after_completion`] | Completed inner work stays in its own frame |
+//! | [`eviction_rebuilds_every_affected_plateau_reference`] | Distinct path keys enclose represented leaves after eviction |
+//! | [`prewrite_refusal_preserves_ready_owner`] | Validation and user arithmetic can fail before the first graph write |
+//! | [`interrupted_mutation_retains_degraded_owner`] | Exact, IEEE, signed and opaque graphs refuse reuse after a commit interruption |
+//! | [`nested_split_keeps_outer_interruption`] | A completed split cannot publish readiness before its enclosing observation, including with an ineligible IEEE numerical guard |
+//! | [`abandoned_scope_and_earlier_clone_are_independent`] | Forgotten and unfinished scopes refuse reuse while an earlier clone remains ready |
+//! | [`signed_nonready_snapshot_withdraws_count`] | Signed IEEE checker snapshots lose count certification after unwind and forgotten scope |
+//! | [`bulk_prewrite_refusal_preserves_ready_owner`] | First-item validation and user arithmetic failures leave bulk ownership ready |
+//! | [`bulk_later_refusal_retains_interruption`] | A committed prefix leaves bulk ownership interrupted after later refusal |
+//! | [`bulk_iterator_failures_follow_commit_boundary`] | Iterator and destructor panics depend on whether an inner item committed |
+//! | [`bulk_inner_work_finishes_before_next_item`] | The next iterator request sees completed inner folds and a non-ready outer boundary |
+//! | [`observation_plateaus_dispatch_on_declared_laws`] | Qualified opaque values replace stored parts, including decreases; unspecified, mixed and floating values refold |
+//! | [`qualified_observation_replaces_multi_member_basis`] | A qualified replacement avoids scanning its affected multi-member basis and leaves another key alone |
+//! | [`observation_reestablishes_after_custom_finite_transition`] | A multi-cell finite transition scans every V node, retains pending candidates and establishes governance |
+//! | [`floating_observation_refolds_multi_member_basis`] | A rounded plateau center follows its current multi-member basis rather than the old center plus the increment |
+
+use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use crate::invariants::{ConsistencyOutcome, InvariantReport, assert_invariants, assess};
+use crate::traits::consistency::private::SealedPolicy;
+use crate::traits::consistency::{FloatEvidence, RelationKind, checked_fold, policy_permit};
+use crate::traits::{Accumulator, Attenuatable, Exact, Inspectable, Observation, Opaque, SignedF64, ValueDomain};
+use crate::{Config, GvGraph};
+
+fn panic_text(payload: &(dyn std::any::Any + Send)) -> &str {
+    payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied())
+        .expect("panic has a string payload")
+}
+
+fn assert_commit_refusal(f: impl FnOnce()) {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    let payload = result.expect_err("interrupted graph must refuse mutation");
+    assert_eq!(panic_text(&*payload), "graph mutation refused: interrupted commit");
+}
+
+fn counted_evict_tip<V: Accumulator + Inspectable, const N: u32>(
+    scope: &mut crate::graph::MutationScope<'_, u64, V, N>,
+    entry: crate::handle::VSlotPointer,
+) {
+    let count_scope = crate::rounding_count::Scope::begin();
+    crate::evict::evict_tip(scope, entry);
+    <V::Consistency as SealedPolicy<V>>::record(policy_permit(), &mut scope.consistency_evidence, count_scope.finish());
+}
+
+thread_local! {
+    static NESTED_GRAPH: RefCell<Option<GvGraph<u64, u64, 8>>> = const { RefCell::new(None) };
+    static NEST_ONCE: Cell<bool> = const { Cell::new(false) };
+    static FIRST_ACCUMULATION_SEEN: Cell<bool> = const { Cell::new(false) };
+}
+
+#[derive(Clone, Copy, Debug)]
+struct NestedObservation;
+
+#[derive(Clone, Copy, Debug)]
+struct PanickingObservation;
+
+impl Observation<f64> for PanickingObservation {
+    const ROUNDING_STAGES: Option<u32> = Some(1);
+
+    fn accumulate(_: f64, _: Self) -> f64 {
+        panic!("preparation arithmetic interrupted")
+    }
+}
+
+impl Observation<f64> for NestedObservation {
+    const ROUNDING_STAGES: Option<u32> = Some(1);
+
+    fn accumulate(current: f64, _: Self) -> f64 {
+        if NEST_ONCE.with(Cell::get) && FIRST_ACCUMULATION_SEEN.with(|seen| seen.replace(true)) {
+            NEST_ONCE.with(|flag| flag.set(false));
+            NESTED_GRAPH.with(|graph| {
+                let mut graph = graph.borrow_mut();
+                let graph = graph.as_mut().expect("nested graph");
+                graph.observe(7, 1u64);
+                assert_eq!(graph.check_evictions(), 0);
+            });
+        }
+        current + 1.0
+    }
+}
+
+#[test]
+fn nested_observation_preserves_outer_count() {
+    let config = crate::testing::f64_default_config();
+    let mut baseline: GvGraph<u64, f64, 8> = GvGraph::new(config.clone());
+    baseline.observe(42, NestedObservation);
+    let expected = baseline.consistency_evidence.count;
+    NESTED_GRAPH.with(|slot| *slot.borrow_mut() = Some(GvGraph::new(crate::testing::default_config())));
+    let mut outer: GvGraph<u64, f64, 8> = GvGraph::new(config);
+    FIRST_ACCUMULATION_SEEN.with(|seen| seen.set(false));
+    NEST_ONCE.with(|flag| flag.set(true));
+    outer.observe(42, NestedObservation);
+    assert_eq!(outer.consistency_evidence.count, expected);
+    NESTED_GRAPH.with(|slot| {
+        let nested = slot.borrow_mut().take().expect("nested graph");
+        assert_eq!(nested.total_sum(), 1);
+    });
+}
+
+#[test]
+fn nested_count_scope_restores_after_unwind() {
+    let outer = crate::rounding_count::Scope::begin();
+    crate::rounding_count::stage();
+    let interrupted = std::panic::catch_unwind(|| {
+        let _inner = crate::rounding_count::Scope::begin();
+        crate::rounding_count::stage();
+        panic!("interrupted nested count");
+    });
+    assert!(interrupted.is_err());
+    assert!(matches!(
+        crate::rounding_count::pending(),
+        crate::rounding_count::PendingCount::Count(1)
+    ));
+    crate::rounding_count::stage();
+    assert_eq!(outer.finish(), Some(2));
+}
+
+#[test]
+fn nested_count_scope_restores_after_completion() {
+    let outer = crate::rounding_count::Scope::begin();
+    crate::rounding_count::stage();
+    let inner = crate::rounding_count::Scope::begin();
+    crate::rounding_count::stage();
+    crate::rounding_count::stage();
+    assert_eq!(inner.finish(), Some(2));
+    assert!(matches!(
+        crate::rounding_count::pending(),
+        crate::rounding_count::PendingCount::Count(1)
+    ));
+    crate::rounding_count::stage();
+    assert_eq!(outer.finish(), Some(2));
+}
+
+#[test]
+fn diagnostic_folds_do_not_advance_mutation_count() {
+    let scope = crate::rounding_count::Scope::begin();
+    let evidence = crate::traits::consistency::fresh_float_evidence();
+    let values = [
+        crate::traits::consistency::Tracked::leaf_for_test(1.0f64),
+        crate::traits::consistency::Tracked::leaf_for_test(2.0f64),
+    ];
+    let mut report = InvariantReport::default();
+    crate::invariants::assess_tracked_fold(
+        "diagnostic fold",
+        values,
+        crate::traits::consistency::Tracked::leaf_for_test(3.0f64),
+        &evidence,
+        RelationKind::Sum,
+        &mut report,
+    );
+    assert_eq!(scope.finish(), Some(0));
+}
+
+#[test]
+fn sparse_reference_unavailability_is_indeterminate() {
+    use crate::tests::traits::SparseExact;
+    use crate::traits::consistency::{Tracked, erased};
+
+    let check = |parts: [SparseExact; 3], actual: SparseExact| {
+        let mut report = InvariantReport::default();
+        crate::invariants::assess_tracked_fold(
+            "sparse reference",
+            parts.map(Tracked::leaf_for_test),
+            Tracked::leaf_for_test(actual),
+            &erased(),
+            RelationKind::Sum,
+            &mut report,
+        );
+        report
+    };
+    let complete = check([SparseExact(1), SparseExact(3), SparseExact(3)], SparseExact(7));
+    assert_eq!(complete.assessments[0].outcome, ConsistencyOutcome::Equal);
+
+    let unavailable = check([SparseExact(3), SparseExact(3), SparseExact(1)], SparseExact(7));
+    assert_eq!(unavailable.violations, Vec::<String>::new());
+    assert!(matches!(
+        &unavailable.assessments[0].outcome,
+        ConsistencyOutcome::Indeterminate(reason) if reason == "checked addition is not representable"
+    ));
+    assert_eq!(unavailable.assessments[0].site, "sparse reference");
+
+    let mismatch = check([SparseExact(1), SparseExact(3), SparseExact(3)], SparseExact(8));
+    assert_eq!(mismatch.assessments[0].outcome, ConsistencyOutcome::Mismatch);
+    assert!(mismatch.violations[0].starts_with("sparse reference:"));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn scalar_reference_unavailability_is_indeterminate() {
+    use crate::tests::traits::SparseExact;
+
+    let mut report = InvariantReport::default();
+    crate::invariants::assess_fold(
+        "scalar sparse reference",
+        [SparseExact(3), SparseExact(3), SparseExact(1)],
+        SparseExact(7),
+        &crate::traits::consistency::erased(),
+        RelationKind::Sum,
+        &mut report,
+    );
+    assert_eq!(report.violations, Vec::<String>::new());
+    assert!(matches!(
+        &report.assessments[0].outcome,
+        ConsistencyOutcome::Indeterminate(reason) if reason == "checked addition is not representable"
+    ));
+}
+
+#[test]
+fn signed_replacement_survives_unavailable_reference_order() {
+    assert_eq!(
+        checked_fold([Thirds(0), Thirds(i64::MAX), Thirds(-i64::MAX)]).unwrap().0,
+        Thirds(0)
+    );
+    let current = crate::traits::checked_replacement(Thirds(0), Thirds(0), Thirds(1));
+    assert_eq!(current, Some(Thirds(1)));
+    assert_eq!(
+        checked_fold([Thirds(1), Thirds(-i64::MAX), Thirds(i64::MAX)]).unwrap().0,
+        current.unwrap()
+    );
+    assert_eq!(
+        checked_fold([Thirds(1), Thirds(i64::MAX), Thirds(-i64::MAX)]),
+        Err("checked addition is not representable".to_string())
+    );
+
+    let mut report = InvariantReport::default();
+    crate::invariants::assess_tracked_fold(
+        "signed reference",
+        [Thirds(1), Thirds(i64::MAX), Thirds(-i64::MAX)].map(crate::traits::consistency::Tracked::leaf_for_test),
+        crate::traits::consistency::Tracked::leaf_for_test(current.unwrap()),
+        &crate::traits::consistency::erased(),
+        RelationKind::Sum,
+        &mut report,
+    );
+    assert_eq!(report.violations, Vec::<String>::new());
+    assert!(matches!(
+        &report.assessments[0].outcome,
+        ConsistencyOutcome::Indeterminate(reason) if reason == "checked addition is not representable"
+    ));
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+#[test]
+fn unavailable_plateau_refold_interrupts_without_publication() {
+    use crate::tests::traits::SparseExact;
+
+    let mut graph: GvGraph<u64, SparseExact, 8> = GvGraph::new(Config {
+        split_threshold: SparseExact(2),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    });
+    graph.observe(42, SparseExact(3));
+    let key = *graph.plateaus.keys().next().expect("plateau key");
+    let before = graph.plateau_sum_pair(key).parts();
+    let before_geometry = *graph.plateaus.get(&key).expect("plateau");
+    let root = graph.gnodes.get(graph.g_root.index());
+    let left = root.left.expect("split left child");
+    let right = root.right.expect("split right child");
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        graph.with_test_mutation(|scope| {
+            scope.arm();
+            scope.gnodes.get_mut(left.index()).set_sum_center_for_test(SparseExact(2));
+            scope.gnodes.get_mut(right.index()).set_sum_center_for_test(SparseExact(4));
+            scope.plateau_basis = crate::plateau::PlateauBasis::new();
+            scope.plateau_basis.insert(key, left);
+            scope.plateau_basis.insert(key, right);
+            scope.recompute_plateau(&key);
+            scope.complete();
+        });
+    }));
+    let payload = result.expect_err("unrepresentable required fold must refuse");
+    assert_eq!(
+        panic_text(&*payload),
+        "recompute_plateau: required current-basis fold is not representable"
+    );
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
+    assert_eq!(graph.plateau_sum_pair(key).parts(), before);
+    assert_eq!(*graph.plateaus.get(&key).expect("plateau"), before_geometry);
+}
+
+#[test]
+fn plateau_reference_rebuild_reports_unavailable_fold() {
+    use crate::tests::traits::SparseExact;
+    use crate::{BasisEdge, Endpoint};
+
+    let entries = [
+        (BasisEdge(Endpoint::Value(0_u64)), 1, 0, Endpoint::Value(1), SparseExact(3)),
+        (BasisEdge(Endpoint::Value(1_u64)), 1, 1, Endpoint::Value(2), SparseExact(3)),
+        (BasisEdge(Endpoint::Value(2_u64)), 1, 2, Endpoint::Value(3), SparseExact(1)),
+    ];
+    let (rebuilt, unavailable) = GvGraph::<u64, SparseExact, 8>::merge_plateau_entries(entries.to_vec());
+    let key = BasisEdge(Endpoint::Value(0));
+    assert_eq!(unavailable.into_iter().collect::<Vec<_>>(), vec![key]);
+    let plateau = rebuilt.get(&key).expect("reference geometry survives an unavailable sum");
+    assert_eq!(plateau.start, 0);
+    assert_eq!(plateau.end, Endpoint::Value(3));
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+#[test]
+fn decay_plateau_refold_refuses_unavailable_sum() {
+    use crate::tests::traits::SparseExact;
+
+    let mut graph: GvGraph<u64, SparseExact, 8> = GvGraph::new(Config {
+        split_threshold: SparseExact(2),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    });
+    graph.observe(42, SparseExact(3));
+    let key = *graph.plateaus.keys().next().expect("plateau key");
+    let before = graph.plateau_sum_pair(key).parts();
+    let root = graph.gnodes.get(graph.g_root.index());
+    let left = root.left.expect("split left child");
+    let right = root.right.expect("split right child");
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        graph.with_test_mutation(|scope| {
+            scope.arm();
+            scope.gnodes.get_mut(left.index()).set_sum_center_for_test(SparseExact(2));
+            scope.gnodes.get_mut(right.index()).set_sum_center_for_test(SparseExact(4));
+            scope.plateau_basis = crate::plateau::PlateauBasis::new();
+            scope.plateau_basis.insert(key, left);
+            scope.plateau_basis.insert(key, right);
+            scope.plateau_recompute_sums("sparse decay fold");
+            scope.complete();
+        });
+    }));
+    let payload = result.expect_err("unrepresentable decay fold must refuse");
+    assert_eq!(
+        panic_text(&*payload),
+        "plateau_recompute_sums: required plateau fold is not representable"
+    );
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
+    assert_eq!(graph.plateau_sum_pair(key).parts(), before);
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+#[test]
+fn normalization_refuses_unavailable_sweep() {
+    use crate::tests::traits::SparseExact;
+
+    let mut graph: GvGraph<u64, SparseExact, 8> = GvGraph::new(Config {
+        split_threshold: SparseExact(2),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    });
+    graph.observe(42, SparseExact(3));
+    let key = *graph.plateaus.keys().next().expect("plateau key");
+    let before = graph.plateau_sum_pair(key).parts();
+    let root = graph.gnodes.get(graph.g_root.index());
+    let left = root.left.expect("split left child");
+    let right = root.right.expect("split right child");
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        graph.with_test_mutation(|scope| {
+            scope.arm();
+            scope.gnodes.get_mut(left.index()).set_sum_center_for_test(SparseExact(2));
+            scope.gnodes.get_mut(right.index()).set_sum_center_for_test(SparseExact(4));
+            scope.plateau_basis = crate::plateau::PlateauBasis::new();
+            scope.plateau_basis.insert(key, left);
+            scope.plateau_basis.insert(key, right);
+            scope.plateaus_dirty = true;
+            scope.normalize_plateaus();
+            scope.complete();
+        });
+    }));
+    let payload = result.expect_err("unrepresentable normalization must refuse");
+    assert_eq!(
+        panic_text(&*payload),
+        "normalize_plateaus: required plateau fold is not representable"
+    );
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
+    assert_eq!(graph.plateau_sum_pair(key).parts(), before);
+}
+
+// Preserve the exact graph storage fields for the footprint assertion.
+struct ExactGraphStorage<C: crate::Coordinate, V: Accumulator, E> {
+    _commit_state: crate::graph::CommitState,
+    _consistency_evidence: E,
+    _gnodes: crate::arena::Arena<crate::gnode::GNode<C, V>>,
+    _vnodes: crate::arena::Arena<crate::vnode::VNode<V>>,
+    _g_root: crate::handle::GSlotPointer,
+    _v_root: Option<crate::handle::VSlotPointer>,
+    _config: Config<V>,
+    _violations: Vec<crate::handle::VSlotPointer>,
+    _node_count: u32,
+    _terminal_count: u32,
+    _structural_mutation_counts: crate::StructuralMutationCounts,
+    _live_depth_evict: u32,
+    _live_depth_create: u32,
+    _depth_buffer: u32,
+    _headroom: usize,
+    _soft_limit: Option<usize>,
+    #[cfg(feature = "dynamic-contour-tracking")]
+    _plateaus: std::collections::BTreeMap<crate::BasisEdge<C>, crate::Plateau<C, V>>,
+    #[cfg(feature = "dynamic-contour-tracking")]
+    _pending_p_i4: Vec<(crate::handle::GSlotPointer, crate::BasisEdge<C>)>,
+    #[cfg(feature = "dynamic-contour-tracking")]
+    _plateau_basis: crate::plateau::PlateauBasis<C>,
+    #[cfg(feature = "dynamic-contour-tracking")]
+    _plateaus_dirty: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, PartialOrd, Ord)]
+struct Thirds(i64);
+
+impl Accumulator for Thirds {
+    type Consistency = Exact;
+    type Addition = crate::ExactCancellativeAddition;
+    type Difference = crate::ExactRepresentedDifference;
+    const DOMAIN: ValueDomain = ValueDomain::Signed;
+    fn zero() -> Self {
+        Self(0)
+    }
+    fn add(self, other: Self) -> Self {
+        Self(self.0 + other.0)
+    }
+    fn checked_add(self, other: Self) -> Option<Self> {
+        self.0.checked_add(other.0).map(Self)
+    }
+    fn sub(self, other: Self) -> Self {
+        Self(self.0 - other.0)
+    }
+    fn checked_sub(self, other: Self) -> Option<Self> {
+        self.0.checked_sub(other.0).map(Self)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+struct Approx(u64);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+struct OpaqueFloat(f64);
+
+impl Accumulator for OpaqueFloat {
+    type Consistency = Opaque;
+    type Addition = crate::Unspecified;
+    type Difference = crate::Unspecified;
+    const DOMAIN: ValueDomain = ValueDomain::Signed;
+
+    fn zero() -> Self {
+        Self(0.0)
+    }
+
+    fn add(self, other: Self) -> Self {
+        Self(self.0 + other.0)
+    }
+
+    fn checked_add(self, other: Self) -> Option<Self> {
+        Some(self.add(other))
+    }
+
+    fn sub(self, other: Self) -> Self {
+        Self(self.0 - other.0)
+    }
+
+    fn checked_sub(self, other: Self) -> Option<Self> {
+        Some(self.sub(other))
+    }
+}
+
+impl Inspectable for OpaqueFloat {
+    fn to_f64_approx(self) -> f64 {
+        self.0
+    }
+
+    fn from_f64(value: f64) -> Self {
+        Self(value)
+    }
+}
+
+impl Accumulator for Approx {
+    type Consistency = Opaque;
+    type Addition = crate::Unspecified;
+    type Difference = crate::Unspecified;
+    const DOMAIN: ValueDomain = ValueDomain::NonNegative;
+    fn zero() -> Self {
+        Self(0)
+    }
+    fn add(self, other: Self) -> Self {
+        Self(self.0 + other.0)
+    }
+    fn checked_add(self, other: Self) -> Option<Self> {
+        self.0.checked_add(other.0).map(Self)
+    }
+    fn sub(self, other: Self) -> Self {
+        Self(self.0 - other.0)
+    }
+    fn checked_sub(self, other: Self) -> Option<Self> {
+        self.0.checked_sub(other.0).map(Self)
+    }
+}
+
+impl Inspectable for Approx {
+    fn to_f64_approx(self) -> f64 {
+        <u64 as Inspectable>::to_f64_approx(self.0)
+    }
+    fn from_f64(value: f64) -> Self {
+        Self(<u64 as Inspectable>::from_f64(value))
+    }
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+struct QualifiedOpaque(u64);
+
+#[cfg(feature = "dynamic-contour-tracking")]
+impl Accumulator for QualifiedOpaque {
+    type Consistency = Opaque;
+    type Addition = crate::ExactCancellativeAddition;
+    type Difference = crate::ExactRepresentedDifference;
+    const DOMAIN: ValueDomain = ValueDomain::NonNegative;
+
+    fn zero() -> Self {
+        Self(0)
+    }
+    fn add(self, other: Self) -> Self {
+        Self(self.0.checked_add(other.0).expect("test sum fits"))
+    }
+    fn checked_add(self, other: Self) -> Option<Self> {
+        self.0.checked_add(other.0).map(Self)
+    }
+    fn sub(self, other: Self) -> Self {
+        Self(self.0.checked_sub(other.0).expect("test difference fits"))
+    }
+    fn checked_sub(self, other: Self) -> Option<Self> {
+        self.0.checked_sub(other.0).map(Self)
+    }
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+impl Inspectable for QualifiedOpaque {
+    fn to_f64_approx(self) -> f64 {
+        <u64 as Inspectable>::to_f64_approx(self.0)
+    }
+    fn from_f64(value: f64) -> Self {
+        Self(<u64 as Inspectable>::from_f64(value))
+    }
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+struct AdditionOnlyOpaque(QualifiedOpaque);
+
+#[cfg(feature = "dynamic-contour-tracking")]
+impl Accumulator for AdditionOnlyOpaque {
+    type Consistency = Opaque;
+    type Addition = crate::ExactCancellativeAddition;
+    type Difference = crate::Unspecified;
+    const DOMAIN: ValueDomain = ValueDomain::NonNegative;
+
+    fn zero() -> Self {
+        Self(QualifiedOpaque::zero())
+    }
+    fn add(self, other: Self) -> Self {
+        Self(self.0.add(other.0))
+    }
+    fn checked_add(self, other: Self) -> Option<Self> {
+        self.0.checked_add(other.0).map(Self)
+    }
+    fn sub(self, other: Self) -> Self {
+        Self(self.0.sub(other.0))
+    }
+    fn checked_sub(self, other: Self) -> Option<Self> {
+        self.0.checked_sub(other.0).map(Self)
+    }
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+impl Inspectable for AdditionOnlyOpaque {
+    fn to_f64_approx(self) -> f64 {
+        self.0.to_f64_approx()
+    }
+    fn from_f64(value: f64) -> Self {
+        Self(QualifiedOpaque::from_f64(value))
+    }
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+#[derive(Clone, Copy, Debug)]
+struct LowerOpaque(u64);
+
+#[cfg(feature = "dynamic-contour-tracking")]
+impl Observation<QualifiedOpaque> for LowerOpaque {
+    fn accumulate(current: QualifiedOpaque, delta: Self) -> QualifiedOpaque {
+        if current.0 == 0 {
+            QualifiedOpaque(0)
+        } else {
+            QualifiedOpaque(current.0.checked_sub(delta.0).expect("test difference fits"))
+        }
+    }
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+#[test]
+fn observation_plateaus_dispatch_on_declared_laws() {
+    let mut exact: GvGraph<u64, QualifiedOpaque, 8> = GvGraph::new(Config {
+        split_threshold: QualifiedOpaque(100),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    });
+    exact.observe(42, QualifiedOpaque(5));
+    crate::graph_plateau::take_observation_paths();
+    exact.observe(42, QualifiedOpaque(3));
+    assert_eq!(crate::graph_plateau::take_observation_paths(), (1, 0));
+    assert_eq!(exact.plateaus().values().next().expect("plateau").sum, QualifiedOpaque(8));
+    exact.observe(42, LowerOpaque(3));
+    assert_eq!(crate::graph_plateau::take_observation_paths(), (1, 0));
+    assert_eq!(exact.plateaus().values().next().expect("plateau").sum, QualifiedOpaque(5));
+
+    let mut general: GvGraph<u64, Approx, 8> = GvGraph::new(Config {
+        split_threshold: Approx(100),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    });
+    general.observe(42, Approx(5));
+    crate::graph_plateau::take_observation_paths();
+    general.observe(42, Approx(3));
+    assert_eq!(crate::graph_plateau::take_observation_paths(), (0, 1));
+    assert_eq!(general.plateaus().values().next().expect("plateau").sum, Approx(8));
+
+    let mut mixed: GvGraph<u64, AdditionOnlyOpaque, 8> = GvGraph::new(Config {
+        split_threshold: AdditionOnlyOpaque(QualifiedOpaque(100)),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    });
+    mixed.observe(42, AdditionOnlyOpaque(QualifiedOpaque(5)));
+    crate::graph_plateau::take_observation_paths();
+    mixed.observe(42, AdditionOnlyOpaque(QualifiedOpaque(3)));
+    assert_eq!(crate::graph_plateau::take_observation_paths(), (0, 1));
+    assert_eq!(
+        mixed.plateaus().values().next().expect("plateau").sum,
+        AdditionOnlyOpaque(QualifiedOpaque(8))
+    );
+
+    let mut rounded: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    rounded.observe(42, 2.0);
+    crate::graph_plateau::take_observation_paths();
+    rounded.observe(42, 1.0);
+    assert_eq!(crate::graph_plateau::take_observation_paths(), (0, 1));
+    assert_eq!(rounded.plateaus().values().next().expect("plateau").sum, 3.0);
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+#[test]
+fn qualified_observation_replaces_multi_member_basis() {
+    let mut graph: GvGraph<u64, QualifiedOpaque, 16> = GvGraph::new(Config {
+        split_threshold: QualifiedOpaque(25),
+        depth_create: 8,
+        depth_evict: 12,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    });
+    for coord in 0..512_u64 {
+        graph.observe(coord, QualifiedOpaque(30));
+    }
+    for index in 0..128_u64 {
+        graph.observe((index * 3) % 512, QualifiedOpaque(30));
+    }
+
+    let key = crate::plateau::BasisEdge(crate::Endpoint::Value(18));
+    let mut members: Vec<_> = graph.plateau_basis.basis_elements(&key).iter().copied().collect();
+    members.sort_by_key(|id| graph.gnodes.get(id.index()).lo);
+    assert_eq!(members.len(), 3);
+    let unaffected = *graph
+        .plateaus
+        .keys()
+        .find(|key| matches!(key.0, crate::Endpoint::Value(coord) if coord > 256))
+        .expect("distant plateau");
+    let unaffected_before = graph.plateaus[&unaffected].sum;
+    let coord = graph.gnodes.get(members[1].index()).lo;
+    let before_nodes = graph.node_count();
+    graph.config.split_threshold = QualifiedOpaque(u64::MAX);
+
+    for lower in [false, true] {
+        crate::graph_plateau::take_observation_paths();
+        crate::graph_plateau::take_basis_refold_visits();
+        if lower {
+            graph.observe(coord, LowerOpaque(3));
+        } else {
+            graph.observe(coord, QualifiedOpaque(3));
+        }
+        assert_eq!(crate::graph_plateau::take_observation_paths(), (1, 0));
+        assert_eq!(crate::graph_plateau::take_basis_refold_visits(), 0);
+        assert_eq!(graph.node_count(), before_nodes);
+        assert_eq!(graph.plateaus[&unaffected].sum, unaffected_before);
+        let current = graph
+            .plateau_basis
+            .basis_elements(&key)
+            .iter()
+            .fold(QualifiedOpaque::zero(), |sum, &id| {
+                sum.add(graph.gnodes.get(id.index()).sum_value())
+            });
+        assert_eq!(graph.plateaus[&key].sum, current);
+    }
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+#[test]
+fn floating_observation_refolds_multi_member_basis() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    graph.observe(42, 10.0);
+    graph.decay(graph.g_root(), 0.0, 0.0);
+    graph.config.split_threshold = f64::INFINITY;
+    let root = graph.gnodes.get(graph.g_root.index());
+    let left = root.left.expect("split left child");
+    let right = root.right.expect("split right child");
+    let key = *graph.plateaus.keys().next().expect("plateau");
+    // Expand the zero-own root's equivalent single basis expression into
+    // both child contributions. This exercises an ordered multi-member fold;
+    // the expansion is intentionally not the canonical minimal basis.
+    graph.plateau_basis = crate::plateau::PlateauBasis::new();
+    graph.plateau_basis.insert(key, left);
+    graph.plateau_basis.insert(key, right);
+    graph.recompute_plateau(&key);
+    let members: Vec<_> = graph.plateau_basis.basis_elements(&key).iter().copied().collect();
+    assert_eq!(members.len(), 2);
+    assert!(
+        members
+            .iter()
+            .all(|&id| graph.gnodes.get(id.index()).state() == crate::gnode::GState::Terminal)
+    );
+    let coords: Vec<_> = members.iter().take(2).map(|&id| graph.gnodes.get(id.index()).lo).collect();
+    for (&id, &coord) in members.iter().zip(&coords).take(2) {
+        assert_eq!(crate::gtree::route_to_receiver(&graph.gnodes, graph.g_root, coord, 8), id);
+    }
+    graph.observe(coords[0], 2f64.powi(53));
+    graph.observe(coords[1], 1.0);
+    let prior = graph.plateaus[&key].sum;
+    assert_eq!(prior.to_bits(), 2f64.powi(53).to_bits());
+    crate::graph_plateau::take_observation_paths();
+    graph.observe(coords[1], 2.0);
+    assert!(crate::graph_plateau::take_observation_paths().1 > 0);
+    let expected = graph
+        .plateau_basis
+        .basis_elements(&key)
+        .iter()
+        .fold(0.0, |sum, id| sum + graph.gnodes.get(id.index()).sum_value());
+    assert_eq!(graph.plateaus[&key].sum.to_bits(), expected.to_bits());
+    assert_eq!(expected.to_bits(), (2f64.powi(53) + 4.0).to_bits());
+    assert_ne!(expected.to_bits(), (prior + 2.0).to_bits());
+    graph.consistency_evidence.count = None;
+    let report = crate::invariants::check_all_invariants(&graph);
+    assert!(
+        !report.violations.iter().any(|violation| violation.contains("C14")),
+        "{report:?}"
+    );
+    assert!(report.assessments.iter().any(|assessment| {
+        assessment.site == "C06"
+            && matches!(
+                assessment.outcome,
+                ConsistencyOutcome::Equal | ConsistencyOutcome::WithinBound
+            )
+    }));
+}
+
+#[derive(Clone, Copy, Debug)]
+struct UnknownDelta(f64);
+
+impl Observation<f64> for UnknownDelta {
+    fn accumulate(current: f64, delta: Self) -> f64 {
+        current + delta.0
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct FiniteFromInfinity;
+
+impl Observation<f64> for FiniteFromInfinity {
+    fn accumulate(current: f64, _: Self) -> f64 {
+        if current.is_infinite() { 5.0 } else { current }
+    }
+}
+
+#[test]
+fn observation_reestablishes_after_custom_finite_transition() {
+    let config = crate::testing::f64_default_config();
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(config);
+    for coord in [20, 70, 140, 220] {
+        graph.observe(coord, 10.0);
+    }
+    assert!(graph.vnodes.iter_occupied().count() > 1);
+    graph.config.split_threshold = f64::INFINITY;
+    graph.observe(20, f64::INFINITY);
+    assert!(!graph.entries_finite());
+    let expected_scan: Vec<_> = graph
+        .vnodes
+        .iter_occupied()
+        .map(|(index, _)| crate::handle::VSlotPointer::from_index(index))
+        .collect();
+    let retained = graph.v_root().expect("V root");
+    assert!(!graph.violations.contains(&retained));
+    graph.violations.push(retained);
+    crate::observe::ESTABLISHMENT_SCANS.with(|count| count.set(0));
+    graph.observe(20, FiniteFromInfinity);
+    assert!(graph.entries_finite());
+    assert_eq!(crate::observe::ESTABLISHMENT_SCANS.with(Cell::get), 1);
+    assert_eq!(crate::rebalance::take_repair_scan_visits(), expected_scan);
+    assert!(crate::observe::ESTABLISHMENT_MERGED_QUEUE.with(|queue| queue.borrow().contains(&retained)));
+    assert_eq!(graph.violations, Vec::new());
+    assert_eq!(crate::rebalance::find_violated_nodes_for_repair(&graph.vnodes), Vec::new());
+    let mut reference: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    reference.observe(42, 1.0);
+    assert_eq!(
+        graph.consistency_evidence.governance.load(Ordering::Relaxed),
+        reference.consistency_evidence.governance.load(Ordering::Relaxed)
+    );
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
+}
+
+static ATTENUATION_CALLS: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    static ATTENUATION_REFUSE: Cell<bool> = const { Cell::new(true) };
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, PartialOrd, Ord)]
+struct Metered(i64);
+
+impl Accumulator for Metered {
+    type Consistency = Exact;
+    type Addition = crate::Unspecified;
+    type Difference = crate::Unspecified;
+    const DOMAIN: ValueDomain = ValueDomain::NonNegative;
+    fn zero() -> Self {
+        Self(0)
+    }
+    fn add(self, other: Self) -> Self {
+        Self(self.0 + other.0)
+    }
+    fn checked_add(self, other: Self) -> Option<Self> {
+        self.0.checked_add(other.0).map(Self)
+    }
+    fn sub(self, other: Self) -> Self {
+        Self(self.0 - other.0)
+    }
+    fn checked_sub(self, other: Self) -> Option<Self> {
+        self.0.checked_sub(other.0).map(Self)
+    }
+}
+
+impl Inspectable for Metered {
+    fn to_f64_approx(self) -> f64 {
+        f64::from(i32::try_from(self.0).expect("test value fits i32"))
+    }
+    fn from_f64(_: f64) -> Self {
+        panic!("test does not synthesize Metered values")
+    }
+}
+
+impl Attenuatable for Metered {
+    fn attenuate(self, _factor: f64) -> Self {
+        ATTENUATION_CALLS.fetch_add(1, Ordering::SeqCst);
+        if ATTENUATION_REFUSE.with(Cell::get) && self.0 == 3 {
+            Self(-1)
+        } else if self.0 > 0 {
+            Self(self.0 + 1)
+        } else {
+            self
+        }
+    }
+}
+
+#[test]
+fn exact_fraction_and_large_integer() {
+    let own = Thirds(3 * (1 << 23) + 1);
+    let (sum, stages) = checked_fold([own, Thirds(1), Thirds(1)]).unwrap();
+    let projected = (f64::from(1 << 23) + 1.0 / 3.0) + 1.0 / 3.0 + 1.0 / 3.0;
+    assert!((projected - f64::from((1 << 23) + 1)).abs() > 1e-9);
+    let mut report = InvariantReport::default();
+    assess(
+        "fraction",
+        sum,
+        Thirds(3 * ((1 << 23) + 1)),
+        &crate::traits::consistency::erased(),
+        stages,
+        RelationKind::Sum,
+        &mut report,
+    );
+    assert_eq!(report.assessments[0].outcome, ConsistencyOutcome::Equal);
+
+    let high = 1u64 << 53;
+    let projected_high = <u64 as Inspectable>::to_f64_approx(high);
+    let projected_next = <u64 as Inspectable>::to_f64_approx(high + 1);
+    assert_eq!(projected_high.to_bits(), projected_next.to_bits());
+    let mut report = InvariantReport::default();
+    assess(
+        "high integer",
+        high,
+        high + 1,
+        &crate::traits::consistency::erased(),
+        0,
+        RelationKind::Sum,
+        &mut report,
+    );
+    assert_eq!(report.assessments[0].outcome, ConsistencyOutcome::Mismatch);
+}
+
+#[test]
+fn float_bound_and_exhaustion() {
+    let evidence = FloatEvidence {
+        count: Some(10),
+        ..crate::traits::consistency::fresh_float_evidence()
+    };
+    let close =
+        <crate::IeeeF64 as SealedPolicy<f64>>::assess(policy_permit(), 1e12, 1e12 + 0.001, &evidence, 2, RelationKind::Sum);
+    assert!(matches!(close, ConsistencyOutcome::WithinBound));
+    let far = <crate::IeeeF64 as SealedPolicy<f64>>::assess(policy_permit(), 1e12, 1e12 + 10.0, &evidence, 2, RelationKind::Sum);
+    assert_eq!(far, ConsistencyOutcome::Mismatch);
+    let close32 =
+        <crate::IeeeF32 as SealedPolicy<f32>>::assess(policy_permit(), 1e6, 1e6 + 0.125, &evidence, 2, RelationKind::Sum);
+    assert_eq!(close32, ConsistencyOutcome::WithinBound);
+
+    let exhausted = FloatEvidence {
+        count: Some(1 << 24),
+        ..crate::traits::consistency::fresh_float_evidence()
+    };
+    let outcome = <crate::IeeeF32 as SealedPolicy<f32>>::assess(policy_permit(), 1.0, 1.0, &exhausted, 0, RelationKind::Sum);
+    assert!(matches!(outcome, ConsistencyOutcome::Indeterminate(_)));
+
+    let config = Config {
+        split_threshold: 5.0_f32,
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    };
+    let mut graph: GvGraph<u64, f32, 8> = GvGraph::new(config);
+    graph.consistency_evidence.count = Some(1 << 24);
+    let report = crate::invariants::check_all_invariants(&graph);
+    // The global count is exhausted, but the root's independent radius
+    // still certifies this exact zero relation.
+    assert!(report.assessments.iter().any(|finding| {
+        finding.site == "C01"
+            && finding.outcome == ConsistencyOutcome::Equal
+            && finding.context.contains("expected_interval=None")
+            && finding.context.contains("radius_outcome=Some(Equal)")
+    }));
+}
+
+#[test]
+fn float_graph_history_assesses_stored_sum() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    graph.observe(42, 1e12);
+    assert!(graph.consistency_evidence.count.expect("count is available") > 0);
+    let root = graph.g_root.index();
+    let original = graph.gnodes.get(root).sum_value();
+    graph.gnodes.get_mut(root).set_sum_center_for_test(original + 0.001);
+    let close = crate::invariants::check_all_invariants(&graph);
+    // A close scalar perturbation fits the historical count allowance,
+    // but falls outside the stored local radius.
+    assert!(
+        close
+            .assessments
+            .iter()
+            .any(|finding| { finding.site == "C01" && finding.outcome == ConsistencyOutcome::Mismatch })
+    );
+    graph.gnodes.get_mut(root).set_sum_center_for_test(original + 10.0);
+    let far = crate::invariants::check_all_invariants(&graph);
+    assert!(
+        far.assessments
+            .iter()
+            .any(|finding| finding.site == "C01" && finding.outcome == ConsistencyOutcome::Mismatch)
+    );
+}
+
+#[test]
+fn entry_radius_copy_is_checked_independently() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    graph.observe(42, 10.0);
+    let entry = graph.gnodes.get(graph.g_root.index()).entry.expect("root entry");
+    graph
+        .vnodes
+        .get_mut(entry.index())
+        .set_intensity_radius_for_test(crate::traits::consistency::unavailable_radius::<f64>());
+    let report = crate::invariants::check_all_invariants(&graph);
+    assert!(
+        report
+            .violations
+            .iter()
+            .any(|message| message.contains("C02") && message.contains("radius"))
+    );
+    assert!(
+        report
+            .assessments
+            .iter()
+            .any(|finding| finding.site == "C02" && finding.outcome == ConsistencyOutcome::Equal)
+    );
+}
+
+#[test]
+fn cached_radius_copy_is_checked_independently() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    graph.observe(42, 10.0);
+    let node = graph
+        .vnodes
+        .iter_occupied()
+        .find_map(|(index, node)| matches!(node.kind, crate::vnode::VKind::Structural { .. }).then_some(index))
+        .expect("structural node");
+    if let crate::vnode::VKind::Structural { children, .. } = &mut graph.vnodes.get_mut(node).kind {
+        children.set_intensity_radius_for_test(0, crate::traits::consistency::unavailable_radius::<f64>());
+    }
+    let report = crate::invariants::check_all_invariants(&graph);
+    assert!(
+        report
+            .violations
+            .iter()
+            .any(|message| message.contains("C03") && message.contains("radius"))
+    );
+    assert!(
+        report
+            .assessments
+            .iter()
+            .any(|finding| finding.site == "C03" && finding.outcome == ConsistencyOutcome::Equal)
+    );
+}
+
+#[test]
+fn queue_oracle_covers_observation_raise_and_lower() {
+    crate::rebalance::with_queue_oracle(|| {
+        let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+        graph.observe(42, 10.0);
+        graph.observe(200, 20.0);
+        graph.observe(42, 1.0);
+        graph.observe(42, -0.5);
+        graph.observe(200, 1.0);
+        graph.observe(200, -0.5);
+    });
+    let events = crate::rebalance::queue_oracle_events();
+    for event in ["ordinary raise", "ordinary lower"] {
+        assert!(events.contains(&event), "missing {event}: {events:?}");
+    }
+}
+
+#[test]
+fn prewrite_refusal_preserves_ready_owner() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    let root = graph.g_root.index();
+    let entry = graph.gnodes.get(root).entry.expect("root entry");
+    let before_own = graph.gnodes.get(root).own_value();
+    let before_entry = graph.vnodes.get(entry.index()).intensity_value();
+    let before_count = graph.consistency_evidence.count;
+    let before_governance = graph.consistency_evidence.governance.load(Ordering::Relaxed);
+    let before_queue = graph.violations.clone();
+    let before_cache = graph.vnodes.get(entry.index()).cached_depth.load(Ordering::Relaxed);
+
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(42, -1.0)));
+    let payload = refused.expect_err("negative own value must be refused");
+    assert_eq!(panic_text(&*payload), "stored own value is outside the declared domain: -1.0");
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(42, PanickingObservation)));
+    let payload = interrupted.expect_err("custom arithmetic must interrupt preparation");
+    assert_eq!(panic_text(&*payload), "preparation arithmetic interrupted");
+
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
+    assert_eq!(graph.gnodes.get(root).own_value(), before_own);
+    assert_eq!(graph.vnodes.get(entry.index()).intensity_value(), before_entry);
+    assert_eq!(graph.consistency_evidence.count, before_count);
+    assert_eq!(
+        graph.consistency_evidence.governance.load(Ordering::Relaxed),
+        before_governance
+    );
+    assert_eq!(graph.violations, before_queue);
+    assert_eq!(
+        graph.vnodes.get(entry.index()).cached_depth.load(Ordering::Relaxed),
+        before_cache
+    );
+    graph.observe(42, 1.0);
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
+}
+
+#[test]
+fn interrupted_mutation_retains_degraded_owner() {
+    fn exercise<V: Accumulator + Inspectable>(threshold: V, value: V) {
+        let config = Config {
+            split_threshold: threshold,
+            depth_create: 3,
+            depth_evict: 6,
+            budget: None,
+            alpha_relax: 0.75,
+            bounded_eviction: true,
+        };
+        let mut graph: GvGraph<u64, V, 8> = GvGraph::new(config);
+        crate::graph_budget::PANIC_BEFORE_V_PROPAGATION.with(|flag| flag.set(true));
+        let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(42, value)));
+        let payload = interrupted.expect_err("injected interruption");
+        assert_eq!(panic_text(&*payload), "interrupted before V propagation");
+        assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
+        assert_commit_refusal(|| graph.observe(200, value));
+        assert_commit_refusal(|| {
+            graph.check_evictions();
+        });
+    }
+
+    exercise(5u64, 10u64);
+    exercise(5.0f64, 10.0f64);
+    exercise(SignedF64(5.0), SignedF64(10.0));
+    exercise(Approx(5), Approx(10));
+
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(42, 10.0)));
+    let payload = interrupted.expect_err("injected interruption");
+    assert_eq!(panic_text(&*payload), "interrupted before rebalance");
+    let root = graph.g_root();
+    assert_commit_refusal(|| graph.decay(root, 1.0, 0.0));
+}
+
+#[test]
+fn nested_split_keeps_outer_interruption() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    let baseline = graph.structural_mutation_counts().splits;
+    crate::observe::SPLIT_HOOK_CAPTURE.with(|capture| capture.set(None));
+    crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(42, 10.0)));
+    let payload = interrupted.expect_err("injected interruption");
+    assert_eq!(panic_text(&*payload), "interrupted before rebalance");
+    let (state, completed_splits) = crate::observe::SPLIT_HOOK_CAPTURE.with(|capture| capture.take().expect("hook capture"));
+    assert_eq!(state, crate::graph::CommitState::Interrupted);
+    assert!(completed_splits > baseline);
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
+    assert_commit_refusal(|| graph.observe(200, 1.0));
+
+    let mut ineligible: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    ineligible.observe(0, f64::INFINITY);
+    let baseline = ineligible.structural_mutation_counts().splits;
+    crate::observe::SPLIT_HOOK_CAPTURE.with(|capture| capture.set(None));
+    crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ineligible.observe(200, 10.0)));
+    let payload = interrupted.expect_err("injected interruption with nonfinite entry");
+    assert_eq!(panic_text(&*payload), "interrupted before rebalance");
+    let (state, completed_splits) = crate::observe::SPLIT_HOOK_CAPTURE.with(|capture| capture.take().expect("hook capture"));
+    assert_eq!(state, crate::graph::CommitState::Interrupted);
+    assert!(completed_splits > baseline);
+    assert_commit_refusal(|| ineligible.observe(100, 1.0));
+}
+
+#[test]
+fn abandoned_scope_and_earlier_clone_are_independent() {
+    let mut graph: GvGraph<u64, u64, 8> = GvGraph::new(crate::testing::default_config());
+    graph.observe(42, 10);
+    let mut earlier = graph.clone();
+    let image = graph.extract();
+    let detached_before = image.reconstruct(8);
+    crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(42, 1)));
+    let payload = interrupted.expect_err("injected interruption");
+    assert_eq!(panic_text(&*payload), "interrupted before rebalance");
+    earlier.observe(200, 1);
+    assert_eq!(earlier.commit_state, crate::graph::CommitState::Ready);
+    assert_eq!(image.reconstruct(8), detached_before);
+    assert_commit_refusal(|| graph.observe(200, 1));
+
+    let mut abandoned: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    let mut scope = crate::graph::MutationScope::new(&mut abandoned);
+    scope.arm();
+    assert_eq!(scope.consistency_snapshot().count, None);
+    std::mem::forget(scope);
+    assert_eq!(abandoned.consistency_snapshot().count, None);
+    assert_commit_refusal(|| abandoned.observe(42, 1.0));
+
+    let mut unfinished: GvGraph<u64, u64, 8> = GvGraph::new(crate::testing::default_config());
+    unfinished.with_test_mutation(|scope| {
+        scope.arm();
+        assert_eq!(scope.commit_state, crate::graph::CommitState::Interrupted);
+    });
+    assert_commit_refusal(|| unfinished.observe(42, 1));
+    let mut unarmed: GvGraph<u64, u64, 8> = GvGraph::new(crate::testing::default_config());
+    unarmed.with_test_mutation(|_| {});
+    unarmed.observe(42, 1);
+}
+
+#[test]
+fn signed_nonready_snapshot_withdraws_count() {
+    let config = Config {
+        split_threshold: SignedF64(5.0),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    };
+    let mut unwound: GvGraph<u64, SignedF64, 8> = GvGraph::new(config.clone());
+    crate::graph_budget::PANIC_BEFORE_V_PROPAGATION.with(|flag| flag.set(true));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unwound.observe(42, SignedF64(1.0))));
+    let payload = result.expect_err("injected signed interruption");
+    assert_eq!(panic_text(&*payload), "interrupted before V propagation");
+    assert!(unwound.consistency_evidence.count.is_some());
+    assert_eq!(unwound.consistency_snapshot().count, None);
+
+    let mut forgotten: GvGraph<u64, SignedF64, 8> = GvGraph::new(config);
+    let mut scope = crate::graph::MutationScope::new(&mut forgotten);
+    scope.arm();
+    assert_eq!(scope.consistency_snapshot().count, None);
+    std::mem::forget(scope);
+    assert!(forgotten.consistency_evidence.count.is_some());
+    assert_eq!(forgotten.consistency_snapshot().count, None);
+    assert_commit_refusal(|| forgotten.observe(42, SignedF64(1.0)));
+}
+
+#[test]
+fn bulk_prewrite_refusal_preserves_ready_owner() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    let before_count = graph.consistency_evidence.count;
+    let before_governance = graph.consistency_evidence.governance.load(Ordering::Relaxed);
+    let before_queue = graph.violations.clone();
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.extend([(42, -1.0)])));
+    let payload = refused.expect_err("first item must refuse negative own");
+    assert_eq!(panic_text(&*payload), "stored own value is outside the declared domain: -1.0");
+    let arithmetic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.extend([(42, PanickingObservation)])));
+    let payload = arithmetic.expect_err("first item preparation must interrupt");
+    assert_eq!(panic_text(&*payload), "preparation arithmetic interrupted");
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
+    assert_eq!(graph.total_sum(), 0.0);
+    assert_eq!(graph.consistency_evidence.count, before_count);
+    assert_eq!(
+        graph.consistency_evidence.governance.load(Ordering::Relaxed),
+        before_governance
+    );
+    assert_eq!(graph.violations, before_queue);
+    graph.extend(std::iter::empty::<(u64, f64)>());
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
+    graph.observe(42, 1.0);
+}
+
+#[test]
+fn bulk_later_refusal_retains_interruption() {
+    struct ConversionPanic;
+    impl IntoIterator for ConversionPanic {
+        type Item = (u64, f64);
+        type IntoIter = std::iter::Empty<Self::Item>;
+        fn into_iter(self) -> Self::IntoIter {
+            panic!("iterator conversion reached")
+        }
+    }
+
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    // Both items reach the unsplit root; the second would leave own at -1.
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.extend([(42, 1.0), (200, -2.0)])));
+    let payload = refused.expect_err("second item must refuse negative own");
+    assert_eq!(panic_text(&*payload), "stored own value is outside the declared domain: -1.0");
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
+    assert_commit_refusal(|| graph.observe(42, 1.0));
+    assert_commit_refusal(|| graph.extend(std::iter::empty::<(u64, f64)>()));
+    assert_commit_refusal(|| graph.extend(ConversionPanic));
+}
+
+#[test]
+fn bulk_iterator_failures_follow_commit_boundary() {
+    struct DropPanicIter {
+        item: Option<(u64, f64)>,
+    }
+    impl Iterator for DropPanicIter {
+        type Item = (u64, f64);
+        fn next(&mut self) -> Option<Self::Item> {
+            self.item.take()
+        }
+    }
+    impl Drop for DropPanicIter {
+        fn drop(&mut self) {
+            panic!("bulk iterator drop interrupted")
+        }
+    }
+
+    for (panic_after, interrupted) in [(0, false), (1, true)] {
+        let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+        let mut requested = 0;
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            graph.extend(std::iter::from_fn(|| {
+                assert!(requested != panic_after, "bulk iterator next interrupted");
+                requested += 1;
+                Some((42, 1.0))
+            }));
+        }));
+        let payload = outcome.expect_err("iterator must interrupt");
+        assert_eq!(panic_text(&*payload), "bulk iterator next interrupted");
+        if interrupted {
+            assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
+            assert_commit_refusal(|| graph.observe(42, 1.0));
+        } else {
+            assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
+            graph.observe(42, 1.0);
+        }
+    }
+
+    for (item, interrupted) in [(None, false), (Some((42, 1.0)), true)] {
+        let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.extend(DropPanicIter { item })));
+        let payload = outcome.expect_err("iterator destructor must interrupt");
+        assert_eq!(panic_text(&*payload), "bulk iterator drop interrupted");
+        if interrupted {
+            assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
+            assert_commit_refusal(|| graph.observe(42, 1.0));
+        } else {
+            assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
+            graph.observe(42, 1.0);
+        }
+    }
+}
+
+#[test]
+fn bulk_inner_work_finishes_before_next_item() {
+    struct Probe {
+        requested: u8,
+        saw_completion: std::rc::Rc<Cell<bool>>,
+    }
+    impl Iterator for Probe {
+        type Item = (u64, f64);
+        fn next(&mut self) -> Option<Self::Item> {
+            match self.requested {
+                0 => {
+                    self.requested = 1;
+                    Some((20, 100.0))
+                }
+                1 => {
+                    let snapshot = crate::graph_extract::BULK_ITEM_SNAPSHOT
+                        .with(|capture| capture.take().expect("first item completion snapshot"));
+                    assert_eq!(snapshot.state, crate::graph::CommitState::Interrupted);
+                    assert!(snapshot.folds_coherent, "G and V totals are folded before the next request");
+                    assert!(snapshot.queue_empty, "the inner queue is drained before the next request");
+                    self.saw_completion.set(true);
+                    self.requested = 2;
+                    Some((200, 1.0))
+                }
+                _ => None,
+            }
+        }
+    }
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    for coordinate in [20, 70, 140, 220] {
+        graph.observe(coordinate, 10.0);
+    }
+    graph.config.split_threshold = f64::MAX;
+    let mut premise = graph.clone();
+    crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| premise.observe(20, 100.0)));
+    let payload = result.expect_err("raised first item must reach pending repair");
+    assert_eq!(panic_text(&*payload), "interrupted before rebalance");
+    assert_ne!(premise.violations, [], "the first item must queue repair work");
+    let saw_completion = std::rc::Rc::new(Cell::new(false));
+    crate::graph_extract::BULK_ITEM_SNAPSHOT.with(|capture| capture.set(None));
+    crate::graph_extract::CAPTURE_BULK_ITEM.with(|capture| capture.set(true));
+    graph.extend(Probe {
+        requested: 0,
+        saw_completion: saw_completion.clone(),
+    });
+    crate::graph_extract::CAPTURE_BULK_ITEM.with(|capture| capture.set(false));
+    assert!(saw_completion.get());
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
+    assert_eq!(graph.total_sum(), 141.0);
+}
+
+#[test]
+fn caught_graph_mutation_refuses_later_observation() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    for coordinate in [20, 70, 140, 220] {
+        graph.observe(coordinate, 10.0);
+    }
+    graph.config.split_threshold = f64::MAX;
+    crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(20, 100.0)));
+    let payload = interrupted.expect_err("injected interruption");
+    assert_eq!(panic_text(&*payload), "interrupted before rebalance");
+    assert_ne!(crate::rebalance::find_violated_nodes(&graph.vnodes), []);
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
+    assert_commit_refusal(|| graph.observe(220, 0.0));
+}
+
+#[test]
+fn interrupted_mutation_retains_count_without_certification() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    for coordinate in [20, 70, 140, 220] {
+        graph.observe(coordinate, 10.0);
+    }
+    graph.config.split_threshold = f64::MAX;
+    let retained = graph.consistency_evidence.count;
+    crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(20, 100.0)));
+    let payload = interrupted.expect_err("injected interruption");
+    assert_eq!(panic_text(&*payload), "interrupted before rebalance");
+    assert_eq!(graph.consistency_evidence.count, retained);
+    assert_eq!(graph.consistency_snapshot().count, None);
+    assert_commit_refusal(|| graph.observe(220, 0.0));
+}
+
+#[test]
+fn interrupted_mutation_refuses_reuse_without_refolding() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    for coordinate in [20, 70, 140, 220] {
+        graph.observe(coordinate, 10.0);
+    }
+    graph.config.split_threshold = f64::MAX;
+    crate::graph_budget::PANIC_BEFORE_V_PROPAGATION.with(|flag| flag.set(true));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(20, 100.0)));
+    let payload = interrupted.expect_err("injected interruption");
+    assert_eq!(panic_text(&*payload), "interrupted before V propagation");
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
+    assert_commit_refusal(|| graph.observe(220, 0.0));
+}
+
+#[test]
+fn eviction_refuses_interrupted_graph_without_eligible_tip() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    for coordinate in [20, 70, 140, 220] {
+        graph.observe(coordinate, 10.0);
+    }
+    graph.config.split_threshold = f64::MAX;
+    crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(20, 100.0)));
+    let payload = interrupted.expect_err("injected interruption");
+    assert_eq!(panic_text(&*payload), "interrupted before rebalance");
+    assert_eq!(graph.config.budget, None);
+    assert_commit_refusal(|| {
+        graph.check_evictions();
+    });
+}
+
+#[test]
+fn ineligible_graph_mutations_complete_without_numerical_governance() {
+    let signed_config = Config {
+        split_threshold: SignedF64(5.0),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    };
+    let mut signed: GvGraph<u64, SignedF64, 8> = GvGraph::new(signed_config);
+    signed.observe(42, SignedF64(10.0));
+    signed.observe(200, SignedF64(1.0));
+    signed.decay(signed.g_root(), 0.9, 0.0);
+    assert_eq!(signed.commit_state, crate::graph::CommitState::Ready);
+
+    let mut config = crate::testing::f64_default_config();
+    config.split_threshold = f64::MAX;
+    let mut infinite: GvGraph<u64, f64, 8> = GvGraph::new(config);
+    infinite.observe(42, f64::INFINITY);
+    infinite.observe(200, 1.0);
+    infinite.observe(220, 1.0);
+    assert!(infinite.node_count() > 1, "zero attenuation needs several cells");
+    infinite.decay(infinite.g_root(), 0.9, 0.0);
+    assert_eq!(infinite.commit_state, crate::graph::CommitState::Ready);
+    let finite_reference: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    let established_state = finite_reference.consistency_evidence.governance.load(Ordering::Relaxed);
+    let expected_scan: Vec<_> = infinite
+        .vnodes
+        .iter_occupied()
+        .map(|(index, _)| crate::handle::VSlotPointer::from_index(index))
+        .collect();
+    drop(crate::rebalance::take_repair_scan_visits());
+    infinite.decay(infinite.g_root(), 0.0, 0.0);
+    assert_eq!(crate::rebalance::take_repair_scan_visits(), expected_scan);
+    assert!(infinite.entries_finite());
+    assert_eq!(infinite.violations, []);
+    assert_eq!(crate::rebalance::find_violated_nodes_for_repair(&infinite.vnodes), []);
+    #[cfg(feature = "dynamic-contour-tracking")]
+    {
+        assert!(infinite.plateaus.values().all(|plateau| plateau.sum == 0.0));
+        let report = crate::invariants::check_all_invariants(&infinite);
+        assert!(
+            !report.violations.iter().any(|violation| violation.contains("C06")),
+            "{report:?}"
+        );
+    }
+    assert_eq!(
+        infinite.consistency_evidence.governance.load(Ordering::Relaxed),
+        established_state
+    );
+    assert_eq!(infinite.commit_state, crate::graph::CommitState::Ready);
+}
+
+#[test]
+fn signed_opposite_infinities_keep_cache_copying() {
+    let config = Config {
+        split_threshold: SignedF64(5.0),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    };
+    let mut graph: GvGraph<u64, SignedF64, 8> = GvGraph::new(config);
+    graph.observe(42, SignedF64(10.0));
+    let root = graph.gnodes.get(graph.g_root.index());
+    let left = root.left.expect("split has a left child");
+    let right = root.right.expect("split has a right child");
+    let left_entry = graph.gnodes.get(left.index()).entry.expect("left V entry");
+    let right_entry = graph.gnodes.get(right.index()).entry.expect("right V entry");
+
+    // Change only V-entry copies so the fixture isolates cache propagation
+    // from the graph's separate ordering repair.
+    graph
+        .vnodes
+        .get_mut(left_entry.index())
+        .set_intensity_center_for_test(SignedF64(f64::INFINITY));
+    crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, left_entry, SignedF64(f64::INFINITY));
+    graph
+        .vnodes
+        .get_mut(right_entry.index())
+        .set_intensity_center_for_test(SignedF64(f64::NEG_INFINITY));
+    crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, right_entry, SignedF64(f64::NEG_INFINITY));
+    crate::vtree::propagate_v_sums(&mut graph.vnodes, left_entry);
+    assert!(
+        graph
+            .vnodes
+            .get(graph.v_root.expect("V root").index())
+            .intensity_value()
+            .0
+            .is_nan()
+    );
+}
+
+#[test]
+fn opaque_signed_nan_sum_keeps_cache_copying() {
+    let config = Config {
+        split_threshold: OpaqueFloat(5.0),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    };
+    let mut graph: GvGraph<u64, OpaqueFloat, 8> = GvGraph::new(config);
+    graph.observe(42, OpaqueFloat(10.0));
+    let root = graph.gnodes.get(graph.g_root.index());
+    let left = root.left.expect("split has a left child");
+    let right = root.right.expect("split has a right child");
+    let left_entry = graph.gnodes.get(left.index()).entry.expect("left V entry");
+    let right_entry = graph.gnodes.get(right.index()).entry.expect("right V entry");
+    graph
+        .vnodes
+        .get_mut(left_entry.index())
+        .set_intensity_center_for_test(OpaqueFloat(f64::INFINITY));
+    crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, left_entry, OpaqueFloat(f64::INFINITY));
+    graph
+        .vnodes
+        .get_mut(right_entry.index())
+        .set_intensity_center_for_test(OpaqueFloat(f64::NEG_INFINITY));
+    crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, right_entry, OpaqueFloat(f64::NEG_INFINITY));
+    crate::vtree::propagate_v_sums(&mut graph.vnodes, left_entry);
+    assert!(
+        graph
+            .vnodes
+            .get(graph.v_root.expect("V root").index())
+            .intensity_value()
+            .0
+            .is_nan()
+    );
+}
+
+#[test]
+fn signed_opposite_infinities_keep_native_residuals_diagnostic() {
+    let config = Config {
+        split_threshold: SignedF64(5.0),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    };
+    let mut graph: GvGraph<u64, SignedF64, 8> = GvGraph::new(config);
+    graph.observe(42, SignedF64(10.0));
+    graph.observe(42, SignedF64(f64::INFINITY));
+    graph.observe(200, SignedF64(f64::NEG_INFINITY));
+    assert!(graph.gnodes.get(graph.g_root.index()).sum_value().0.is_nan());
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
+    graph.live_depth_evict = 0;
+    assert!(graph.check_evictions() > 0);
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
+}
+
+#[test]
+fn coherence_partition_separates_numerical_findings_from_storage_failures() {
+    let mut graph = float_consumer_graph();
+    let root = graph.g_root.index();
+    let changed = graph.gnodes.get(root).sum_value() + 1e-14;
+    graph.gnodes.get_mut(root).set_sum_center_for_test(changed);
+    let (report, structural) = crate::invariants::check_coherence_parts(&graph);
+    assert_eq!(structural, Vec::<String>::new());
+    assert!(report.violations.iter().any(|finding| finding.starts_with("C05:")));
+}
+
+#[test]
+fn copy_failures_remain_visible_after_interruption() {
+    let nonzero_radius = crate::traits::consistency::Tracked::leaf_for_test(1.0)
+        .add(crate::traits::consistency::Tracked::leaf_for_test(1.0))
+        .parts()
+        .1;
+    let assert_copy_failure = |graph: &GvGraph<u64, f64, 8>, site: &str| {
+        let (_, structural) = crate::invariants::check_coherence_parts(graph);
+        assert!(
+            structural.iter().any(|finding| finding.starts_with(site)),
+            "missing {site}: {structural:?}"
+        );
+    };
+
+    let mut entry_value = float_consumer_graph();
+    let root = entry_value.g_root.index();
+    let own = entry_value.gnodes.get(root).own_value();
+    entry_value
+        .gnodes
+        .get_mut(root)
+        .set_own_value(next_representable_positive(own));
+    assert_copy_failure(&entry_value, "C02:");
+
+    let mut entry_radius = float_consumer_graph();
+    let entry = entry_radius
+        .gnodes
+        .get(entry_radius.g_root.index())
+        .entry
+        .expect("root entry");
+    entry_radius
+        .vnodes
+        .get_mut(entry.index())
+        .set_intensity_radius_for_test(nonzero_radius);
+    assert_copy_failure(&entry_radius, "C02:");
+
+    let mut cache_value = float_consumer_graph();
+    let v_root = cache_value.v_root.expect("V root");
+    let crate::vnode::VKind::Structural { children, .. } = &mut cache_value.vnodes.get_mut(v_root.index()).kind else {
+        panic!("structural V root");
+    };
+    children.set_intensity_center_for_test(0, next_representable_positive(children.intensity_value(0)));
+    assert_copy_failure(&cache_value, "C03:");
+
+    let mut cache_radius = float_consumer_graph();
+    let v_root = cache_radius.v_root.expect("V root");
+    let crate::vnode::VKind::Structural { children, .. } = &mut cache_radius.vnodes.get_mut(v_root.index()).kind else {
+        panic!("structural V root");
+    };
+    let changed_radius = if children.intensity_pair(0).parts().1 == nonzero_radius {
+        crate::traits::consistency::leaf_radius(0.0)
+    } else {
+        nonzero_radius
+    };
+    children.set_intensity_radius_for_test(0, changed_radius);
+    assert_copy_failure(&cache_radius, "C03:");
+
+    let mut interrupted = float_consumer_graph();
+    crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
+    let first = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| interrupted.observe(42, 100.0)));
+    let payload = first.expect_err("injected interruption");
+    assert_eq!(panic_text(&*payload), "interrupted before rebalance");
+    let entry = interrupted.gnodes.get(interrupted.g_root.index()).entry.expect("root entry");
+    interrupted
+        .vnodes
+        .get_mut(entry.index())
+        .set_intensity_radius_for_test(nonzero_radius);
+    assert_copy_failure(&interrupted, "C02:");
+    assert_commit_refusal(|| interrupted.observe(220, 0.0));
+}
+
+#[test]
+fn queue_oracle_covers_clone() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    for coordinate in [20, 70, 140, 220] {
+        graph.observe(coordinate, 10.0);
+    }
+    let receiver = crate::gtree::route_to_receiver(&graph.gnodes, graph.g_root, 20, 8);
+    let entry = graph.gnodes.get(receiver.index()).entry.expect("receiver entry");
+    let raised = graph.gnodes.get(receiver.index()).own_value() + 100.0;
+    graph.gnodes.get_mut(receiver.index()).set_own_value(raised);
+    graph.vnodes.get_mut(entry.index()).set_intensity_center_for_test(raised);
+    crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, entry, raised);
+    crate::vtree::propagate_v_sums(&mut graph.vnodes, entry);
+    crate::gtree::recompute_g_sums(&mut graph.gnodes, receiver);
+    graph.violations = crate::rebalance::find_violated_nodes(&graph.vnodes);
+    assert_ne!(graph.violations, []);
+    let mut copy = graph.clone();
+    assert!(!std::sync::Arc::ptr_eq(
+        &graph.consistency_evidence.governance,
+        &copy.consistency_evidence.governance
+    ));
+    assert_eq!(graph.violations, copy.violations);
+    crate::rebalance::with_queue_oracle(|| {
+        copy.with_test_mutation(|scope| {
+            scope.arm();
+            let graph = &mut *scope.graph;
+            crate::rebalance::rebalance(
+                &mut graph.vnodes,
+                &mut graph.gnodes,
+                &mut graph.violations,
+                graph.live_depth_evict,
+                8,
+            );
+        });
+    });
+    assert!(crate::rebalance::queue_oracle_saw_violations());
+    assert_eq!(crate::rebalance::find_violated_nodes(&copy.vnodes), Vec::new());
+    assert_ne!(graph.violations, []);
+}
+
+#[test]
+fn pending_queue_drains_without_eligible_tip() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    for coordinate in [20, 70, 140, 220] {
+        graph.observe(coordinate, 10.0);
+    }
+    let receiver = crate::gtree::route_to_receiver(&graph.gnodes, graph.g_root, 20, 8);
+    let entry = graph.gnodes.get(receiver.index()).entry.expect("receiver entry");
+    let raised = graph.gnodes.get(receiver.index()).own_value() + 100.0;
+    graph.gnodes.get_mut(receiver.index()).set_own_value(raised);
+    graph.vnodes.get_mut(entry.index()).set_intensity_center_for_test(raised);
+    crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, entry, raised);
+    crate::vtree::propagate_v_sums(&mut graph.vnodes, entry);
+    crate::gtree::recompute_g_sums(&mut graph.gnodes, receiver);
+    #[cfg(feature = "dynamic-contour-tracking")]
+    {
+        let keys: Vec<_> = graph.plateaus.keys().copied().collect();
+        for key in keys {
+            graph.recompute_plateau(&key);
+        }
+    }
+    graph.violations = crate::rebalance::find_violated_nodes(&graph.vnodes);
+    assert_ne!(graph.violations, []);
+    graph.live_depth_evict = u32::MAX;
+    crate::rebalance::with_queue_oracle(|| {
+        graph.with_test_mutation(|scope| {
+            assert_eq!(scope.check_evictions_within_observe(None), 0);
+            assert_eq!(scope.violations, []);
+            assert_eq!(crate::rebalance::find_violated_nodes(&scope.vnodes), []);
+        });
+    });
+    assert!(crate::rebalance::queue_oracle_saw_violations());
+    assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
+}
+
+#[test]
+fn queue_oracle_covers_absorption_and_removal() {
+    crate::rebalance::with_queue_oracle(|| {
+        let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+        graph.observe(42, 10.0);
+        graph.observe(42, 1.0);
+        graph.with_test_mutation(|scope| {
+            let root = scope.gnodes.get(scope.g_root.index());
+            let child = [root.left, root.right]
+                .into_iter()
+                .flatten()
+                .find(|id| scope.gnodes.get(id.index()).sum_value() > 0.0)
+                .expect("nonzero terminal child");
+            let entry = scope.gnodes.get(child.index()).entry.expect("child entry");
+            counted_evict_tip(scope, entry);
+            let graph = &mut *scope.graph;
+            crate::rebalance::rebalance(
+                &mut graph.vnodes,
+                &mut graph.gnodes,
+                &mut graph.violations,
+                graph.live_depth_evict,
+                8,
+            );
+
+            let root = scope.gnodes.get(scope.g_root.index());
+            let remaining = [root.left, root.right]
+                .into_iter()
+                .flatten()
+                .next()
+                .expect("remaining terminal child");
+            let entry = scope.gnodes.get(remaining.index()).entry.expect("remaining child entry");
+            let parent = scope.vnodes.get(entry.index()).parent.expect("V parent");
+            let crate::vnode::VKind::Structural { children, .. } = &scope.vnodes.get(parent.index()).kind else {
+                panic!("V parent must be structural");
+            };
+            assert_eq!(children.len(), 2, "second removal should collapse a two-child V parent");
+            counted_evict_tip(scope, entry);
+            let graph = &mut *scope.graph;
+            crate::rebalance::rebalance(
+                &mut graph.vnodes,
+                &mut graph.gnodes,
+                &mut graph.violations,
+                graph.live_depth_evict,
+                8,
+            );
+        });
+    });
+    let events = crate::rebalance::queue_oracle_events();
+    for event in ["nonzero absorption", "two-child collapse"] {
+        assert!(events.contains(&event), "missing {event}: {events:?}");
+    }
+}
+
+#[test]
+fn queue_oracle_covers_three_to_two_removal() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    graph.observe(42, 10.0);
+    graph.config.split_threshold = 100.0;
+    graph.observe(42, 10.0);
+    graph.config.split_threshold = 5.0;
+    let left = graph.gnodes.get(graph.g_root.index()).left.expect("bootstrap left child");
+    crate::rebalance::with_queue_oracle(|| {
+        graph.with_test_mutation(|scope| {
+            crate::split::attempt_split(scope, left);
+            let entry = scope
+                .gnodes
+                .iter_occupied()
+                .find_map(|(_, node)| {
+                    let entry = node.entry?;
+                    let parent = scope.vnodes.get(entry.index()).parent?;
+                    if !node.is_terminal() {
+                        return None;
+                    }
+                    match &scope.vnodes.get(parent.index()).kind {
+                        crate::vnode::VKind::Structural { children, .. } if children.len() == 3 => Some(entry),
+                        _ => None,
+                    }
+                })
+                .expect("terminal entry under a three-child V parent");
+            counted_evict_tip(scope, entry);
+            let graph = &mut *scope.graph;
+            crate::rebalance::rebalance(
+                &mut graph.vnodes,
+                &mut graph.gnodes,
+                &mut graph.violations,
+                graph.live_depth_evict,
+                8,
+            );
+        });
+    });
+    let events = crate::rebalance::queue_oracle_events();
+    assert!(
+        events.contains(&"three-to-two removal"),
+        "missing three-to-two removal: {events:?}"
+    );
+}
+
+#[test]
+fn queue_oracle_covers_repair_regrouping() {
+    let (mut vnodes, _, mut violations) = crate::tests::spiked_vtree::SpikedVTree::<f64>::balanced(4)
+        .base(1.0)
+        .spike(100.0, 4, 1)
+        .build();
+    assert!(!violations.is_empty(), "spiked tree must need repair");
+    let mut gnodes = crate::arena::Arena::new();
+    gnodes.alloc(crate::gnode::GNode::<u64, f64>::default());
+    crate::rebalance::with_queue_oracle(|| {
+        crate::rebalance::rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX, 8);
+    });
+    assert!(crate::rebalance::queue_oracle_saw_violations());
+    assert_eq!(crate::rebalance::find_violated_nodes(&vnodes), Vec::new());
+}
+
+#[test]
+fn queue_oracle_covers_spike_variants() {
+    let mut exercised = 0;
+    let mut events = std::collections::BTreeSet::new();
+    for (depth, every, count) in [(3, 4, 1), (4, 4, 1), (4, 8, 1), (5, 8, 1), (5, 8, 3)] {
+        let (mut vnodes, _, mut violations) = crate::tests::spiked_vtree::SpikedVTree::<f64>::balanced(depth)
+            .base(1.0)
+            .spike(100.0, every, count)
+            .build();
+        if violations.is_empty() {
+            continue;
+        }
+        exercised += 1;
+        let mut gnodes = crate::arena::Arena::new();
+        gnodes.alloc(crate::gnode::GNode::<u64, f64>::default());
+        crate::rebalance::with_queue_oracle(|| {
+            crate::rebalance::rebalance(&mut vnodes, &mut gnodes, &mut violations, u32::MAX, 8);
+        });
+        assert!(crate::rebalance::queue_oracle_saw_violations());
+        events.extend(crate::rebalance::queue_oracle_events());
+        assert_eq!(crate::rebalance::find_violated_nodes(&vnodes), Vec::new());
+    }
+    assert!(exercised >= 3, "at least three spike shapes should need repair");
+    for event in ["standard promotion", "skip promotion"] {
+        assert!(events.contains(event), "missing {event}: {events:?}");
+    }
+}
+
+#[test]
+fn queue_oracle_covers_parent_contraction() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    graph.observe(42, 10.0);
+    graph.config.split_threshold = 100.0;
+    graph.observe(42, 10.0);
+    graph.config.split_threshold = 5.0;
+    let root = graph.g_root;
+    let left = graph.gnodes.get(root.index()).left.expect("bootstrap left child");
+    let right = graph.gnodes.get(root.index()).right.expect("bootstrap right child");
+    crate::rebalance::with_queue_oracle(|| {
+        graph.with_test_mutation(|scope| {
+            crate::split::attempt_split(scope, left);
+            let entry = scope.gnodes.get(right.index()).entry.expect("right entry");
+            let parent = scope.vnodes.get(entry.index()).parent.expect("V parent");
+            let crate::vnode::VKind::Structural { children, .. } = &scope.vnodes.get(parent.index()).kind else {
+                panic!("V parent must be structural");
+            };
+            assert_eq!(children.len(), 3);
+
+            let graph = &mut *scope.graph;
+            graph.gnodes.get_mut(right.index()).set_own_value(1000.0);
+            crate::gtree::recompute_g_sums(&mut graph.gnodes, right);
+            graph.vnodes.get_mut(entry.index()).set_intensity_center_for_test(1000.0);
+            graph
+                .vnodes
+                .get_mut(entry.index())
+                .set_intensity_radius_for_test(crate::traits::consistency::leaf_radius(1000.0));
+            crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, entry, 1000.0);
+            crate::vtree::propagate_v_sums(&mut graph.vnodes, entry);
+            #[cfg(feature = "dynamic-contour-tracking")]
+            {
+                let keys: Vec<_> = graph.plateaus.keys().copied().collect();
+                for key in keys {
+                    graph.recompute_plateau(&key);
+                }
+            }
+            graph.violations = crate::rebalance::find_violated_nodes(&graph.vnodes);
+            assert_ne!(graph.violations, Vec::new());
+            let removable = graph.gnodes.get(left.index()).left.expect("split left child");
+            let removable_entry = graph.gnodes.get(removable.index()).entry.expect("terminal entry");
+            counted_evict_tip(scope, removable_entry);
+            assert_ne!(crate::rebalance::find_violated_nodes(&scope.vnodes), []);
+            let graph = &mut *scope.graph;
+            crate::rebalance::rebalance(
+                &mut graph.vnodes,
+                &mut graph.gnodes,
+                &mut graph.violations,
+                graph.live_depth_evict,
+                8,
+            );
+        });
+    });
+    assert!(crate::rebalance::queue_oracle_saw_violations());
+    let events = crate::rebalance::queue_oracle_events();
+    assert!(
+        events.contains(&"parent contraction"),
+        "missing parent contraction: {events:?}"
+    );
+}
+
+#[test]
+fn queue_oracle_covers_grandparent_contraction() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    graph.observe(42, 10.0);
+    graph.config.split_threshold = 100.0;
+    graph.observe(42, 10.0);
+    graph.config.split_threshold = 5.0;
+    let left = graph.gnodes.get(graph.g_root.index()).left.expect("bootstrap left child");
+    crate::rebalance::with_queue_oracle(|| {
+        graph.with_test_mutation(|scope| {
+            crate::split::attempt_split(scope, left);
+            let grandchild = scope.gnodes.get(left.index()).left.expect("catalytic left child");
+            let entry = scope.gnodes.get(grandchild.index()).entry.expect("grandchild entry");
+            let parent = scope.vnodes.get(entry.index()).parent.expect("V parent");
+            let grandparent = scope.vnodes.get(parent.index()).parent.expect("V grandparent");
+            let crate::vnode::VKind::Structural { children, .. } = &scope.vnodes.get(grandparent.index()).kind else {
+                panic!("V grandparent must be structural");
+            };
+            assert_eq!(children.len(), 3);
+
+            let graph = &mut *scope.graph;
+            graph.gnodes.get_mut(grandchild.index()).set_own_value(1000.0);
+            crate::gtree::recompute_g_sums(&mut graph.gnodes, grandchild);
+            graph.vnodes.get_mut(entry.index()).set_intensity_center_for_test(1000.0);
+            graph
+                .vnodes
+                .get_mut(entry.index())
+                .set_intensity_radius_for_test(crate::traits::consistency::leaf_radius(1000.0));
+            crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, entry, 1000.0);
+            crate::vtree::propagate_v_sums(&mut graph.vnodes, entry);
+            graph.violations = crate::rebalance::find_violated_nodes(&graph.vnodes);
+            assert!(crate::rebalance::is_violated(&graph.vnodes, entry));
+            graph.violations.retain(|candidate| *candidate != entry);
+            graph.violations.push(entry);
+            crate::rebalance::rebalance(
+                &mut graph.vnodes,
+                &mut graph.gnodes,
+                &mut graph.violations,
+                graph.live_depth_evict,
+                8,
+            );
+        });
+    });
+    assert!(crate::rebalance::queue_oracle_saw_violations());
+    let events = crate::rebalance::queue_oracle_events();
+    assert!(
+        events.contains(&"grandparent contraction"),
+        "missing grandparent contraction: {events:?}"
+    );
+}
+
+#[test]
+fn queue_oracle_covers_bootstrap_split_and_decay() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    crate::rebalance::with_queue_oracle(|| {
+        graph.observe(42, 0.0);
+        assert_eq!(graph.structural_mutation_counts().splits, 0);
+        graph.observe(42, 10.0);
+    });
+    assert!(graph.structural_mutation_counts().splits > 0);
+    let events = crate::rebalance::queue_oracle_events();
+    assert!(events.contains(&"bootstrap split"), "missing bootstrap split: {events:?}");
+
+    crate::rebalance::with_queue_oracle(|| graph.decay(graph.g_root(), 0.5, 0.0));
+}
+
+#[test]
+fn queue_oracle_covers_zero_absorption() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    crate::rebalance::with_queue_oracle(|| {
+        graph.observe(42, 10.0);
+        let root = graph.gnodes.get(graph.g_root.index());
+        let child = root.left.expect("bootstrap left child");
+        assert_eq!(graph.gnodes.get(child.index()).own_value(), 0.0);
+        let entry = graph.gnodes.get(child.index()).entry.expect("zero child entry");
+        graph.with_test_mutation(|scope| counted_evict_tip(scope, entry));
+        crate::rebalance::rebalance(
+            &mut graph.vnodes,
+            &mut graph.gnodes,
+            &mut graph.violations,
+            graph.live_depth_evict,
+            8,
+        );
+    });
+    let events = crate::rebalance::queue_oracle_events();
+    assert!(events.contains(&"zero absorption"), "missing zero absorption: {events:?}");
+}
+
+#[test]
+fn queue_oracle_covers_catalytic_split() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    crate::rebalance::with_queue_oracle(|| {
+        for _ in 0..5 {
+            graph.observe(42, 10.0);
+        }
+    });
+    assert!(graph.structural_mutation_counts().splits > 1);
+    let events = crate::rebalance::queue_oracle_events();
+    assert!(events.contains(&"catalytic split"), "missing catalytic split: {events:?}");
+}
+
+#[test]
+fn queue_oracle_covers_selective_decay() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    graph.observe(42, 10.0);
+    graph.observe(200, 20.0);
+    crate::rebalance::with_queue_oracle(|| graph.decay(graph.g_root(), 0.5, 0.5));
+}
+
+#[test]
+fn mixed_binary32_history_keeps_queue_and_values_coherent() {
+    let config = Config {
+        split_threshold: 5.0f32,
+        depth_create: 5,
+        depth_evict: 7,
+        budget: Some(48),
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    };
+    let mut graph: GvGraph<u64, f32, 8> = GvGraph::new(config);
+    let mut lowers = 0;
+    crate::rebalance::with_queue_oracle(|| {
+        for step in 0..400u64 {
+            let coord = (step * 73) % 256;
+            graph.observe(coord, 1.1f32);
+            let receiver = crate::gtree::route_to_receiver(&graph.gnodes, graph.g_root, coord, 8);
+            if step % 3 == 0 && graph.gnodes.get(receiver.index()).own_value() >= 0.3 {
+                graph.observe(coord, -0.3f32);
+                lowers += 1;
+            }
+            if step % 37 == 0 {
+                graph.decay(graph.g_root(), 0.9, if step % 2 == 0 { 0.0 } else { 0.7 });
+            }
+            if step % 61 == 0 {
+                graph = graph.clone();
+            }
+            if step % 25 == 0 {
+                let report = crate::invariants::check_all_invariants(&graph);
+                assert!(report.violations.is_empty(), "step {step}: {report:?}");
+            }
+        }
+    });
+    assert!(lowers > 0);
+}
+
+#[test]
+fn mixed_binary64_history_keeps_queue_and_values_coherent() {
+    let mut config = crate::testing::f64_default_config();
+    config.depth_create = 5;
+    config.depth_evict = 7;
+    config.budget = Some(48);
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(config);
+    let mut lowers = 0;
+    crate::rebalance::with_queue_oracle(|| {
+        for step in 0..400u64 {
+            let coord = (step * 73) % 256;
+            graph.observe(coord, 1.1f64);
+            let receiver = crate::gtree::route_to_receiver(&graph.gnodes, graph.g_root, coord, 8);
+            if step % 3 == 0 && graph.gnodes.get(receiver.index()).own_value() >= 0.3 {
+                graph.observe(coord, -0.3f64);
+                lowers += 1;
+            }
+            if step % 37 == 0 {
+                graph.decay(graph.g_root(), 0.9, if step % 2 == 0 { 0.0 } else { 0.7 });
+            }
+            if step % 61 == 0 {
+                graph = graph.clone();
+            }
+            if step % 25 == 0 {
+                let report = crate::invariants::check_all_invariants(&graph);
+                assert!(report.violations.is_empty(), "step {step}: {report:?}");
+            }
+        }
+    });
+    assert!(lowers > 0);
+}
+
+#[test]
+fn queue_oracle_covers_legacy_promotion() {
+    let mut graph: GvGraph<u64, f64, 4> = GvGraph::new(crate::testing::f64_default_config());
+    graph.observe(3, 10.0);
+    let parent = graph.gnodes.get(graph.g_root.index()).left.expect("bootstrap child");
+    let parent_entry = graph.gnodes.get(parent.index()).entry.expect("parent entry");
+    crate::rebalance::with_queue_oracle(|| {
+        graph.with_test_mutation(|scope| {
+            scope.arm();
+            scope.gnodes.get_mut(parent.index()).set_own_value(10.0);
+            crate::gtree::recompute_g_sums(&mut scope.gnodes, parent);
+            scope.vnodes.get_mut(parent_entry.index()).set_intensity_center_for_test(10.0);
+            scope
+                .vnodes
+                .get_mut(parent_entry.index())
+                .set_intensity_radius_for_test(crate::traits::consistency::leaf_radius(10.0));
+            crate::vtree::update_parent_cached_intensity(&mut scope.vnodes, parent_entry, 10.0);
+            crate::vtree::propagate_v_sums(&mut scope.vnodes, parent_entry);
+            crate::split::attempt_split(scope, parent);
+            let child = scope.gnodes.get(parent.index()).left.expect("nested child");
+            let child_entry = scope.gnodes.get(child.index()).entry.expect("child entry");
+            counted_evict_tip(scope, child_entry);
+            scope.gnodes.get_mut(parent.index()).set_own_value(1000.0);
+            crate::gtree::recompute_g_sums(&mut scope.gnodes, parent);
+            scope
+                .vnodes
+                .get_mut(parent_entry.index())
+                .set_intensity_center_for_test(1000.0);
+            scope
+                .vnodes
+                .get_mut(parent_entry.index())
+                .set_intensity_radius_for_test(crate::traits::consistency::leaf_radius(1000.0));
+            crate::vtree::update_parent_cached_intensity(&mut scope.vnodes, parent_entry, 1000.0);
+            crate::vtree::propagate_v_sums(&mut scope.vnodes, parent_entry);
+            scope.violations = crate::rebalance::find_violated_nodes(&scope.vnodes);
+            assert!(
+                scope.violations.contains(&parent_entry),
+                "semi-internal entry must violate the key"
+            );
+            {
+                let graph = &mut *scope.graph;
+                crate::rebalance::rebalance(
+                    &mut graph.vnodes,
+                    &mut graph.gnodes,
+                    &mut graph.violations,
+                    graph.live_depth_evict,
+                    4,
+                );
+                #[cfg(feature = "dynamic-contour-tracking")]
+                {
+                    let keys: Vec<_> = graph.plateaus.keys().copied().collect();
+                    for key in keys {
+                        graph.recompute_plateau(&key);
+                    }
+                }
+                assert!(graph.violations.is_empty(), "the primitive sequence must finish its repair");
+            }
+            scope.complete();
+        });
+    });
+    let events = crate::rebalance::queue_oracle_events();
+    assert!(events.contains(&"legacy promotion"), "missing legacy promotion: {events:?}");
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+#[test]
+fn missing_plateau_radius_owner_is_reported() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    graph.observe(42, 10.0);
+    let key = *graph.plateaus.keys().next().expect("plateau");
+    graph.remove_plateau_radius_for_test(key);
+    let report = crate::invariants::check_all_invariants(&graph);
+    assert!(
+        report
+            .violations
+            .iter()
+            .any(|message| message.contains("Plateau radii: missing evidence"))
+    );
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+#[test]
+fn eviction_rebuilds_every_affected_plateau_reference() {
+    type Graph = GvGraph<u64, f32, 8>;
+    fn leaf_sum(graph: &Graph, id: crate::handle::GSlotPointer) -> f64 {
+        let node = graph.gnodes.get(id.index());
+        // These same-scale binary32 leaves share a power-of-two unit. Their
+        // bounded total fits in binary64 without rounding.
+        f64::from(node.own_value())
+            + node.left.map_or(0.0, |child| leaf_sum(graph, child))
+            + node.right.map_or(0.0, |child| leaf_sum(graph, child))
+    }
+    fn check_plateaus(graph: &Graph) {
+        for (&key, plateau) in &graph.plateaus {
+            let reference = graph
+                .plateau_basis
+                .basis_elements(&key)
+                .iter()
+                .map(|&id| leaf_sum(graph, id))
+                .sum();
+            let (center, radius) = graph.plateau_sum_pair(key).parts();
+            assert!(
+                crate::traits::consistency::radius_covers_reference(center, radius, reference),
+                "plateau {key:?} misses its represented leaves"
+            );
+            assert_eq!(center, plateau.sum);
+        }
+    }
+
+    let config = Config {
+        split_threshold: 5.0f32,
+        depth_create: 5,
+        depth_evict: 8,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    };
+    let mut graph = Graph::new(config);
+    for coord in 0..256 {
+        graph.observe(coord, 6.1f32);
+    }
+    check_plateaus(&graph);
+
+    let find_candidate = |graph: &Graph| {
+        graph.gnodes.iter_occupied().find_map(|(index, node)| {
+            if !node.is_terminal() || node.sum_value() <= 0.0 {
+                return None;
+            }
+            let mut keys = std::collections::BTreeSet::new();
+            let mut cursor = node.parent;
+            while let Some(id) = cursor {
+                if let Some(key) = graph.plateau_basis.plateau_key(id) {
+                    keys.insert(key);
+                }
+                cursor = graph.gnodes.get(id.index()).parent;
+            }
+            (keys.len() >= 2).then_some(crate::handle::GSlotPointer::from_index(index))
+        })
+    };
+    let child = graph
+        .gnodes
+        .iter_occupied()
+        .filter(|(_, node)| node.is_terminal() && node.parent.is_some() && node.sum_value() > 0.0)
+        .max_by_key(|(_, node)| (node.depth, node.lo))
+        .map(|(index, _)| index)
+        .map(crate::handle::GSlotPointer::from_index)
+        .expect("nonroot terminal");
+    graph.with_test_mutation(|scope| {
+        for _ in 0..128 {
+            if find_candidate(scope).is_some() {
+                break;
+            }
+            let disposable = scope
+                .gnodes
+                .iter_occupied()
+                .filter(|(index, node)| {
+                    *index != child.index() && node.is_terminal() && node.parent.is_some() && node.sum_value() > 0.0
+                })
+                .max_by_key(|(_, node)| node.depth)
+                .map(|(_, node)| node.entry.expect("terminal entry"));
+            let Some(disposable) = disposable else {
+                break;
+            };
+            counted_evict_tip(scope, disposable);
+            check_plateaus(scope);
+        }
+        let child = find_candidate(scope).expect("eviction below distinct plateau keys");
+        let entry = scope.gnodes.get(child.index()).entry.expect("terminal entry");
+        crate::graph_plateau::take_absorption_translations();
+        counted_evict_tip(scope, entry);
+        check_plateaus(scope);
+        assert!(crate::graph_plateau::take_absorption_translations() > 0);
+    });
+}
+
+fn float_consumer_graph() -> GvGraph<u64, f64, 8> {
+    let mut graph = GvGraph::new(crate::testing::f64_default_config());
+    graph.observe(42, 10.0);
+    graph
+}
+
+fn assert_float_consumer_mismatch(graph: &GvGraph<u64, f64, 8>, site: &str) {
+    let report = crate::invariants::check_all_invariants(graph);
+    assert!(
+        report
+            .assessments
+            .iter()
+            .any(|finding| finding.site == site && finding.outcome == ConsistencyOutcome::Mismatch),
+        "{site} did not report its corruption: {report:?}"
+    );
+}
+
+fn assert_count_covers_small_change(graph: &GvGraph<u64, f64, 8>, before: f64, after: f64, kind: RelationKind) {
+    let outcome = <<f64 as Accumulator>::Consistency as SealedPolicy<f64>>::assess(
+        policy_permit(),
+        before,
+        after,
+        &graph.consistency_evidence,
+        0,
+        kind,
+    );
+    assert!(
+        matches!(outcome, ConsistencyOutcome::Equal | ConsistencyOutcome::WithinBound),
+        "{outcome:?}"
+    );
+}
+
+fn next_representable_positive(value: f64) -> f64 {
+    f64::from_bits(value.to_bits() + 1)
+}
+
+#[test]
+fn float_c01_detects_one_corrupted_g_sum() {
+    let mut graph = float_consumer_graph();
+    graph.observe(43, 1.0);
+    let child = [
+        graph.gnodes.get(graph.g_root.index()).left,
+        graph.gnodes.get(graph.g_root.index()).right,
+    ]
+    .into_iter()
+    .flatten()
+    .find(|id| graph.gnodes.get(id.index()).sum_value() > 0.0)
+    .expect("positive split child");
+    let before = graph.gnodes.get(child.index()).sum_value();
+    let changed = graph.gnodes.get(child.index()).sum_value() + 1e-15;
+    graph.gnodes.get_mut(child.index()).set_sum_center_for_test(changed);
+    assert_count_covers_small_change(&graph, before, graph.gnodes.get(child.index()).sum_value(), RelationKind::Sum);
+    assert_float_consumer_mismatch(&graph, "C01");
+}
+
+#[test]
+fn float_c02_detects_one_corrupted_own_copy() {
+    let mut graph = float_consumer_graph();
+    let own = graph.gnodes.get(graph.g_root.index()).own_value();
+    graph
+        .gnodes
+        .get_mut(graph.g_root.index())
+        .set_own_value(next_representable_positive(own));
+    assert_float_consumer_mismatch(&graph, "C02");
+}
+
+#[test]
+fn float_c03_detects_one_corrupted_v_cache() {
+    let mut graph = float_consumer_graph();
+    let root = graph.v_root.expect("V root");
+    let crate::vnode::VKind::Structural { children, .. } = &mut graph.vnodes.get_mut(root.index()).kind else {
+        panic!("structural V root");
+    };
+    children.set_intensity_center_for_test(0, next_representable_positive(children.intensity_value(0)));
+    assert_float_consumer_mismatch(&graph, "C03");
+}
+
+#[test]
+fn float_c04_detects_one_corrupted_v_sum() {
+    let mut graph = float_consumer_graph();
+    let root = graph.v_root.expect("V root");
+    let before = graph.vnodes.get(root.index()).intensity_value();
+    let changed = graph.vnodes.get(root.index()).intensity_value() + 1e-14;
+    graph.vnodes.get_mut(root.index()).set_intensity_center_for_test(changed);
+    assert_count_covers_small_change(
+        &graph,
+        before,
+        graph.vnodes.get(root.index()).intensity_value(),
+        RelationKind::Sum,
+    );
+    assert_float_consumer_mismatch(&graph, "C04");
+}
+
+#[test]
+fn float_c05_detects_one_corrupted_root_total() {
+    let mut graph = float_consumer_graph();
+    let before = graph.gnodes.get(graph.g_root.index()).sum_value();
+    let root = graph.g_root.index();
+    let changed = graph.gnodes.get(root).sum_value() + 1e-14;
+    graph.gnodes.get_mut(root).set_sum_center_for_test(changed);
+    assert_count_covers_small_change(
+        &graph,
+        before,
+        graph.gnodes.get(graph.g_root.index()).sum_value(),
+        RelationKind::Sum,
+    );
+    assert_float_consumer_mismatch(&graph, "C05");
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+#[test]
+fn float_c06_detects_one_corrupted_plateau_sum() {
+    let mut graph = float_consumer_graph();
+    let key = *graph.plateaus.keys().next().expect("plateau");
+    let before = graph.plateaus[&key].sum;
+    let after = before + 1e-14;
+    graph.set_plateau_center_for_test(key, after);
+    assert_count_covers_small_change(&graph, before, after, RelationKind::Plateau);
+    assert_float_consumer_mismatch(&graph, "C06");
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "C07")]
+fn float_c07_detects_one_corrupted_pre_eviction_sum() {
+    let mut graph = float_consumer_graph();
+    graph.observe(42, 1.0);
+    let root = graph.g_root;
+    let child = [graph.gnodes.get(root.index()).left, graph.gnodes.get(root.index()).right]
+        .into_iter()
+        .flatten()
+        .find(|id| graph.gnodes.get(id.index()).sum_value() > 0.0)
+        .expect("nonzero terminal child");
+    let entry = graph.gnodes.get(child.index()).entry.expect("child entry");
+    let changed = graph.gnodes.get(root.index()).sum_value() + 1e-14;
+    graph.gnodes.get_mut(root.index()).set_sum_center_for_test(changed);
+    graph.with_test_mutation(|scope| counted_evict_tip(scope, entry));
+}
+
+#[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
+#[test]
+#[should_panic(expected = "C08")]
+fn float_c08_detects_one_corrupted_normalization_key_sum() {
+    let mut graph = float_consumer_graph();
+    graph.plateaus_dirty = true;
+    graph.normalize_plateaus();
+    graph.plateaus_dirty = true;
+    crate::graph_plateau::inject_consistency_fault(8);
+    graph.normalize_plateaus();
+}
+
+#[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
+#[test]
+#[should_panic(expected = "C10")]
+fn float_c10_detects_one_corrupted_plateau_scan() {
+    let mut graph = float_consumer_graph();
+    let key = *graph.plateaus.keys().next().expect("plateau");
+    let before = graph.plateaus[&key].sum;
+    let after = before + 1e-14;
+    graph.set_plateau_center_for_test(key, after);
+    assert_count_covers_small_change(&graph, before, after, RelationKind::Plateau);
+    graph.debug_check_plateau_sums("corrupted plateau");
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "C11")]
+fn float_c11_detects_one_corrupted_contour_energy() {
+    let graph = float_consumer_graph();
+    let first = *graph.plateaus().keys().next().expect("plateau");
+    let end = crate::BasisEdge(crate::Endpoint::Value(256u64));
+    let mut contour = graph.contour_range(first, end).expect("contour");
+    contour.energy += 1e-14;
+    crate::contour_range::debug_assert_contour_range_invariants(&contour);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "C12")]
+fn float_c12_detects_one_corrupted_cross_energy() {
+    let graph = float_consumer_graph();
+    let first = *graph.plateaus().keys().next().expect("plateau");
+    let end = crate::BasisEdge(crate::Endpoint::Value(256u64));
+    let mut contour = graph.contour_range(first, end).expect("contour");
+    contour.cross_plateau_energy += 1e-14;
+    crate::contour_range::debug_assert_contour_range_invariants(&contour);
+}
+
+#[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
+#[test]
+#[should_panic(expected = "C13")]
+fn float_c13_detects_one_corrupted_plateau_mirror() {
+    let mut graph = float_consumer_graph();
+    let key = *graph.plateaus.keys().next().expect("plateau");
+    let before = graph.plateaus[&key].sum;
+    let after = before + 1e-14;
+    graph.set_plateau_center_for_test(key, after);
+    assert_count_covers_small_change(&graph, before, after, RelationKind::Plateau);
+    graph.debug_assert_plateau_mirror_consistency("corrupted mirror");
+}
+
+#[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
+#[test]
+#[should_panic(expected = "C14")]
+fn float_c14_detects_one_corrupted_post_observe_plateau() {
+    let mut graph = float_consumer_graph();
+    let key = *graph.plateaus.keys().next().expect("plateau");
+    let basis = *graph.plateau_basis.basis_elements(&key).iter().next().expect("basis element");
+    let prior = graph.snapshot_observation_plateaus(basis);
+    crate::graph_plateau::inject_consistency_fault(14);
+    graph.plateau_after_observe(basis, prior);
+}
+
+#[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
+#[test]
+#[should_panic(expected = "C15")]
+fn float_c15_detects_one_corrupted_post_decay_replay() {
+    let mut graph = float_consumer_graph();
+    graph.decay(graph.g_root(), 0.5, 0.0);
+    crate::graph_plateau::inject_consistency_fault(15);
+    graph.plateau_recompute_sums("corrupted replay");
+}
+
+#[test]
+fn nonnegative_negative_sum_and_nan_own_are_violations() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    graph.observe(42, 1.0);
+    let root = graph.g_root.index();
+    graph.gnodes.get_mut(root).set_sum_center_for_test(-1.0);
+    let negative = crate::invariants::check_all_invariants(&graph);
+    assert!(
+        negative
+            .assessments
+            .iter()
+            .any(|finding| finding.site == "C01" && finding.outcome == ConsistencyOutcome::Mismatch)
+    );
+    graph.consistency_evidence.domain_ok = false;
+    let lost_history = crate::invariants::check_all_invariants(&graph);
+    assert!(
+        lost_history
+            .assessments
+            .iter()
+            .any(|finding| finding.site == "C01" && finding.outcome == ConsistencyOutcome::Mismatch)
+    );
+    graph.gnodes.get_mut(root).set_sum_center_for_test(1.0);
+    graph.gnodes.get_mut(root).set_own_value(f64::NAN);
+    let nan = crate::invariants::check_all_invariants(&graph);
+    assert!(
+        nan.violations
+            .iter()
+            .any(|violation| violation.contains("stored own value") && violation.contains("domain"))
+    );
+}
+
+#[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
+#[test]
+fn cross_type_large_integer_uses_stored_change() {
+    let config = Config {
+        split_threshold: u64::MAX,
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    };
+    let mut graph: GvGraph<u64, u64, 8> = GvGraph::new(config);
+    graph.observe(42, (1u64 << 53) + 1);
+    graph.observe(42, 1.0_f64);
+    assert_eq!(graph.total_sum(), 1u64 << 53);
+    assert_eq!(graph.plateaus.values().next().expect("plateau").sum, graph.total_sum());
+    assert_eq!(
+        crate::invariants::check_all_invariants(&graph).violations,
+        Vec::<String>::new()
+    );
+}
+
+#[cfg(all(feature = "dynamic-contour-tracking", debug_assertions))]
+#[test]
+fn cross_type_negative_fraction_uses_stored_change() {
+    let config = Config {
+        split_threshold: u64::MAX,
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    };
+    let mut graph: GvGraph<u64, u64, 8> = GvGraph::new(config);
+    graph.observe(42, 10u64);
+    graph.observe(42, -2.7_f64);
+    assert_eq!(graph.total_sum(), 7);
+    assert_eq!(graph.plateaus.values().next().expect("plateau").sum, 7);
+    assert_eq!(
+        crate::invariants::check_all_invariants(&graph).violations,
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn opaque_copy_and_sum() {
+    let copy = <Opaque as SealedPolicy<Approx>>::assess(
+        policy_permit(),
+        Approx(1),
+        Approx(2),
+        &crate::traits::consistency::erased(),
+        0,
+        RelationKind::Copy,
+    );
+    assert_eq!(copy, ConsistencyOutcome::Mismatch);
+    let sum = <Opaque as SealedPolicy<Approx>>::assess(
+        policy_permit(),
+        Approx(1),
+        Approx(1),
+        &crate::traits::consistency::erased(),
+        0,
+        RelationKind::Sum,
+    );
+    assert!(matches!(sum, ConsistencyOutcome::Indeterminate(_)));
+}
+
+#[test]
+fn nan_copy_is_mismatch() {
+    let evidence = crate::traits::consistency::fresh_float_evidence();
+    let value = SignedF64(f64::NAN);
+    let outcome =
+        <crate::IeeeF64 as SealedPolicy<SignedF64>>::assess(policy_permit(), value, value, &evidence, 0, RelationKind::Copy);
+    assert_eq!(outcome, ConsistencyOutcome::Mismatch);
+    let finite = SignedF64(1.0);
+    assert_eq!(
+        <crate::IeeeF64 as SealedPolicy<SignedF64>>::assess(policy_permit(), value, finite, &evidence, 0, RelationKind::Copy),
+        ConsistencyOutcome::Mismatch
+    );
+    assert!(matches!(
+        <crate::IeeeF64 as SealedPolicy<SignedF64>>::assess(policy_permit(), value, finite, &evidence, 0, RelationKind::Sum),
+        ConsistencyOutcome::Indeterminate(_)
+    ));
+    assert!(matches!(
+        <crate::IeeeF64 as SealedPolicy<SignedF64>>::assess(
+            policy_permit(),
+            value,
+            value,
+            &evidence,
+            0,
+            RelationKind::CachedSumCopy
+        ),
+        ConsistencyOutcome::Indeterminate(_)
+    ));
+    assert_eq!(
+        <crate::IeeeF64 as SealedPolicy<SignedF64>>::assess(
+            policy_permit(),
+            value,
+            finite,
+            &evidence,
+            0,
+            RelationKind::CachedSumCopy
+        ),
+        ConsistencyOutcome::Mismatch
+    );
+}
+
+#[test]
+fn signed_indeterminacy_does_not_panic() {
+    let config = Config {
+        split_threshold: SignedF64(5.0),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    };
+    let graph: GvGraph<u64, SignedF64, 8> = GvGraph::new(config);
+    let report = crate::invariants::check_all_invariants(&graph);
+    assert_eq!(report.violations, Vec::<String>::new());
+    assert!(
+        report
+            .assessments
+            .iter()
+            .any(|finding| matches!(finding.outcome, ConsistencyOutcome::Indeterminate(_)))
+    );
+    assert_invariants(&graph);
+}
+
+#[test]
+fn signed_cancellation_keeps_count_indeterminacy() {
+    let rounded = [SignedF64(1e16), SignedF64(1.0), SignedF64(-1e16)]
+        .into_iter()
+        .fold(SignedF64(0.0), Accumulator::add);
+    assert_eq!(rounded.0.to_bits(), 0.0f64.to_bits());
+
+    let mut report = crate::invariants::InvariantReport::default();
+    crate::invariants::assess_tracked(
+        "signed cancellation",
+        crate::traits::consistency::Tracked::leaf_for_test(SignedF64(1.0)),
+        crate::traits::consistency::Tracked::leaf_for_test(rounded),
+        &crate::traits::consistency::fresh_float_evidence(),
+        3,
+        RelationKind::Sum,
+        &mut report,
+    );
+    assert!(matches!(report.assessments[0].outcome, ConsistencyOutcome::Indeterminate(_)));
+    assert_eq!(report.violations, Vec::<String>::new());
+}
+
+#[test]
+fn unknown_observation_keeps_g_v_checks() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    graph.observe(42, UnknownDelta(1.0));
+    let report = crate::invariants::check_all_invariants(&graph);
+    assert!(report.assessments.iter().any(|finding| matches!(finding.site, "C01" | "C05")));
+    assert!(
+        report
+            .assessments
+            .iter()
+            .filter(|finding| matches!(finding.site, "C01" | "C05"))
+            .all(|finding| matches!(finding.outcome, ConsistencyOutcome::Equal | ConsistencyOutcome::WithinBound))
+    );
+    #[cfg(feature = "dynamic-contour-tracking")]
+    {
+        assert!(!graph.consistency_evidence.plateau_history_ok);
+        assert!(report.assessments.iter().any(|assessment| {
+            assessment.site == "C06"
+                && matches!(
+                    assessment.outcome,
+                    ConsistencyOutcome::Equal | ConsistencyOutcome::WithinBound
+                )
+        }));
+    }
+}
+
+#[test]
+fn negative_increment_and_decay_restoration() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    graph.observe(42, 4.0);
+    graph.observe(42, -3.0);
+    let before = crate::invariants::check_all_invariants(&graph);
+    assert!(before.assessments.iter().any(|finding| matches!(finding.site, "C01" | "C05")));
+    assert!(
+        before
+            .assessments
+            .iter()
+            .filter(|finding| matches!(finding.site, "C01" | "C05"))
+            .all(|finding| !matches!(finding.outcome, ConsistencyOutcome::Indeterminate(_)))
+    );
+    #[cfg(feature = "dynamic-contour-tracking")]
+    assert!(
+        before
+            .assessments
+            .iter()
+            .any(|finding| finding.site == "C06" && !matches!(finding.outcome, ConsistencyOutcome::Indeterminate(_)))
+    );
+    graph.decay(graph.g_root(), 1.0, 0.0);
+    #[cfg(feature = "dynamic-contour-tracking")]
+    assert!(
+        crate::invariants::check_all_invariants(&graph)
+            .assessments
+            .iter()
+            .any(|finding| finding.site == "C06" && !matches!(finding.outcome, ConsistencyOutcome::Indeterminate(_)))
+    );
+    graph.decay(graph.g_root(), 0.5, 0.0);
+    #[cfg(feature = "dynamic-contour-tracking")]
+    assert!(
+        crate::invariants::check_all_invariants(&graph)
+            .assessments
+            .iter()
+            .any(|finding| finding.site == "C06")
+    );
+    #[cfg(feature = "dynamic-contour-tracking")]
+    assert!(
+        crate::invariants::check_all_invariants(&graph)
+            .assessments
+            .iter()
+            .filter(|finding| finding.site == "C06")
+            .all(|finding| !matches!(finding.outcome, ConsistencyOutcome::Indeterminate(_)))
+    );
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+#[test]
+fn cancellation_refold_keeps_radius_after_count_history_expires() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    graph.observe(10, 10.0);
+    graph.decay(graph.g_root(), 0.0, 0.0);
+    let root = graph.gnodes.get(graph.g_root.index());
+    let left = root.left.expect("split left child survives decay");
+    let right = root.right.expect("split right child survives decay");
+    assert_eq!(root.own_value(), 0.0);
+    assert_eq!(graph.gnodes.get(left.index()).own_value(), 0.0);
+    assert_eq!(graph.gnodes.get(right.index()).own_value(), 0.0);
+    graph.config.split_threshold = f64::INFINITY;
+    graph.observe(10, 1e16);
+    graph.observe(200, 1.0);
+    graph.observe(10, -1e16);
+    graph.observe(200, -1.0);
+
+    let report = crate::invariants::check_all_invariants(&graph);
+    assert!(report.assessments.iter().any(|finding| {
+        matches!(finding.site, "C06" | "C10")
+            && matches!(finding.outcome, ConsistencyOutcome::Equal | ConsistencyOutcome::WithinBound)
+    }));
+    assert!(
+        !report
+            .violations
+            .iter()
+            .any(|violation| violation.contains("C06") || violation.contains("C10"))
+    );
+    assert!(!graph.consistency_evidence.plateau_history_ok);
+    for (key, plateau) in &graph.plateaus {
+        let folded = graph
+            .plateau_basis
+            .basis_elements(key)
+            .iter()
+            .fold(0.0, |sum, id| sum + graph.gnodes.get(id.index()).sum_value());
+        assert_eq!(plateau.sum.to_bits(), folded.to_bits());
+    }
+}
+
+#[test]
+fn opaque_graph_reports_copy_and_unknown_sums() {
+    let config = Config {
+        split_threshold: Approx(5),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    };
+    let mut graph: GvGraph<u64, Approx, 8> = GvGraph::new(config);
+    graph.observe(42, Approx(1));
+    let root = graph.g_root.index();
+    let entry = graph.gnodes.get(root).entry.expect("root entry");
+    graph.vnodes.get_mut(entry.index()).set_intensity_center_for_test(Approx(2));
+    let report = crate::invariants::check_all_invariants(&graph);
+    assert!(
+        report
+            .assessments
+            .iter()
+            .any(|finding| finding.site == "C02" && finding.outcome == ConsistencyOutcome::Mismatch)
+    );
+    assert!(
+        report
+            .assessments
+            .iter()
+            .any(|finding| finding.site == "C01" && matches!(finding.outcome, ConsistencyOutcome::Indeterminate(_)))
+    );
+}
+
+#[test]
+fn observation_commits_own_to_entry() {
+    let config = Config {
+        split_threshold: 100.0f32,
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    };
+    let mut graph: GvGraph<u64, f32, 8> = GvGraph::new(config);
+    graph.observe(42, 4.0f32);
+    let root = graph.g_root.index();
+    let entry = graph.gnodes.get(root).entry.expect("root entry");
+    graph.vnodes.get_mut(entry.index()).set_intensity_center_for_test(1.0);
+    let corrupt = crate::invariants::check_all_invariants(&graph);
+    assert!(
+        corrupt
+            .assessments
+            .iter()
+            .any(|finding| finding.site == "C02" && finding.outcome == ConsistencyOutcome::Mismatch)
+    );
+
+    graph.observe(42, 2.0f32);
+
+    let own = graph.gnodes.get(root).own_value();
+    assert_eq!(own, 6.0);
+    assert_eq!(graph.vnodes.get(entry.index()).intensity_value(), own);
+    let report = crate::invariants::check_all_invariants(&graph);
+    assert!(
+        !report
+            .assessments
+            .iter()
+            .any(|finding| finding.site == "C02" && finding.outcome == ConsistencyOutcome::Mismatch)
+    );
+}
+
+#[test]
+fn count_is_monotonic_and_clone_preserves_it() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    assert_eq!(graph.consistency_evidence.count, Some(0));
+    graph.observe(42, 1.0);
+    let observed = graph.consistency_evidence.count.expect("count is available");
+    assert!(observed > 0);
+    graph.decay(graph.g_root(), 1.0, 0.0);
+    assert_eq!(graph.consistency_evidence.count, Some(observed));
+    let clone = graph.clone();
+    assert_eq!(clone.consistency_evidence.count, Some(observed));
+    graph.decay(graph.g_root(), 0.5, 0.0);
+    assert!(graph.consistency_evidence.count.expect("count is available") > observed);
+}
+
+#[test]
+fn decay_validates_whole_buffer_once() {
+    let config = Config {
+        split_threshold: Metered(1),
+        depth_create: 3,
+        depth_evict: 6,
+        budget: None,
+        alpha_relax: 0.75,
+        bounded_eviction: true,
+    };
+    for q in [0.0, 0.5] {
+        let mut graph: GvGraph<u64, Metered, 8> = GvGraph::new(config.clone());
+        graph.observe(42, Metered(2));
+        graph.observe(200, Metered(3));
+        let before_own: Vec<_> = graph
+            .gnodes
+            .iter_occupied()
+            .map(|(index, node)| (index, node.own_value()))
+            .collect();
+        let valid = before_own
+            .iter()
+            .position(|(_, own)| *own == Metered(2))
+            .expect("changed node");
+        let refusing = before_own
+            .iter()
+            .position(|(_, own)| *own == Metered(3))
+            .expect("refusing node");
+        // The changed node is the G-root, so it precedes the refusing child
+        // in both arena order and the decay traversal.
+        assert!(valid < refusing, "a changed node precedes the refusing node");
+        let before_v: Vec<_> = graph
+            .vnodes
+            .iter_occupied()
+            .map(|(index, node)| (index, node.intensity_value()))
+            .collect();
+        #[cfg(feature = "dynamic-contour-tracking")]
+        let before_plateaus = graph.plateaus.clone();
+        ATTENUATION_CALLS.store(0, Ordering::SeqCst);
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.decay(graph.g_root(), 0.5, q)));
+        let panic = outcome.expect_err("negative own value must be refused");
+        let message = panic.downcast_ref::<String>().expect("domain refusal has a string payload");
+        assert!(
+            message.contains("stored own value is outside the declared domain"),
+            "{message}"
+        );
+        assert_eq!(ATTENUATION_CALLS.load(Ordering::SeqCst), before_own.len());
+        assert_eq!(
+            graph
+                .gnodes
+                .iter_occupied()
+                .map(|(index, node)| (index, node.own_value()))
+                .collect::<Vec<_>>(),
+            before_own
+        );
+        assert_eq!(
+            graph
+                .vnodes
+                .iter_occupied()
+                .map(|(index, node)| (index, node.intensity_value()))
+                .collect::<Vec<_>>(),
+            before_v
+        );
+        #[cfg(feature = "dynamic-contour-tracking")]
+        assert_eq!(graph.plateaus, before_plateaus);
+        ATTENUATION_REFUSE.with(|flag| flag.set(false));
+        ATTENUATION_CALLS.store(0, Ordering::SeqCst);
+        graph.decay(graph.g_root(), 0.5, q);
+        assert_eq!(ATTENUATION_CALLS.load(Ordering::SeqCst), before_own.len());
+        assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
+        ATTENUATION_REFUSE.with(|flag| flag.set(true));
+    }
+}
+
+#[test]
+fn exact_evidence_has_no_layout_cost() {
+    assert_eq!(std::mem::size_of::<crate::gnode::GNode<u64, u64>>(), 48);
+    assert_eq!(std::mem::size_of::<crate::vnode::VNode<u64>>(), 64);
+    assert_eq!(std::mem::size_of::<crate::vnode::PackedChildren<u64>>(), 40);
+    assert_eq!(std::mem::align_of::<crate::gnode::GNode<u64, u64>>(), 8);
+    assert_eq!(std::mem::align_of::<crate::vnode::VNode<u64>>(), 8);
+    assert_eq!(std::mem::align_of::<crate::vnode::PackedChildren<u64>>(), 8);
+    assert_eq!(std::mem::size_of::<crate::traits::consistency::Erased>(), 0);
+    assert_eq!(
+        std::mem::size_of::<GvGraph<u64, u64, 8>>(),
+        std::mem::size_of::<ExactGraphStorage<u64, u64, ()>>()
+    );
+}
+
+#[cfg(feature = "dynamic-contour-tracking")]
+#[test]
+fn plateau_value_and_evidence_keys_survive_refolds() {
+    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    for coord in 0..64 {
+        graph.observe(coord, 6.1);
+    }
+    assert!(graph.plateaus.len() > 1, "fixture needs distinct plateau keys");
+    let missing_key = *graph.plateaus.keys().nth(1).expect("second plateau");
+    graph.remove_plateau_pair(missing_key);
+    assert!(!graph.plateaus.contains_key(&missing_key));
+    graph.plateaus_dirty = true;
+    graph.normalize_plateaus();
+    assert!(graph.plateaus.contains_key(&missing_key));
+    assert!(graph.plateau_evidence_keys_match_for_test());
+    graph.plateau_recompute_sums("plateau key ownership");
+    assert!(graph.plateau_evidence_keys_match_for_test());
+}

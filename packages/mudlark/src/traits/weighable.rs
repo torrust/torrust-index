@@ -19,7 +19,7 @@ use super::Accumulator;
 /// [`Inspectable::to_f64_approx`](super::Inspectable::to_f64_approx)
 /// — `weight()` is a *correctness-critical* projection used for
 /// probability computation, while `to_f64_approx` is a *diagnostic*
-/// projection used for display and debug assertions.
+/// projection used for display.
 ///
 /// # Analogy
 ///

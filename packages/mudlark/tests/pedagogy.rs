@@ -198,19 +198,26 @@ fn print_contour_debug(label: &str, g: &GvGraph<u64, u64, 3>) {
 /// used by `extract()` to produce the PEWEI.
 fn vtree_snapshot(g: &GvGraph<u64, u64, 3>) -> Vec<(usize, u64, u64, u64, GState)> {
     g.layers()
-        .map(|(layer, node)| (layer, node.start, node.end, node.own, node.state))
+        .map(|(layer, node)| (layer, node.start, node.end.value().unwrap(), node.own, node.state))
         .collect()
 }
 
 /// Layer positions only — for shape comparison ignoring value changes.
 fn layer_positions(g: &GvGraph<u64, u64, 3>) -> Vec<(usize, u64, u64)> {
-    g.layers().map(|(layer, node)| (layer, node.start, node.end)).collect()
+    g.layers()
+        .map(|(layer, node)| (layer, node.start, node.end.value().unwrap()))
+        .collect()
 }
 
 /// Find the V-Tree layer index of a specific G-node by its interval.
 fn entry_layer(g: &GvGraph<u64, u64, 3>, start: u64, end: u64) -> Option<usize> {
-    g.layers()
-        .find_map(|(l, n)| if n.start == start && n.end == end { Some(l) } else { None })
+    g.layers().find_map(|(l, n)| {
+        if n.start == start && n.end == torrust_mudlark::Endpoint::Value(end) {
+            Some(l)
+        } else {
+            None
+        }
+    })
 }
 
 /// Find the `GNodeId` handle for a G-node by its interval.
@@ -220,7 +227,7 @@ fn entry_layer(g: &GvGraph<u64, u64, 3>, start: u64, end: u64) -> Option<usize> 
 fn find_gnode_id(g: &GvGraph<u64, u64, 3>, start: u64, end: u64) -> GNodeId {
     g.layers()
         .find_map(|(_, n)| {
-            if n.start == start && n.end == end {
+            if n.start == start && n.end == torrust_mudlark::Endpoint::Value(end) {
                 Some(n.gnode_id)
             } else {
                 None
@@ -259,7 +266,7 @@ fn step_0_fresh(g: &GvGraph<u64, u64, 3>) {
     let plateaus = g.plateaus();
     assert_eq!(plateaus.len(), 1, "fresh graph has exactly one plateau");
     let p = plateaus.values().next().unwrap();
-    assert_eq!((p.start, p.end, p.depth), (0, 8, 0));
+    assert_eq!((p.start, p.end, p.depth), (0, torrust_mudlark::Endpoint::Value(8), 0));
 
     println!();
     println!("Initial state:");
@@ -320,7 +327,7 @@ fn step_1_first_observation(g: &mut GvGraph<u64, u64, 3>) {
     let plateaus = g.plateaus();
     assert_eq!(plateaus.len(), 1, "uniform depth → single plateau");
     let p = plateaus.values().next().unwrap();
-    assert_eq!((p.start, p.end, p.depth), (0, 8, 1));
+    assert_eq!((p.start, p.end, p.depth), (0, torrust_mudlark::Endpoint::Value(8), 1));
 
     print_contour_debug("after bootstrap split", g);
 
@@ -408,9 +415,15 @@ fn step_2_contour(g: &GvGraph<u64, u64, 3>) {
     let ps: Vec<_> = plateaus.values().collect();
 
     // Left half: depth 2 (two subdivisions from the root).
-    assert_eq!((ps[0].start, ps[0].end, ps[0].depth), (0, 4, 2));
+    assert_eq!(
+        (ps[0].start, ps[0].end, ps[0].depth),
+        (0, torrust_mudlark::Endpoint::Value(4), 2)
+    );
     // Right half: depth 1 (one subdivision — still coarse).
-    assert_eq!((ps[1].start, ps[1].end, ps[1].depth), (4, 8, 1));
+    assert_eq!(
+        (ps[1].start, ps[1].end, ps[1].depth),
+        (4, torrust_mudlark::Endpoint::Value(8), 1)
+    );
 
     print_contour_debug("asymmetric contour", g);
 
@@ -503,11 +516,19 @@ fn step_2_point_queries(g: &GvGraph<u64, u64, 3>) {
     subheading("Point queries through the adaptive partition");
 
     let cell = g.get(3);
-    assert_eq!((cell.start, cell.end), (2, 4), "x=3 routes to [2,4)");
+    assert_eq!(
+        (cell.start, cell.end),
+        (2, torrust_mudlark::Endpoint::Value(4)),
+        "x=3 routes to [2,4)"
+    );
     assert_eq!(cell.depth, 2, "depth 2 — refined region");
 
     let cell_quiet = g.get(6);
-    assert_eq!((cell_quiet.start, cell_quiet.end), (4, 8), "x=6 routes to [4,8)");
+    assert_eq!(
+        (cell_quiet.start, cell_quiet.end),
+        (4, torrust_mudlark::Endpoint::Value(8)),
+        "x=6 routes to [4,8)"
+    );
     assert_eq!(cell_quiet.depth, 1, "depth 1 — coarse region, not yet refined");
 
     println!(
@@ -575,7 +596,7 @@ fn step_3_uniform_contour(g: &GvGraph<u64, u64, 3>) {
     let plateaus = g.plateaus();
     assert_eq!(plateaus.len(), 1, "uniform depth → single plateau");
     let p = plateaus.values().next().unwrap();
-    assert_eq!((p.start, p.end, p.depth), (0, 8, 2));
+    assert_eq!((p.start, p.end, p.depth), (0, torrust_mudlark::Endpoint::Value(8), 2));
 
     print_contour_debug("uniform recovery", g);
 
@@ -849,7 +870,7 @@ fn step_7_sample(g: &GvGraph<u64, u64, 3>) {
 
     for _ in 0..trials {
         let cell = g.sample(&mut rng).expect("graph has positive total intensity");
-        if cell.start == 4 && cell.end == 6 {
+        if cell.start == 4 && cell.end == torrust_mudlark::Endpoint::Value(6) {
             rl_count += 1;
         }
         if cell.start < 4 {
@@ -1063,8 +1084,14 @@ fn step_9_final_pewei(g: &GvGraph<u64, u64, 3>) {
         .iter()
         .find(|l| !l.transitions.is_empty() || !l.terminals.is_empty())
         .expect("PEWEI must have at least one non-empty layer");
-    let rl_in_top = first_layer.transitions.iter().any(|t| t.start == 4 && t.end == 6)
-        || first_layer.terminals.iter().any(|t| t.start == 4 && t.end == 6);
+    let rl_in_top = first_layer
+        .transitions
+        .iter()
+        .any(|t| t.start == 4 && t.end == torrust_mudlark::Endpoint::Value(6))
+        || first_layer
+            .terminals
+            .iter()
+            .any(|t| t.start == 4 && t.end == torrust_mudlark::Endpoint::Value(6));
     assert!(rl_in_top, "RL [4,6) should dominate the shallowest entry layer");
 
     // Total energy conservation (§PEWEI M-12.1).

@@ -1,7 +1,11 @@
 # ADR-M-012: G-Sum Propagation via Recomputation
 
 **Status:** Decided  
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+
 **Date:** 2026-02-24  
+**Updated:** 2026-12-06
+
 **Relates to:** [ADR-M-010](010-observation-generics.md) (cross-type
 observations — the motivating problem),
 [ADR-M-014](014-value-absorption.md) (absorption bypasses
@@ -208,3 +212,7 @@ arithmetic (`f32`, `f64`), recomputation is strictly more accurate.
   must implement `sub` (required by ADR-M-023 for reconstruction),
   but the observe hot path never invokes it.
 - `f32`/`f64` accumulators benefit from self-healing sum recomputation.
+
+## Selected 2.0 amendment
+
+Publication computes prospective folds with checked operations where available. Exact difference is an optional property, not a requirement on every accumulator. Absorption can require G propagation and IEEE refolds even when exact-value total conservation holds.

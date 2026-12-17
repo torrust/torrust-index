@@ -1,8 +1,13 @@
 # ADR-M-016: Semi-Internal State Representation
 
 **Status:** Decided  
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+
 **Date:** 2026-02-25  
-**Updated:** 2026-03-03  
+**Prior update:** 2026-03-03
+
+**Updated:** 2026-12-06
+
 **Amended by:** [ADR-M-027](027-observation-receiving-reframe.md) (flag
 rename: `is_geo_terminal` → `is_exposed` / `is_evictable`)  
 **API:** [§API M-4.1](../docs/api.md#41-spot-readings) (GState enum
@@ -31,7 +36,7 @@ add an explicit stored state field.
 state table), §IDEA M-4.2 (`is_exposed`, `is_evictable` flags on V-Entry),
 §IDEA M-4.3 (`has_evictable` flag on V-Structural), §IDEA M-12.3 (eviction
 eligibility uses `has_dependents`), §IDEA M-12.4 (absorption produces
-semi-internal state when one child is evicted), §IDEA M-12.5 Step 5 (flag
+semi-internal state when one child is removed), §IDEA M-12.5 Step 8 (flag
 updates use `is_exposed`, `is_evictable`), §IDEA M-12.10 (semi-internal
 chain analysis validates inferred state for chains of one-child
 nodes).
@@ -84,11 +89,11 @@ stored discriminant.
 
 ### Q2 — Does eviction need a stored enum?
 
-Eviction eligibility ([ADR-M-013](013-eviction-eligibility.md)) checks:
+Budget-maintenance eligibility ([ADR-M-013](013-eviction-eligibility.md)) checks:
 
-1. `depth_V > D_evict` — a V-Tree property.
-2. `is_evictable` — a V-Entry flag caching `g.is_terminal()`
+1. `is_evictable` — a V-Entry flag caching `g.is_terminal()`
    ([ADR-M-027](027-observation-receiving-reframe.md)).
+2. The G-root exemption, which preserves the domain root.
 
 The eviction scan traverses the **V-Tree**, not the G-Tree,
 pruned by `has_evictable` flags on V-Structural nodes (V-I7).
@@ -362,3 +367,7 @@ g.right.is_some()` (equivalently `g.has_dependents()`). Both
   4.1. No chain operation requires or would benefit from a stored
   state discriminant, confirming the inferred approach handles the
   most structurally complex G-Tree configurations.
+
+## Selected 2.0 amendment
+
+Semi-internal status remains derived from G-child presence. It is not a separate admission counter, and it does not exempt a terminal from maintenance by V-depth.

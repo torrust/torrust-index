@@ -16,10 +16,21 @@ use crate::gnode::GNode;
 use crate::handle::{GNodeId, GSlotPointer, VSlotPointer};
 #[cfg(feature = "dynamic-contour-tracking")]
 use crate::plateau::{BasisEdge, Plateau, PlateauBasis};
-use crate::traits::{Accumulator, Coordinate};
+use crate::traits::consistency::policy_permit;
+use crate::traits::consistency::private::SealedPolicy;
+#[cfg(feature = "dynamic-contour-tracking")]
+use crate::traits::consistency::radius_permit;
+use crate::traits::{Accumulator, Coordinate, ValueDomain};
 use crate::view::Node;
 use crate::vnode::VNode;
 use crate::{required_headroom, structural_headroom};
+
+pub fn validate_prospective_own<V: Accumulator>(value: V) {
+    assert!(
+        value.partial_cmp(&value).is_some() && (V::DOMAIN == ValueDomain::Signed || value >= V::zero()),
+        "stored own value is outside the declared domain: {value:?}",
+    );
+}
 
 // ── Surface 1 view type (ADR-M-036 D2) ────────────────────────────
 
@@ -130,6 +141,7 @@ pub struct StructuralMutationCounts {
 ///
 /// Validated at construction time ([`GvGraph::new`]) — panics on
 /// violation:
+/// - `split_threshold` compares strictly above neutral importance.
 /// - `depth_create < depth_evict` (the buffer zone must be ≥ 1).
 /// - `depth_create >= 1` (the root must be able to subdivide).
 /// - `alpha_relax ∈ (0.0, 1.0)`.
@@ -197,6 +209,12 @@ pub struct Config<V: Accumulator> {
     ///
     /// Lower values produce finer spatial resolution at the cost of
     /// more nodes; higher values keep the tree coarser.
+    ///
+    /// The value must compare strictly above neutral importance. Zero,
+    /// negative and unordered thresholds are rejected at construction.
+    /// Positive infinity is accepted and never crossed by the threshold
+    /// test; accumulation and independent structural checks remain enabled.
+    /// This field still stores `V`; a checked `SplitThreshold<V>` is a target.
     pub split_threshold: V,
     /// Initial maximum V-Tree depth at which new splits are allowed.
     ///
@@ -208,7 +226,7 @@ pub struct Config<V: Accumulator> {
     pub depth_create: u32,
     /// Minimum V-Tree depth at which entries become eligible for eviction
     ///
-    /// Must be strictly greater than
+    /// Under the current depth-gate implementation, must be strictly greater than
     /// [`depth_create`](Self::depth_create) — the gap is the
     /// *buffer zone*.  Entries in the buffer zone are too deep to
     /// create children but not yet deep enough to be evicted, giving
@@ -242,13 +260,18 @@ impl<V: Accumulator> Config<V> {
     /// Validate the configuration.
     ///
     /// Checks:
-    /// - D-I3: `D_create < D_evict`.
+    /// - The split threshold compares strictly above neutral importance.
+    /// - Current depth-gate constraint: `D_create < D_evict`.
     /// - `D_create ≥ 1` (root must be able to subdivide).
     /// - `alpha_relax ∈ (0.0, 1.0)`.
     fn validate(&self) {
         assert!(
+            self.split_threshold.partial_cmp(&V::zero()) == Some(std::cmp::Ordering::Greater),
+            "Config: split threshold must compare strictly above neutral importance"
+        );
+        assert!(
             self.depth_create < self.depth_evict,
-            "Config: D_create ({}) must be < D_evict ({}) (idea.md D-I3)",
+            "Config: D_create ({}) must be < D_evict ({}) (current depth-gate constraint)",
             self.depth_create,
             self.depth_evict
         );
@@ -289,20 +312,15 @@ impl<V: Accumulator> Config<V> {
 /// without borrowing the whole `GvGraph` — only needs
 /// `&Arena<GNode<C,V>>`.
 #[allow(dead_code)] // Used by recompute_plateau, invariant checks, and normalize_plateaus.
-pub fn uniform_contour_depth_of<C: Coordinate, V: Accumulator>(
-    gnodes: &Arena<GNode<C, V>>,
-    gid: GSlotPointer,
-    n: u32,
-) -> Option<u32> {
+pub fn uniform_contour_depth_of<C: Coordinate, V: Accumulator>(gnodes: &Arena<GNode<C, V>>, gid: GSlotPointer) -> Option<u32> {
     use crate::gnode::GState;
-    use crate::gtree::gnode_depth_from_interval;
     let g = gnodes.get(gid.index());
     match g.state() {
-        GState::Terminal => Some(gnode_depth_from_interval(g.lo, g.hi, n)),
+        GState::Terminal => Some(g.depth),
         GState::SemiInternal => None,
         GState::Internal => {
-            let ld = g.left.and_then(|l| uniform_contour_depth_of(gnodes, l, n))?;
-            let rd = g.right.and_then(|r| uniform_contour_depth_of(gnodes, r, n))?;
+            let ld = g.left.and_then(|l| uniform_contour_depth_of(gnodes, l))?;
+            let rd = g.right.and_then(|r| uniform_contour_depth_of(gnodes, r))?;
             if ld == rd { Some(ld) } else { None }
         }
     }
@@ -379,7 +397,7 @@ pub fn uniform_contour_depth_of<C: Coordinate, V: Accumulator>(
 ///
 /// // Point query — which cell owns coordinate 42?
 /// let cell = g.get(42);
-/// assert!(cell.start <= 42 && 42 < cell.end);
+/// assert!(cell.end.contains_from(cell.start, 42));
 ///
 /// // Spatial contour projection.
 /// let plateaus = g.plateaus();
@@ -422,8 +440,15 @@ pub fn uniform_contour_depth_of<C: Coordinate, V: Accumulator>(
 /// let pewei = g.extract();
 /// assert!(pewei.layer_count() >= 1);
 /// ```
+///
+/// Derived `Debug` output includes internal radii and consistency evidence;
+/// it is diagnostic, unstable, and not a format to parse.
 #[derive(Debug, Clone)]
 pub struct GvGraph<C: Coordinate, V: Accumulator, const N: u32> {
+    /// Common interruption state, independent of numerical policy evidence.
+    pub(crate) commit_state: CommitState,
+    /// Policy evidence belongs to the graph, leaving exact node layouts unchanged.
+    pub(crate) consistency_evidence: <<V as Accumulator>::Consistency as SealedPolicy<V>>::Evidence,
     /// G-node arena (spatial nodes).
     pub(crate) gnodes: Arena<GNode<C, V>>,
     /// V-node arena (tournament nodes).
@@ -471,6 +496,10 @@ pub struct GvGraph<C: Coordinate, V: Accumulator, const N: u32> {
     #[cfg(feature = "dynamic-contour-tracking")]
     pub(crate) plateaus: BTreeMap<BasisEdge<C>, Plateau<C, V>>,
 
+    /// Private evidence for the public plateau value mirror.
+    #[cfg(feature = "dynamic-contour-tracking")]
+    pub(crate) plateau_radii: <<V as Accumulator>::Consistency as SealedPolicy<V>>::PlateauRadii<C>,
+
     /// Work-list of semi-internal basis elements that may violate
     /// P-I4 (thatch one-hop).  Populated by `place_basis_element`;
     /// drained by `repair_p_i4`.  Mirrors the `violations` queue
@@ -501,7 +530,150 @@ pub struct GvGraph<C: Coordinate, V: Accumulator, const N: u32> {
     pub(crate) plateaus_dirty: bool,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Publication state for the graph's common mutation boundary.
+pub enum CommitState {
+    Ready,
+    Interrupted,
+}
+
+/// Holds exclusive mutation authority from preparation through finalization.
+///
+/// Callers arm immediately before the first graph write and complete only after
+/// all nested structural work and evidence recording have finished.
+pub struct MutationScope<'a, C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u32> {
+    pub(crate) graph: &'a mut GvGraph<C, V, N>,
+    armed: bool,
+    completed: bool,
+    governance_guard: Option<crate::traits::consistency::GovernanceGuard>,
+}
+
+impl<'a, C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u32> MutationScope<'a, C, V, N> {
+    /// Refuse an interrupted owner before preparation can publish a write.
+    pub(crate) fn new(graph: &'a mut GvGraph<C, V, N>) -> Self {
+        assert!(
+            graph.commit_state == CommitState::Ready,
+            "graph mutation refused: interrupted commit"
+        );
+        Self {
+            graph,
+            armed: false,
+            completed: false,
+            governance_guard: None,
+        }
+    }
+
+    /// Publish interruption before the first graph write; nested work shares this scope.
+    pub(crate) fn arm(&mut self) {
+        debug_assert!(!self.completed, "mutation scope cannot arm after completion");
+        if self.armed {
+            return;
+        }
+        self.graph.commit_state = CommitState::Interrupted;
+        self.armed = true;
+        self.governance_guard =
+            <V::Consistency as SealedPolicy<V>>::begin_mutation(policy_permit(), &self.graph.consistency_evidence);
+    }
+
+    /// Publish readiness after all trailing repair and evidence recording.
+    /// An unarmed scope has made no graph write, so completion returns early.
+    /// The private test wrapper lends its scope to primitive sequences, which
+    /// is why this method retains a mutable receiver instead of consuming it.
+    pub(crate) fn complete(&mut self) {
+        if !self.armed {
+            return;
+        }
+        if let Some(guard) = self.governance_guard.take() {
+            self.graph.finish_governance(Some(guard));
+        }
+        self.graph.commit_state = CommitState::Ready;
+        self.completed = true;
+    }
+}
+
+#[cfg(test)]
+impl<C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u32> GvGraph<C, V, N> {
+    /// Run a private primitive sequence under one common owner.
+    pub(crate) fn with_test_mutation<R>(&mut self, f: impl FnOnce(&mut MutationScope<'_, C, V, N>) -> R) -> R {
+        let mut scope = MutationScope::new(self);
+        f(&mut scope)
+    }
+}
+
+impl<C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u32> std::ops::Deref for MutationScope<'_, C, V, N> {
+    type Target = GvGraph<C, V, N>;
+
+    fn deref(&self) -> &Self::Target {
+        self.graph
+    }
+}
+
+impl<C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u32> std::ops::DerefMut for MutationScope<'_, C, V, N> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.graph
+    }
+}
+
+impl<C: Coordinate, V: Accumulator + crate::traits::Inspectable, const N: u32> Drop for MutationScope<'_, C, V, N> {
+    fn drop(&mut self) {
+        if self.armed && !self.completed {
+            self.graph.commit_state = CommitState::Interrupted;
+        }
+    }
+}
+
 impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
+    pub(crate) fn entries_finite(&self) -> bool {
+        <V::Consistency as SealedPolicy<V>>::nonfinite_entries(policy_permit(), &self.consistency_evidence) == Some(0)
+    }
+
+    pub(crate) fn finish_governance(&self, guard: Option<crate::traits::consistency::GovernanceGuard>) {
+        let Some(guard) = guard else { return };
+        let established = V::DOMAIN == crate::traits::ValueDomain::NonNegative
+            && <V::Consistency as SealedPolicy<V>>::governance_eligible(policy_permit(), &self.consistency_evidence)
+            && self.violations.is_empty();
+        #[cfg(debug_assertions)]
+        if established {
+            let actual_nonfinite = self
+                .vnodes
+                .iter_occupied()
+                .filter(|(_, node)| {
+                    matches!(node.kind, crate::vnode::VKind::Entry { .. })
+                        && !<V::Consistency as SealedPolicy<V>>::finite_entry(policy_permit(), node.intensity_value())
+                })
+                .count();
+            let count_matches = u64::try_from(actual_nonfinite).ok()
+                == <V::Consistency as SealedPolicy<V>>::nonfinite_entries(policy_permit(), &self.consistency_evidence);
+            let copies_match = self.vnodes.iter_occupied().all(|(_, node)| match &node.kind {
+                crate::vnode::VKind::Entry { gnode, .. } => {
+                    self.gnodes.is_occupied(gnode.index()) && self.gnodes.get(gnode.index()).own_value() == node.intensity_value()
+                }
+                crate::vnode::VKind::Structural { .. } => true,
+            });
+            debug_assert!(count_matches, "maintained nonfinite entry count differs from the V tree");
+            debug_assert!(copies_match, "G own and V entry copies differ at governance completion");
+            debug_assert!(
+                crate::rebalance::find_violated_nodes(&self.vnodes).is_empty(),
+                "governance completion left a key violation"
+            );
+        }
+        guard.complete(established);
+    }
+
+    /// Withdraw count availability from a non-ready checker snapshot without
+    /// modifying stored evidence. This does not make arbitrary interrupted
+    /// structure safe to traverse or grant a public inspection contract.
+    pub(crate) fn consistency_snapshot(&self) -> <<V as Accumulator>::Consistency as SealedPolicy<V>>::Evidence {
+        let mut evidence = self.consistency_evidence.clone();
+        if self.commit_state != CommitState::Ready {
+            <V::Consistency as SealedPolicy<V>>::withdraw_count(policy_permit(), &mut evidence);
+        }
+        for (_, node) in self.gnodes.iter_occupied() {
+            <V::Consistency as SealedPolicy<V>>::own(policy_permit(), &mut evidence, node.own_value());
+        }
+        evidence
+    }
+
     /// Create a new `GvGraph` with the given configuration.
     ///
     /// Initializes both trees with a single shared G-node covering
@@ -510,7 +682,8 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     /// # Panics
     ///
     /// - If `N > C::BITS` (compile-time domain validation).
-    /// - If `config.depth_create >= config.depth_evict` (D-I3).
+    /// - If the split threshold does not compare strictly above neutral importance.
+    /// - If `config.depth_create >= config.depth_evict` under the current depth-gate constraint.
     ///
     /// # Examples
     ///
@@ -539,22 +712,13 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
         let mut vnodes = Arena::new();
 
         // Create the root G-node covering [0, 2^N).
-        let root_gnode = GNode {
-            lo: C::zero(),
-            hi: C::domain_max(N),
-            sum: V::zero(),
-            own: V::zero(),
-            left: None,
-            right: None,
-            parent: None,
-            entry: None,
-        };
+        let root_gnode = GNode::root(C::zero());
         let (idx, _generation) = gnodes.alloc(root_gnode);
         let g_root_slot = GSlotPointer::from_index(idx);
 
         // Create the root V-entry for the G-root.
         let root_entry = VNode {
-            intensity: V::zero(),
+            intensity: crate::traits::consistency::Tracked::zero(),
             parent: None,
             cached_depth: AtomicU32::new(0), // Root entry is at depth 0
             kind: crate::vnode::VKind::Entry {
@@ -587,9 +751,8 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
         // one plateau covering the full domain.
         #[cfg(feature = "dynamic-contour-tracking")]
         let (plateaus, plateau_basis) = {
-            use crate::gtree::gnode_depth_from_interval;
-            let root_key = BasisEdge(C::zero());
-            let root_depth = gnode_depth_from_interval(C::zero(), C::domain_max(N), N);
+            let root_key = BasisEdge(crate::Endpoint::Value(C::zero()));
+            let root_depth = 0;
             let mut pb = PlateauBasis::new();
             pb.insert(root_key, g_root_slot);
             let mut map = BTreeMap::new();
@@ -598,7 +761,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
                 Plateau {
                     basis_edge: root_key,
                     start: C::zero(),
-                    end: C::domain_max(N),
+                    end: C::domain_end(N),
                     depth: root_depth,
                     sum: V::zero(),
                 },
@@ -606,7 +769,23 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
             (map, pb)
         };
 
+        #[cfg(feature = "dynamic-contour-tracking")]
+        let mut plateau_radii: <<V as Accumulator>::Consistency as SealedPolicy<V>>::PlateauRadii<C> =
+            crate::traits::consistency::RadiusMap::empty(radius_permit());
+        #[cfg(feature = "dynamic-contour-tracking")]
+        crate::traits::consistency::RadiusMap::put_radius(
+            &mut plateau_radii,
+            radius_permit(),
+            BasisEdge(crate::Endpoint::Value(C::zero())),
+            crate::traits::consistency::Tracked::<V>::zero().parts().1,
+        );
+
+        let mut consistency_evidence = <V::Consistency as SealedPolicy<V>>::new_evidence(policy_permit());
+        <V::Consistency as SealedPolicy<V>>::initialize_governance(policy_permit(), &mut consistency_evidence);
+
         Self {
+            commit_state: CommitState::Ready,
+            consistency_evidence,
             gnodes,
             vnodes,
             g_root: g_root_slot,
@@ -623,6 +802,8 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
             soft_limit,
             #[cfg(feature = "dynamic-contour-tracking")]
             plateaus,
+            #[cfg(feature = "dynamic-contour-tracking")]
+            plateau_radii,
             #[cfg(feature = "dynamic-contour-tracking")]
             pending_p_i4: Vec::new(),
             #[cfg(feature = "dynamic-contour-tracking")]
@@ -935,7 +1116,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     #[must_use]
     #[inline]
     pub fn total_sum(&self) -> V {
-        self.gnodes.get(self.g_root.index()).sum
+        self.gnodes.get(self.g_root.index()).sum_value()
     }
 
     /// Read-only access to the G-node arena.
@@ -1142,16 +1323,12 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
 
     // ── Shared helpers (Phase 4) ────────────────────────────────
 
-    /// Compute the G-Tree depth of a node by its interval width.
-    ///
-    /// Thin wrapper around [`gtree::gnode_depth_from_interval`] that
-    /// captures the const-generic `N`.
+    /// Read the stored G-Tree depth of a node.
     #[must_use]
     #[inline]
-    #[allow(dead_code)] // used by Phase 4 steps 3 and 5 (extraction, decay)
     pub(crate) fn gnode_depth(&self, gid: GSlotPointer) -> u32 {
         let g = self.gnodes.get(gid.index());
-        crate::gtree::gnode_depth_from_interval(g.lo, g.hi, N)
+        g.depth
     }
 
     // Sampling, point query, and range query methods live in
@@ -1193,7 +1370,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     /// // Root is always live.
     /// let info = g.gnode_info(g.g_root()).unwrap();
     /// assert_eq!(info.start, 0);
-    /// assert_eq!(info.end, 256);
+    /// assert_eq!(info.end, torrust_mudlark::Endpoint::Value(256));
     /// ```
     #[must_use]
     pub fn gnode_info(&self, id: GNodeId) -> Option<Node<C, V>> {
@@ -1201,10 +1378,10 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
         let g = self.gnodes.get(slot.index());
         Some(Node {
             start: g.lo,
-            end: g.hi,
-            own: g.own,
-            sum: g.sum,
-            depth: crate::gtree::gnode_depth_from_interval(g.lo, g.hi, N),
+            end: g.end(N),
+            own: g.own_value(),
+            sum: g.sum_value(),
+            depth: g.depth,
             state: g.state(),
             gnode_id: id,
             parent: g.parent.map(|parent| self.gnode_id_from_slot(parent)),
@@ -1317,7 +1494,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
         };
         let a = self.gnodes.get(ancestor_slot.index());
         let d = self.gnodes.get(descendant_slot.index());
-        a.lo <= d.lo && a.hi >= d.hi && (a.lo != d.lo || a.hi != d.hi)
+        a.depth < d.depth && a.lo <= d.lo && a.end(N) >= d.end(N)
     }
 }
 

@@ -1,11 +1,13 @@
 # Mudlark
 
+> **Current code and selected 2.0 target.** The executable examples and API inventory below describe the current graph, including `Config` fields, `check_evictions()` and mutable `GvGraph` operations. Common first-commit guarding and refusal after interrupted commits are implemented for every policy. Observation and decay check prospective whole totals before their first writes. Graph extraction checks current child sums, and detached image totals, reconstruction and extraction refuse unrepresentable performed arithmetic. Derived G/V values and cached child copies now carry their evidence together internally; plateau value and evidence writes use one owner. Observation plateaus use checked replacement for carriers declaring both exact arithmetic laws and otherwise refold affected current bases. The selected 2.0 contract replaces the remaining surfaces with checked limit values, an effective ceiling and source, value-ordered maintenance, a persistent policy-limit setter, and an owning ready/degraded mutation surface. Explicit hard-limit construction visibly reports any addressability clamp; current reconstruction conserves represented nonnegative integer mass for additive-consistent images with representable totals through a complementary geometric partition; contour plateau and cross energy will use a distinct sufficient overlap carrier. Public owning types, typed mutation outcomes, degraded persistence and the other target APIs and arithmetic changes are not implemented yet; use the current examples only with the current source. A ready graph has no direct continuation format, and the selected degraded archive is not available yet.
+
 > Named after the Magpie-lark — a small Australian bird whose mated pairs
 > like to duet together.
 
 An adaptive spatial index that reallocates resolution toward observed
 significance, backed by two interlocking trees — one spatial, one
-significance-ordered. Together they deliver near-entropy-optimal
+significance-ordered. In the exact nonnegative standard model they support near-entropy-optimal
 proportional sampling (within factor 1.44 of Shannon entropy), adaptive
 resolution, and temporal decay. Formally: a Dual-Tree Value-Stratified
 Index (φ-Bounded Geometric-Value Graph, or `GvGraph`).
@@ -52,7 +54,7 @@ Or add it manually to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-torrust-mudlark = "1"
+torrust-mudlark = "2"
 ```
 
 The two default features (`dynamic-contour-tracking` and `rand`) are
@@ -60,7 +62,7 @@ enabled automatically. The `serde` feature is opt-in:
 
 ```toml
 [dependencies]
-torrust-mudlark = { version = "1", features = ["serde"] }
+torrust-mudlark = { version = "2", features = ["serde"] }
 ```
 
 Users who need a minimal build should use `default-features = false`,
@@ -68,7 +70,7 @@ which disables both default features simultaneously:
 
 ```toml
 [dependencies]
-torrust-mudlark = { version = "1", default-features = false }
+torrust-mudlark = { version = "2", default-features = false }
 ```
 
 ## Quick start
@@ -93,6 +95,8 @@ let config = Config {
 //                          ↓ N = 3: domain is [0, 2³) = [0, 8)
 let mut g = GvGraph::<u64, u64, 3>::new(config);
 ```
+
+The split threshold must compare strictly above neutral importance. Zero, negative and unordered thresholds are rejected at graph construction. Positive infinity is accepted and is never crossed by the threshold test. Accumulation and independent structural checks remain enabled. The current field still stores `V`; the checked `SplitThreshold<V>` representation remains a selected target.
 
 `GvGraph` also implements `Extend<(C, O)>` for bulk-loading and `Clone`
 for checkpoint-and-fork workflows. `from_observations(config, iter)`
@@ -142,7 +146,7 @@ sits at tournament layer 1; `[4,8)` sits deeper, shielded by its uncle.
 # g.observe(6, 8u64);
 // Point query — routes to the contour cell covering the coordinate
 let cell = g.get(3);
-assert_eq!((cell.start, cell.end, cell.depth), (2, 4, 2));
+assert_eq!((cell.start, cell.end, cell.depth), (2, torrust_mudlark::Endpoint::Value(4), 2));
 
 // Plateaus — the learned spatial shape, O(1) with default features
 let plateaus = g.plateaus();
@@ -172,6 +176,7 @@ as the index grows:
 #     budget: None, alpha_relax: 0.75, bounded_eviction: true };
 # let mut g = GvGraph::<u64, u64, 3>::new(config);
 # g.observe(3, 10u64);
+# #[cfg(feature = "rand")]
 let cell = g.sample(&mut rand::rng()).unwrap();
 ```
 
@@ -196,7 +201,7 @@ g.observe(1, 6u64);   // modest hit on the left — accumulates quietly
 
 // Find [0,4) via V-Tree BFS, then decay that subtree by 90%
 let left = g.layers()
-    .find_map(|(_, n)| (n.start == 0 && n.end == 4).then_some(n.gnode_id))
+    .find_map(|(_, n)| (n.start == 0 && n.end == torrust_mudlark::Endpoint::Value(4)).then_some(n.gnode_id))
     .unwrap();
 g.decay(left, 0.1, 0.0);  // attenuation=0.1, uniform across depths (q=0)
 
@@ -280,7 +285,7 @@ assert_eq!((root.own, root.sum, root.state), (10, 59, GState::Internal));
 
 // Find [0,4) via the V-Tree BFS and inspect its lineage
 let left = g.layers()
-    .find_map(|(_, n)| (n.start == 0 && n.end == 4).then_some(n))
+    .find_map(|(_, n)| (n.start == 0 && n.end == torrust_mudlark::Endpoint::Value(4)).then_some(n))
     .unwrap();
 assert_eq!(left.own, 15);   // frozen at catalytic split time
 assert_eq!(left.sum, 21);   // 15 + children: [0,2) has own=6, [2,4) has own=0
@@ -310,7 +315,7 @@ individual plateau energies:
 #     [(3, 10u64), (3, 15), (6, 8), (5, 20), (1, 6)]);
 
 // Snap arbitrary coordinates to the endpoint lattice — (2,6) widens to (0,6)
-let (lo, hi) = g.select_plateaus(2, 6).unwrap();
+let (lo, hi) = g.select_plateaus(2, torrust_mudlark::Endpoint::Value(6)).unwrap();
 
 // Decompose into a basis set with energy fields
 let cr = g.contour_range(lo, hi).unwrap();
@@ -353,10 +358,10 @@ let coarse = pewei.reconstruct(2);    // first 3 layers only
 
 // Both tile [0, 8) perfectly — no gaps, no overlaps
 assert_eq!(full.first().unwrap().start, 0u64);
-assert_eq!(full.last().unwrap().end, 8u64);
-for w in full.windows(2) { assert_eq!(w[0].end, w[1].start); }
+assert_eq!(full.last().unwrap().end, torrust_mudlark::Endpoint::Value(8u64));
+for w in full.windows(2) { assert_eq!(w[0].end, torrust_mudlark::Endpoint::Value(w[1].start)); }
 
-// Coarser truncation → fewer spans, energy still conserved
+// Coarser truncation → fewer spans; u64 arithmetic remains exact here
 assert!(coarse.len() <= full.len());
 ```
 
@@ -365,12 +370,19 @@ into sub-regions with confirmed structure. Truncating earlier produces
 a coarser but valid reconstruction — unresolved regions carry their
 parent's total, uniformly distributed.
 
+For additive-consistent nonnegative integer images with representable totals, expanded background is split into complementary geometric halves; an odd unit goes right. Validation checks both-visible total identity when the carrier declares exact addition. Rounded and undeclared carriers receive checked subtraction without an exact-total certificate. Floating halves remain rounded and use private evidence. Checked image totals, reconstruction additions and extraction child folds refuse unrepresentable performed arithmetic through their documented interfaces.
+
+For rounded nonnegative values, a detached `Pewei` has no certificate
+for a negative reconstructed residual. Call `Pewei::try_reconstruct`
+and handle refusal, or call `GvGraph::try_reconstruct` while the graph
+still owns the private bound snapshot. An in-bound negative is clamped
+silently; a beyond-bound one is refused. Signed residuals are kept as
+computed. A serde round trip preserves image geometry and scalar fields,
+not the graph's numerical evidence.
+
 ### Budget-constrained operation
 
-Setting a `budget` activates the hard node-count ceiling. The tree
-automatically evicts cold contour tips during `observe()`, and
-`check_evictions()` sweeps manually. Eviction absorbs — mass flows
-inward to parents, never disappears:
+In the current API, setting `budget` gives the depth-gated eviction path a derived soft limit. It does not by itself establish the selected every-instant admission ceiling. `observe()` can evict eligible terminal tips, and `check_evictions()` invokes the current manual sweep. Eviction absorbs represented mass into parents:
 
 ```rust
 use torrust_mudlark::{Config, GvGraph};
@@ -382,7 +394,7 @@ let config = Config {
 let mut g = GvGraph::<u64, u64, 3>::from_observations(config,
     [(3, 10u64), (3, 15), (6, 8), (5, 20), (1, 6)]);
 
-// Budget caps node count — eviction absorbed mass into parents
+// This example stays within its configured budget.
 assert!(g.node_count() <= 10);  // within budget; tips were evicted
 assert_eq!(g.total_sum(), 59);  // energy conserved — mass flows to parents, never lost
 
@@ -391,10 +403,9 @@ let evicted = g.check_evictions();
 assert_eq!(g.total_sum(), 59);  // still conserved
 ```
 
-The tree contracts from its finest tips inward (Shield 3 — structural
-immunity). The coarsest scales survive; fine-grained detail is
-sacrificed first. When pressure eases, the depth gates relax and the
-tree can re-expand where the V-Tree authorises it.
+The current sweep requires a terminal and a depth-eligible V-entry, so eligible fine-grained detail can be absorbed while structural ancestors remain. The selected maintenance contract instead ranks all current non-root terminals by V-depth and completes repair to its derived target.
+
+In that selected contract, an operating target of $N$ nodes requires an effective hard ceiling $H\geq2N+1$; the reserve admits transient creation and unrestricted restoration outside maintenance while the hard ceiling is checked at creation. A policy limit $Q$ without an explicit hard input derives $H=2Q+1$ and target $L=Q$. Removing an explicit input returns to that derived ceiling when a policy remains. These formulas describe the selected design, not the current `Config` fields or the behavior of this example.
 
 ## Common patterns
 
@@ -436,7 +447,7 @@ serialisation, logging, or feeding a downstream system:
 # g.observe(3, 10u64);
 # g.observe(3, 15u64);
 # g.observe(6, 8u64);
-# fn emit(_s: u64, _e: u64, _d: u32, _v: u64) {}
+# fn emit(_s: u64, _e: torrust_mudlark::Endpoint<u64>, _d: u32, _v: u64) {}
 for plateau in g.plateaus().values() {
     emit(plateau.start, plateau.end, plateau.depth, plateau.sum);
 }
@@ -567,19 +578,22 @@ canonical path per type.
 | Trait                    | Purpose                                                                                                                                                                                                                                                |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `Coordinate`             | Spatial coordinate — provided for `u8`..`u128`, `f32`, `f64`                                                                                                                                                                                           |
-| `Accumulator`            | Core intensity/value type — non-negative, starting from zero. Provided for `u8`..`u128`, `f32`, `f64`                                                                                                                                                  |
+| `Accumulator`            | Core intensity/value type with required sign domain, checked addition and sealed consistency policy. Provided for `u8`..`u128`, `f32`, `f64`, `SignedF32`, `SignedF64`                                                                                 |
 | `Attenuatable`           | Multiplicative decay — required by `decay()` / `TemporalDecay`                                                                                                                                                                                         |
 | `Weighable`              | Weight projection to `f64` — required by `sample()` / `WeightedSampler`                                                                                                                                                                                |
-| `Proratable`             | Fractional subdivision — required by `range_sum()`, `contour_range()`, `contour_range_energy()`, and `Pewei::reconstruct()`                                                                                                                            |
-| `Inspectable`            | `f64` projection — required by most operations including `observe()`; used for invariant checking, debug output, and plateau assertions (`observe`, `plateaus`, `extract`, `layers`, `contour_range`, `from_observations`, `check_evictions`, `decay`) |
+| `Proratable`             | Fractional subdivision and checked geometric half-partition — required by `range_sum()`, `contour_range()`, `contour_range_energy()`, and `Pewei::reconstruct()`                                                                                                                            |
+| `Inspectable`            | Approximate `f64` projection for display and value synthesis; retained in several graph method bounds, including `observe()`                                                                                                                          |
 | `Observation<V>`         | Accumulation rule (blanket impl for same-type; cross-type for floats)                                                                                                                                                                                  |
 | `ScalableObservation<V>` | Multiplicative scaling for cross-type observation (e.g. `f64 → u16`); provided for downstream consumers — not used by the core engine                                                                                                                  |
 | `Rng`                    | Minimal RNG — blanket impl for `rand_core::Rng` with `rand` feature                                                                                                                                                                                    |
 
-**All built-in numeric types (`u8`–`u128`, `f32`, `f64`) implement
+**All built-in numeric types (`u8`–`u128`, `f32`, `f64`) and the signed
+floating carriers implement
 `Accumulator` and all four sub-traits (`Attenuatable`, `Weighable`,
 `Proratable`, `Inspectable`).** Custom types need to implement only
 the traits required by the operations they use.
+
+Optional `NonnegativeOrder`, `ExactRealisedAddition`, `ExactDifference` and `BoundedShare` assert additional laws about existing operations. Every accumulator declares addition and difference laws: unsigned built-ins declare both exact laws, while floats and signed wrappers choose `Unspecified`. The two exact traits are derived from those declarations; the nonnegative and share traits remain direct assertions. Existing graph operations do not yet dispatch on the laws, and consistency policy and sampling capability remain separate.
 
 **Why `Inspectable` is required by mutation operations like `observe()`.**
 The trait impls on `GvGraph` (e.g. `SpatialWrite`) carry the union of
@@ -591,7 +605,7 @@ bound. This is a Rust language constraint, not a design choice. See
 [Inherent vs. trait bounds](docs/api.md#inherent-vs-trait-bounds) in the
 API doc for the full discussion.
 
-**Why `Accumulator` requires non-negative values starting from zero.**
+**Why the default value domain is nonnegative.**
 The spec's importance interface is deliberately general — it defines a
 menu of algebraic properties (P0–P5) that a value type _may_ satisfy,
 and each property unlocks specific features. A signed type like `i64`
@@ -599,21 +613,17 @@ could support governance but would lose proportional sampling and
 efficient eviction. A type whose "empty" value isn't zero could still
 work but would need extra bookkeeping after every split.
 
-This implementation chooses to support only the
-[Standard configuration](docs/idea.md#166-recommended-configurations):
-values are non-negative, zero is both "empty" and the smallest possible
-value, and addition is the usual kind. That single choice gives every
-`GvGraph` the full feature set — violation-free splits, a fast path for
-evicting empty nodes, well-defined sampling weights, and a logarithmic
-depth guarantee — with no runtime branching or fallback paths. All
-built-in numeric types (`u8`–`u128`, `f32`, `f64`) satisfy this
-automatically. Custom types just need to uphold the same contract:
-`zero()` is the identity for `add()` and no value is less than `zero()`.
+Primitive floats and unsigned integers select `ValueDomain::NonNegative`.
+Their prospective own values must be ordered and at least zero. The
+`SignedF32` and `SignedF64` carriers select `ValueDomain::Signed` and
+admit negative observations. Signed graphs retain arithmetic values but
+do not promise nonnegative sampling, violation-free splits or the
+Standard depth bound. Custom types declare their domain independently
+of their consistency policy.
 
-This is why signed integer types (`i8`–`i128`) are not provided as
-`Accumulator` implementations: their zero is not the smallest value, so
-they cannot satisfy the Standard configuration. Supporting them would
-require fallback paths for every feature they break.
+Signed integer primitives (`i8`–`i128`) have no built-in `Accumulator`
+implementation. A custom signed type can implement the trait and select
+`Exact` or `Opaque` as appropriate.
 
 #### Instruments
 
@@ -638,44 +648,35 @@ mutation, decay, or sampling.
 
 ## Performance
 
-143 Criterion benchmarks across six families validate the theoretical
-complexity claims. The table below shows representative latencies from
-a single development machine (u64 configuration) — **absolute numbers
-will vary by hardware; the complexity classes and relative ratios are
-the meaningful guarantees:**
-
-| Operation           | Typical latency | Complexity                              |
-| ------------------- | --------------- | --------------------------------------- |
-| `plateaus()`        | ~3 ns           | 𝒪(1) — reference borrow                 |
-| `get(x)`            | ~15–20 ns       | 𝒪(d_geo), at most 𝒪(N) — G-Tree descent |
-| `sample()` hotspot  | ~10 ns          | 𝒪(1.44 H + 1) — near-zero entropy       |
-| `sample()` uniform  | ~130 ns         | 𝒪(1.44 H + 1) — max entropy             |
-| `range_sum()`       | ~3–80 ns        | 𝒪(N) — width-dependent                  |
-| `observe()` cold    | ~150–500 ns/obs | 𝒪(d_geo) amortised                      |
-| `observe()` steady  | ~1.8 µs/obs     | Budget pressure + eviction              |
-| `decay()` selective | ~6–8 µs         | Subband-adaptive, sub-linear scaling    |
-| `check_evictions()` | ~58–59 µs       | Budget enforcement sweep                |
-
-The entropy-adaptive sampling claim is confirmed: hotspot distributions
-sample roughly **12× faster** than uniform. Fifteen adversarial patterns
-(spine, fractal fill, gray code, pincer, and others) confirm
-sub-quadratic throughput under worst-case access sequences.
-
-See [docs/performance.md](docs/performance.md) for the full analysis
-with scaling exponents, per-family breakdowns, f64 comparison, and a
-claims scorecard.
+`get(x)` follows at most `N` geometric levels, and `plateaus()` borrows
+the maintained map. Observation also pays for sum propagation, actual
+repair, plateau maintenance and any budget-triggered eviction. IEEE
+values additionally maintain radii and exact-reference governance;
+near-tie comparisons can require a leaf traversal. No fixed latency or
+height-only repair bound follows from these properties. See
+[docs/performance.md](docs/performance.md) for the earlier benchmark
+method and [docs/theory.md](docs/theory.md) for the selected repair
+stopping argument.
 
 ## Limitations
 
 - **1D only** — multi-dimensional domains require the Z-curve composition
   described in [docs/theory.md](docs/theory.md); it is not built in.
-- **f64 mutation cost.** `<f64, f64, 52>` is 3–13× slower than
-  `<u64, u64, 8>` due to the deeper G-Tree. Users choosing f64
-  coordinates should set `N` judiciously.
+- **Float resolution.** `f32` admits at most 24 geometric levels and
+  `f64` at most 53. Choose `N` for the required address resolution and
+  routing cost; the 2.0 graph stops at unit cells.
 - **Single-writer.** Mutating methods take `&mut self` — concurrent
   writes need external synchronisation.
-- **No signed accumulators.** `i8`–`i128` are not supported; the
-  Standard configuration requires non-negative values starting from zero.
+- **Signed values.** Use `SignedF32`, `SignedF64` or a custom signed
+  accumulator; signed graphs do not carry the Standard nonnegative
+  governance guarantees.
+- **Detached numeric evidence.** `Pewei` validates geometry but carries
+  no certificate for rounded subtraction. A scalar image refuses a
+  negative residual in a nonnegative float domain. Use
+  `GvGraph::try_reconstruct` while the graph is live for certified
+  clamping; signed residuals remain as computed. The graph retains
+  per-value radii and companion count evidence internally. Neither a
+  public bound reader nor an exact continuation image is available.
 
 ## Documentation
 

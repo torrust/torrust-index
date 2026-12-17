@@ -178,7 +178,7 @@ fn assert_basis_properties<const N: u32>(g: &GvGraph<u64, u64, N>, start: BasisE
     // Covers the query range exactly.
     assert_eq!(
         cr.basis.first().unwrap().start,
-        start.0,
+        start.0.value().unwrap(),
         "basis start mismatch for [{}, {})",
         start.0,
         end.0,
@@ -194,9 +194,15 @@ fn assert_basis_properties<const N: u32>(g: &GvGraph<u64, u64, N>, start: BasisE
     // Contiguous — no gaps.
     for w in cr.basis.windows(2) {
         assert_eq!(
-            w[0].end, w[1].start,
+            w[0].end,
+            crate::Endpoint::Value(w[1].start),
             "gap in basis for [{}, {}): [{}, {}) then [{}, {})",
-            start.0, end.0, w[0].start, w[0].end, w[1].start, w[1].end,
+            start.0,
+            end.0,
+            w[0].start,
+            w[0].end,
+            crate::Endpoint::Value(w[1].start),
+            w[1].end,
         );
     }
 
@@ -214,7 +220,12 @@ fn assert_basis_properties<const N: u32>(g: &GvGraph<u64, u64, N>, start: BasisE
 
     // Every element covers a non-empty interval.
     for b in &cr.basis {
-        assert!(b.start < b.end, "empty basis element in [{}, {})", start.0, end.0);
+        assert!(
+            crate::Endpoint::Value(b.start) < b.end,
+            "empty basis element in [{}, {})",
+            start.0,
+            end.0
+        );
     }
 
     // sum >= own for every basis element.
@@ -259,7 +270,7 @@ fn full_domain_basis_covers_entire_range() {
     let g = build_known_4leaf_graph();
     let plateaus = g.plateaus();
     let first = *plateaus.keys().next().unwrap();
-    let end = BasisEdge(8u64);
+    let end = BasisEdge(crate::Endpoint::Value(8u64));
 
     let cr = g.contour_range(first, end).unwrap();
 
@@ -284,7 +295,7 @@ fn all_lattice_subranges_basis_coverage() {
     let plateaus = g.plateaus();
 
     let mut endpoints: Vec<BasisEdge<u64>> = plateaus.keys().copied().collect();
-    endpoints.push(BasisEdge(8u64));
+    endpoints.push(BasisEdge(crate::Endpoint::Value(8u64)));
     endpoints.sort();
     endpoints.dedup();
 
@@ -305,7 +316,11 @@ fn single_plateau_exact_coverage() {
 
     for i in 0..keys.len() {
         let start = keys[i];
-        let end = if i + 1 < keys.len() { keys[i + 1] } else { BasisEdge(8u64) };
+        let end = if i + 1 < keys.len() {
+            keys[i + 1]
+        } else {
+            BasisEdge(crate::Endpoint::Value(8u64))
+        };
 
         let cr = g
             .contour_range(start, end)
@@ -314,7 +329,7 @@ fn single_plateau_exact_coverage() {
         // All elements within query bounds.
         for b in &cr.basis {
             assert!(
-                b.start >= start.0 && b.end <= end.0,
+                crate::Endpoint::Value(b.start) >= start.0 && b.end <= end.0,
                 "basis element [{}, {}) outside query [{}, {})",
                 b.start,
                 b.end,
@@ -341,7 +356,7 @@ fn n4_midpoint_aligned_queries() {
     let plateaus = g.plateaus();
 
     let mut endpoints: Vec<BasisEdge<u64>> = plateaus.keys().copied().collect();
-    endpoints.push(BasisEdge(16u64));
+    endpoints.push(BasisEdge(crate::Endpoint::Value(16u64)));
     endpoints.sort();
     endpoints.dedup();
 
@@ -355,7 +370,7 @@ fn n4_full_domain_energy() {
     let g = build_n4_graph();
     let plateaus = g.plateaus();
     let first = *plateaus.keys().next().unwrap();
-    let end = BasisEdge(16u64);
+    let end = BasisEdge(crate::Endpoint::Value(16u64));
 
     let cr = g.contour_range(first, end).unwrap();
     assert_eq!(cr.energy, cr.exact_energy);
@@ -367,7 +382,11 @@ fn n4_left_half_query() {
     let g = build_n4_graph();
     let plateaus = g.plateaus();
 
-    let mid_edge = plateaus.keys().find(|k| k.0 >= 8).copied().unwrap_or(BasisEdge(16u64));
+    let mid_edge = plateaus
+        .keys()
+        .find(|k| k.0 >= crate::Endpoint::Value(8))
+        .copied()
+        .unwrap_or(BasisEdge(crate::Endpoint::Value(16u64)));
     let first = *plateaus.keys().next().unwrap();
 
     if first.0 < mid_edge.0 {
@@ -383,7 +402,7 @@ fn n8_all_lattice_subranges() {
     let plateaus = g.plateaus();
 
     let mut endpoints: Vec<BasisEdge<u64>> = plateaus.keys().copied().collect();
-    endpoints.push(BasisEdge(256u64));
+    endpoints.push(BasisEdge(crate::Endpoint::Value(256u64)));
     endpoints.sort();
     endpoints.dedup();
 
@@ -399,7 +418,7 @@ fn n8_full_domain_no_thatching() {
     let g = build_rich_n8_graph();
     let plateaus = g.plateaus();
     let first = *plateaus.keys().next().unwrap();
-    let end = BasisEdge(256u64);
+    let end = BasisEdge(crate::Endpoint::Value(256u64));
 
     let cr = g.contour_range(first, end).unwrap();
     assert!(cr.basis.iter().all(|b| !b.is_boundary_thatch));
@@ -414,7 +433,7 @@ fn contour_range_energy_matches_full() {
     let plateaus = g.plateaus();
 
     let mut endpoints: Vec<BasisEdge<u64>> = plateaus.keys().copied().collect();
-    endpoints.push(BasisEdge(256u64));
+    endpoints.push(BasisEdge(crate::Endpoint::Value(256u64)));
     endpoints.sort();
     endpoints.dedup();
 
@@ -454,7 +473,13 @@ fn contour_range_energy_matches_full() {
 fn invalid_start_returns_none() {
     let g = build_known_4leaf_graph();
     // 3 is (very likely) not a plateau basis edge.
-    assert!(g.contour_range(BasisEdge(3u64), BasisEdge(8u64)).is_none());
+    assert!(
+        g.contour_range(
+            BasisEdge(crate::Endpoint::Value(3u64)),
+            BasisEdge(crate::Endpoint::Value(8u64))
+        )
+        .is_none()
+    );
 }
 
 #[test]
@@ -462,7 +487,7 @@ fn invalid_end_returns_none() {
     let g = build_known_4leaf_graph();
     let first = *g.plateaus().keys().next().unwrap();
     // 7 is neither a plateau edge nor the domain sentinel (8).
-    assert!(g.contour_range(first, BasisEdge(7u64)).is_none());
+    assert!(g.contour_range(first, BasisEdge(crate::Endpoint::Value(7u64))).is_none());
 }
 
 #[test]
@@ -489,7 +514,7 @@ fn plateau_count_matches_range() {
     let g = build_rich_n8_graph();
     let plateaus = g.plateaus();
     let first = *plateaus.keys().next().unwrap();
-    let end = BasisEdge(256u64);
+    let end = BasisEdge(crate::Endpoint::Value(256u64));
 
     let cr = g.contour_range(first, end).unwrap();
 
@@ -508,7 +533,7 @@ fn sub_range_plateau_count_bounded() {
     let total = plateaus.len();
 
     let mut endpoints: Vec<BasisEdge<u64>> = plateaus.keys().copied().collect();
-    endpoints.push(BasisEdge(256u64));
+    endpoints.push(BasisEdge(crate::Endpoint::Value(256u64)));
     endpoints.sort();
     endpoints.dedup();
 
@@ -539,7 +564,7 @@ fn boundary_thatching_appears_for_cross_plateau_ranges() {
     let plateaus = g.plateaus();
 
     let mut endpoints: Vec<BasisEdge<u64>> = plateaus.keys().copied().collect();
-    endpoints.push(BasisEdge(256u64));
+    endpoints.push(BasisEdge(crate::Endpoint::Value(256u64)));
     endpoints.sort();
     endpoints.dedup();
 
@@ -576,13 +601,13 @@ fn root_only_graph_full_domain() {
     let plateaus = g.plateaus();
     if !plateaus.is_empty() {
         let first = *plateaus.keys().next().unwrap();
-        let end = BasisEdge(8u64);
+        let end = BasisEdge(crate::Endpoint::Value(8u64));
         let cr = g.contour_range(first, end).unwrap();
 
         // Single basis element (the root).
         assert_eq!(cr.basis.len(), 1);
-        assert_eq!(cr.basis[0].start, first.0);
-        assert_eq!(cr.basis[0].end, 8);
+        assert_eq!(cr.basis[0].start, first.0.value().unwrap());
+        assert_eq!(cr.basis[0].end, crate::Endpoint::Value(8));
         assert!(!cr.basis[0].is_boundary_thatch);
         assert_eq!(cr.energy, cr.exact_energy);
     }
@@ -599,7 +624,7 @@ fn adversarial_zigzag_basis_integrity() {
 
     let plateaus = g.plateaus();
     let mut endpoints: Vec<BasisEdge<u64>> = plateaus.keys().copied().collect();
-    endpoints.push(BasisEdge(16u64));
+    endpoints.push(BasisEdge(crate::Endpoint::Value(16u64)));
     endpoints.sort();
     endpoints.dedup();
 
@@ -619,7 +644,7 @@ fn oscillating_hotspot_basis_integrity() {
 
     let plateaus = g.plateaus();
     let first = *plateaus.keys().next().unwrap();
-    let end = BasisEdge(16u64);
+    let end = BasisEdge(crate::Endpoint::Value(16u64));
 
     // Full domain.
     let cr = g.contour_range(first, end).unwrap();
@@ -645,7 +670,7 @@ fn sub_range_energies_are_positive() {
     let plateaus = g.plateaus();
 
     let mut endpoints: Vec<BasisEdge<u64>> = plateaus.keys().copied().collect();
-    endpoints.push(BasisEdge(256u64));
+    endpoints.push(BasisEdge(crate::Endpoint::Value(256u64)));
     endpoints.sort();
     endpoints.dedup();
 
@@ -672,7 +697,7 @@ fn basis_element_depths_are_bounded() {
     let g = build_rich_n8_graph();
     let plateaus = g.plateaus();
     let first = *plateaus.keys().next().unwrap();
-    let end = BasisEdge(256u64);
+    let end = BasisEdge(crate::Endpoint::Value(256u64));
 
     let cr = g.contour_range(first, end).unwrap();
     for b in &cr.basis {

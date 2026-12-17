@@ -1,7 +1,11 @@
 # ADR-M-020: Range Query Design
 
 **Status:** Decided  
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+
 **Date:** 2026-02-26  
+**Updated:** 2026-12-06
+
 **Phase:** 4 (Output)  
 **Relates to:** [ADR-M-006](006-generic-parameters.md) (generic
 parameters), [ADR-M-025](025-public-api-surface.md) (public API surface),
@@ -137,14 +141,14 @@ f64 ratio arithmetic for all coordinate types:
 ```rust
 let node_width = C::width(node_lo, node_hi).to_f64();
 let overlap_width = C::width(overlap_lo, overlap_hi).to_f64();
-let own_prorated = V::from_f64(g.own.to_f64() * (overlap_width / node_width));
+let own_prorated = g.own.scale_by(overlap_width / node_width);
 ```
 
-This single code path handles both integer and float coordinates
-without branching. For integer accumulators, `V::from_f64` truncates
-toward zero (via `as` cast), matching the truncation semantics of
-`Accumulator::prorate`. The `prorate` trait method exists for other
-contexts but is not used by `range_sum`.
+This path handles both integer and float coordinates. For nonnegative
+values, a partial contribution is capped at `g.own`: conversion through
+`f64` can otherwise round a wide integer upward beyond its stored value.
+The `prorate` trait method exists for other contexts but is not used by
+`range_sum`.
 
 ## Consequences
 
@@ -160,3 +164,7 @@ contexts but is not used by `range_sum`.
 - Pro-rating uses f64 ratio arithmetic for all coordinate types.
   Integer accumulators receive truncation-toward-zero semantics via
   `V::from_f64`.
+
+## Selected 2.0 amendment
+
+The selected share cap applies to each query component under its premises. It does not establish a whole-query accuracy bound.

@@ -1784,20 +1784,10 @@ fn collects_a_width_fault_alongside_a_configuration_fault() {
 
 // ── Construction refusal: the centred-bit ceiling ───────────
 
-/// A coordinate type wider than the centred bit vector, standing in for the
-/// downstream implementation the bridge trait is open to.
-///
-/// No coordinate this crate ships can reach a width above the ceiling: the two
-/// it implements the bridge for are sixty-four and a hundred and twenty-eight
-/// bits wide, and the spatial layer settles at compile time that the width fit
-/// the coordinate type — so a wider width over an in-crate coordinate never
-/// reaches the constructor to be refused at all. A type declaring a wider
-/// domain is what a host writes when its coordinates are wider, and it is
-/// therefore the only way to put the constructor's ceiling to the question.
-/// Its conversion delegates to the widest in-crate width, which is the honest
-/// half of the dilemma the refusal removes: the alternative is a vector longer
-/// than the array that carries it. Nothing past construction is exercised
-/// through this type.
+/// Deliberately nonconforming coordinate used only to exercise constructor
+/// refusal above the tracker dimension limit. Its storage cannot represent
+/// the advertised domain; every geometry and encoding method panics if the
+/// constructor unexpectedly reaches it.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct WideCoordinate(u128);
 
@@ -1808,32 +1798,28 @@ impl torrust_mudlark::Coordinate for WideCoordinate {
         Self(0)
     }
 
-    fn domain_max(n: u32) -> Self {
-        if n >= u128::BITS { Self(u128::MAX) } else { Self(1 << n) }
+    fn midpoint(_lo: Self, _depth: u32, _n: u32) -> Option<Self> {
+        panic!("construction-refusal fixture has no geometry")
     }
 
-    fn midpoint(a: Self, b: Self) -> Self {
-        Self(a.0 + (b.0 - a.0) / 2)
+    fn cell_end(_lo: Self, _depth: u32, _n: u32) -> torrust_mudlark::Endpoint<Self> {
+        panic!("construction-refusal fixture has no geometry")
     }
 
-    fn width(start: Self, end: Self) -> Self {
-        Self(end.0 - start.0)
+    fn width(_start: Self, _end: torrust_mudlark::Endpoint<Self>) -> torrust_mudlark::Extent<Self> {
+        panic!("construction-refusal fixture has no geometry")
     }
 
-    fn is_final(start: Self, end: Self, _depth: u32, _n: u32) -> bool {
-        end.0 - start.0 == 1
+    fn from_u64(_v: u64) -> Self {
+        panic!("construction-refusal fixture has no conversion")
     }
 
-    fn from_u64(v: u64) -> Self {
-        Self(u128::from(v))
-    }
-
-    fn next_value(self) -> Self {
-        Self(self.0 + 1)
+    fn next_value(self) -> torrust_mudlark::Endpoint<Self> {
+        panic!("construction-refusal fixture has no successor")
     }
 
     fn to_f64(self) -> f64 {
-        unreachable!("the stand-in never reaches the width ratio a range query would ask for")
+        panic!("construction-refusal fixture has no numerical projection")
     }
 
     fn is_nan(self) -> bool {
@@ -1846,8 +1832,8 @@ impl torrust_mudlark::Coordinate for WideCoordinate {
 }
 
 impl crate::CentredBitSource for WideCoordinate {
-    fn to_centred_bits(&self, n: u32) -> crate::CentredBits {
-        crate::CentredBitSource::to_centred_bits(&self.0, n)
+    fn to_centred_bits(&self, _n: u32) -> crate::CentredBits {
+        panic!("construction-refusal fixture has no bit encoding")
     }
 }
 
