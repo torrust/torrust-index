@@ -6,7 +6,7 @@
 //! Splitting creates two G-children for a terminal G-node and
 //! registers them as new V-entries. The parent's V-entry freezes
 //! (children intercept all future observations). Catalytic splits
-//! are violation-free (§IDEA M-10.4).
+//! are violation-free under P2 and P3 (§IDEA M-10.4).
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -14,10 +14,27 @@ use crate::arena::Arena;
 use crate::gnode::GNode;
 use crate::graph::{GvGraph, MutationScope};
 use crate::handle::{GSlotPointer, VSlotPointer};
-use crate::rebalance::{Nd, push_promoted_violations, push_side_effect_violations, try_contract};
+use crate::rebalance::{self, Nd, try_contract_and_schedule};
 use crate::traits::{Accumulator, Coordinate, Inspectable};
 use crate::vnode::{DEPTH_STALE, PackedChildren, VKind, VNode};
 use crate::vtree::{propagate_evictable_flags, v_depth_uncached};
+
+#[cfg(test)]
+fn note_catalytic_route(preprocessed: bool, receiver_moved: bool) {
+    rebalance::note_queue_event("catalytic split");
+    rebalance::note_queue_event(if preprocessed {
+        "catalytic split with preprocessing"
+    } else {
+        "catalytic split without preprocessing"
+    });
+    if preprocessed {
+        rebalance::note_queue_event(if receiver_moved {
+            "catalytic split with preprocessing moved receiver"
+        } else {
+            "catalytic split with preprocessing isolated receiver"
+        });
+    }
+}
 
 /// Attempt to split a G-node, subject to guards and depth gates.
 ///
@@ -48,7 +65,7 @@ pub fn try_attempt_split<C: Coordinate, V: Accumulator + Inspectable, const N: u
     scope: &mut MutationScope<'_, C, V, N>,
     g_id: GSlotPointer,
 ) -> Result<(), crate::rebalance::RepairFailure> {
-    let (entry_id, old_repair_candidates) = {
+    let entry_id = {
         let graph = &**scope;
         let g = graph.gnodes.get(g_id.index());
         if g.left.is_some() || g.right.is_some() || g.depth == N {
@@ -60,10 +77,7 @@ pub fn try_attempt_split<C: Coordinate, V: Accumulator + Inspectable, const N: u
         let Some(entry_id) = g.entry else {
             return Ok(());
         };
-        (
-            entry_id,
-            crate::rebalance::snapshot_local_repair_candidates(&graph.vnodes, entry_id),
-        )
+        entry_id
     };
 
     // Bootstrap case: entry is V-root with no parent.
@@ -76,7 +90,8 @@ pub fn try_attempt_split<C: Coordinate, V: Accumulator + Inspectable, const N: u
         scope.arm();
         let graph = &mut **scope;
         bootstrap_split(graph, g_id)?;
-        queue_split_neighborhoods(graph, entry_id, old_repair_candidates.as_deref());
+        #[cfg(test)]
+        rebalance::assert_producer_queue_coverage(&graph.vnodes, &graph.violations);
         #[cfg(test)]
         crate::rebalance::note_queue_event("bootstrap split");
         return Ok(());
@@ -86,6 +101,7 @@ pub fn try_attempt_split<C: Coordinate, V: Accumulator + Inspectable, const N: u
     let p_id = scope.vnodes.get(entry_id.index()).parent.unwrap();
     let should_contract =
         matches!(&scope.vnodes.get(p_id.index()).kind, VKind::Structural { children, .. } if children.len() == 3);
+    // Contraction changes topology even if a later gate declines creation.
     if should_contract {
         scope.arm();
         let graph = &mut **scope;
@@ -94,10 +110,11 @@ pub fn try_attempt_split<C: Coordinate, V: Accumulator + Inspectable, const N: u
             p = %Nd(&graph.vnodes, p_id),
         )
         .entered();
-        let merged = try_contract(&mut graph.vnodes, p_id)?;
-        push_side_effect_violations(&graph.vnodes, p_id, &mut graph.violations);
-        push_side_effect_violations(&graph.vnodes, merged, &mut graph.violations);
-        push_promoted_violations(&graph.vnodes, p_id, &mut graph.violations);
+        try_contract_and_schedule(&mut graph.vnodes, p_id, &mut graph.violations)?;
+        #[cfg(test)]
+        rebalance::assert_producer_queue_coverage(&graph.vnodes, &graph.violations);
+        #[cfg(test)]
+        rebalance::note_queue_event("split preprocessing");
     }
 
     // Depth gate (checked against post-contraction position).
@@ -105,9 +122,10 @@ pub fn try_attempt_split<C: Coordinate, V: Accumulator + Inspectable, const N: u
     let entry_id = scope.gnodes.get(g_id.index()).entry.unwrap();
     if v_depth_uncached(&scope.vnodes, entry_id) > scope.live_depth_create {
         scope.mutation_diagnostics.admission.split_policy_declined();
+        #[cfg(test)]
         if should_contract {
-            let graph = &mut **scope;
-            queue_split_neighborhoods(graph, entry_id, old_repair_candidates.as_deref());
+            rebalance::assert_producer_queue_coverage(&scope.vnodes, &scope.violations);
+            rebalance::note_queue_event("split depth decline after preprocessing");
         }
         return Ok(());
     }
@@ -117,9 +135,10 @@ pub fn try_attempt_split<C: Coordinate, V: Accumulator + Inspectable, const N: u
     if !scope.creation_admission(false).permits_growth(&scope.gnodes, 2) {
         scope.trace_checked_budget("admission", "split_refused", None);
         scope.mutation_diagnostics.admission.split_refused();
+        #[cfg(test)]
         if should_contract {
-            let graph = &mut **scope;
-            queue_split_neighborhoods(graph, entry_id, old_repair_candidates.as_deref());
+            rebalance::assert_producer_queue_coverage(&scope.vnodes, &scope.violations);
+            rebalance::note_queue_event("split admission decline after preprocessing");
         }
         return Ok(());
     }
@@ -127,25 +146,11 @@ pub fn try_attempt_split<C: Coordinate, V: Accumulator + Inspectable, const N: u
     scope.arm();
     let graph = &mut **scope;
     catalytic_split(graph, g_id)?;
-    queue_split_neighborhoods(graph, entry_id, old_repair_candidates.as_deref());
     #[cfg(test)]
-    crate::rebalance::note_queue_event("catalytic split");
+    rebalance::assert_producer_queue_coverage(&graph.vnodes, &graph.violations);
+    #[cfg(test)]
+    note_catalytic_route(should_contract, scope.vnodes.get(entry_id.index()).parent != Some(p_id));
     Ok(())
-}
-
-fn queue_split_neighborhoods<C: Coordinate, V: Accumulator, const N: u32>(
-    graph: &mut GvGraph<C, V, N>,
-    entry: VSlotPointer,
-    old: Option<&[VSlotPointer]>,
-) {
-    let Some(old) = old else { return };
-    let mut candidates = old.to_vec();
-    if let Some(new) = crate::rebalance::snapshot_local_repair_candidates(&graph.vnodes, entry) {
-        candidates.extend(new);
-    }
-    crate::rebalance::enqueue_local_repair_candidates(&graph.vnodes, &candidates, &mut graph.violations);
-    #[cfg(test)]
-    crate::rebalance::assert_producer_queue_coverage(&graph.vnodes, &graph.violations);
 }
 
 /// Bootstrap split: first split when V-root is a lone entry.
@@ -235,6 +240,7 @@ fn bootstrap_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     if tracing::enabled!(tracing::Level::DEBUG) {
         crate::diagnostic::audit_plateau_consistency(graph, "POST-BOOTSTRAP-SPLIT", None);
     }
+    rebalance::schedule_bootstrap_split(&graph.vnodes, root_s_id, &mut graph.violations);
     Ok(())
 }
 
@@ -267,6 +273,14 @@ fn catalytic_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
         .get(entry_id.index())
         .parent
         .expect("catalytic_split: entry must have a parent");
+    let VKind::Structural { children, .. } = &graph.vnodes.get(p_id.index()).kind else {
+        unreachable!("catalytic split requires a structural parent")
+    };
+    let sibling = children
+        .iter()
+        .find(|(child, _)| *child != entry_id)
+        .map(|(child, _)| child)
+        .expect("catalytic parent has two children");
 
     // G-Tree: create children.
     let left_id = alloc_g_child(&mut graph.gnodes, lo, depth + 1, g_id)?;
@@ -351,6 +365,7 @@ fn catalytic_split<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     if tracing::enabled!(tracing::Level::DEBUG) {
         crate::diagnostic::audit_plateau_consistency(graph, "POST-CATALYTIC-SPLIT", None);
     }
+    rebalance::schedule_catalytic_split(&graph.vnodes, p_id, sibling, s_id, &mut graph.violations);
     Ok(())
 }
 

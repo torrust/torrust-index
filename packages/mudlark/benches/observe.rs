@@ -224,7 +224,7 @@ fn bench_observe_plateau_f64(c: &mut Criterion) {
     group.throughput(Throughput::Elements(BATCH as u64));
     for (label, graph, coord, expected_basis) in [
         ("single", prepared.ready().expect("ready setup"), 0_u64, 1_usize),
-        ("three", prepared.ready().expect("ready setup"), 488, 3),
+        ("three", prepared.ready().expect("ready setup"), 468, 3),
         ("dense_single", large_prepared.ready().expect("ready setup"), dense_single, 1),
         ("dense_three", large_prepared.ready().expect("ready setup"), dense_three, 3),
         ("large", large_prepared.ready().expect("ready setup"), dense_five, 5),

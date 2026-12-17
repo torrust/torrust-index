@@ -10,18 +10,18 @@
 //!
 //! # Violation sources (§IDEA M-11.12)
 //!
-//! 1. The observed entry (intensity exceeded uncle).
-//! 2. Structural ancestors (propagated sum exceeds uncle).
+//! 1–2. A value change: the entry-to-root path and each path node's
+//!    off-path nephews, in either direction and every value regime.
 //! 3. Contraction side-effects (§IDEA M-11.11.1).
-//! 4. Promotion side-effects (§IDEA M-11.11.1).
+//! 4. Reparented-child side-effects after restructuring (§IDEA M-11.11.1).
 //! 5. Split preprocessing (§IDEA M-10.1).
-//! 6. V-Tree leaf removal (§IDEA M-9.2): intensity decrease propagates to
-//!    all ancestors via `propagate_v_sums_from`, weakening uncle
-//!    coverage at every level. Ancestor walk required (§IDEA M-11.11.3).
+//! 6. V-Tree leaf removal (§IDEA M-9.2): changed enclosing keys or evidence
+//!    can weaken uncle coverage for off-path nephews (§IDEA M-11.11.3).
 //! 7. 2-node collapse: promoted node's children (§IDEA M-11.11.3).
 //! 8. 3→2 transition: remaining siblings' children (§IDEA M-11.11.3).
 //! 9. 2-node collapse: cousins' children (§IDEA M-11.11.3).
 //! 10. g-contraction + promotion: intermediate-level grandchildren (§IDEA M-11.12).
+//! 11. Changed-uncle dependencies shared by the structural producers (ADR-M-003).
 //!
 //! # Testing Violation Sources
 //!
@@ -42,7 +42,6 @@
 //!
 //! See ADR-M-003 for the eager violation tracking strategy.
 
-use std::collections::HashSet;
 use std::fmt;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -61,11 +60,29 @@ use crate::vtree::{
 #[cfg(test)]
 thread_local! {
     static LAST_REPAIR_SCAN_VISITS: std::cell::RefCell<Vec<VSlotPointer>> = const { std::cell::RefCell::new(Vec::new()) };
+    static OBSERVATION_VISITS: std::cell::RefCell<Vec<VSlotPointer>> = const { std::cell::RefCell::new(Vec::new()) };
+    static REFOLD_VISITS: std::cell::RefCell<Vec<VSlotPointer>> = const { std::cell::RefCell::new(Vec::new()) };
+    static CURRENT_CANDIDATE_VISITS: std::cell::RefCell<Vec<VSlotPointer>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 #[cfg(test)]
 pub fn take_repair_scan_visits() -> Vec<VSlotPointer> {
     LAST_REPAIR_SCAN_VISITS.with(|visits| std::mem::take(&mut *visits.borrow_mut()))
+}
+
+#[cfg(test)]
+pub fn take_observation_visits() -> Vec<VSlotPointer> {
+    OBSERVATION_VISITS.with(|visits| std::mem::take(&mut *visits.borrow_mut()))
+}
+
+#[cfg(test)]
+pub fn take_repair_refold_visits() -> Vec<VSlotPointer> {
+    REFOLD_VISITS.with(|visits| std::mem::take(&mut *visits.borrow_mut()))
+}
+
+#[cfg(test)]
+pub fn take_current_candidate_visits() -> Vec<VSlotPointer> {
+    CURRENT_CANDIDATE_VISITS.with(|visits| std::mem::take(&mut *visits.borrow_mut()))
 }
 
 // ── Violation Source Configuration ──────────────────────────────────
@@ -76,16 +93,13 @@ pub fn take_repair_scan_visits() -> Vec<VSlotPointer> {
 
 /// Configuration for which violation sources are enabled.
 ///
-/// Used primarily for testing to prove each source catches violations
-/// that other sources miss. In production, all sources are enabled.
+/// Used primarily for testing to probe individual source groups. Production
+/// uses the enabled split and removal helpers and the primitive schedulers.
 #[derive(Debug, Clone, Copy)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct ViolationSources {
-    /// Source 3: Contraction side-effects at grandchildren (§IDEA M-11.11.1).
-    pub source_3_contraction_grandchildren: bool,
-    /// Source 4: Promotion side-effects at children (§IDEA M-11.11.1).
-    pub source_4_promotion_children: bool,
     /// Source 6: Leaf-removal ancestor walk (§IDEA M-11.11.3).
+    #[cfg(test)]
     pub source_6_leaf_removal_ancestors: bool,
     /// Source 7: Collapse — promoted node's children (§IDEA M-11.11.3).
     pub source_7_collapse_children: bool,
@@ -93,30 +107,26 @@ pub struct ViolationSources {
     pub source_8_three_to_two_siblings: bool,
     /// Source 9: Collapse — cousins' children (§IDEA M-11.11.3).
     pub source_9_collapse_cousins: bool,
-    /// Source 10: g-contraction + promotion — merged node's grandchildren (§IDEA M-11.12).
-    pub source_10_g_contraction_promotion: bool,
 }
 
 impl Default for ViolationSources {
-    /// All sources enabled by default (production behavior).
+    /// Enabled helper sources by default.
     fn default() -> Self {
         Self::all_enabled()
     }
 }
 
 impl ViolationSources {
-    /// All violation sources enabled (production default).
+    /// Enable all configurable helper sources.
     #[inline]
     #[must_use]
     pub const fn all_enabled() -> Self {
         Self {
-            source_3_contraction_grandchildren: true,
-            source_4_promotion_children: true,
+            #[cfg(test)]
             source_6_leaf_removal_ancestors: true,
             source_7_collapse_children: true,
             source_8_three_to_two_siblings: true,
             source_9_collapse_cousins: true,
-            source_10_g_contraction_promotion: true,
         }
     }
 }
@@ -380,19 +390,113 @@ pub fn may_need_repair<V: Accumulator>(vnodes: &Arena<VNode<V>>, c: VSlotPointer
     has_uncle
 }
 
-/// Queue a changed entry and each enclosing node that may violate its uncle rule.
+/// Visit a structural node's children in packed order without allocating.
+fn for_each_child<V: Accumulator>(vnodes: &Arena<VNode<V>>, node: VSlotPointer, mut visit: impl FnMut(VSlotPointer)) {
+    if let VKind::Structural { children, .. } = &vnodes.get(node.index()).kind {
+        for (child, _) in children.iter() {
+            visit(child);
+        }
+    }
+}
+
+/// Visit the children of off-path siblings in packed order.
+fn for_each_nephew<V: Accumulator>(vnodes: &Arena<VNode<V>>, node: VSlotPointer, mut visit: impl FnMut(VSlotPointer)) {
+    let Some(parent) = vnodes.get(node.index()).parent else {
+        return;
+    };
+    if let VKind::Structural { children, .. } = &vnodes.get(parent.index()).kind {
+        for (sibling, _) in children.iter().filter(|(sibling, _)| *sibling != node) {
+            for_each_child(vnodes, sibling, &mut visit);
+        }
+    }
+}
+
+fn for_each_path_candidate<V: Accumulator>(vnodes: &Arena<VNode<V>>, start: VSlotPointer, mut visit: impl FnMut(VSlotPointer)) {
+    let mut cursor = Some(start);
+    while let Some(node) = cursor {
+        visit(node);
+        for_each_nephew(vnodes, node, &mut visit);
+        cursor = vnodes.get(node.index()).parent;
+    }
+}
+
+pub fn push_current_candidate<V: Accumulator>(
+    vnodes: &Arena<VNode<V>>,
+    candidate: VSlotPointer,
+    violations: &mut Vec<VSlotPointer>,
+) {
+    #[cfg(test)]
+    CURRENT_CANDIDATE_VISITS.with(|visits| visits.borrow_mut().push(candidate));
+    if may_need_repair(vnodes, candidate) {
+        violations.push(candidate);
+    }
+}
+
+/// Queue the changed entry-to-root path and the children of its off-path siblings.
+///
+/// Coherent child caches at the start of propagation make these the complete
+/// key dependencies of a value-only update, regardless of its direction.
 pub fn push_changed_path_violations<V: Accumulator>(
     vnodes: &Arena<VNode<V>>,
     entry: VSlotPointer,
     violations: &mut Vec<VSlotPointer>,
 ) {
-    let mut cursor = Some(entry);
-    while let Some(id) = cursor {
+    for_each_path_candidate(vnodes, entry, |id| {
+        #[cfg(test)]
+        OBSERVATION_VISITS.with(|visits| visits.borrow_mut().push(id));
         if may_need_repair(vnodes, id) {
-            tracing::debug!(violated = %Nd(vnodes, id), entry = entry.index(), "enqueuing violated ancestor");
+            tracing::debug!(violated = %Nd(vnodes, id), entry = entry.index(), "enqueuing changed-path dependency");
             violations.push(id);
         }
-        cursor = vnodes.get(id.index()).parent;
+    });
+}
+
+/// Check completed path keys and their off-path nephews after a refold or
+/// receiving-value replacement, recording these visits separately from observation.
+pub fn push_refolded_path_violations<V: Accumulator>(
+    vnodes: &Arena<VNode<V>>,
+    start: VSlotPointer,
+    violations: &mut Vec<VSlotPointer>,
+) {
+    for_each_path_candidate(vnodes, start, |candidate| {
+        #[cfg(test)]
+        REFOLD_VISITS.with(|visits| visits.borrow_mut().push(candidate));
+        push_current_candidate(vnodes, candidate, violations);
+    });
+}
+
+/// Examine the complete two-level V shape created by a bootstrap split.
+pub fn schedule_bootstrap_split<V: Accumulator>(
+    vnodes: &Arena<VNode<V>>,
+    root: VSlotPointer,
+    violations: &mut Vec<VSlotPointer>,
+) {
+    push_current_candidate(vnodes, root, violations);
+    for_each_child(vnodes, root, |child| {
+        push_current_candidate(vnodes, child, violations);
+        for_each_child(vnodes, child, |grandchild| {
+            push_current_candidate(vnodes, grandchild, violations);
+        });
+    });
+}
+
+/// Examine new catalytic nodes and changed uncle contexts after pairs are complete.
+pub fn schedule_catalytic_split<V: Accumulator>(
+    vnodes: &Arena<VNode<V>>,
+    parent: VSlotPointer,
+    sibling: VSlotPointer,
+    newborn: VSlotPointer,
+    violations: &mut Vec<VSlotPointer>,
+) {
+    push_current_candidate(vnodes, newborn, violations);
+    for_each_child(vnodes, newborn, |child| {
+        push_current_candidate(vnodes, child, violations);
+    });
+    for_each_child(vnodes, sibling, |child| {
+        push_current_candidate(vnodes, child, violations);
+    });
+    if !exact_addition_declared::<V>() {
+        push_refolded_path_violations(vnodes, parent, violations);
     }
 }
 
@@ -503,6 +607,59 @@ pub fn try_contract<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, p: VSlotPointe
     Ok(m_id)
 }
 
+/// Contract and queue its topology and enclosing-refold dependencies.
+///
+/// The returned node and every surviving child remain live after contraction,
+/// so their bounded roles can be read from the completed packed lists. An
+/// exact-addition declaration leaves the enclosing pairs unchanged; other
+/// carriers also check the refolded path and its nephews.
+///
+/// # Panics
+///
+/// Panics only if a successful contraction does not leave a structural parent,
+/// a structural merged node and the isolated child, which `try_contract` cannot arrange.
+pub fn try_contract_and_schedule<V: Accumulator>(
+    vnodes: &mut Arena<VNode<V>>,
+    p: VSlotPointer,
+    violations: &mut Vec<VSlotPointer>,
+) -> Result<VSlotPointer, RepairFailure> {
+    let merged = try_contract(vnodes, p)?;
+    let VKind::Structural {
+        children: parent_children,
+        ..
+    } = &vnodes.get(p.index()).kind
+    else {
+        unreachable!("contraction leaves a structural parent")
+    };
+    let isolated = parent_children
+        .iter()
+        .find(|(id, _)| *id != merged)
+        .expect("isolated child remains live")
+        .0;
+    let VKind::Structural {
+        children: merged_children,
+        ..
+    } = &vnodes.get(merged.index()).kind
+    else {
+        unreachable!("contraction creates a structural merged node")
+    };
+    let a = merged_children.get(0).0;
+    let b = merged_children.get(1).0;
+
+    for candidate in [merged, a, b] {
+        push_current_candidate(vnodes, candidate, violations);
+    }
+    for node in [isolated, a, b] {
+        for_each_child(vnodes, node, |candidate| {
+            push_current_candidate(vnodes, candidate, violations);
+        });
+    }
+    if !exact_addition_declared::<V>() {
+        push_refolded_path_violations(vnodes, p, violations);
+    }
+    Ok(merged)
+}
+
 // ── Standard Promote (§IDEA M-11.4) ─────────────────────────────────
 
 /// Standard promotion: explode a 2-child structural node `c` into
@@ -594,6 +751,39 @@ pub fn try_standard_promote<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, c: VSl
     refold_to_root(vnodes, p);
 
     tracing::debug!(result = %Ch(vnodes, p), "c destroyed, p is 3-node");
+    Ok(())
+}
+
+/// Promote and queue the reparented children, their changed-uncle groups,
+/// and any enclosing keys actually refolded by the primitive.
+///
+/// # Panics
+///
+/// Panics if `c` has no parent, or if a successful promotion does not leave
+/// that parent as a structural three-child node. Valid promotion callers
+/// supply a child with a parent; `try_standard_promote` preserves the latter.
+pub fn try_standard_promote_and_schedule<V: Accumulator>(
+    vnodes: &mut Arena<VNode<V>>,
+    c: VSlotPointer,
+    violations: &mut Vec<VSlotPointer>,
+) -> Result<(), RepairFailure> {
+    let p = vnodes.get(c.index()).parent.expect("standard promotion has a parent");
+    try_standard_promote(vnodes, c)?;
+    let VKind::Structural { children, .. } = &vnodes.get(p.index()).kind else {
+        unreachable!("standard promotion leaves a structural parent")
+    };
+    let [a, b, sibling] = [children.get(0).0, children.get(1).0, children.get(2).0];
+    for candidate in [a, b] {
+        push_current_candidate(vnodes, candidate, violations);
+    }
+    for node in [a, b, sibling] {
+        for_each_child(vnodes, node, |candidate| {
+            push_current_candidate(vnodes, candidate, violations);
+        });
+    }
+    if !exact_addition_declared::<V>() {
+        push_refolded_path_violations(vnodes, p, violations);
+    }
     Ok(())
 }
 
@@ -704,6 +894,40 @@ pub fn try_skip_promote<V: Accumulator>(
 
     // p can't be root (it has a parent g).  No root change.
     Ok(None)
+}
+
+/// Skip a level and queue the reparented nodes, changed-uncle groups and
+/// any enclosing keys actually refolded by the primitive.
+///
+/// # Panics
+///
+/// Panics if `c` has no parent, its parent has no grandparent, or a successful
+/// promotion does not leave that grandparent as a structural three-child node.
+/// Valid skip callers supply both ancestors; `try_skip_promote` preserves the latter.
+pub fn try_skip_promote_and_schedule<V: Accumulator>(
+    vnodes: &mut Arena<VNode<V>>,
+    c: VSlotPointer,
+    violations: &mut Vec<VSlotPointer>,
+) -> Result<Option<VSlotPointer>, RepairFailure> {
+    let p = vnodes.get(c.index()).parent.expect("skip promotion has a parent");
+    let g = vnodes.get(p.index()).parent.expect("skip promotion has a grandparent");
+    let result = try_skip_promote(vnodes, c)?;
+    let VKind::Structural { children, .. } = &vnodes.get(g.index()).kind else {
+        unreachable!("skip promotion leaves a structural grandparent")
+    };
+    let [moved, sibling, uncle] = [children.get(0).0, children.get(1).0, children.get(2).0];
+    for candidate in [moved, sibling] {
+        push_current_candidate(vnodes, candidate, violations);
+    }
+    for node in [moved, sibling, uncle] {
+        for_each_child(vnodes, node, |candidate| {
+            push_current_candidate(vnodes, candidate, violations);
+        });
+    }
+    if !exact_addition_declared::<V>() {
+        push_refolded_path_violations(vnodes, g, violations);
+    }
+    Ok(result)
 }
 
 // ── Sibling helper ──────────────────────────────────────────────────
@@ -909,119 +1133,42 @@ fn try_legacy_promote_with_count<C: Coordinate, V: Accumulator>(
     Ok(new_child_id)
 }
 
+/// Restore the uncovered child and queue the replaced uncle, changed key and
+/// their dependent groups before control returns to the repair dispatcher.
+///
+/// # Panics
+///
+/// Panics if the candidate is not an entry of a semi-internal G-node, lacks
+/// the required ancestors, or has inconsistent structural links.
+pub fn try_legacy_promote_and_schedule<C: Coordinate, V: Accumulator>(
+    vnodes: &mut Arena<VNode<V>>,
+    gnodes: &mut Arena<GNode<C, V>>,
+    candidate: VSlotPointer,
+    domain_depth: u32,
+    node_count: Option<&mut u32>,
+    violations: &mut Vec<VSlotPointer>,
+) -> Result<GSlotPointer, RepairFailure> {
+    let parent = vnodes.get(candidate.index()).parent.expect("legacy promotion has a parent");
+    let grandparent = vnodes.get(parent.index()).parent.expect("legacy promotion has a grandparent");
+    let sibling = sibling_of(vnodes, parent, candidate).0;
+    let uncle = sibling_of(vnodes, grandparent, parent).0;
+    let new_g = try_legacy_promote_with_count(vnodes, gnodes, candidate, domain_depth, node_count)?;
+    let new_entry = gnodes.get(new_g.index()).entry.expect("restoration creates a V entry");
+    for affected in [candidate, sibling, parent, new_entry] {
+        push_current_candidate(vnodes, affected, violations);
+    }
+    for node in [sibling, uncle] {
+        for_each_child(vnodes, node, |affected| {
+            push_current_candidate(vnodes, affected, violations);
+        });
+    }
+    if !exact_addition_declared::<V>() {
+        push_refolded_path_violations(vnodes, parent, violations);
+    }
+    Ok(new_g)
+}
+
 // ── Violation queue helpers (§IDEA M-11.11) ────────────────────────
-
-/// Push grandchildren of `node` that are newly violated.
-///
-/// After restructuring at `node`, its grandchildren may have weakened
-/// uncle shields.  See §IDEA M-11.11.1.
-pub fn push_side_effect_violations<V: Accumulator>(
-    vnodes: &Arena<VNode<V>>,
-    node: VSlotPointer,
-    violations: &mut Vec<VSlotPointer>,
-) {
-    push_side_effect_violations_with_config(vnodes, node, violations, ViolationSources::all_enabled());
-}
-
-/// Push grandchildren violations with configurable source (source 3).
-///
-/// Used for testing to prove this source catches violations others miss.
-#[inline]
-pub fn push_side_effect_violations_with_config<V: Accumulator>(
-    vnodes: &Arena<VNode<V>>,
-    node: VSlotPointer,
-    violations: &mut Vec<VSlotPointer>,
-    config: ViolationSources,
-) {
-    if !config.source_3_contraction_grandchildren {
-        return;
-    }
-    push_grandchild_violations(vnodes, node, violations);
-}
-
-/// Push source-10 violations: grandchildren of the merged node after
-/// g-contraction + promotion (§IDEA M-11.12).
-///
-/// Same grandchild scan as source 3, but gated by `source_10` for
-/// independent test coverage.  In production, both sources are enabled.
-pub fn push_source_10_violations<V: Accumulator>(
-    vnodes: &Arena<VNode<V>>,
-    node: VSlotPointer,
-    violations: &mut Vec<VSlotPointer>,
-) {
-    push_source_10_violations_with_config(vnodes, node, violations, ViolationSources::all_enabled());
-}
-
-/// Configurable variant of [`push_source_10_violations`].
-#[inline]
-pub fn push_source_10_violations_with_config<V: Accumulator>(
-    vnodes: &Arena<VNode<V>>,
-    node: VSlotPointer,
-    violations: &mut Vec<VSlotPointer>,
-    config: ViolationSources,
-) {
-    if !config.source_10_g_contraction_promotion {
-        return;
-    }
-    push_grandchild_violations(vnodes, node, violations);
-}
-
-/// Shared grandchild-scan logic used by sources 3 and 10.
-fn push_grandchild_violations<V: Accumulator>(vnodes: &Arena<VNode<V>>, node: VSlotPointer, violations: &mut Vec<VSlotPointer>) {
-    let child_ids: Vec<VSlotPointer> = match &vnodes.get(node.index()).kind {
-        VKind::Structural { children, .. } => children.iter().map(|(id, _)| id).collect(),
-        VKind::Entry { .. } => return,
-    };
-    for child_id in child_ids {
-        if let VKind::Structural { children, .. } = &vnodes.get(child_id.index()).kind {
-            for i in 0..children.len() {
-                let (gc_id, _) = children.get(i);
-                if may_need_repair(vnodes, gc_id) {
-                    tracing::trace!(gc = %Nd(vnodes, gc_id), at = %Nd(vnodes, node), "side-effect violation");
-                    violations.push(gc_id);
-                }
-            }
-        }
-    }
-}
-
-/// Push direct children of `node` that are violated.
-///
-/// After promotion or contraction, children move to a new uncle
-/// context.  The spec's `find_deepest_violated_node()` (§IDEA M-11.8) would
-/// discover these; our queue-based approach pushes them explicitly.
-pub fn push_promoted_violations<V: Accumulator>(
-    vnodes: &Arena<VNode<V>>,
-    node: VSlotPointer,
-    violations: &mut Vec<VSlotPointer>,
-) {
-    push_promoted_violations_with_config(vnodes, node, violations, ViolationSources::all_enabled());
-}
-
-/// Push promoted violations with configurable source (source 4).
-///
-/// Used for testing to prove this source catches violations others miss.
-#[inline]
-pub fn push_promoted_violations_with_config<V: Accumulator>(
-    vnodes: &Arena<VNode<V>>,
-    node: VSlotPointer,
-    violations: &mut Vec<VSlotPointer>,
-    config: ViolationSources,
-) {
-    if !config.source_4_promotion_children {
-        return;
-    }
-    let child_ids: Vec<VSlotPointer> = match &vnodes.get(node.index()).kind {
-        VKind::Structural { children, .. } => children.iter().map(|(id, _)| id).collect(),
-        VKind::Entry { .. } => return,
-    };
-    for child_id in child_ids {
-        if may_need_repair(vnodes, child_id) {
-            tracing::trace!(child = %Nd(vnodes, child_id), at = %Nd(vnodes, node), "promoted violation");
-            violations.push(child_id);
-        }
-    }
-}
 
 /// Push direct children of `node` that are violated, excluding `skip`.
 ///
@@ -1050,30 +1197,11 @@ pub fn push_contraction_child_violations<V: Accumulator>(
     }
 }
 
-/// Walk ancestors from `start` to the root, pushing siblings' children
-/// that are newly violated after an entry decrease or leaf removal.
+/// Push the nephew half of the leaf-removal walk with configurable source.
 ///
-/// Eviction withdraws the child's intensity before structural removal;
-/// an observation can also lower an entry directly. Either decrease can
-/// weaken an ancestor as an uncle to its siblings' children. See
-/// §IDEA M-11.11.3.
-///
-/// `start` is the changed entry after an observation. After eviction it
-/// is the structural change point: the parent in the 3→2 case, or the
-/// grandparent in the 2-node collapse case.
-///
-/// See §IDEA M-11.11.3.
-pub fn push_leaf_removal_violations<V: Accumulator>(
-    vnodes: &Arena<VNode<V>>,
-    start: VSlotPointer,
-    violations: &mut Vec<VSlotPointer>,
-) {
-    push_leaf_removal_violations_with_config(vnodes, start, violations, ViolationSources::all_enabled());
-}
-
-/// Push leaf-removal ancestor walk violations with configurable source (source 6).
-///
-/// Used for testing to prove this source catches violations others miss.
+/// The complete producer uses `push_refolded_path_violations`; this isolates
+/// source 6's nephew dependency in its focused test.
+#[cfg(test)]
 #[inline]
 pub fn push_leaf_removal_violations_with_config<V: Accumulator>(
     vnodes: &Arena<VNode<V>>,
@@ -1086,28 +1214,16 @@ pub fn push_leaf_removal_violations_with_config<V: Accumulator>(
     }
     let mut ancestor = start;
     while let Some(parent) = vnodes.get(ancestor.index()).parent {
-        // Iterate siblings of `ancestor` under `parent`.
-        let sibling_ids: Vec<VSlotPointer> = match &vnodes.get(parent.index()).kind {
-            VKind::Structural { children, .. } => children.iter().map(|(id, _)| id).filter(|&id| id != ancestor).collect(),
-            VKind::Entry { .. } => break,
-        };
-
-        // Check each sibling's children for violations.
-        for sib_id in sibling_ids {
-            if let VKind::Structural { children, .. } = &vnodes.get(sib_id.index()).kind {
-                for i in 0..children.len() {
-                    let (child_id, _) = children.get(i);
-                    if may_need_repair(vnodes, child_id) {
-                        tracing::trace!(
-                            child = %Nd(vnodes, child_id),
-                            weakened_uncle = %Nd(vnodes, ancestor),
-                            "leaf-removal violation",
-                        );
-                        violations.push(child_id);
-                    }
-                }
+        for_each_nephew(vnodes, ancestor, |child_id| {
+            if may_need_repair(vnodes, child_id) {
+                tracing::trace!(
+                    child = %Nd(vnodes, child_id),
+                    weakened_uncle = %Nd(vnodes, ancestor),
+                    "leaf-removal violation",
+                );
+                violations.push(child_id);
             }
-        }
+        });
 
         ancestor = parent;
     }
@@ -1121,7 +1237,7 @@ pub fn push_leaf_removal_violations_with_config<V: Accumulator>(
 /// and may become violated.
 ///
 /// This is violation source 7 (§IDEA M-11.11.3). The ancestor walk in
-/// `push_leaf_removal_violations` doesn't catch this because it walks
+/// `push_refolded_path_violations` doesn't catch this because it walks
 /// *from* the grandparent upward, checking siblings' children — but
 /// `sole` is now a child of the grandparent, not a sibling.
 ///
@@ -1158,7 +1274,7 @@ pub fn push_collapse_violations_with_config<V: Accumulator>(
 /// decrease, causing violations.
 ///
 /// This is violation source 8 (§IDEA M-11.11.3). The ancestor walk in
-/// `push_leaf_removal_violations` walks UPWARD from P, checking siblings
+/// `push_refolded_path_violations` walks upward from P, checking siblings
 /// of P — not children of P's remaining children.
 ///
 /// `p` should be the parent node that transitioned from 3→2.
@@ -1403,9 +1519,7 @@ fn escalate_after_promote<V: Accumulator>(
     .entered();
 
     // Contract p: isolate h, merge the other two.
-    let merged = try_contract(vnodes, p)?;
-    push_side_effect_violations(vnodes, p, violations);
-    push_side_effect_violations(vnodes, merged, violations);
+    let merged = try_contract_and_schedule(vnodes, p, violations)?;
     push_contraction_child_violations(vnodes, p, heaviest, violations);
 
     // Check if contraction resolved the issue.
@@ -1420,31 +1534,26 @@ fn escalate_after_promote<V: Accumulator>(
     }
 
     // Ensure g is a 2-node before skip-promoting.
-    let g_merged = if structural_child_count(vnodes, g) == 3 {
-        let g_merged = try_contract(vnodes, g)?;
-        push_side_effect_violations(vnodes, g, violations);
-        push_side_effect_violations(vnodes, g_merged, violations);
-        push_promoted_violations(vnodes, g, violations);
+    let g_contracted = structural_child_count(vnodes, g) == 3;
+    if g_contracted {
+        try_contract_and_schedule(vnodes, g, violations)?;
         let resolved = !is_violated(vnodes, heaviest) && (h_direct || !is_violated(vnodes, merged));
         if resolved {
             tracing::debug!("resolved by g-contraction");
             return Ok(());
         }
-        Some(g_merged)
-    } else {
-        None
-    };
+    }
+
+    #[cfg(test)]
+    if g_contracted && FORCE_MISSING_GRANDPARENT.with(|forced| forced.replace(false)) {
+        vnodes.get_mut(p.index()).parent = None;
+    }
 
     // Skip-promote h past p up to g.
-    if let Some(g_id) = vnodes.get(p.index()).parent {
-        try_skip_promote(vnodes, heaviest)?;
-        push_side_effect_violations(vnodes, g_id, violations);
-        push_promoted_violations(vnodes, g_id, violations);
-
-        // Source 10 (§IDEA M-11.12): post-promotion push at merged node.
-        if let Some(gm) = g_merged {
-            push_source_10_violations(vnodes, gm, violations);
-        }
+    if vnodes.get(p.index()).parent.is_some() {
+        try_skip_promote_and_schedule(vnodes, heaviest, violations)?;
+    } else {
+        return Err(RepairFailure::Structural("no grandparent after g-contraction"));
     }
     Ok(())
 }
@@ -1587,12 +1696,10 @@ fn prepare_parent_for_resolve<V: Accumulator>(
         return Ok(false);
     }
     tracing::debug!(p = %Nd(vnodes, p), "phase 1: contracting 3-node parent");
-    let merged = try_contract(vnodes, p)?;
-    push_side_effect_violations(vnodes, p, violations);
-    push_side_effect_violations(vnodes, merged, violations);
+    try_contract_and_schedule(vnodes, p, violations)?;
     push_contraction_child_violations(vnodes, p, c, violations);
     #[cfg(test)]
-    assert_queue_coverage(vnodes, violations, Some(c));
+    assert_resolver_queue_coverage(vnodes, violations, Some(c));
     #[cfg(test)]
     note_queue_event("parent contraction");
     if !is_violated(vnodes, c) {
@@ -1623,6 +1730,7 @@ pub fn resolve<C: Coordinate, V: Accumulator>(
 ) -> Result<Option<GSlotPointer>, RepairFailure> {
     let _span = tracing::debug_span!("resolve", node = c.index()).entered();
     tracing::debug!(ctx = %Ctx(vnodes, c), "begin");
+    let candidate_generation = vnodes.generation(c.index());
 
     let Some(p) = vnodes.get(c.index()).parent else {
         tracing::trace!("no parent — nothing to resolve");
@@ -1644,12 +1752,12 @@ pub fn resolve<C: Coordinate, V: Accumulator>(
     // ── Phase 2: promote c ──────────────────────────────────────
     if is_c_structural_2 {
         tracing::debug!("phase 2: standard promote");
-        try_standard_promote(vnodes, c)?;
-        push_side_effect_violations(vnodes, p, violations);
-        push_promoted_violations(vnodes, p, violations);
+        try_standard_promote_and_schedule(vnodes, c, violations)?;
         escalate_after_promote(vnodes, p, violations)?;
+        // Standard promotion freed the original candidate; its slot may now hold
+        // a different allocation, which has no in-flight exemption.
         #[cfg(test)]
-        assert_queue_coverage(vnodes, violations, Some(c));
+        assert_resolver_queue_coverage(vnodes, violations, None);
         #[cfg(test)]
         note_queue_event("standard promotion");
     } else {
@@ -1660,31 +1768,26 @@ pub fn resolve<C: Coordinate, V: Accumulator>(
         };
 
         // Ensure g is a 2-node.
-        let g_merged = if structural_child_count(vnodes, g) == 3 {
-            let merged = try_contract(vnodes, g)?;
-            push_side_effect_violations(vnodes, g, violations);
-            push_side_effect_violations(vnodes, merged, violations);
-            push_promoted_violations(vnodes, g, violations);
+        let g_contracted = structural_child_count(vnodes, g) == 3;
+        if g_contracted {
+            try_contract_and_schedule(vnodes, g, violations)?;
             #[cfg(test)]
-            assert_queue_coverage(vnodes, violations, Some(c));
+            assert_resolver_queue_coverage(vnodes, violations, Some(c));
             #[cfg(test)]
             note_queue_event("grandparent contraction");
             if !is_violated(vnodes, c) {
                 tracing::debug!("phase 2: resolved by g-contraction");
                 return Ok(None);
             }
-            Some(merged)
-        } else {
-            None
-        };
+        }
 
         #[cfg(test)]
-        if g_merged.is_some() && FORCE_MISSING_GRANDPARENT.with(|forced| forced.replace(false)) {
+        if g_contracted && FORCE_MISSING_GRANDPARENT.with(|forced| forced.replace(false)) {
             vnodes.get_mut(p.index()).parent = None;
         }
 
         // Re-read grandparent after possible contraction.
-        if let Some(g_id) = vnodes.get(p.index()).parent {
+        if vnodes.get(p.index()).parent.is_some() {
             // §IDEA M-11.7: Dispatch a semi-internal entry under the active creation rule.
             let is_semi = matches!(
                 &vnodes.get(c.index()).kind,
@@ -1698,43 +1801,25 @@ pub fn resolve<C: Coordinate, V: Accumulator>(
                     .permits_restoration(gnodes, vnodes, c, depth_evict, context.diagnostics)
             {
                 tracing::debug!("phase 2: legacy promote (semi-internal entry)");
-                let new_g = try_legacy_promote_with_count(vnodes, gnodes, c, n, Some(&mut *context.node_count))?;
+                let new_g = try_legacy_promote_and_schedule(vnodes, gnodes, c, n, Some(&mut *context.node_count), violations)?;
                 result = Some(new_g);
-                // Legacy promote replaces c (high intensity) with ne
-                // (zero intensity) inside p. This collapses the uncle
-                // shield for s's children: they used to have uncle = c,
-                // now uncle = ne = 0. Scan p's grandchildren to catch
-                // these newly created violations that
-                // push_side_effect_violations(g) would miss (they're
-                // great-grandchildren of g, one level too deep).
-                push_side_effect_violations(vnodes, p, violations);
                 #[cfg(test)]
                 note_queue_event("legacy promotion");
             } else {
-                try_skip_promote(vnodes, c)?;
+                try_skip_promote_and_schedule(vnodes, c, violations)?;
                 #[cfg(test)]
                 note_queue_event("skip promotion");
             }
-            push_side_effect_violations(vnodes, g_id, violations);
-            push_promoted_violations(vnodes, g_id, violations);
 
-            // Source 10 (§IDEA M-11.12): When g-contraction created an
-            // intermediate node (merged_g), promotion disperses the
-            // aggregate at that level.  Grandchildren of merged_g
-            // (depth 3 below g) face a weakened uncle context that
-            // push_side_effect_violations(g) cannot reach.
-            if let Some(merged) = g_merged {
-                push_source_10_violations(vnodes, merged, violations);
-            }
             #[cfg(test)]
-            assert_queue_coverage(vnodes, violations, Some(c));
+            assert_resolver_queue_coverage(vnodes, violations, Some(c));
         } else {
             return Err(RepairFailure::Structural("no grandparent after g-contraction"));
         }
     }
 
     // Post-resolve check: if c is still alive and violated, warn.
-    if vnodes.is_occupied(c.index()) && is_violated(vnodes, c) {
+    if same_live_generation(vnodes, c, candidate_generation) && is_violated(vnodes, c) {
         tracing::warn!(
             node = %Ctx(vnodes, c),
             "resolve() returning with node STILL violated",
@@ -1746,84 +1831,18 @@ pub fn resolve<C: Coordinate, V: Accumulator>(
 
 // ── Rebalance loop (§IDEA M-11.8) ──────────────────────────────────
 
-fn collect_local_candidates<V: Accumulator>(
-    vnodes: &Arena<VNode<V>>,
-    anchor: VSlotPointer,
-    candidates: &mut Vec<VSlotPointer>,
-    seen: &mut HashSet<VSlotPointer>,
-) {
-    if !vnodes.is_occupied(anchor.index()) {
-        return;
-    }
-    if seen.insert(anchor) {
-        candidates.push(anchor);
-    }
-    let VKind::Structural { children, .. } = &vnodes.get(anchor.index()).kind else {
-        return;
-    };
-    for (child, _) in children.iter() {
-        if seen.insert(child) {
-            candidates.push(child);
-        }
-        if let VKind::Structural {
-            children: grandchildren, ..
-        } = &vnodes.get(child.index()).kind
-        {
-            for (grandchild, _) in grandchildren.iter() {
-                if seen.insert(grandchild) {
-                    candidates.push(grandchild);
-                }
-            }
-        }
-    }
-}
-
-fn old_repair_candidates<V: Accumulator>(vnodes: &Arena<VNode<V>>, c: VSlotPointer) -> Vec<VSlotPointer> {
-    let mut candidates = Vec::new();
-    let mut seen = HashSet::new();
-    let mut cursor = Some(c);
-    while let Some(id) = cursor {
-        collect_local_candidates(vnodes, id, &mut candidates, &mut seen);
-        cursor = vnodes.get(id.index()).parent;
-    }
-    candidates
-}
-
-pub fn snapshot_local_repair_candidates<V: Accumulator>(vnodes: &Arena<VNode<V>>, c: VSlotPointer) -> Option<Vec<VSlotPointer>> {
-    if !vnodes.is_occupied(c.index()) {
-        return None;
-    }
-    Some(old_repair_candidates(vnodes, c))
-}
-
-pub fn enqueue_local_repair_candidates<V: Accumulator>(
-    vnodes: &Arena<VNode<V>>,
-    old: &[VSlotPointer],
-    violations: &mut Vec<VSlotPointer>,
-) {
-    let mut candidates = old.to_vec();
-    let mut seen = old.iter().copied().collect();
-    for id in old {
-        if vnodes.is_occupied(id.index()) {
-            collect_local_candidates(vnodes, *id, &mut candidates, &mut seen);
-        }
-    }
-    // The drain rechecks each popped identity, so repeated pending work is
-    // safe. Avoid scanning the entire queue for every local neighborhood.
-    for id in candidates {
-        if vnodes.is_occupied(id.index()) && may_need_repair(vnodes, id) {
-            violations.push(id);
-        }
-    }
+fn same_live_generation<V: Accumulator>(vnodes: &Arena<VNode<V>>, c: VSlotPointer, generation: u32) -> bool {
+    vnodes.is_occupied(c.index()) && vnodes.generation(c.index()) == generation
 }
 
 pub fn requeue_residual<V: Accumulator>(
     vnodes: &Arena<VNode<V>>,
     c: VSlotPointer,
+    candidate_generation: u32,
     violations: &mut Vec<VSlotPointer>,
     iter: u64,
 ) {
-    if vnodes.is_occupied(c.index()) && is_violated(vnodes, c) {
+    if same_live_generation(vnodes, c, candidate_generation) && is_violated(vnodes, c) {
         tracing::warn!(iter, node = %Ctx(vnodes, c), "node STILL violated after resolve");
         // A live residual remains pending even if another producer already
         // queued the same identity; the pop path discards resolved copies.
@@ -1838,6 +1857,7 @@ thread_local! {
     static QUEUE_ORACLE_SAW_VIOLATIONS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static FORCED_MAX_ITERATIONS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
     static FORCE_MISSING_GRANDPARENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static DRAIN_ONLY_ORACLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
@@ -1874,6 +1894,19 @@ pub fn with_queue_oracle<R>(f: impl FnOnce() -> R) -> R {
 }
 
 #[cfg(test)]
+pub fn with_drain_only_oracle<R>(f: impl FnOnce() -> R) -> R {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            DRAIN_ONLY_ORACLE.with(|enabled| enabled.set(false));
+        }
+    }
+    DRAIN_ONLY_ORACLE.with(|enabled| assert!(!enabled.replace(true), "drain-only oracle is already active"));
+    let _reset = Reset;
+    with_queue_oracle(f)
+}
+
+#[cfg(test)]
 pub fn note_queue_event(event: &'static str) {
     if QUEUE_ORACLE.with(std::cell::Cell::get) {
         QUEUE_EVENTS.with(|events| events.borrow_mut().push(event));
@@ -1891,6 +1924,7 @@ pub fn queue_oracle_saw_violations() -> bool {
 }
 
 #[cfg(test)]
+#[track_caller]
 fn assert_queue_coverage<V: Accumulator>(vnodes: &Arena<VNode<V>>, violations: &[VSlotPointer], in_flight: Option<VSlotPointer>) {
     if !QUEUE_ORACLE.with(std::cell::Cell::get) {
         return;
@@ -1903,10 +1937,27 @@ fn assert_queue_coverage<V: Accumulator>(vnodes: &Arena<VNode<V>>, violations: &
         .into_iter()
         .filter(|id| Some(*id) != in_flight && !violations.contains(id))
         .collect::<Vec<_>>();
-    assert!(missing.is_empty(), "key violations absent from producer queue: {missing:?}");
+    assert!(
+        missing.is_empty(),
+        "key violations absent from producer queue at {}: {missing:?}",
+        std::panic::Location::caller()
+    );
 }
 
 #[cfg(test)]
+#[track_caller]
+fn assert_resolver_queue_coverage<V: Accumulator>(
+    vnodes: &Arena<VNode<V>>,
+    violations: &[VSlotPointer],
+    in_flight: Option<VSlotPointer>,
+) {
+    if !DRAIN_ONLY_ORACLE.with(std::cell::Cell::get) {
+        assert_queue_coverage(vnodes, violations, in_flight);
+    }
+}
+
+#[cfg(test)]
+#[track_caller]
 pub fn assert_producer_queue_coverage<V: Accumulator>(vnodes: &Arena<VNode<V>>, violations: &[VSlotPointer]) {
     assert_queue_coverage(vnodes, violations, None);
 }
@@ -2103,21 +2154,21 @@ fn rebalance_with_state<C: Coordinate, V: Accumulator + Inspectable>(
             node = %Ctx(vnodes, c),
             "resolving violation",
         );
-        let old_candidates = old_repair_candidates(vnodes, c);
+        let candidate_generation = vnodes.generation(c.index());
         match resolve(vnodes, gnodes, c, violations, depth_evict, n, context) {
             Ok(Some(gid)) => new_gnodes.push(gid),
             Ok(None) => {}
             Err(error) => {
-                violations.push(c);
+                if same_live_generation(vnodes, c, candidate_generation) {
+                    violations.push(c);
+                }
                 return Err(error);
             }
         }
 
-        enqueue_local_repair_candidates(vnodes, &old_candidates, violations);
-
         // A live candidate remains in flight until it is satisfied or
         // explicitly returned to the queue, in every comparison regime.
-        requeue_residual(vnodes, c, violations, iterations);
+        requeue_residual(vnodes, c, candidate_generation, violations, iterations);
 
         #[cfg(test)]
         assert_queue_coverage(vnodes, violations, None);

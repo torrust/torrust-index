@@ -15,7 +15,7 @@
 //! | [`partial_split_keeps_population_current`] | a failed second child leaves the first creation counted |
 //! | [`repair_dispatch_obeys_creation_admission`] | restoration dispatch and maintenance skip consume one repair queue |
 //! | [`observation_drains_keep_checked_repair_context`] | observation credits restoration at its allocation |
-//! | [`declined_split_keeps_preprocessing_repair`] | contraction and its queued work survive a later creation decline |
+//! | [`declined_split_keeps_preprocessing_repair`] | the contraction's queued merge survives an admission decline and drains under the ceiling |
 //! | [`bulk_inner_boundaries_capture_population`] | creation counts and coherent non-ready inner boundaries |
 //! | [`retired_slots_can_refuse_admitted_creation`] | owning observation classifies physical retirement as allocation failure below the live hard ceiling |
 //! | [`admission_diagnostics_saturate_without_changing_decisions`] | exhausted count marks lost precision, not admission policy |
@@ -162,25 +162,17 @@ fn declined_split_keeps_preprocessing_repair() {
         graph.observe(3, 10);
         let root = graph.g_root();
         let left = graph.gnodes.get(root.index()).left.expect("left child");
-        let left_entry = graph.gnodes.get(left.index()).entry.expect("left entry");
-        graph.gnodes.get_mut(left.index()).set_own_value(8);
-        crate::gtree::recompute_g_sums(&mut graph.gnodes, left).expect("represented sum");
-        graph.vnodes.get_mut(left_entry.index()).set_intensity_center_for_test(8);
-        crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, left_entry, 8);
-        crate::vtree::propagate_v_sums(&mut graph.vnodes, left_entry);
+        set_decline_fixture_value(&mut graph, left, 8);
         graph.with_test_mutation(|scope| {
             crate::split::attempt_split(scope, left);
             assert_eq!(scope.violations, []);
             scope.complete_borrowed();
         });
         assert_eq!(graph.gnodes.count(), 5);
+        let first = graph.gnodes.get(left.index()).left.expect("left first child");
+        set_decline_fixture_value(&mut graph, first, 5);
         let right = graph.gnodes.get(root.index()).right.expect("right child");
-        let right_entry = graph.gnodes.get(right.index()).entry.expect("right entry");
-        graph.gnodes.get_mut(right.index()).set_own_value(1000);
-        crate::gtree::recompute_g_sums(&mut graph.gnodes, right).expect("represented sum");
-        graph.vnodes.get_mut(right_entry.index()).set_intensity_center_for_test(1000);
-        crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, right_entry, 1000);
-        crate::vtree::propagate_v_sums(&mut graph.vnodes, right_entry);
+        let right_entry = set_decline_fixture_value(&mut graph, right, 9);
         #[cfg(feature = "dynamic-contour-tracking")]
         {
             let keys: Vec<_> = graph.plateaus.keys().copied().collect();
@@ -193,14 +185,41 @@ fn declined_split_keeps_preprocessing_repair() {
             panic!("right parent must be structural");
         };
         assert_eq!(children.len(), 3, "fixture must enter preprocessing");
+        assert_eq!(
+            crate::rebalance::find_violated_nodes(&graph.vnodes),
+            [],
+            "the fixture must start without a hand-made violation"
+        );
         let before_v = graph.vnodes.count();
         crate::tests::stage_limits(&mut graph, Some(5), None);
         graph.with_test_mutation(|scope| {
-            crate::split::attempt_split(scope, right);
+            crate::rebalance::with_queue_oracle(|| crate::split::attempt_split(scope, right));
             assert_eq!(scope.vnodes.count(), before_v + 1, "contraction creates its merged V node");
             assert_eq!(scope.gnodes.count(), 5, "admission declines both G children");
             assert_eq!(scope.mutation_diagnostics.admission.split_budget_refusals, 1);
-            assert_ne!(scope.violations, [], "contraction must leave queued repair work");
+            let parent = scope
+                .vnodes
+                .get(right_entry.index())
+                .parent
+                .expect("right entry remains linked");
+            let crate::vnode::VKind::Structural { children, .. } = &scope.vnodes.get(parent.index()).kind else {
+                panic!("contraction keeps a structural parent");
+            };
+            let merged = children
+                .iter()
+                .find_map(|(id, _)| (id != right_entry).then_some(id))
+                .expect("contraction creates a merged sibling");
+            assert!(
+                crate::rebalance::is_violated(&scope.vnodes, merged),
+                "contraction must create a merged-node violation"
+            );
+            assert_eq!(scope.violations, [merged], "contraction must queue its violated merged node");
+            let events = crate::rebalance::queue_oracle_events();
+            assert!(events.contains(&"split preprocessing"), "contraction route must be recorded");
+            assert!(
+                events.contains(&"split admission decline after preprocessing"),
+                "admission decline must follow preprocessing"
+            );
             let admission = scope.creation_admission(false);
             let graph = &mut **scope;
             let new_gnodes = crate::rebalance::rebalance_with_admission(
@@ -224,6 +243,20 @@ fn declined_split_keeps_preprocessing_repair() {
         crate::tests::stage_limits(&mut graph, None, None);
         crate::invariants::assert_invariants(&graph);
     };
+}
+
+fn set_decline_fixture_value(
+    graph: &mut GvGraph<u64, u64, 4>,
+    gnode: crate::handle::GSlotPointer,
+    value: u64,
+) -> crate::handle::VSlotPointer {
+    let entry = graph.gnodes.get(gnode.index()).entry.expect("terminal has an entry");
+    graph.gnodes.get_mut(gnode.index()).set_own_value(value);
+    crate::gtree::recompute_g_sums(&mut graph.gnodes, gnode).expect("represented sum");
+    graph.vnodes.get_mut(entry.index()).set_intensity_center_for_test(value);
+    crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, entry, value);
+    crate::vtree::propagate_v_sums(&mut graph.vnodes, entry);
+    entry
 }
 
 #[test]

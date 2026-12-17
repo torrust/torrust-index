@@ -76,6 +76,7 @@
 //! |------|-------|
 //! | [`evict_to_terminal_destroys_thatch`] | evicting both children destroys thatch, leaves 1 plateau |
 //! | [`evict_to_semi_internal_creates_thatch`] | evicting one child → semi-internal maintains/increases plateaus |
+//! | [`budgeted_eviction_history_keeps_queue_coverage_without_capture`] | pressure histories check production producer coverage without eviction recollection |
 
 use crate::evict::{current_terminal, evict_tip};
 use crate::graph::GvGraph;
@@ -83,9 +84,111 @@ use crate::handle::VSlotPointer;
 use crate::invariants::assert_invariants;
 use crate::rebalance::legacy_promote;
 use crate::split::attempt_split;
-use crate::testing::{GraphCreator, default_config, evictable_config, plan_evictable, run_checked};
+use crate::testing::{GraphCreator, Plan, default_config, evictable_config, plan_evictable, run_checked};
 use crate::traits::{Accumulator, Coordinate, Inspectable};
 use crate::vnode::VKind;
+
+#[test]
+fn budgeted_eviction_history_keeps_queue_coverage_without_capture() {
+    let wide = Plan::<u64, u64>::new().spread(65_536, 6, 5_000);
+    for hard in [500, 839] {
+        let routes = replay_pressure_history(&wide, hard, 1_000, "spread_budget_pressure");
+        assert!(routes[0] > 0, "hard={hard} must exercise nonzero absorption");
+        assert!(routes[1] > 0, "hard={hard} must exercise three-to-two removal");
+        assert!(routes[2] > 0, "hard={hard} must exercise two-child collapse");
+        assert!(routes[3] > 0, "hard={hard} must exercise collapse with a grandparent");
+    }
+}
+
+fn replay_pressure_history(plan: &Plan<u64, u64>, hard: usize, interval: usize, label: &str) -> [usize; 4] {
+    use std::cell::Cell;
+    use std::collections::BTreeMap;
+    use std::io::Write as _;
+
+    use crate::GraphOwner;
+    use crate::config::{AddressableCapacity, CheckedConfig, CreationDepth, NodeBudget, SplitThreshold};
+    let ceiling = NodeBudget::explicit(
+        u64::try_from(hard).expect("testing ceiling fits u64"),
+        AddressableCapacity::for_graph::<u64, u64>(),
+    )
+    .expect("testing ceiling is addressable")
+    .budget();
+    let config = CheckedConfig::<u64, u64, 16>::new(
+        SplitThreshold::new(5).expect("positive split threshold"),
+        CreationDepth::new(8),
+        Some(ceiling),
+        None,
+    )
+    .expect("valid pressure geometry");
+    let mut owner = GraphOwner::from_checked(config);
+    let progress = Cell::new(0_usize);
+    let mut run = || {
+        crate::rebalance::with_queue_oracle(|| {
+            for (index, &(coordinate, value)) in plan.observations.iter().enumerate() {
+                progress.set(index);
+                owner.observe(coordinate, value).expect("budgeted replay observation");
+                let graph = owner.ready().expect("ready after observation");
+                assert!(graph.violations.is_empty(), "drain must finish each observation");
+                assert!(
+                    crate::diagnostic::audit_violations(&graph.vnodes, &graph.violations, "EVICTION-REPLAY").is_empty(),
+                    "residual audit must be empty"
+                );
+                if (index + 1).is_multiple_of(interval) {
+                    assert_invariants(graph);
+                }
+            }
+            assert_invariants(owner.ready().expect("ready final graph"));
+        });
+    };
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(&mut run));
+    if let Err(payload) = result {
+        writeln!(
+            std::io::stderr(),
+            "eviction replay failed: {label} hard={hard} observation={}",
+            progress.get()
+        )
+        .expect("replay failure context is writable");
+        std::panic::resume_unwind(payload);
+    }
+
+    let events = crate::rebalance::queue_oracle_events();
+    let routes = [
+        "nonzero absorption",
+        "three-to-two removal",
+        "two-child collapse",
+        "collapse with grandparent",
+    ]
+    .map(|name| events.iter().filter(|&&event| event == name).count());
+    let graph = owner.ready().expect("ready after replay");
+    let (binary, ternary) = graph
+        .vnodes
+        .iter_occupied()
+        .fold((0, 0), |(binary, ternary), (_, node)| match &node.kind {
+            VKind::Structural { children, .. } if children.len() == 2 => (binary + 1, ternary),
+            VKind::Structural { children, .. } if children.len() == 3 => (binary, ternary + 1),
+            _ => (binary, ternary),
+        });
+    let basis_widths = {
+        #[cfg(feature = "dynamic-contour-tracking")]
+        {
+            let mut counts = BTreeMap::<usize, usize>::new();
+            for (_, members) in graph.plateau_basis.iter() {
+                *counts.entry(members.len()).or_default() += 1;
+            }
+            counts
+        }
+        #[cfg(not(feature = "dynamic-contour-tracking"))]
+        BTreeMap::<usize, usize>::new()
+    };
+    writeln!(
+        std::io::stderr(),
+        "eviction replay: {label} hard={hard} routes={routes:?} g={} v={} binary={binary} ternary={ternary} basis_widths={basis_widths:?}",
+        graph.node_count(),
+        graph.vnodes.iter_occupied().count()
+    )
+    .expect("replay summary is writable");
+    routes
+}
 
 // ── Helpers ─────────────────────────────────────────────────────
 

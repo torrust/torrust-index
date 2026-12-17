@@ -48,7 +48,7 @@ impl<C: Coordinate, V: Accumulator + Weighable, const N: u32> GvGraph<C, V, N> {
     /// distribution (§IDEA M-18.2, §THEORY M-4.3).
     ///
     /// With the `rand` feature (enabled by default), any
-    /// [`rand_core::Rng`] type satisfies the [`Rng`](crate::Rng)
+    /// `rand_core::Rng` type satisfies the [`Rng`](crate::Rng)
     /// bound via a blanket impl — e.g. `g.sample(&mut rand::rng())`.
     ///
     /// # Examples

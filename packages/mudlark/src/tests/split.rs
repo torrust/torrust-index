@@ -42,12 +42,15 @@
 //! | Test | Focus |
 //! |------|-------|
 //! | [`bootstrap_split_creates_correct_structure`] | root split creates two G-children and records both creations |
+//! | [`bootstrap_split_visits_five_roles`] | scheduling visits the root, old entry, inner node, and both new entries |
 //!
 //! ## Catalytic split (§IDEA M-10.2)
 //!
 //! | Test | Focus |
 //! |------|-------|
 //! | [`catalytic_split_after_bootstrap`] | second split records two more child creations |
+//! | [`catalytic_split_visits_new_entries`] | scheduling visits the newborn structural node and entries |
+//! | [`direct_depth_decline_does_not_visit_or_arm`] | direct depth decline preserves pending work without visits or arming |
 //! | [`catalytic_split_is_violation_free`] | no max-uncle violations |
 //! | [`preprocessing_contraction_before_catalytic_split`] | 3-node contraction before split |
 //!
@@ -255,6 +258,97 @@ fn bootstrap_split_creates_correct_structure() {
     crate::invariants::assert_invariants(&graph);
 }
 
+#[test]
+fn bootstrap_split_visits_five_roles() {
+    let mut graph: GvGraph<u64, u64, 3> = crate::tests::checked_fixture(5, 3, None);
+    let root = graph.g_root();
+    let old_entry = graph.gnodes.get(root.index()).entry.expect("root has an entry");
+    graph.gnodes.get_mut(root.index()).set_own_value(10);
+    graph.gnodes.get_mut(root.index()).set_sum_center_for_test(10);
+    graph.vnodes.get_mut(old_entry.index()).set_intensity_center_for_test(10);
+
+    crate::rebalance::take_current_candidate_visits();
+    graph.with_test_mutation(|scope| {
+        attempt_split(scope, root.slot());
+        scope.complete_borrowed();
+    });
+
+    let new_root = graph.v_root().expect("bootstrap creates a structural root");
+    let VKind::Structural { children, .. } = &graph.vnodes.get(new_root.index()).kind else {
+        panic!("bootstrap root must be structural");
+    };
+    let inner = children
+        .iter()
+        .find_map(|(id, _)| (id != old_entry).then_some(id))
+        .expect("bootstrap creates an inner node");
+    let VKind::Structural { children, .. } = &graph.vnodes.get(inner.index()).kind else {
+        panic!("bootstrap inner node must be structural");
+    };
+    let new_entries: Vec<_> = children.iter().map(|(id, _)| id).collect();
+    let expected = [new_root, old_entry, inner, new_entries[0], new_entries[1]];
+    assert_eq!(crate::rebalance::take_current_candidate_visits(), expected);
+    crate::invariants::assert_invariants(&graph);
+}
+
+#[test]
+fn direct_depth_decline_does_not_visit_or_arm() {
+    let mut graph: GvGraph<u64, u64, 3> = crate::tests::checked_fixture(5, 3, None);
+    let root = graph.g_root();
+    let root_entry = graph.gnodes.get(root.index()).entry.expect("root has an entry");
+    graph.gnodes.get_mut(root.index()).set_own_value(10);
+    graph.gnodes.get_mut(root.index()).set_sum_center_for_test(10);
+    graph.vnodes.get_mut(root_entry.index()).set_intensity_center_for_test(10);
+    graph.with_test_mutation(|scope| {
+        attempt_split(scope, root.slot());
+        scope.complete_borrowed();
+    });
+
+    let left = graph.gnodes.get(root.index()).left.expect("bootstrap has a left child");
+    let left_entry = graph.gnodes.get(left.index()).entry.expect("left child has an entry");
+    graph.gnodes.get_mut(left.index()).set_own_value(8);
+    graph.gnodes.get_mut(left.index()).set_sum_center_for_test(8);
+    graph.vnodes.get_mut(left_entry.index()).set_intensity_center_for_test(8);
+    crate::gtree::recompute_g_sums(&mut graph.gnodes, left).expect("fixed G path can refold");
+    crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, left_entry, 8);
+    crate::vtree::propagate_v_sums(&mut graph.vnodes, left_entry);
+    graph.live_depth_create = 0;
+    graph.violations.push(left_entry);
+    let queue_before = graph.violations.clone();
+    assert!(!queue_before.is_empty(), "the decline must preserve existing pending work");
+    let node_count_before = graph.node_count();
+    let declines_before = graph.mutation_diagnostics.admission.split_policy_declines;
+    crate::rebalance::take_current_candidate_visits();
+    crate::rebalance::take_repair_refold_visits();
+    graph.with_test_mutation(|scope| {
+        attempt_split(scope, left);
+        assert!(!scope.is_armed(), "a direct depth decline must not arm mutation");
+        assert_eq!(
+            scope.violations, queue_before,
+            "a direct depth decline must preserve the queue"
+        );
+    });
+    assert_eq!(
+        graph.node_count(),
+        node_count_before,
+        "the depth gate must decline child creation"
+    );
+    assert_eq!(
+        graph.mutation_diagnostics.admission.split_policy_declines,
+        declines_before + 1,
+        "the split must reach the depth gate"
+    );
+    assert_eq!(
+        crate::rebalance::take_current_candidate_visits(),
+        [],
+        "a direct depth decline must not visit candidates"
+    );
+    assert_eq!(
+        crate::rebalance::take_repair_refold_visits(),
+        [],
+        "a direct depth decline must not refold candidates"
+    );
+}
+
 // ── catalytic split ─────────────────────────────────────────
 
 #[test]
@@ -330,6 +424,49 @@ fn catalytic_split_after_bootstrap() {
         assert!(!is_exposed);
         assert!(!is_evictable);
     }
+    crate::invariants::assert_invariants(&graph);
+}
+
+#[test]
+fn catalytic_split_visits_new_entries() {
+    let mut graph: GvGraph<u64, u64, 3> = crate::tests::checked_fixture(5, 3, None);
+    let root = graph.g_root();
+    let root_entry = graph.gnodes.get(root.index()).entry.expect("root has an entry");
+    graph.gnodes.get_mut(root.index()).set_own_value(10);
+    graph.gnodes.get_mut(root.index()).set_sum_center_for_test(10);
+    graph.vnodes.get_mut(root_entry.index()).set_intensity_center_for_test(10);
+    graph.with_test_mutation(|scope| {
+        attempt_split(scope, root.slot());
+        scope.complete_borrowed();
+    });
+
+    let left = graph.gnodes.get(root.index()).left.expect("bootstrap has a left child");
+    let left_entry = graph.gnodes.get(left.index()).entry.expect("left child has an entry");
+    graph.gnodes.get_mut(left.index()).set_own_value(8);
+    graph.gnodes.get_mut(left.index()).set_sum_center_for_test(8);
+    graph.vnodes.get_mut(left_entry.index()).set_intensity_center_for_test(8);
+    crate::gtree::recompute_g_sums(&mut graph.gnodes, left).expect("fixed G path can refold");
+    crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, left_entry, 8);
+    crate::vtree::propagate_v_sums(&mut graph.vnodes, left_entry);
+
+    crate::rebalance::take_current_candidate_visits();
+    graph.with_test_mutation(|scope| {
+        attempt_split(scope, left);
+        scope.complete_borrowed();
+    });
+
+    let left_g = graph.gnodes.get(left.index());
+    let first = graph.gnodes.get(left_g.left.expect("split has a left child").index());
+    let second = graph.gnodes.get(left_g.right.expect("split has a right child").index());
+    let first_entry = first.entry.expect("new child has an entry");
+    let second_entry = second.entry.expect("new child has an entry");
+    let newborn = graph
+        .vnodes
+        .get(first_entry.index())
+        .parent
+        .expect("new entries have a structural parent");
+    let visits = crate::rebalance::take_current_candidate_visits();
+    assert_eq!(visits, [newborn, first_entry, second_entry]);
     crate::invariants::assert_invariants(&graph);
 }
 

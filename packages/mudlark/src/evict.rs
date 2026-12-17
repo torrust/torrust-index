@@ -27,7 +27,7 @@ thread_local! {
 /// Evict a single terminal G-node via its V-entry (ADR-M-014).
 ///
 /// Performs:
-/// 1. Validate both membership identities and capture the old removal path.
+/// 1. Validate both membership identities and retain the removal roles.
 /// 2. Remove the child's V-entry and refold its removal path.
 /// 3. Unlink the G-child and deposit its value into the parent together.
 /// 4. Refresh G sums, then raise the receiving V-entry and its path.
@@ -72,8 +72,6 @@ pub fn try_evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
         VKind::Structural { .. } => panic!("evict_tip: V-node {} is structural, not an entry", v_id.index()),
     };
     span.record("gnode", gnode_id.index());
-    let old_repair_candidates = rebalance::snapshot_local_repair_candidates(&graph.vnodes, v_id);
-
     // Safety: G-root must never be evicted.
     assert_ne!(gnode_id, graph.g_root, "evict_tip: cannot evict the G-root");
 
@@ -245,14 +243,9 @@ pub fn try_evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
         vtree::update_parent_cached_intensity(&mut graph.vnodes, parent_entry, p_own);
         vtree::propagate_v_sums(&mut graph.vnodes, parent_entry);
 
-        // The receiving path may have stronger entries than before.
-        let mut check_id = Some(parent_entry);
-        while let Some(id) = check_id {
-            if rebalance::may_need_repair(&graph.vnodes, id) {
-                graph.violations.push(id);
-            }
-            check_id = graph.vnodes.get(id.index()).parent;
-        }
+        // A changed receiving key or evidence also changes the uncle read by
+        // children of off-path siblings at each level.
+        rebalance::push_refolded_path_violations(&graph.vnodes, parent_entry, &mut graph.violations);
     }
 
     // ── 5. Update exposed/evictable flags ───────────────────────
@@ -276,10 +269,10 @@ pub fn try_evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
 
     // ── 6b. Leaf-removal violation walk (§IDEA M-11.11.3, source 6) ─────
     // The child's intensity was withdrawn before the parent's update.
-    // After structural removal, walk from the change point to the root:
-    // a decreased ancestor may be a weaker uncle to siblings' children.
+    // After structural removal, check the change-point path and its nephews.
+    // A signed removal can raise a path key as well as change an uncle.
     if let Some(start) = change_point {
-        rebalance::push_leaf_removal_violations(&graph.vnodes, start, &mut graph.violations);
+        rebalance::push_refolded_path_violations(&graph.vnodes, start, &mut graph.violations);
     }
 
     // ── 6c. Sibling-removal violation checks (sources 7 & 8) ────
@@ -301,6 +294,7 @@ pub fn try_evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
         2 => {
             // Collapse: check the surviving sibling's children (source 7).
             if let Some(sole) = collapse_sibling {
+                rebalance::push_current_candidate(&graph.vnodes, sole, &mut graph.violations);
                 tracing::debug!(sole = sole.index(), "evict_tip: calling push_collapse_violations");
                 rebalance::push_collapse_violations(&graph.vnodes, sole, &mut graph.violations);
 
@@ -331,10 +325,6 @@ pub fn try_evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
             }
         }
         _ => {}
-    }
-
-    if let Some(old) = &old_repair_candidates {
-        rebalance::enqueue_local_repair_candidates(&graph.vnodes, old, &mut graph.violations);
     }
 
     // ── 6d. Violation source diagnosis ──────────────────────────
@@ -415,6 +405,9 @@ pub fn try_evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
         } else {
             "two-child collapse"
         });
+        if child_count == 2 && change_point.is_some() {
+            rebalance::note_queue_event("collapse with grandparent");
+        }
     }
     Ok(())
 }

@@ -149,14 +149,15 @@ while let Some(id) = check_id {
 ```
 
 **(b) Child withdrawal and V-Tree structural removal.**
-Removing the child's V leaf before the parent's increase can decrease ancestor intensities,
-weakening uncle shields. The spec defines four push functions
-dispatched by the V-parent's pre-removal child count:
+Removing the child's V leaf before the parent's deposit changes ancestor
+intensities and can change uncle shields in either direction for a signed
+carrier. The selected amendment in ADR-M-003 dispatches these checks by the
+V-parent's pre-removal child count:
 
 | Child count | Case                          | Push functions                                           | §IDEA M-11.12 source |
 | ----------- | ----------------------------- | -------------------------------------------------------- | -------------------- |
-| any         | Ancestor intensity decrease   | `push_leaf_removal_violations(change_point)`             | 6                    |
-| 2           | Collapse (V-parent destroyed) | `push_collapse_violations(collapse_sibling)`             | 7                    |
+| any         | Refolded path and nephews     | `push_refolded_path_violations(change_point)`            | 6                    |
+| 2           | Collapse (V-parent destroyed) | `push_current_candidate(collapse_sibling)`, `push_collapse_violations(collapse_sibling)` | 7 |
 | 2           | Cousins' children             | `push_cousin_violations(collapse_sibling, change_point)` | 9                    |
 | 3           | 3→2 transition                | `push_remaining_sibling_violations(v_parent, v_id)`      | 8                    |
 

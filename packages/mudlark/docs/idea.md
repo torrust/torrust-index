@@ -4103,6 +4103,8 @@ function push_contraction_child_violations(p, skip):
 
 #### 11.11.2 Observation-Triggered Side Effects
 
+The selected dependency walk checks the changed entry-to-root path and the children of each path node's off-path siblings with `may_need_repair`, in either direction and every value regime. It runs after propagation from coherent child caches. The path-only historical sketch below does not cover changed-uncle dependencies; ADR-M-003 records the current producer catalogue.
+
 `propagate_v_sums` (Step 3b of §8.3.3) increases the importance of every structural ancestor of the observed entry. Each increased ancestor might now exceed its own uncle at the grandparent level. Step 3c of §8.3.3 checks for this by walking from the entry to the V-root:
 
 ```
@@ -4180,6 +4182,8 @@ The $O(1)$ bound for rebalancing-triggered side effects counts as follows. After
 
 ### 11.12 Violation Sources
 
+Source 11 names changed-uncle dependencies across the numbered producers. ADR-M-003's primitive catalogue is the selected reduction of the general old/new adjacency envelope: new and reparented nodes, changed child groups, changed or refolded keys and evidence, and their off-path nephews are examined before the next coherent comparison. Evidence-only refolds follow ADR-M-044 separately. The historical table below describes the earlier dedicated push sites; its path-only and direction claims do not replace the selected catalogue.
+
 The **root cause** of all violations is observation: an importance increase propagating upward through the V-Tree. But the _sites_ where violations manifest are varied, because `propagate_v_sums` increases every structural ancestor, and structural changes redistribute uncle relationships.
 
 | #   | Source                                                        | Mechanism                                                                  | Detection                                                                                                                     |
@@ -4195,6 +4199,7 @@ The **root cause** of all violations is observation: an importance increase prop
 | 8   | 3→2 transition: remaining siblings' children                  | Remaining children lose removed entry as uncle                             | `push_remaining_sibling_violations` (§11.11.3)                                                                                |
 | 9   | 2-node collapse: cousins' children                            | Cousins' children see weaker replacement uncle                             | `push_cousin_violations` (§11.11.3)                                                                                           |
 | 10  | g-contraction + promotion: intermediate-level grandchildren   | Promotion disperses uncle aggregate below the intermediate structural node | `push_side_effect_violations(merged_g)` in §11.9 and §11.10                                                                   |
+| 11  | Changed-uncle dependencies                                    | A changed uncle key, identity or context can expose a surviving candidate | Primitive-specific child groups, reparented nodes and changed-key nephews in ADR-M-003                                        |
 
 Catalytic splits (§10.4) create **no violations** when P2 + P3 hold ($\nu \preceq a$ for all $a$ and $\nu \oplus \nu = \nu$) — adding a minimum-importance newcomer cannot weaken any node's shield. Under non-standard configurations, the post-split checks in §10.1 catch and enqueue any violations for Step 6's `rebalance()`.
 

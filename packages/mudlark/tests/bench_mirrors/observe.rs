@@ -52,7 +52,7 @@ fn mirror_observe_plateau_f64() {
     prepared
         .decay(support::ready(&prepared).g_root(), 0.0, 0.0)
         .expect("mirror reset");
-    for (coord, expected_basis) in [(0_u64, 1_usize), (488, 3)] {
+    for (coord, expected_basis) in [(0_u64, 1_usize), (468, 3)] {
         let key = BasisEdge(Endpoint::Value(coord));
         let mut graph = support::checked_owner::<u64, f64, 16>(5.0, 8, None);
         graph.extend_observations(plan.observations.clone()).expect("mirror replay");

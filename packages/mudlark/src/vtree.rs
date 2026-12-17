@@ -167,11 +167,46 @@ pub fn try_vtree_remove_leaf<C: Coordinate, V: Accumulator>(
 /// Panics with the declared repair payload if a required child sum is not representable.
 pub fn propagate_v_sums<V: Accumulator>(vnodes: &mut Arena<VNode<V>>, start: VSlotPointer) {
     tracing::trace!(start = start.index(), "propagate_v_sums");
+    #[cfg(debug_assertions)]
+    let mut path_child = start;
     let mut current = vnodes.get(start.index()).parent;
     while let Some(id) = current {
+        // A value-only observation relies on coherent off-path child copies:
+        // refreshing every pair at this ancestor must change only the path
+        // child's copy. Check that premise locally in debug builds.
+        #[cfg(debug_assertions)]
+        if let VKind::Structural { children, .. } = &vnodes.get(id.index()).kind {
+            for i in 0..children.len() {
+                let (child, _) = children.get(i);
+                if child == path_child {
+                    continue;
+                }
+                let (cached_center, cached_radius) = children.cached_parts(i);
+                let (actual_center, actual_radius) = vnodes.get(child.index()).intensity_pair().parts();
+                let cached_undefined = cached_center.partial_cmp(&cached_center).is_none();
+                let actual_undefined = actual_center.partial_cmp(&actual_center).is_none();
+                let same_center = cached_center == actual_center || (cached_undefined && actual_undefined);
+                let same_radius = cached_radius == actual_radius
+                    || matches!(
+                        (
+                            crate::traits::consistency::physical_radius_bits::<V>(cached_radius),
+                            crate::traits::consistency::physical_radius_bits::<V>(actual_radius)
+                        ),
+                        (Some(left), Some(right)) if left == right
+                    );
+                debug_assert!(
+                    same_center && same_radius,
+                    "off-path V child cache changed during propagation"
+                );
+            }
+        }
         recompute_structural_intensity(vnodes, id);
         let new_int = vnodes.get(id.index()).intensity_value();
         update_parent_cached_intensity(vnodes, id, new_int);
+        #[cfg(debug_assertions)]
+        {
+            path_child = id;
+        }
         current = vnodes.get(id.index()).parent;
     }
 }

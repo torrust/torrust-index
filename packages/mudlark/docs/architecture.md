@@ -433,7 +433,7 @@ builds and when a `tracing` subscriber is active at `DEBUG` level.
 - **Bootstrap split** (§IDEA M-10.3): First split when V-Tree is a single
   entry. Creates root structural + child structural + 2 entries.
 - **Catalytic split** (§IDEA M-10.2): General case. Parent persists as frozen
-  benchmark. Adds 3rd child to V-parent (2→3 node). Violation-free.
+  benchmark. Adds 3rd child to V-parent (2→3 node). Violation-free under P2 and P3.
 - **Preprocessing**: If V-parent is a 3-node, contract first (isolate
   heaviest). Depth gate checked after contraction.
 - **Depth gate**: `v_depth(entry) <= D_create` required for split.

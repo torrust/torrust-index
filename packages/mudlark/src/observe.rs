@@ -8,7 +8,9 @@
 //! public mutation entry-point for the `GvGraph`.
 
 use crate::graph::{GvGraph, MutationScope};
-use crate::handle::{GSlotPointer, VSlotPointer};
+use crate::handle::GSlotPointer;
+#[cfg(test)]
+use crate::handle::VSlotPointer;
 use crate::traits::consistency::policy_permit;
 use crate::traits::consistency::private::SealedPolicy;
 use crate::traits::{Accumulator, Coordinate, Inspectable, Observation};
@@ -21,12 +23,11 @@ thread_local! {
     pub(crate) static ESTABLISHMENT_MERGED_QUEUE: std::cell::RefCell<Vec<VSlotPointer>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Values and dependency identities staged without changing graph-owned state.
+/// Values staged without changing graph-owned state.
 struct PreparedObservation<V> {
     receiver: GSlotPointer,
     prospective_own: V,
     value_v: V,
-    old_repair_candidates: Option<Vec<VSlotPointer>>,
 }
 
 impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N> {
@@ -152,16 +153,10 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
             });
         }
         let value_v = crate::rounding_count::observation(O::ROUNDING_STAGES, || O::accumulate(V::zero(), delta));
-        let old_repair_candidates = self
-            .gnodes
-            .get(receiver.index())
-            .entry
-            .and_then(|entry| rebalance::snapshot_local_repair_candidates(&self.vnodes, entry));
         Ok(PreparedObservation {
             receiver,
             prospective_own,
             value_v,
-            old_repair_candidates,
         })
     }
 
@@ -221,7 +216,6 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
             receiver: g_id,
             prospective_own,
             value_v,
-            old_repair_candidates,
         } = self.prepare_observation(g_id, delta)?;
         #[cfg(feature = "dynamic-contour-tracking")]
         let prior_plateaus = self.snapshot_observation_plateaus(g_id);
@@ -257,21 +251,13 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
             crate::graph_budget::panic_before_v_propagation();
             vtree::propagate_v_sums(&mut self.vnodes, entry_id);
 
-            // 2b (cont). Violation check — enqueue entry and all
-            //    structural ancestors whose intensity increased via
-            //    propagation.  The spec's step 6 (rebalance) finds
-            //    violated nodes; our queue must push eagerly.
-            //    Cost: O(depth_v), matching propagate_v_sums.
+            // 2b (cont). With coherent child caches at entry, propagation
+            // refreshes every child pair but changes only the path child's
+            // pair at each ancestor. Check that path and the children of its
+            // off-path siblings before any split changes their identities.
+            // This covers either direction and every comparison regime.
             let graph = &mut **self;
             rebalance::push_changed_path_violations(&graph.vnodes, entry_id, &mut graph.violations);
-            // A lowered entry weakens uncle shields under every
-            // nonnegative policy, including exact arithmetic.
-            if V::DOMAIN == crate::traits::ValueDomain::NonNegative && prospective_own < old_entry {
-                rebalance::push_leaf_removal_violations(&graph.vnodes, entry_id, &mut graph.violations);
-            }
-            if let Some(old) = &old_repair_candidates {
-                rebalance::enqueue_local_repair_candidates(&graph.vnodes, old, &mut graph.violations);
-            }
             #[cfg(test)]
             if V::DOMAIN == crate::traits::ValueDomain::NonNegative {
                 match prospective_own.partial_cmp(&old_entry) {

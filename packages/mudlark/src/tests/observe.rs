@@ -57,6 +57,7 @@
 //! | Test | Focus |
 //! |------|-------|
 //! | [`observe_violations_drained`] | violations queue is empty after every observe call |
+//! | [`unsigned_spread_keeps_queue_coverage`] | unsigned spread completes with producer coverage |
 //!
 //! ## Budget & eviction (pipeline step 8)
 //!
@@ -85,6 +86,7 @@
 //! |------|-------|
 //! | [`observe_updates_plateau_sum`] | plateau sum tracks accumulated energy |
 //! | [`observe_preserves_plateau_structure`] | plateau keys and depths unchanged by observation |
+//! | [`plateau_history_keeps_queue_coverage_without_drain_capture`] | the mirror's float history preserves producer coverage on the production split path |
 
 use crate::GvGraph;
 use crate::config::{AddressableCapacity, CheckedConfig, CreationDepth, NodeBudget, SplitThreshold};
@@ -520,4 +522,172 @@ fn observe_preserves_plateau_structure() {
     // No structural change: same keys, same depths.
     assert_eq!(keys_before, keys_after);
     assert_eq!(g.plateaus()[&keys_after[0]].depth, 0);
+}
+
+#[test]
+#[cfg(feature = "dynamic-contour-tracking")]
+fn plateau_history_keeps_queue_coverage_without_drain_capture() {
+    use std::cell::Cell;
+    use std::io::Write as _;
+
+    use crate::plateau::BasisEdge;
+    use crate::testing::Plan;
+    use crate::{Endpoint, GraphOwner};
+
+    let plan = Plan::<u64, f64>::new().spread(65_536, 6.0, 512);
+    let checked = CheckedConfig::<u64, f64, 16>::new(
+        SplitThreshold::new(5.0).expect("positive threshold"),
+        CreationDepth::new(8),
+        None,
+        None,
+    )
+    .expect("valid configuration");
+    let initial = GraphOwner::from_checked(checked);
+    let initial_graph = initial.ready().expect("ready initial graph").clone();
+
+    for coord in [0_u64, 468] {
+        let mut owner = GraphOwner::new(initial_graph.clone());
+        let progress = Cell::new(("setup", 0_usize));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut replay = || {
+                crate::rebalance::with_queue_oracle(|| {
+                    for (index, &(position, value)) in plan.observations.iter().enumerate() {
+                        progress.set(("setup", index));
+                        owner.observe(position, value).expect("replay observation");
+                        assert_split_replay_boundary(owner.ready().expect("ready after setup observation"), "setup", index);
+                    }
+                    let setup_events = crate::rebalance::queue_oracle_events();
+                    let setup_route_counts = assert_split_setup_routes(&setup_events);
+                    assert!(crate::rebalance::queue_oracle_saw_violations(), "setup exercises repair");
+                    progress.set(("decay", 0));
+                    let root = owner.ready().expect("ready before decay").g_root();
+                    owner.decay(root, 0.0, 0.0).expect("replay reset");
+                    let pinned_events_start = crate::rebalance::queue_oracle_events().len();
+
+                    for index in 0..64 {
+                        progress.set(("pinned", index));
+                        owner.observe(coord, 0.01).expect("pinned observation");
+                        let graph = owner.ready().expect("ready after observation");
+                        assert_split_replay_boundary(graph, "pinned", index);
+                    }
+
+                    let events = crate::rebalance::queue_oracle_events();
+                    let pinned_events = &events[pinned_events_start..];
+                    assert!(
+                        pinned_events.iter().any(|event| event.contains("contraction")),
+                        "pinned observations must reach contraction"
+                    );
+                    assert!(
+                        pinned_events.iter().any(|event| event.contains("promotion")),
+                        "pinned observations must reach promotion"
+                    );
+
+                    let graph = owner.ready().expect("ready after replay");
+                    let probe = BasisEdge(Endpoint::Value(coord));
+                    let plateaus = graph.plateaus();
+                    let (&key, plateau) = plateaus.range(..=probe).next_back().expect("plateau at pinned coordinate");
+                    let width = graph
+                        .contour_range(key, BasisEdge(plateau.end))
+                        .expect("retained contour range")
+                        .basis
+                        .len();
+                    (key, width, setup_route_counts)
+                })
+            };
+            replay()
+        }));
+        let (key, width, setup_route_counts) = match result {
+            Ok(values) => values,
+            Err(payload) => {
+                writeln!(
+                    std::io::stderr(),
+                    "plateau replay failed: coord={coord} at {:?}",
+                    progress.get()
+                )
+                .expect("replay failure context is writable");
+                std::panic::resume_unwind(payload);
+            }
+        };
+        writeln!(
+            std::io::stderr(),
+            "plateau replay: coord={coord} key={key:?} basis_width={width} setup_route_counts={setup_route_counts:?}"
+        )
+        .expect("replay result is writable");
+    }
+}
+
+fn assert_split_replay_boundary<V: Accumulator + crate::traits::Inspectable>(
+    graph: &GvGraph<u64, V, 16>,
+    phase: &str,
+    index: usize,
+) {
+    assert_eq!(graph.violations, Vec::new(), "drain must finish {phase} observation {index}");
+    let residual = crate::diagnostic::audit_violations(&graph.vnodes, &graph.violations, "SPLIT-REPLAY");
+    assert_eq!(residual, Vec::new(), "debug residual audit at {phase} observation {index}");
+    let findings = crate::invariants::check_all_invariants(graph).violations;
+    assert_eq!(
+        findings,
+        Vec::<String>::new(),
+        "full invariants at {phase} observation {index}"
+    );
+}
+
+const SPLIT_REPLAY_ROUTES: [&str; 7] = [
+    "bootstrap split",
+    "catalytic split without preprocessing",
+    "split preprocessing",
+    "split depth decline after preprocessing",
+    "catalytic split with preprocessing",
+    "catalytic split with preprocessing moved receiver",
+    "catalytic split with preprocessing isolated receiver",
+];
+
+fn assert_split_setup_routes(events: &[&str]) -> [usize; SPLIT_REPLAY_ROUTES.len()] {
+    // Nonnegative histories test composition and can expose a missing preprocessing candidate.
+    // P2 and P3 leave the bootstrap and catalytic schedulers to signed and visit witnesses.
+    SPLIT_REPLAY_ROUTES.map(|route| {
+        let count = events.iter().filter(|event| **event == route).count();
+        assert!(count > 0, "setup must take {route}");
+        count
+    })
+}
+
+#[test]
+fn unsigned_spread_keeps_queue_coverage() {
+    use std::io::Write as _;
+
+    use crate::GraphOwner;
+    use crate::testing::Plan;
+
+    let plan = Plan::<u64, u64>::new().spread(65_536, 6, 512);
+    let checked = CheckedConfig::<u64, u64, 16>::new(
+        SplitThreshold::new(5).expect("positive threshold"),
+        CreationDepth::new(8),
+        None,
+        None,
+    )
+    .expect("valid configuration");
+    let initial = GraphOwner::from_checked(checked);
+    let initial_graph = initial.ready().expect("ready initial graph").clone();
+    {
+        let mut owner = GraphOwner::new(initial_graph);
+        let mut replay = || {
+            crate::rebalance::with_queue_oracle(|| {
+                for (index, &(position, value)) in plan.observations.iter().enumerate() {
+                    owner.observe(position, value).expect("spread observation");
+                    assert_split_replay_boundary(owner.ready().expect("ready after spread observation"), "setup", index);
+                }
+                let events = crate::rebalance::queue_oracle_events();
+                let route_counts = assert_split_setup_routes(&events);
+                assert!(crate::rebalance::queue_oracle_saw_violations(), "spread exercises repair");
+                route_counts
+            })
+        };
+        let route_counts = replay();
+        writeln!(
+            std::io::stderr(),
+            "unsigned split replay: setup_route_counts={route_counts:?}"
+        )
+        .expect("replay result is writable");
+    }
 }
