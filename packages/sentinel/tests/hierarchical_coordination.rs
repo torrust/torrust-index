@@ -1038,7 +1038,7 @@ fn coordination_reports_are_ordered_by_depth_then_identifier() {
 fn contour_count_includes_semi_internal_nodes() {
     let cfg = SentinelConfig::<u64> {
         split_threshold: 5,
-        budget: 200,
+        budget: 100,
         ..test_config()
     };
     let mut s = Sentinel128::new(cfg).unwrap();

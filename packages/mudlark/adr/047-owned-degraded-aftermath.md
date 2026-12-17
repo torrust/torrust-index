@@ -6,7 +6,7 @@
 
 **Spec:** §IDEA M-17.4, §THEORY M-A.18
 
-**Spec divergence:** Yes — the common first-commit boundary, outer bulk boundary and removal of implicit recovery are implemented. Legacy public graph mutations remain; distinct owner and degraded types, restricted borrowing and deliberate degradation are available, while exclusive public mutation ownership and typed handoff require implementation.
+**Spec divergence:** The common first-commit boundary, outer bulk boundary, exclusive public mutation ownership and typed handoff are implemented. Degraded serialization and deserialization retain inert records without restoring readiness.
 
 **API:** Every public graph mutation, deliberate degradation, and degraded ownership
 

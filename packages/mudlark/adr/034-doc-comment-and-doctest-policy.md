@@ -1,7 +1,7 @@
 # ADR-M-034: Doc-Comment and Doc-Test Policy
 
 **Status:** Decided  
-**Spec divergence:** Earlier sections preserve implementation and decision context. Documentation of the exported arithmetic-property traits and the guarded legacy graph behavior is current. The selected migrations of examples to checked configuration, owning mutation calls and explicit degraded outcomes remain targets.
+**Spec divergence:** Earlier sections preserve implementation and decision context. README and source examples use checked construction and owning calls; the API reference describes current owning mutation and immutable ready graph reads.
 
 **Date:** 2026-03-04  
 **Updated:** 2026-12-06
@@ -180,17 +180,7 @@ count as executable doc-tests.
 
 ### D7. CI enforcement
 
-The existing `cargo test` invocation already runs doc-tests. To
-prevent regressions:
-
-- `#![deny(missing_docs)]` on `lib.rs` ensures every public item has
-  a doc-comment. (Does not enforce doc-tests — that is a review-time
-  check.)
-- `#![doc(test(attr(deny(warnings))))]` on `lib.rs` ensures doc-test
-  code compiles warning-free.
-- A future `#![deny(rustdoc::missing_doc_code_examples)]` (nightly
-  lint) can be enabled once stabilised. Until then, coverage is
-  enforced by code review against this ADR's checklist.
+The continuous-integration unit matrix runs package-qualified doc-tests for Mudlark with all features and without default features, and for Sentinel with all features, on stable and nightly toolchains. A root-package `cargo test --doc` does not cover either library; `--all-targets` also omits doc-tests. Stable executes `compile_fail` examples without enforcing their pinned error codes; the nightly leg checks those codes. Neither `#![deny(missing_docs)]` nor `#![doc(test(attr(deny(warnings))))]` is set in `lib.rs`; review checks public-item comments and warning-free examples against this record. A future `#![deny(rustdoc::missing_doc_code_examples)]` lint can be considered once stabilised.
 
 ### D8. Feature-gated examples
 
@@ -387,8 +377,7 @@ implementation backlog.
   `Config` fields change, updating one snippet pattern fixes all
   doc-tests — grep for `split_threshold: 5u64` to find them all.
 
-- **`#![deny(missing_docs)]` catches omissions at compile time.**
-  Adding a `pub` item without a doc-comment is a hard error.
+- **Review catches missing public comments.** The crate does not set `#![deny(missing_docs)]`; a new `pub` item without a doc-comment must be identified against this record.
 
 - **Surface 3 is unaffected.** Internal modules remain lightly
   documented at the author's discretion — the mandate applies only to
@@ -401,4 +390,4 @@ implementation backlog.
 
 ## Selected 2.0 amendment
 
-The public reference migrates examples to checked configuration, owning mutation calls and explicit degraded outcomes while retaining the documentation policy for each exposed item.
+Executable README and source examples use checked configuration and owning mutation calls, including explicit degraded outcomes. Historical graph mutation excerpts in the API reference are marked as retired; its detailed method descriptions require revision while this documentation policy remains in force.

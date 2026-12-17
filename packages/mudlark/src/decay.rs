@@ -83,30 +83,27 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
     ///
     /// G-I1 (summation) and V-I1 (structural sum) are restored.
     /// V-I3 (max-uncle) is restored via rebalance when needed.
-    /// `decay()` does not trigger eviction (DC-024-3).
+    /// Complete decay includes required budget maintenance: restored nodes above
+    /// the committed operating target can be removed before ready publication.
+    /// Scaling alone preserves topology (ADR-M-024).
     ///
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// g.observe(42, 100u64);
-    /// let before = g.total_sum();
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// g.observe(42, 100u64).unwrap();
+    /// let before = g.ready().unwrap().total_sum();
     ///
     /// // Uniform half-life decay (q = 0).
-    /// let root = g.g_root();
-    /// g.decay(root, 0.5, 0.0);
-    /// assert!(g.total_sum() < before);
+    /// let root = g.ready().unwrap().g_root();
+    /// g.decay(root, 0.5, 0.0).unwrap();
+    /// assert!(g.ready().unwrap().total_sum() < before);
     /// ```
-    pub fn decay(&mut self, root: GNodeId, attenuation: f64, q: f64) {
+    #[cfg(test)]
+    pub(crate) fn decay(&mut self, root: GNodeId, attenuation: f64, q: f64) {
         let mut scope = MutationScope::new(self);
         scope.decay_inner(root, attenuation, q);
         scope.complete();
@@ -209,10 +206,10 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
             &mut self.vnodes,
             &mut self.gnodes,
             &mut self.violations,
-            self.live_depth_evict,
+            0,
             N,
             all_entries_finite,
-            rebalance::RepairContext::new(admission, &mut self.admission_diagnostics, &mut self.node_count),
+            rebalance::RepairContext::new(admission, &mut self.mutation_diagnostics.admission, &mut self.node_count),
         )?
         .into_new_gnodes();
         if !new_gnodes.is_empty() {
@@ -402,10 +399,10 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
             &mut self.vnodes,
             &mut self.gnodes,
             &mut self.violations,
-            self.live_depth_evict,
+            0,
             N,
             all_entries_finite,
-            rebalance::RepairContext::new(admission, &mut self.admission_diagnostics, &mut self.node_count),
+            rebalance::RepairContext::new(admission, &mut self.mutation_diagnostics.admission, &mut self.node_count),
         )?
         .into_new_gnodes();
         if !new_gnodes.is_empty() {
@@ -435,6 +432,8 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
 }
 
 impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> MutationScope<'_, C, V, N> {
+    #[cfg(test)]
+    #[cfg(test)]
     fn decay_inner(&mut self, root: GNodeId, attenuation: f64, q: f64) {
         match self.try_decay_inner(root, attenuation, q) {
             Ok(()) => {}

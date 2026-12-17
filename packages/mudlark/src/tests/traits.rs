@@ -120,7 +120,7 @@
 use crate::testing::{FixedRng, Plan, SeqRng, TestLcgRng, run_budget_checked};
 use crate::traits::Coordinate;
 use crate::{
-    Accumulator, Attenuatable, BoundedShare, Config, Endpoint, ExactCancellativeAddition, ExactDifference, ExactRealisedAddition,
+    Accumulator, Attenuatable, BoundedShare, Endpoint, ExactCancellativeAddition, ExactDifference, ExactRealisedAddition,
     ExactRepresentedDifference, Extent, Inspectable, NonnegativeOrder, Observation, Opaque, Proratable, Rng, ScalableObservation,
     SignedF32, SignedF64, Unspecified, ValueDomain, Weighable,
 };
@@ -365,24 +365,10 @@ fn tagged_boundaries_are_hash_keys() {
 fn signed_values_display_in_budget_runner() {
     assert_eq!(SignedF32(1.5).to_string(), "1.5");
     assert_eq!(SignedF64(-2.25).to_string(), "-2.25");
-    let config32 = Config {
-        split_threshold: SignedF32(5.0),
-        depth_create: 3,
-        depth_evict: 6,
-        budget: None,
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    };
+    let config32 = crate::tests::checked_config(SignedF32(5.0), 3, None);
     let plan32 = Plan::new().observe(42u64, SignedF32(1.0));
     let _graph32 = run_budget_checked::<u64, SignedF32, 8>(config32, &plan32, 10, 1);
-    let config64 = Config {
-        split_threshold: SignedF64(5.0),
-        depth_create: 3,
-        depth_evict: 6,
-        budget: None,
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    };
+    let config64 = crate::tests::checked_config(SignedF64(5.0), 3, None);
     let plan64 = Plan::new().observe(42u64, SignedF64(1.0));
     let _graph64 = run_budget_checked::<u64, SignedF64, 8>(config64, &plan64, 10, 1);
 }

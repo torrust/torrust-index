@@ -113,7 +113,7 @@ fn burst_rejects_invalid_spread_domain_before_hotspot() {
 #[test]
 #[should_panic(expected = "spread domain must be positive")]
 fn graph_creator_preserves_plan_rejection() {
-    drop(GraphCreator::<u64, u64>::new(default_config()).spread(0, 1, 0));
+    drop(GraphCreator::<u64, u64, 8>::new(default_config()).spread(0, 1, 0));
 }
 
 #[test]

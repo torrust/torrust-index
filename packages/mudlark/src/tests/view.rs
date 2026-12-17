@@ -423,7 +423,10 @@ fn node_refinement_f64() {
 
 #[test]
 fn get_returns_valid_cell() {
-    let g = GraphCreator::default_u64().hotspot(42, 10, 6).spread(256, 1, 20).build::<8>();
+    let g = GraphCreator::<u64, u64, 8>::default_u64()
+        .hotspot(42, 10, 6)
+        .spread(256, 1, 20)
+        .build();
 
     let cell = g.get(42);
     assert!(cell.end.contains_from(cell.start, 42));
@@ -440,7 +443,7 @@ fn get_returns_valid_cell() {
 
 #[test]
 fn layers_root_is_root() {
-    let g = GraphCreator::default_u64().hotspot(100, 5, 10).build::<8>();
+    let g = GraphCreator::<u64, u64, 8>::default_u64().hotspot(100, 5, 10).build();
 
     // The first node in layers() ordering is the root.
     let (_, root) = g.layers().next().expect("non-empty graph has layers");
@@ -451,7 +454,10 @@ fn layers_root_is_root() {
 
 #[test]
 fn layers_terminals_have_zero_refinement() {
-    let g = GraphCreator::default_u64().spread(256, 2, 30).hotspot(10, 5, 8).build::<8>();
+    let g = GraphCreator::<u64, u64, 8>::default_u64()
+        .spread(256, 2, 30)
+        .hotspot(10, 5, 8)
+        .build();
 
     for (_, node) in g.layers() {
         if node.is_terminal() {
@@ -472,7 +478,7 @@ fn layers_terminals_have_zero_refinement() {
 
 #[test]
 fn layers_to_cell_round_trip() {
-    let g = GraphCreator::default_u64().hotspot(50, 3, 12).build::<8>();
+    let g = GraphCreator::<u64, u64, 8>::default_u64().hotspot(50, 3, 12).build();
 
     for (_, node) in g.layers() {
         if node.is_terminal() {

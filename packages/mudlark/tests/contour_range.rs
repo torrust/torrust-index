@@ -395,18 +395,22 @@ fn stale_endpoint_returns_none() {
 
     // Build initial structure using the same config but fewer observations.
     let initial_plan = Plan::new().hotspot(16, 5, 10).hotspot(48, 5, 10);
-    let mut g = run_checked::<u64, u64, 8>(contour_range_config(), &initial_plan, 10);
-    assert_invariants(&g);
+    let mut owner = support::checked_owner::<u64, u64, 8>(2, 3, None);
+    owner
+        .extend_observations(initial_plan.observations)
+        .expect("initial contour observations");
+    assert_invariants(support::ready(&owner));
 
-    let endpoints_before = lattice_endpoints(&g);
+    let endpoints_before = lattice_endpoints(support::ready(&owner));
 
     // Mutate heavily — add many observations in a different region
     // to potentially cause splits/restructuring that changes the
     // plateau lattice.
     for _ in 0..100 {
-        g.observe(200u64, 10u64);
+        owner.observe(200u64, 10u64).expect("contour mutation");
     }
-    assert_invariants(&g);
+    let g = support::ready(&owner);
+    assert_invariants(g);
 
     // Any old endpoint that is no longer on the lattice should
     // cause `None`.
@@ -417,7 +421,7 @@ fn stale_endpoint_returns_none() {
         }
     }
 
-    let endpoints_after = lattice_endpoints(&g);
+    let endpoints_after = lattice_endpoints(g);
 
     // All current lattice endpoints should still work.
     if endpoints_after.len() >= 2 {
@@ -523,54 +527,51 @@ fn energy_equals_basis_sum() {
 #[test]
 fn cross_plateau_energy_can_be_negative() {
     let _t = init_tracing();
-    let mut config = contour_range_config();
-    config.split_threshold = 1;
-    config.depth_evict = 4;
-    config.budget = Some(15);
-    let mut g = GvGraph::<u64, u64, 8>::new(config);
-    let mut removed = 0;
-    for step in 0..96u64 {
-        g.observe((step.wrapping_mul(73)) % 256, 1);
-        removed += g.check_evictions();
+    let mut found = None;
+    for hard in [7, 9, 11, 13, 15, 21] {
+        let mut owner = support::checked_owner::<u64, u64, 8>(1, 3, Some(hard));
+        for step in 0..96u64 {
+            owner.observe((step.wrapping_mul(73)) % 256, 1).expect("contour observation");
+        }
+        let g = support::ready(&owner);
+        assert_invariants(g);
+        let plateaus = g.plateaus();
+        let keys: Vec<_> = plateaus.keys().copied().collect();
+        for (i, start) in keys.iter().copied().enumerate() {
+            for end in keys.iter().copied().skip(i + 1) {
+                let Some(cr) = g.contour_range_with_exact(start, end, &I128Overlap) else {
+                    continue;
+                };
+                let plateau: i128 = plateaus.range(start..end).map(|(_, p)| i128::from(p.sum)).sum();
+                let basis: u64 = cr.basis.iter().map(|member| member.sum).sum();
+                if plateau > i128::from(basis) {
+                    found = Some((hard, start, end, plateau, basis, cr.cross_plateau_energy));
+                    break;
+                }
+            }
+            if found.is_some() {
+                break;
+            }
+        }
+        if found.is_some() {
+            break;
+        }
     }
-    assert!(removed > 0, "fixture needs a publicly evicted semi-internal contour");
-    assert_invariants(&g);
-    let start = BasisEdge(torrust_mudlark::Endpoint::Value(0));
-    let end = BasisEdge(torrust_mudlark::Endpoint::Value(128));
-    let plateaus = g.plateaus();
-    assert!(plateaus.contains_key(&start) && plateaus.contains_key(&end));
-    let cr = g
-        .contour_range_with_exact(start, end, &I128Overlap)
-        .expect("valid lattice range");
-    let expected_plateau: i128 = plateaus.range(start..end).map(|(_, p)| i128::from(p.sum)).sum();
-    let expected_basis: u64 = cr.basis.iter().map(|basis| basis.sum).sum();
-    assert_eq!(cr.plateau_energy, expected_plateau);
-    assert_eq!(cr.energy, expected_basis);
-    assert!(
-        expected_plateau > i128::from(expected_basis),
-        "fixture needs resolved thatching exceeding consolidation"
-    );
-    assert_eq!(cr.cross_plateau_energy, i128::from(expected_basis) - expected_plateau);
-    assert_eq!(cr.cross_plateau_energy, -1);
+    let (hard, start, end, plateau, basis, cross) = found.expect("a checked contour has negative cross-plateau energy");
+    assert_eq!(cross, i128::from(basis) - plateau, "hard={hard}, range={start:?}..{end:?}");
+    assert!(cross < 0, "resolved thatching exceeds consolidation");
 }
 
 #[test]
 fn overlap_widens_before_plateau_summation() {
-    let mut g = GvGraph::<u64, u8, 8>::new(torrust_mudlark::Config {
-        split_threshold: 1,
-        depth_create: 3,
-        depth_evict: 4,
-        budget: Some(15),
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    });
+    let mut owner = support::checked_owner::<u64, u8, 8>(1, 3, Some(9));
     for step in 0..96u64 {
-        g.observe((step.wrapping_mul(73)) % 256, 1);
-        g.check_evictions();
+        owner.observe((step.wrapping_mul(73)) % 256, 1).expect("contour observation");
     }
-    g.observe(0, 159);
+    owner.observe(0, 159).expect("contour observation");
+    let g = support::ready(&owner);
     assert_eq!(g.total_sum(), u8::MAX);
-    assert_invariants(&g);
+    assert_invariants(g);
     let start = BasisEdge(torrust_mudlark::Endpoint::Value(0));
     let end = BasisEdge(torrust_mudlark::Endpoint::Value(224));
     let plateaus = g.plateaus();
@@ -584,7 +585,7 @@ fn overlap_widens_before_plateau_summation() {
     assert_eq!(cr.plateau_energy, expected_plateau);
     assert_eq!(cr.energy, expected_basis);
     assert_eq!(cr.cross_plateau_energy, i128::from(expected_basis) - expected_plateau);
-    assert_eq!(cr.cross_plateau_energy, -26);
+    assert_eq!(cr.cross_plateau_energy, -80);
 }
 
 // ── Test 12: energy_only_matches_full ───────────────────────────
@@ -1069,7 +1070,8 @@ fn select_plateaus_compose() {
 #[test]
 fn empty_tree_returns_none() {
     let _t = init_tracing();
-    let g: GvGraph<u64, u64, 8> = GvGraph::new(contour_range_config());
+    let owner = support::checked_owner::<u64, u64, 8>(2, 3, None);
+    let g = support::ready(&owner);
 
     // The graph has one plateau (the root), so the lattice is {0, 256}.
     let plateaus = g.plateaus();

@@ -250,7 +250,6 @@ fn analysis_set_summary_with_degenerate_skips() {
         analysis_depth_cutoff: 16,
         split_threshold: 1,
         d_create: 8,
-        d_evict: 16,
         noise_schedule: NoiseSchedule::Explicit(Vec::new()),
         ..SentinelConfig::default()
     };
@@ -311,7 +310,6 @@ fn warming_targets_follow_current_selection() {
         analysis_k: 1,
         split_threshold: 1,
         d_create: 1,
-        d_evict: 2,
         max_rank: 1,
         noise_batch_size: 1,
         noise_schedule: NoiseSchedule::Explicit(vec![0, 1_000_000]),

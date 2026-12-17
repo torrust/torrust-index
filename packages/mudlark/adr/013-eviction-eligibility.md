@@ -8,15 +8,13 @@
 
 **Updated:** 2026-12-06
 
-**Spec divergence:** The shipped graph still uses an eviction-depth gate. Terminal-only, floor-free maintenance is selected for the owning budget implementation and is not yet available.
+**Spec divergence:** Earlier scan sections retain the retired 1.x eviction-depth gate as history. Current maintenance selects non-root terminals by current V-Tree priority without an eviction-depth floor.
 
 **Amended by:** [ADR-M-027](027-observation-receiving-reframe.md) (flag
 rename: `is_geo_terminal` → `is_exposed` / `is_evictable`,
 `has_geo_terminal` → `has_evictable`)
 
-**API:** [§API M-5.2](../docs/api.md#manual-eviction)
-(`check_evictions`), [§API M-5.2](../docs/api.md#accessors)
-(size metrics)
+**API:** §API M-5.2 (`GraphOwner::maintain` and ready population readouts)
 
 **Surface:** 3 (Emulsion)
 

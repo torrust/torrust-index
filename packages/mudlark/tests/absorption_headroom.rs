@@ -7,28 +7,27 @@
 //! | --- | --- |
 //! | `eviction_at_the_value_limit_conserves_the_total` | absorption never counts the moved value twice |
 
+use torrust_mudlark::PolicyLimit;
 use torrust_mudlark::invariants::check_all_invariants;
-use torrust_mudlark::{Config, GvGraph};
+
+mod support;
 
 #[test]
 fn eviction_at_the_value_limit_conserves_the_total() {
-    let mut graph = GvGraph::<u8, u8, 8>::new(Config {
-        split_threshold: 1,
-        depth_create: 1,
-        depth_evict: 2,
-        budget: None,
-        alpha_relax: 0.5,
-        bounded_eviction: true,
-    });
+    let mut graph = support::checked_owner::<u8, u8, 8>(1, 1, None);
     for (coordinate, weight) in [(0, 2), (128, 2), (0, 6), (0, 1), (0, 18), (0, 226)] {
-        graph.observe(coordinate, weight);
+        graph.observe(coordinate, weight).expect("observation succeeds");
     }
-    assert_eq!(graph.total_sum(), u8::MAX);
-    let before = check_all_invariants(&graph);
+    assert_eq!(support::ready(&graph).total_sum(), u8::MAX);
+    let before = check_all_invariants(support::ready(&graph));
     assert!(before.violations.is_empty(), "{:?}", before.violations);
 
-    assert!(graph.check_evictions() > 0);
-    assert_eq!(graph.total_sum(), u8::MAX);
-    let report = check_all_invariants(&graph);
+    let removed = graph
+        .set_policy_limit(Some(PolicyLimit::new(1).expect("positive target")))
+        .expect("contraction succeeds")
+        .removed;
+    assert!(removed > 0);
+    assert_eq!(support::ready(&graph).total_sum(), u8::MAX);
+    let report = check_all_invariants(support::ready(&graph));
     assert!(report.violations.is_empty(), "{:?}", report.violations);
 }

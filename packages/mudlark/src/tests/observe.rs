@@ -87,23 +87,32 @@
 //! | [`observe_preserves_plateau_structure`] | plateau keys and depths unchanged by observation |
 
 use crate::GvGraph;
-use crate::testing::{GraphCreator, default_config};
+use crate::config::{AddressableCapacity, CheckedConfig, CreationDepth, NodeBudget, SplitThreshold};
+use crate::traits::{Accumulator, Coordinate};
 use crate::vnode::VKind;
 
-/// High-threshold config: prevents splitting so accumulation tests
-/// can focus on value propagation without structural changes.
-fn no_split_config() -> crate::graph::Config<u64> {
-    crate::graph::Config {
-        split_threshold: 100,
-        ..default_config()
-    }
+/// Construct a checked graph for structural observation fixtures.
+fn fresh<C: Coordinate, V: Accumulator, const N: u32>(threshold: V, depth: u32, hard: Option<u64>) -> GvGraph<C, V, N> {
+    let explicit = hard.map(|requested| {
+        NodeBudget::explicit(requested, AddressableCapacity::for_graph::<C, V>())
+            .expect("fixture hard limit is addressable")
+            .budget()
+    });
+    let checked = CheckedConfig::new(
+        SplitThreshold::new(threshold).expect("fixture threshold is positive"),
+        CreationDepth::new(depth),
+        explicit,
+        None,
+    )
+    .expect("fixture configuration is valid");
+    GvGraph::new_with_checked_limits(checked)
 }
 
 // ── Accumulation — single & additive ────────────────────────────
 
 #[test]
 fn observe_accumulates_own() {
-    let mut g: GvGraph<u64, u64, 4> = GvGraph::new(no_split_config());
+    let mut g: GvGraph<u64, u64, 4> = fresh(100, 3, None);
     g.observe(5u64, 7u64);
 
     let root = g.gnodes.get(g.g_root.index());
@@ -114,7 +123,7 @@ fn observe_accumulates_own() {
 
 #[test]
 fn observe_updates_v_entry_intensity() {
-    let mut g: GvGraph<u64, u64, 4> = GvGraph::new(no_split_config());
+    let mut g: GvGraph<u64, u64, 4> = fresh(100, 3, None);
     g.observe(5u64, 7u64);
 
     let entry_id = g.gnodes.get(g.g_root.index()).entry.unwrap();
@@ -125,7 +134,7 @@ fn observe_updates_v_entry_intensity() {
 
 #[test]
 fn observe_accumulates_additively() {
-    let mut g: GvGraph<u64, u64, 4> = GvGraph::new(no_split_config());
+    let mut g: GvGraph<u64, u64, 4> = fresh(100, 3, None);
     g.observe(5u64, 3u64);
     g.observe(5u64, 4u64);
 
@@ -140,7 +149,7 @@ fn observe_accumulates_additively() {
 
 #[test]
 fn observe_accumulates_distinct_coordinates() {
-    let mut g: GvGraph<u64, u64, 4> = GvGraph::new(no_split_config());
+    let mut g: GvGraph<u64, u64, 4> = fresh(100, 3, None);
     g.observe(3u64, 5u64);
     g.observe(10u64, 8u64);
 
@@ -157,7 +166,7 @@ fn observe_accumulates_distinct_coordinates() {
 
 #[test]
 fn observe_routes_after_split() {
-    let mut g: GvGraph<u64, u64, 4> = GvGraph::new(default_config());
+    let mut g: GvGraph<u64, u64, 4> = fresh(5, 3, None);
     // First observation triggers bootstrap split.
     g.observe(3u64, 10u64);
     // Second observation routes to the left child [0,8).
@@ -173,7 +182,7 @@ fn observe_routes_after_split() {
 
 #[test]
 fn observe_propagates_g_sums_correctly() {
-    let mut g: GvGraph<u64, u64, 4> = GvGraph::new(default_config());
+    let mut g: GvGraph<u64, u64, 4> = fresh(5, 3, None);
     g.observe(3u64, 10u64); // bootstrap split
     g.observe(3u64, 2u64); // goes to left child [0,8)
     g.observe(10u64, 3u64); // goes to right child [8,16)
@@ -199,7 +208,7 @@ fn observe_propagates_g_sums_correctly() {
 
 #[test]
 fn observe_no_split_below_threshold() {
-    let mut g: GvGraph<u64, u64, 4> = GvGraph::new(no_split_config());
+    let mut g: GvGraph<u64, u64, 4> = fresh(100, 3, None);
     g.observe(5u64, 3u64);
 
     // 3 < 100 → no split.
@@ -212,7 +221,7 @@ fn observe_no_split_below_threshold() {
 
 #[test]
 fn observe_triggers_bootstrap_split() {
-    let mut g: GvGraph<u64, u64, 4> = GvGraph::new(default_config());
+    let mut g: GvGraph<u64, u64, 4> = fresh(5, 3, None);
     // 10 > 5 threshold → bootstrap split
     g.observe(3u64, 10u64);
 
@@ -233,7 +242,7 @@ fn observe_triggers_bootstrap_split() {
 
 #[test]
 fn cascading_splits() {
-    let mut g: GvGraph<u64, u64, 4> = GvGraph::new(default_config());
+    let mut g: GvGraph<u64, u64, 4> = fresh(5, 3, None);
     // First split: root [0,16) → [0,8) + [8,16)
     g.observe(3u64, 10u64);
     assert_eq!(g.node_count(), 3);
@@ -257,7 +266,7 @@ fn cascading_splits() {
 
 #[test]
 fn v_entry_terminal_flag_flipped_after_split() {
-    let mut g: GvGraph<u64, u64, 4> = GvGraph::new(default_config());
+    let mut g: GvGraph<u64, u64, 4> = fresh(5, 3, None);
     g.observe(3u64, 10u64); // triggers bootstrap split
 
     // The root's V-entry should no longer be exposed (internal node).
@@ -296,7 +305,7 @@ fn v_entry_terminal_flag_flipped_after_split() {
 
 #[test]
 fn observe_violations_drained() {
-    let mut g: GvGraph<u64, u64, 4> = GvGraph::new(default_config());
+    let mut g: GvGraph<u64, u64, 4> = fresh(5, 3, None);
     // Multiple observations — violations queue should be empty
     // after each observe call returns.
     g.observe(3u64, 10u64);
@@ -312,17 +321,9 @@ fn observe_violations_drained() {
 
 #[test]
 fn observe_triggers_eviction_when_over_budget() {
-    // buffer=1, headroom=9, soft_limit=12-9=3.
-    // After bootstrap split → 3 nodes. Another split pushes
-    // past soft_limit, triggering eviction.
-    let cfg = crate::graph::Config {
-        depth_create: 2,
-        depth_evict: 3,
-        budget: Some(12),
-        bounded_eviction: false,
-        ..default_config()
-    };
-    let mut g: GvGraph<u64, u64, 4> = GvGraph::new(cfg);
+    // Hard ceiling 7 gives an operating target of 3 nodes.
+    // A second split crosses the target and current-terminal maintenance removes it.
+    let mut g: GvGraph<u64, u64, 4> = fresh(5, 2, Some(7));
     // Trigger bootstrap split: 3 nodes.
     g.observe(3u64, 10u64);
     assert_eq!(g.node_count(), 3);
@@ -330,25 +331,14 @@ fn observe_triggers_eviction_when_over_budget() {
     // Large observation on left child: triggers catalytic split.
     // Pipeline step 8 should evict back down.
     g.observe(1u64, 20u64);
-    // Hard budget guarantee (ADR-M-018): never exceeds budget.
-    assert!(
-        g.node_count() as usize <= 12,
-        "hard budget violated: node_count={}, budget=12",
-        g.node_count()
-    );
+    assert_eq!(g.node_count(), 3, "maintenance returns to the committed target");
     assert!(g.violations.is_empty(), "violations queue should be empty");
     crate::invariants::assert_invariants(&g);
 }
 
 #[test]
 fn observe_violations_empty_after_eviction() {
-    let cfg = crate::graph::Config {
-        depth_create: 2,
-        depth_evict: 3,
-        budget: Some(12),
-        ..default_config()
-    };
-    let mut g: GvGraph<u64, u64, 4> = GvGraph::new(cfg);
+    let mut g: GvGraph<u64, u64, 4> = fresh(5, 2, Some(12));
     // Build up some nodes.
     for i in 0..10u64 {
         g.observe(i % 16, 6u64);
@@ -360,14 +350,7 @@ fn observe_violations_empty_after_eviction() {
 
 #[test]
 fn observe_invariants_hold_after_eviction_cycle() {
-    let cfg = crate::graph::Config {
-        depth_create: 2,
-        depth_evict: 3,
-        budget: Some(12),
-        bounded_eviction: false,
-        ..default_config()
-    };
-    let mut g: GvGraph<u64, u64, 4> = GvGraph::new(cfg);
+    let mut g: GvGraph<u64, u64, 4> = fresh(5, 2, Some(12));
     // Many observations to trigger splits and evictions.
     for i in 0..50u64 {
         g.observe(i % 16, 3u64);
@@ -379,11 +362,10 @@ fn observe_invariants_hold_after_eviction_cycle() {
 
 #[test]
 fn observe_at_domain_boundary_zero() {
-    let g: GvGraph<u64, u64, 4> = GraphCreator::new(default_config())
-        .observe(0, 10) // triggers bootstrap split
-        .observe(0, 5) // routes to left child [0,8)
-        .check_every(1)
-        .build();
+    let mut g: GvGraph<u64, u64, 4> = fresh(5, 3, None);
+    g.observe(0, 10);
+    g.observe(0, 5);
+    crate::invariants::assert_invariants(&g);
 
     assert_eq!(g.total_sum(), 15);
     // Observation at coord 0 lands in the left child.
@@ -394,11 +376,10 @@ fn observe_at_domain_boundary_zero() {
 
 #[test]
 fn observe_at_domain_boundary_max() {
-    let g: GvGraph<u64, u64, 4> = GraphCreator::new(default_config())
-        .observe(15, 10) // triggers bootstrap split (domain max = 2^4 - 1)
-        .observe(15, 5) // routes to right child [8,16)
-        .check_every(1)
-        .build();
+    let mut g: GvGraph<u64, u64, 4> = fresh(5, 3, None);
+    g.observe(15, 10);
+    g.observe(15, 5);
+    crate::invariants::assert_invariants(&g);
 
     assert_eq!(g.total_sum(), 15);
     // Observation at coord 15 lands in the right child.
@@ -411,14 +392,7 @@ fn observe_at_domain_boundary_max() {
 
 #[test]
 fn observe_domain_refusal_is_value_free_until_legacy_adaptation() {
-    let mut g = GvGraph::<u8, f64, 8>::new(crate::Config {
-        split_threshold: 1.0,
-        depth_create: 1,
-        depth_evict: 2,
-        budget: None,
-        alpha_relax: 0.5,
-        bounded_eviction: true,
-    });
+    let mut g: GvGraph<u8, f64, 8> = fresh(1.0, 1, None);
     assert_eq!(
         g.with_test_mutation(|scope| scope.try_observe_inner(4, -1.0f64)),
         Err(crate::rebalance::RepairFailure::InvalidOwn)
@@ -438,7 +412,7 @@ fn observe_domain_refusal_is_value_free_until_legacy_adaptation() {
 
 #[test]
 fn observe_total_sum_matches_root_sum() {
-    let mut g: GvGraph<u64, u64, 4> = GvGraph::new(default_config());
+    let mut g: GvGraph<u64, u64, 4> = fresh(5, 3, None);
     g.observe(3u64, 10u64); // bootstrap split
     g.observe(3u64, 2u64);
     g.observe(10u64, 3u64);
@@ -452,14 +426,7 @@ fn observe_total_sum_matches_root_sum() {
 
 #[test]
 fn observe_refuses_unrepresentable_whole_total_before_write() {
-    let mut g = GvGraph::<u8, u8, 8>::new(crate::Config {
-        split_threshold: 1,
-        depth_create: 1,
-        depth_evict: 2,
-        budget: None,
-        alpha_relax: 0.5,
-        bounded_eviction: true,
-    });
+    let mut g: GvGraph<u8, u8, 8> = fresh(1, 1, None);
     g.observe(0, 100u8);
     g.observe(128, 100u8);
     assert_eq!(g.total_sum(), 200);
@@ -502,35 +469,27 @@ fn observe_refuses_unrepresentable_whole_total_before_write() {
 
 #[test]
 fn bulk_total_refusal_interrupts_after_committed_prefix() {
-    let mut g = GvGraph::<u8, u8, 8>::new(crate::Config {
-        split_threshold: 1,
-        depth_create: 1,
-        depth_evict: 2,
-        budget: None,
-        alpha_relax: 0.5,
-        bounded_eviction: true,
-    });
-    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        g.extend([(0, 100u8), (128, 100u8), (128, 60u8)]);
-    }));
-    let payload = refused.expect_err("later prospective-total refusal");
-    let message = payload
-        .downcast_ref::<String>()
-        .map(String::as_str)
-        .or_else(|| payload.downcast_ref::<&str>().copied());
-    assert_eq!(message, Some("observe(): prospective total is not representable"));
-    assert_eq!(g.commit_state, crate::graph::CommitState::Interrupted);
-
-    let refused_scope = crate::graph::MutationScope::try_new(&mut g).err();
-    assert_eq!(refused_scope, Some(crate::rebalance::RepairFailure::AlreadyDegraded));
-
-    let later_mutation = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| g.observe(0, 0u8)));
-    let payload = later_mutation.expect_err("interrupted graph refuses mutation");
-    let message = payload
-        .downcast_ref::<String>()
-        .map(String::as_str)
-        .or_else(|| payload.downcast_ref::<&str>().copied());
-    assert_eq!(message, Some("graph mutation refused: interrupted commit"));
+    let checked = crate::CheckedConfig::<u8, u8, 8>::new(
+        crate::SplitThreshold::new(1).unwrap(),
+        crate::CreationDepth::new(1),
+        None,
+        None,
+    )
+    .unwrap();
+    let mut owner = crate::GraphOwner::from_checked(checked);
+    let refused = owner.extend_observations([(0, 100u8), (128, 100u8), (128, 60u8)]);
+    assert_eq!(
+        refused,
+        Err(crate::OwnerMutationError::Interrupted(
+            crate::rebalance::RepairFailure::Validation {
+                operation: "observe()",
+                reason: "prospective total is not representable",
+            }
+        ))
+    );
+    assert!(owner.ready().is_none());
+    assert!(owner.degraded().is_some());
+    assert_eq!(owner.observe(0, 0u8), Err(crate::OwnerMutationError::AlreadyDegraded));
 }
 
 // ── Plateau unit tests (Step 2G) ────────────────────────────────
@@ -538,7 +497,7 @@ fn bulk_total_refusal_interrupts_after_committed_prefix() {
 #[test]
 #[cfg(feature = "dynamic-contour-tracking")]
 fn observe_updates_plateau_sum() {
-    let mut g: GvGraph<u64, u64, 4> = GvGraph::new(no_split_config());
+    let mut g: GvGraph<u64, u64, 4> = fresh(100, 3, None);
     g.observe(5u64, 7u64);
     crate::invariants::assert_invariants(&g);
 
@@ -554,7 +513,7 @@ fn observe_updates_plateau_sum() {
 #[test]
 #[cfg(feature = "dynamic-contour-tracking")]
 fn observe_preserves_plateau_structure() {
-    let mut g: GvGraph<u64, u64, 4> = GvGraph::new(no_split_config());
+    let mut g: GvGraph<u64, u64, 4> = fresh(100, 3, None);
     let keys_before: Vec<_> = g.plateaus().keys().copied().collect();
     g.observe(5u64, 7u64);
     let keys_after: Vec<_> = g.plateaus().keys().copied().collect();

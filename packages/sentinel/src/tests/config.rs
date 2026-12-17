@@ -17,9 +17,8 @@
 //! interval, both endpoints being degenerate. Sizes and capacities must be at
 //! least one, since a ceiling of zero leaves the sentinel nothing to work
 //! with. And a few fields are bound to each other rather than to constants:
-//! the CUSUM reference must be slower than the baseline it judges, eviction
-//! depth must sit strictly deeper than creation depth, and the node budget
-//! must exceed the headroom the gap between those depths implies.
+//! the CUSUM reference must be slower than the baseline it judges. The
+//! graph budget is a checked hard ceiling of at least three nodes.
 //!
 //! Validation collects every violation rather than stopping at the first, so
 //! a host repairs its configuration in one pass. Advice is kept separate from
@@ -55,15 +54,8 @@
 //! | [`accepts_analysis_depth_cutoff_zero`] | config | A depth cutoff of zero is admitted rather than refused, and it means something usable: only the V-Tree root remains eligible, which effectively turns adaptive selection off. Zero is a fault in a capacity but a legitimate setting for a depth gate, because a gate that admits nothing deep expresses a policy rather than an incoherence. |
 //! | [`rejects_split_threshold_zero`] | config | A split threshold of zero would let a cell subdivide before accumulating any intensity at all, so the graph would fragment on its first observation instead of on evidence of sustained traffic. The threshold must be strictly positive. |
 //! | [`rejects_d_create_zero`] | config | cites (´claim:config:a-capacity-of-zero-is-refused-because-it-leaves-the-sentinel-nothing-to-work-with´) |
-//! | [`rejects_d_evict_not_greater_than_d_create`] | config | Eviction depth must sit strictly deeper than creation depth, and an equal pair is refused just as an inverted one is. The gap between them is the buffer zone — entries too deep to create children but not yet deep enough to be evicted — so collapsing it would leave a cell eligible for eviction the moment it stopped being eligible to grow. |
-//! | [`accepts_d_evict_one_above_d_create`] | config | cites (´claim:config:the-eviction-depth-must-sit-strictly-deeper-than-the-creation-depth-so-a-buffer-zone-exists´) |
-//! | [`rejects_budget_zero`] | config | cites (´claim:config:a-capacity-of-zero-is-refused-because-it-leaves-the-sentinel-nothing-to-work-with´) |
-//! | [`rejects_budget_below_headroom`] | config | The node budget must exceed what the depth gates themselves imply: a buffer zone of a given width can hold a number of nodes growing as a power of three, and a budget merely equal to that leaves the graph no room to manoeuvre inside its own gates. Equality is refused, not merely shortfall. |
-//! | [`accepts_budget_just_above_headroom`] | config | cites (´claim:config:the-node-budget-must-exceed-the-headroom-the-depth-gates-imply-and-equalling-it-is-not-enough´) |
-//! | [`rejects_depth_buffer_whose_headroom_cannot_be_represented`] | config | Past a certain width the headroom the depth gates imply stops being a number the machine can hold, and the depth pair is refused on its own terms rather than measured against a figure that wrapped. The requirement grows as a power of three, so a buffer in the forties already exceeds the addressable range; computing it and comparing anyway would either abort the validation that promised to return its faults, or silently compare the budget against a small wrapped remainder and admit a configuration that cannot hold. The refusal names the two depths, since they are what the host must change. |
-//! | [`reports_a_shortfall_at_the_widest_representable_depth_buffer`] | config | cites (´claim:config:a-depth-buffer-whose-headroom-cannot-be-represented-is-refused-on-its-own-terms´) |
-//! | [`refuses_a_depth_pair_whose_headroom_exponent_cannot_be_represented`] | config | cites (´claim:config:a-depth-buffer-whose-headroom-cannot-be-represented-is-refused-on-its-own-terms´) |
-//! | [`accepts_the_widest_representable_depth_pair_a_budget_can_clear`] | config | cites (´claim:config:a-depth-buffer-whose-headroom-cannot-be-represented-is-refused-on-its-own-terms´) |
+//! | [`rejects_budget_zero`] | config | A zero hard ceiling is refused. |
+//! | [`rejects_budget_below_three`] | config | A hard ceiling below the checked graph minimum is refused. |
 //! | [`rejects_nan_in_every_floating_point_field`] | config | Every floating-point field refuses a non-number, because the ordered comparisons that police the other values cannot see one. A comparison against a non-number is false whichever way it is written, so a bound expressed as a pair of comparisons admits it silently — and the value then spreads, since every product and sum it enters returns a non-number too. A forgetting factor admitted this way reaches the baseline arithmetic and leaves every score afterwards unusable, with nothing in the report to say which field was responsible. The guard therefore sits ahead of the bound rather than inside it. |
 //! | [`accepts_infinite_clip_width_and_refuses_infinite_rates`] | config | An infinite value is admitted where the interval is one-sided, because there it names a real limit rather than the absence of one. An infinite clip width is the unclipped configuration — the control arm the package's own clipping study runs against — and it compares correctly against every bound it is checked with, which is precisely what a non-number does not do. The fields whose intervals are two-sided still refuse it, and they refuse it through the bound they already carry rather than through a separate guard. |
 //! | [`rejects_noise_batch_size_zero_when_enabled`] | config | A noise batch of no samples is a fault only when the schedule actually asks for rounds: with an active schedule the warm-up would run rounds that feed the tracker nothing. The check is conditional on the schedule rather than absolute, because zero samples per round is coherent when there are no rounds to run. |
@@ -168,7 +160,6 @@ fn default_config_field_values() {
     // G-V Graph.
     assert_eq!(cfg.split_threshold, 100);
     assert_eq!(cfg.d_create, 3);
-    assert_eq!(cfg.d_evict, 6);
     assert_eq!(cfg.budget, 100_000);
 
     // Noise injection.
@@ -621,61 +612,6 @@ fn rejects_d_create_zero() {
     assert!(cfg.validate().is_err());
 }
 
-/// Eviction depth must sit strictly deeper than creation depth, and an equal
-/// pair is refused just as an inverted one is. The gap between them is the
-/// buffer zone — entries too deep to create children but not yet deep enough to
-/// be evicted — so collapsing it would leave a cell eligible for eviction the
-/// moment it stopped being eligible to grow.
-///
-/// ´claim:config:the-eviction-depth-must-sit-strictly-deeper-than-the-creation-depth-so-a-buffer-zone-exists´
-/// ´test:crate:rejects-d-evict-not-greater-than-d-create´
-#[test]
-fn rejects_d_evict_not_greater_than_d_create() {
-    // Equal.
-    let cfg = SentinelConfig::<u64> {
-        d_create: 3,
-        d_evict: 3,
-        ..SentinelConfig::<u64>::default()
-    };
-    let err = cfg.validate().unwrap_err();
-    assert!(
-        err.0
-            .contains(&ConfigError::DEvictNotGreaterThanDCreate { d_create: 3, d_evict: 3 })
-    );
-
-    // Less.
-    let cfg = SentinelConfig::<u64> {
-        d_create: 5,
-        d_evict: 3,
-        ..SentinelConfig::<u64>::default()
-    };
-    let err = cfg.validate().unwrap_err();
-    assert!(
-        err.0
-            .contains(&ConfigError::DEvictNotGreaterThanDCreate { d_create: 5, d_evict: 3 })
-    );
-}
-
-/// The narrowest possible buffer, a single level, satisfies the ordering. What
-/// such a configuration still owes is headroom: a narrow buffer lowers the node
-/// count the budget must exceed, and here the budget is set just above that
-/// lowered requirement.
-///
-/// (´claim:config:the-eviction-depth-must-sit-strictly-deeper-than-the-creation-depth-so-a-buffer-zone-exists´)
-/// ´test:crate:accepts-d-evict-one-above-d-create´
-#[test]
-fn accepts_d_evict_one_above_d_create() {
-    // d_evict = d_create + 1 is valid, but budget must satisfy headroom.
-    // buffer = 1, headroom = 3^2 = 9.
-    let cfg = SentinelConfig::<u64> {
-        d_create: 3,
-        d_evict: 4,
-        budget: 10, // > 9
-        ..SentinelConfig::<u64>::default()
-    };
-    cfg.validate().unwrap();
-}
-
 /// A node budget of zero admits no live nodes at all. The sentinel always
 /// operates in budgeted mode, so its ceiling cannot be read as the absence of
 /// one.
@@ -691,151 +627,17 @@ fn rejects_budget_zero() {
     assert!(cfg.validate().is_err());
 }
 
-/// The node budget must exceed what the depth gates themselves imply: a buffer
-/// zone of a given width can hold a number of nodes growing as a power of
-/// three, and a budget merely equal to that leaves the graph no room to
-/// manoeuvre inside its own gates. Equality is refused, not merely
-/// shortfall.
-///
-/// ´claim:config:the-node-budget-must-exceed-the-headroom-the-depth-gates-imply-and-equalling-it-is-not-enough´
-/// ´test:crate:rejects-budget-below-headroom´
+/// A hard ceiling below three cannot hold the root and a split pair.
 #[test]
-fn rejects_budget_below_headroom() {
-    // With d_create=3, d_evict=6, buffer=3, headroom=3^4=81.
-    // Budget must be > 81.
+fn rejects_budget_below_three() {
     let cfg = SentinelConfig::<u64> {
-        d_create: 3,
-        d_evict: 6,
-        budget: 81,
+        budget: 2,
         ..SentinelConfig::<u64>::default()
     };
-    let err = cfg.validate().unwrap_err();
-    assert!(err.0.iter().any(|e| matches!(e, ConfigError::BudgetTooSmall { .. })));
-}
-
-/// A single node above the requirement is enough, which pins the comparison as
-/// strict rather than as a demand for margin. The headroom rule states the
-/// minimum the gates force, and the host is free to sit immediately above
-/// it.
-///
-/// (´claim:config:the-node-budget-must-exceed-the-headroom-the-depth-gates-imply-and-equalling-it-is-not-enough´)
-/// ´test:crate:accepts-budget-just-above-headroom´
-#[test]
-fn accepts_budget_just_above_headroom() {
-    let cfg = SentinelConfig::<u64> {
-        d_create: 3,
-        d_evict: 6,
-        budget: 82,
-        ..SentinelConfig::<u64>::default()
-    };
-    cfg.validate().unwrap();
-}
-
-/// Past a certain width the headroom the depth gates imply stops being a
-/// number the machine can hold, and the depth pair is refused on its own terms
-/// rather than measured against a figure that wrapped. The requirement grows as
-/// a power of three, so a buffer in the forties already exceeds the addressable
-/// range; computing it and comparing anyway would either abort the validation
-/// that promised to return its faults, or silently compare the budget against a
-/// small wrapped remainder and admit a configuration that cannot hold. The
-/// refusal names the two depths, since they are what the host must change.
-///
-/// ´claim:config:a-depth-buffer-whose-headroom-cannot-be-represented-is-refused-on-its-own-terms´
-/// ´test:crate:rejects-depth-buffer-whose-headroom-cannot-be-represented´
-#[test]
-fn rejects_depth_buffer_whose_headroom_cannot_be_represented() {
-    let cfg = SentinelConfig::<u64> {
-        d_create: 1,
-        d_evict: 41,
-        budget: 1_000_000,
-        ..SentinelConfig::<u64>::default()
-    };
-    let err = cfg.validate().unwrap_err();
-    assert!(err.0.contains(&ConfigError::DepthBufferTooLarge {
-        d_create: 1,
-        d_evict: 41
-    }));
-    assert!(
-        !err.0.iter().any(|e| matches!(e, ConfigError::BudgetTooSmall { .. })),
-        "an unrepresentable requirement is not reported as a budget shortfall"
+    assert_eq!(
+        cfg.validate().unwrap_err().0,
+        vec![ConfigError::BudgetBelowThree { budget: 2 }]
     );
-}
-
-/// The widest buffer whose headroom still fits is validated the ordinary way,
-/// which fixes the boundary between the two refusals rather than leaving it to
-/// be inferred. At this width the requirement is a real number, so a budget
-/// below it comes back as a shortfall naming the figure it fell short of.
-///
-/// (´claim:config:a-depth-buffer-whose-headroom-cannot-be-represented-is-refused-on-its-own-terms´)
-/// ´test:crate:reports-a-shortfall-at-the-widest-representable-depth-buffer´
-#[test]
-fn reports_a_shortfall_at_the_widest_representable_depth_buffer() {
-    let cfg = SentinelConfig::<u64> {
-        d_create: 1,
-        d_evict: 40,
-        budget: 1_000_000,
-        ..SentinelConfig::<u64>::default()
-    };
-    let err = cfg.validate().unwrap_err();
-    assert!(err.0.iter().any(|e| matches!(e, ConfigError::BudgetTooSmall { .. })));
-    assert!(!err.0.iter().any(|e| matches!(e, ConfigError::DepthBufferTooLarge { .. })));
-}
-
-/// The requirement is refused as unrepresentable when any step of it is,
-/// including the step before the power. The exponent is one past the buffer,
-/// and the buffer is a difference of two depths, so a creation depth of zero
-/// against the widest eviction depth makes the exponent itself the step that
-/// cannot be held: computing it in unchecked form aborts the validation where
-/// arithmetic is checked, and wraps the exponent to zero where it is not —
-/// which would measure the budget against a requirement of one and admit a pair
-/// no budget can serve. A configuration already faulty for another reason is
-/// where this arises, and it is exactly where validation must still return
-/// faults rather than abort, so the zero creation depth comes back beside the
-/// refusal in the same pass.
-///
-/// (´claim:config:a-depth-buffer-whose-headroom-cannot-be-represented-is-refused-on-its-own-terms´)
-/// ´test:crate:refuses-a-depth-pair-whose-headroom-exponent-cannot-be-represented´
-#[test]
-fn refuses_a_depth_pair_whose_headroom_exponent_cannot_be_represented() {
-    let cfg = SentinelConfig::<u64> {
-        d_create: 0,
-        d_evict: u32::MAX,
-        budget: 1_000_000,
-        ..SentinelConfig::<u64>::default()
-    };
-    let err = cfg.validate().unwrap_err();
-    assert!(err.0.contains(&ConfigError::DepthBufferTooLarge {
-        d_create: 0,
-        d_evict: u32::MAX
-    }));
-    assert!(
-        err.0.contains(&ConfigError::DCreateZero),
-        "the fault that made the pair invalid is reported alongside, not lost to an abort"
-    );
-    assert!(
-        !err.0.iter().any(|e| matches!(e, ConfigError::BudgetTooSmall { .. })),
-        "a requirement no step of which could be computed is not reported as a budget shortfall"
-    );
-}
-
-/// The widest pair whose requirement can be computed is accepted when the
-/// budget clears it, which fixes the boundary from the accepting side: the
-/// refusals above say which pairs have no representable requirement, and this
-/// says the pair one step inside that edge is served by a budget the machine
-/// can hold. The particular depths are fixed by address arithmetic sixty-four
-/// bits wide, as are those of the shortfall at the same buffer.
-///
-/// (´claim:config:a-depth-buffer-whose-headroom-cannot-be-represented-is-refused-on-its-own-terms´)
-/// ´test:crate:accepts-the-widest-representable-depth-pair-a-budget-can-clear´
-#[test]
-fn accepts_the_widest_representable_depth_pair_a_budget_can_clear() {
-    let cfg = SentinelConfig::<u64> {
-        d_create: 1,
-        d_evict: 40,
-        budget: usize::MAX,
-        ..SentinelConfig::<u64>::default()
-    };
-    cfg.validate().unwrap();
 }
 
 // ── Per-field validation: non-numbers and infinities ────────

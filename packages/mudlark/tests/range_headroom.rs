@@ -7,22 +7,15 @@
 //! | --- | --- |
 //! | `partial_range_sum_stays_within_stored_total` | rounded overlap cannot exceed the represented nonnegative value |
 
-use torrust_mudlark::{Config, GvGraph};
+mod support;
 
 #[test]
 fn partial_range_sum_stays_within_stored_total() {
-    let mut graph = GvGraph::<u64, u64, 63>::new(Config {
-        split_threshold: 1,
-        depth_create: 3,
-        depth_evict: 6,
-        budget: None,
-        alpha_relax: 0.5,
-        bounded_eviction: true,
-    });
-    graph.observe(0, u64::MAX - 2);
-    graph.observe(0, 2u64);
-    assert_eq!(graph.total_sum(), u64::MAX);
+    let mut graph = support::checked_owner::<u64, u64, 63>(1, 3, None);
+    graph.observe(0, u64::MAX - 2).expect("observation succeeds");
+    graph.observe(0, 2u64).expect("observation succeeds");
+    assert_eq!(support::ready(&graph).total_sum(), u64::MAX);
 
-    let partial = graph.range_sum(0..(1u64 << 63) - 1);
-    assert!(partial <= graph.total_sum());
+    let partial = support::ready(&graph).range_sum(0..(1u64 << 63) - 1);
+    assert!(partial <= support::ready(&graph).total_sum());
 }

@@ -79,31 +79,16 @@ mod support;
 
 use torrust_mudlark::invariants::assert_invariants;
 use torrust_mudlark::testing::{
-    Plan, default_config, evictable_config, f64_default_config, low_threshold_config, plan_evictable, plan_range_tree,
+    Plan, default_config, f64_default_config, low_threshold_config, no_split_config, plan_evictable, plan_range_tree,
     range_tree_config, run, run_checked,
 };
-use torrust_mudlark::{Config, GvGraph};
-
-// ── Helpers ─────────────────────────────────────────────────────
-
-/// High-threshold u64 config that avoids triggering splits.
-const fn no_split_config() -> Config<u64> {
-    Config {
-        split_threshold: 100,
-        depth_create: 3,
-        depth_evict: 6,
-        budget: None,
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    }
-}
 
 // ── Empty / single-node graph ───────────────────────────────────
 
 #[test]
 fn get_single_node_returns_root() {
-    let g: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
-    let cell = g.get(0u64);
+    let g = support::checked_owner::<u64, u64, 8>(5, 3, None);
+    let cell = support::ready(&g).get(0u64);
     assert_eq!(cell.start, 0);
     assert_eq!(cell.end, torrust_mudlark::Endpoint::Value(256)); // 2^8
     assert_eq!(cell.intensity, 0);
@@ -112,10 +97,10 @@ fn get_single_node_returns_root() {
 
 #[test]
 fn get_single_node_any_coord() {
-    let g: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
+    let g = support::checked_owner::<u64, u64, 8>(5, 3, None);
     // Any coordinate in the domain should return the root cell.
     for &c in &[0u64, 42, 128, 255] {
-        let cell = g.get(c);
+        let cell = support::ready(&g).get(c);
         assert_eq!(cell.start, 0);
         assert_eq!(cell.end, torrust_mudlark::Endpoint::Value(256));
         assert_eq!(cell.intensity, 0);
@@ -226,15 +211,15 @@ fn get_domain_boundary_max_minus_one() {
 
 #[test]
 fn get_out_of_domain_high_clamps() {
-    let plan = Plan::new().observe(250u64, 10u64);
-    let mut g = run::<u64, u64, 8>(default_config(), &plan);
-    g.observe(250u64, 0u64); // no-op observe just to ensure graph is populated
-    assert_invariants(&g);
+    let mut g = support::checked_owner::<u64, u64, 8>(5, 3, None);
+    g.observe(250u64, 10u64).expect("observation succeeds");
+    g.observe(250u64, 0u64).expect("zero observation succeeds");
+    assert_invariants(support::ready(&g));
     // 256 is out of domain [0, 256). Should clamp and return a valid cell.
-    let cell = g.get(256u64);
+    let cell = support::ready(&g).get(256u64);
     assert!(torrust_mudlark::Endpoint::Value(cell.start) < cell.end);
     // Should be same as getting the rightmost valid coordinate.
-    let cell_max = g.get(255u64);
+    let cell_max = support::ready(&g).get(255u64);
     assert_eq!(cell.start, cell_max.start);
     assert_eq!(cell.end, cell_max.end);
 }
@@ -269,8 +254,8 @@ fn get_out_of_domain_high_clamps_f64() {
 #[test]
 #[should_panic(expected = "get(): coordinate is NaN")]
 fn get_nan_panics() {
-    let g: GvGraph<f64, f64, 4> = GvGraph::new(f64_default_config());
-    let _cell = g.get(f64::NAN);
+    let g = support::checked_owner::<f64, f64, 4>(5.0, 3, None);
+    let _cell = support::ready(&g).get(f64::NAN);
 }
 
 // ── Consistency with other queries ──────────────────────────────
@@ -339,18 +324,21 @@ fn get_cell_interval_is_dyadic() {
 
 #[test]
 fn get_after_eviction() {
-    let mut g = run::<u64, u64, 8>(evictable_config(), &plan_evictable());
+    let mut g = support::checked_owner::<u64, u64, 8>(5, 3, Some(3));
+    for &(coord, delta) in &plan_evictable().observations {
+        g.observe(coord, delta).expect("observation succeeds");
+    }
     // Record a coordinate that routes to a deep terminal.
     let deep_coord = 32u64;
-    g.observe(deep_coord, 1u64);
-    assert_invariants(&g);
+    g.observe(deep_coord, 1u64).expect("observation succeeds");
+    assert_invariants(support::ready(&g));
 
     // Evict — the deep terminal may be absorbed into its parent.
-    let _evicted = g.check_evictions();
-    assert_invariants(&g);
+    assert!(g.ready_diagnostics().expect("ready diagnostics").structural.evictions > 0);
+    assert_invariants(support::ready(&g));
 
     // get() should still work and return a valid cell.
-    let cell = g.get(deep_coord);
+    let cell = support::ready(&g).get(deep_coord);
     assert!(cell.end.contains_from(cell.start, deep_coord));
 }
 
@@ -358,15 +346,8 @@ fn get_after_eviction() {
 
 #[test]
 fn get_u32_coordinates() {
-    let g: GvGraph<u32, u64, 8> = GvGraph::new(Config {
-        split_threshold: 5,
-        depth_create: 3,
-        depth_evict: 6,
-        budget: None,
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    });
-    let cell = g.get(42u32);
+    let g = support::checked_owner::<u32, u64, 8>(5, 3, None);
+    let cell = support::ready(&g).get(42u32);
     assert!(cell.end.contains_from(cell.start, 42));
     assert_eq!(cell.depth, 0);
 }

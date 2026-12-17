@@ -262,19 +262,12 @@ use super::{
 /// value type:
 ///
 /// ```
-/// # use torrust_mudlark::{Config, GvGraph};
-/// # let cfg = Config {
-/// #     split_threshold: 5u64,
-/// #     depth_create: 3,
-/// #     depth_evict: 6,
-/// #     budget: None,
-/// #     alpha_relax: 0.75,
-/// #     bounded_eviction: true,
-/// # };
+/// # use torrust_mudlark::{CheckedConfig, CreationDepth, GraphOwner, SplitThreshold};
+/// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
 /// // u64 implements all Accumulator sub-traits.
-/// let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-/// g.observe(42, 10u64);
-/// assert_eq!(g.total_sum(), 10);
+/// let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+/// g.observe(42, 10u64).unwrap();
+/// assert_eq!(g.ready().unwrap().total_sum(), 10);
 /// ```
 ///
 /// # References

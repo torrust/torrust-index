@@ -8,18 +8,16 @@
 
 **Updated:** 2026-12-06
 
-**Spec divergence:** The shipped graph still exposes `check_evictions` and a bounded-eviction mode. Required maintenance and policy-limit setting are selected targets.
+**Spec divergence:** The scan design and bounded mode below describe the retired 1.x route. Current 2.0 maintenance and policy-limit contraction select one current terminal at a time and complete repair before readiness.
 
-**API:** [§API M-5.2](../docs/api.md#manual-eviction)
-(`check_evictions`), [§API M-5.1](../docs/api.md#51-configv)
-(`bounded_eviction`)
+**API:** §API M-5.2 (`GraphOwner::maintain`, `GraphOwner::set_policy_limit`)
 
 **Surface:** 3 (Emulsion)
 
 ## Context
 
-The current-code eviction subsystem identifies entries that have sunk past the
-depth threshold `D_evict` and are backed by terminal G-nodes
+The earlier eviction subsystem identified entries that had sunk past the
+depth threshold `D_evict` and were backed by terminal G-nodes
 ([ADR-M-013](013-eviction-eligibility.md)) and removes them via
 absorption ([ADR-M-014](014-value-absorption.md)). Five interrelated
 design choices were analyzed together:

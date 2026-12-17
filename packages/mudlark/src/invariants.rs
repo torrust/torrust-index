@@ -11,6 +11,7 @@
 
 use std::io::Write;
 
+use crate::config::{BindingSource, LimitSource, NodeBudget, PolicyLimit};
 use crate::gnode::GState;
 use crate::graph::GvGraph;
 #[cfg(feature = "dynamic-contour-tracking")]
@@ -550,7 +551,6 @@ fn check_invariants<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     check_v_root_consistency(graph, &mut errors);
     check_node_count_consistency(graph, &mut errors);
     check_terminal_count_consistency(graph, &mut errors);
-    check_depth_gate_invariants(graph, &mut errors);
     check_hard_budget(graph, &mut errors);
     #[cfg(feature = "dynamic-contour-tracking")]
     {
@@ -1093,68 +1093,64 @@ fn check_hard_budget<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
     graph: &GvGraph<C, V, N>,
     errors: &mut Vec<String>,
 ) {
-    #[cfg(test)]
-    if let Some(limits) = &graph.committed_limits {
-        if let Some(hard) = limits.effective() {
-            let occupied = graph.gnodes().iter_occupied().count();
-            if occupied > hard.ceiling() as usize {
-                errors.push(format!(
-                    "Hard budget violated (ADR-M-018): occupied nodes ({occupied}) > ceiling ({})",
-                    hard.ceiling()
-                ));
-            }
-        }
-        return;
-    }
-    if let Some(budget) = graph.config().budget
-        && graph.node_count() as usize > budget
+    let limits = &graph.committed_limits;
+    let occupied = graph.gnodes().iter_occupied().count();
+    if let Some(hard) = limits.effective()
+        && occupied > hard.ceiling() as usize
     {
         errors.push(format!(
-            "Hard budget violated (ADR-M-018): node_count ({}) > budget ({})",
-            graph.node_count(),
-            budget
+            "Hard budget violated (ADR-M-018): occupied nodes ({occupied}) > ceiling ({})",
+            hard.ceiling()
         ));
     }
-}
-
-// ── D-I3: Depth gate invariants (Phase 3, ADR-M-017) ─────────────────
-
-fn check_depth_gate_invariants<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
-    graph: &GvGraph<C, V, N>,
-    errors: &mut Vec<String>,
-) {
-    #[cfg(test)]
-    if graph.committed_limits.is_some() {
-        return;
+    let explicit = limits.explicit().map(NodeBudget::ceiling);
+    let policy = limits.policy().map(PolicyLimit::value);
+    let derived = policy.and_then(|value| value.checked_mul(2)?.checked_add(1));
+    if explicit.is_none() && policy.is_some() && derived.is_none() {
+        errors.push("Committed limit relation: derived ceiling is not representable".to_owned());
     }
-    let d_create = graph.depth_create();
-    let d_evict = graph.depth_evict();
-    let buffer = graph.depth_buffer();
-
-    // D-I3: D_create < D_evict (strict ordering).
-    if d_create >= d_evict {
+    let expected_hard = explicit.or(derived);
+    if limits.effective().map(NodeBudget::ceiling) != expected_hard {
+        errors.push("Committed limit relation: effective ceiling differs from inputs".to_owned());
+    }
+    let expected_source = if explicit.is_some() {
+        LimitSource::Explicit
+    } else if policy.is_some() {
+        LimitSource::DerivedFromPolicy
+    } else {
+        LimitSource::None
+    };
+    if limits.source() != expected_source {
+        errors.push("Committed limit relation: ceiling source differs from inputs".to_owned());
+    }
+    let hard_target = expected_hard
+        .and_then(|hard| hard.checked_sub(1))
+        .map(|less_one| less_one / 2);
+    if expected_hard.is_some() && hard_target.is_none() {
+        errors.push("Committed limit relation: hard ceiling has no operating target".to_owned());
+    }
+    let expected_target = hard_target.map(|bound| policy.map_or(bound, |value| value.min(bound)));
+    if limits.soft_target() != expected_target {
+        errors.push("Committed limit relation: operating target differs from inputs".to_owned());
+    }
+    let expected_binding = match (hard_target, policy) {
+        (Some(bound), Some(value)) if value < bound => BindingSource::Policy,
+        (Some(bound), Some(value)) if value == bound => BindingSource::Both,
+        (Some(_), _) => BindingSource::HardRelation,
+        (None, _) => BindingSource::None,
+    };
+    if limits.binding() != expected_binding {
+        errors.push("Committed limit relation: binding source differs from inputs".to_owned());
+    }
+    if graph.commit_state == crate::graph::CommitState::Ready
+        && let Some(target) = limits.soft_target()
+        && occupied > target as usize
+    {
         errors.push(format!(
-            "D-I3: live_depth_create ({d_create}) must be < live_depth_evict ({d_evict})"
+            "Ready operating target violated: occupied nodes ({occupied}) > target ({target})"
         ));
     }
-
-    // Floor: D_evict >= buffer + 1.
-    if d_evict < buffer + 1 {
-        errors.push(format!(
-            "D-I3 floor: live_depth_evict ({d_evict}) < depth_buffer ({buffer}) + 1"
-        ));
-    }
-
-    // Buffer consistency: D_create == D_evict - buffer.
-    // Only check if floor holds (avoids underflow).
-    if d_evict >= buffer && d_create != d_evict - buffer {
-        errors.push(format!(
-            "D-I3 buffer: live_depth_create ({d_create}) != live_depth_evict ({d_evict}) - depth_buffer ({buffer})"
-        ));
-    }
-}
-
-// ══════════════════════════════════════════════════════════════════════
+} // ══════════════════════════════════════════════════════════════════════
 // Plateau invariant checks (ADR-M-026, Step 2F)
 // ══════════════════════════════════════════════════════════════════════
 

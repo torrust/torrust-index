@@ -49,7 +49,6 @@
 //! |------|-------|
 //! | [`catalytic_split_after_bootstrap`] | second split records two more child creations |
 //! | [`catalytic_split_is_violation_free`] | no max-uncle violations |
-//! | [`depth_gate_rejects_deep_split`] | `D_create` gate rejects too-deep entries |
 //! | [`preprocessing_contraction_before_catalytic_split`] | 3-node contraction before split |
 //!
 //! ## High-level (via `observe()`)
@@ -68,11 +67,9 @@
 //! | [`catalytic_split_creates_boundary`] | >1 plateau after catalytic splits |
 
 use crate::GvGraph;
-use crate::graph::Config;
 use crate::handle::VSlotPointer;
 use crate::rebalance::is_violated;
 use crate::split::attempt_split;
-use crate::testing::{GraphCreator, Plan, default_config, run};
 use crate::tests::init_tracing;
 use crate::vnode::VKind;
 
@@ -80,7 +77,7 @@ use crate::vnode::VKind;
 
 #[test]
 fn no_split_when_not_terminal() {
-    let mut graph: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
+    let mut graph: GvGraph<u64, u64, 8> = crate::tests::checked_fixture(5, 3, None);
     // Manually give the root enough intensity to split.
     let root = graph.g_root();
     graph.gnodes.get_mut(root.index()).set_own_value(10);
@@ -91,7 +88,7 @@ fn no_split_when_not_terminal() {
     graph.with_test_mutation(|scope| {
         attempt_split(scope, root.slot());
         assert_eq!(scope.violations, []);
-        scope.complete();
+        scope.complete_borrowed();
     });
     assert_eq!(graph.node_count(), 3);
 
@@ -100,7 +97,7 @@ fn no_split_when_not_terminal() {
     graph.with_test_mutation(|scope| {
         attempt_split(scope, root.slot());
         assert_eq!(scope.violations, []);
-        scope.complete();
+        scope.complete_borrowed();
     });
     assert_eq!(graph.node_count(), count_before);
     crate::invariants::assert_invariants(&graph);
@@ -108,7 +105,7 @@ fn no_split_when_not_terminal() {
 
 #[test]
 fn no_split_when_below_threshold() {
-    let mut graph: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
+    let mut graph: GvGraph<u64, u64, 8> = crate::tests::checked_fixture(5, 3, None);
     let root = graph.g_root();
     graph.gnodes.get_mut(root.index()).set_own_value(3);
     graph.gnodes.get_mut(root.index()).set_sum_center_for_test(3);
@@ -120,7 +117,7 @@ fn no_split_when_below_threshold() {
     graph.with_test_mutation(|scope| {
         attempt_split(scope, root.slot());
         assert_eq!(scope.violations, []);
-        scope.complete();
+        scope.complete_borrowed();
     });
     // sum=3 < θ=5, no split.
     assert_eq!(graph.node_count(), 1);
@@ -130,7 +127,7 @@ fn no_split_when_below_threshold() {
 #[test]
 fn no_split_when_at_exact_threshold() {
     // Guard 3 uses strict `>`, so sum == θ must NOT split.
-    let mut graph: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
+    let mut graph: GvGraph<u64, u64, 8> = crate::tests::checked_fixture(5, 3, None);
     let root = graph.g_root();
     graph.gnodes.get_mut(root.index()).set_own_value(5);
     graph.gnodes.get_mut(root.index()).set_sum_center_for_test(5);
@@ -141,7 +138,7 @@ fn no_split_when_at_exact_threshold() {
     graph.with_test_mutation(|scope| {
         attempt_split(scope, root.slot());
         assert_eq!(scope.violations, []);
-        scope.complete();
+        scope.complete_borrowed();
     });
     // sum=5 == θ=5, guard uses `>` so no split.
     assert_eq!(graph.node_count(), 1);
@@ -151,7 +148,7 @@ fn no_split_when_at_exact_threshold() {
 #[test]
 fn no_split_when_width_1() {
     // N=3, domain [0,8). Create a graph, manually shrink a node to width 1.
-    let mut graph: GvGraph<u64, u64, 3> = GvGraph::new(default_config());
+    let mut graph: GvGraph<u64, u64, 3> = crate::tests::checked_fixture(5, 3, None);
     let root = graph.g_root();
     // Manually set range to [3,4) — width 1, can't split.
     let g = graph.gnodes.get_mut(root.index());
@@ -164,7 +161,7 @@ fn no_split_when_width_1() {
     graph.with_test_mutation(|scope| {
         attempt_split(scope, root.slot());
         assert_eq!(scope.violations, []);
-        scope.complete();
+        scope.complete_borrowed();
     });
     assert_eq!(graph.node_count(), 1);
     // Note: full invariant check skipped — the manual interval
@@ -175,7 +172,7 @@ fn no_split_when_width_1() {
 #[test]
 fn no_split_when_entry_is_none() {
     // Guard 4: if g.entry is None, attempt_split returns early.
-    let mut graph: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
+    let mut graph: GvGraph<u64, u64, 8> = crate::tests::checked_fixture(5, 3, None);
     let root = graph.g_root();
     // Remove the entry link.
     graph.gnodes.get_mut(root.index()).entry = None;
@@ -184,7 +181,7 @@ fn no_split_when_entry_is_none() {
     graph.with_test_mutation(|scope| {
         attempt_split(scope, root.slot());
         assert_eq!(scope.violations, []);
-        scope.complete();
+        scope.complete_borrowed();
     });
     assert_eq!(graph.node_count(), 1);
 }
@@ -193,7 +190,7 @@ fn no_split_when_entry_is_none() {
 
 #[test]
 fn bootstrap_split_creates_correct_structure() {
-    let mut graph: GvGraph<u64, u64, 3> = GvGraph::new(default_config());
+    let mut graph: GvGraph<u64, u64, 3> = crate::tests::checked_fixture(5, 3, None);
     let root = graph.g_root();
 
     // Set root intensity above θ.
@@ -206,7 +203,7 @@ fn bootstrap_split_creates_correct_structure() {
         attempt_split(scope, root.slot());
 
         assert_eq!(scope.violations, []);
-        scope.complete();
+        scope.complete_borrowed();
     });
 
     // G-Tree: root + 2 children = 3 nodes, with one event per child.
@@ -263,7 +260,7 @@ fn bootstrap_split_creates_correct_structure() {
 #[test]
 fn catalytic_split_after_bootstrap() {
     let _t = init_tracing();
-    let mut graph: GvGraph<u64, u64, 3> = GvGraph::new(default_config());
+    let mut graph: GvGraph<u64, u64, 3> = crate::tests::checked_fixture(5, 3, None);
     let root = graph.g_root();
 
     // Bootstrap: observe enough to split root.
@@ -274,7 +271,7 @@ fn catalytic_split_after_bootstrap() {
     graph.with_test_mutation(|scope| {
         attempt_split(scope, root.slot());
         assert_eq!(scope.violations, []);
-        scope.complete();
+        scope.complete_borrowed();
     });
     assert_eq!(graph.node_count(), 3);
 
@@ -302,17 +299,11 @@ fn catalytic_split_after_bootstrap() {
 
     let new_gnodes = graph.with_test_mutation(|scope| {
         attempt_split(scope, left_id);
-        let graph = &mut *scope.graph;
-        let new_gnodes = crate::rebalance::rebalance(
-            &mut graph.vnodes,
-            &mut graph.gnodes,
-            &mut graph.violations,
-            graph.live_depth_evict,
-            3,
-        );
+        let graph = &mut **scope;
+        let new_gnodes = crate::rebalance::rebalance(&mut graph.vnodes, &mut graph.gnodes, &mut graph.violations, 0, 3);
         graph.handle_legacy_promotes(&new_gnodes);
         assert_eq!(scope.violations, []);
-        scope.complete();
+        scope.complete_borrowed();
         new_gnodes
     });
 
@@ -344,7 +335,7 @@ fn catalytic_split_after_bootstrap() {
 
 #[test]
 fn catalytic_split_is_violation_free() {
-    let mut graph: GvGraph<u64, u64, 3> = GvGraph::new(default_config());
+    let mut graph: GvGraph<u64, u64, 3> = crate::tests::checked_fixture(5, 3, None);
     let root = graph.g_root();
 
     // Bootstrap split.
@@ -355,7 +346,7 @@ fn catalytic_split_is_violation_free() {
     graph.with_test_mutation(|scope| {
         attempt_split(scope, root.slot());
         assert_eq!(scope.violations, []);
-        scope.complete();
+        scope.complete_borrowed();
     });
 
     // Catalytic split on left child.
@@ -370,7 +361,7 @@ fn catalytic_split_is_violation_free() {
     graph.with_test_mutation(|scope| {
         attempt_split(scope, left_id);
         assert_eq!(scope.violations, []);
-        scope.complete();
+        scope.complete_borrowed();
     });
 
     // Check: no V-node is violated.
@@ -384,82 +375,11 @@ fn catalytic_split_is_violation_free() {
 }
 
 #[test]
-fn depth_gate_rejects_deep_split() {
-    let _t = init_tracing();
-    // Config with D_create=1 so only very shallow entries can split.
-    let config = Config {
-        split_threshold: 5,
-        depth_create: 1,
-        depth_evict: 4,
-        budget: None,
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    };
-    let mut graph: GvGraph<u64, u64, 3> = GvGraph::new(config);
-    let root = graph.g_root();
-
-    // Bootstrap split (entry at depth 0, allowed since 0 <= 1 — but
-    // after bootstrap, entry moves to depth 1).
-    let entry_id = graph.gnodes.get(root.index()).entry.unwrap();
-    graph.gnodes.get_mut(root.index()).set_own_value(10);
-    graph.gnodes.get_mut(root.index()).set_sum_center_for_test(10);
-    graph.vnodes.get_mut(entry_id.index()).set_intensity_center_for_test(10);
-    graph.with_test_mutation(|scope| {
-        attempt_split(scope, root.slot());
-        assert_eq!(scope.violations, []);
-        scope.complete();
-    });
-    assert_eq!(graph.node_count(), 3);
-
-    // Left child's entry is at V-depth 2 (root_s -> cs -> le).
-    // D_create=1, so 2 > 1 → rejected.
-    let left_id = graph.gnodes.get(root.index()).left.unwrap();
-    graph.gnodes.get_mut(left_id.index()).set_own_value(100);
-    graph.gnodes.get_mut(left_id.index()).set_sum_center_for_test(100);
-    let le_entry = graph.gnodes.get(left_id.index()).entry.unwrap();
-    graph.vnodes.get_mut(le_entry.index()).set_intensity_center_for_test(100);
-    crate::gtree::recompute_g_sums(&mut graph.gnodes, left_id).unwrap();
-    crate::vtree::update_parent_cached_intensity(&mut graph.vnodes, le_entry, 100);
-    crate::vtree::propagate_v_sums(&mut graph.vnodes, le_entry);
-    // Manual sum change → keep plateau consistent.
-    #[cfg(feature = "dynamic-contour-tracking")]
-    graph.recompute_plateau(&crate::plateau::BasisEdge(crate::Endpoint::Value(0u64)));
-
-    // Manual state setup may create max-uncle violations; enqueue
-    // and rebalance just as observe() would.
-    if is_violated(&graph.vnodes, le_entry) {
-        tracing::debug!(
-            entry = %crate::rebalance::Ctx(&graph.vnodes, le_entry),
-            "enqueuing test violation (depth gate)",
-        );
-        graph.violations.push(le_entry);
-    }
-
-    graph.with_test_mutation(|scope| {
-        attempt_split(scope, left_id);
-        let graph = &mut *scope.graph;
-        let new_gnodes = crate::rebalance::rebalance(
-            &mut graph.vnodes,
-            &mut graph.gnodes,
-            &mut graph.violations,
-            graph.live_depth_evict,
-            3,
-        );
-        graph.handle_legacy_promotes(&new_gnodes);
-        assert_eq!(scope.violations, []);
-        scope.complete();
-    });
-    // Should NOT have split — depth gate denied.
-    assert_eq!(graph.node_count(), 3);
-    crate::invariants::assert_invariants(&graph);
-}
-
-#[test]
 fn preprocessing_contraction_before_catalytic_split() {
     // After bootstrap + one catalytic split, the child structural cs
     // becomes a 3-node. A second catalytic split on its child triggers
     // preprocessing contraction.
-    let mut graph: GvGraph<u64, u64, 4> = GvGraph::new(default_config());
+    let mut graph: GvGraph<u64, u64, 4> = crate::tests::checked_fixture(5, 3, None);
     let root = graph.g_root();
 
     // Bootstrap.
@@ -470,7 +390,7 @@ fn preprocessing_contraction_before_catalytic_split() {
     graph.with_test_mutation(|scope| {
         attempt_split(scope, root.slot());
         assert_eq!(scope.violations, []);
-        scope.complete();
+        scope.complete_borrowed();
     });
     assert_eq!(graph.node_count(), 3); // root, left, right
 
@@ -486,7 +406,7 @@ fn preprocessing_contraction_before_catalytic_split() {
     graph.with_test_mutation(|scope| {
         attempt_split(scope, left_id);
         assert_eq!(scope.violations, []);
-        scope.complete();
+        scope.complete_borrowed();
     });
     assert_eq!(graph.node_count(), 5);
 
@@ -504,7 +424,7 @@ fn preprocessing_contraction_before_catalytic_split() {
     graph.with_test_mutation(|scope| {
         attempt_split(scope, right_id);
         assert_eq!(scope.violations, []);
-        scope.complete();
+        scope.complete_borrowed();
     });
 
     // Should have split (after possible preprocessing contraction).
@@ -518,7 +438,9 @@ fn preprocessing_contraction_before_catalytic_split() {
 fn observe_triggers_bootstrap_split() {
     // A single observation above θ should trigger bootstrap split
     // through the public API, producing 3 G-nodes.
-    let g: GvGraph<u64, u64, 3> = run(default_config(), &Plan::new().observe(3, 10));
+    let mut g: GvGraph<u64, u64, 3> = crate::tests::checked_fixture(5, 3, None);
+    g.observe(3, 10);
+    crate::invariants::assert_invariants(&g);
     assert_eq!(g.node_count(), 3);
     crate::invariants::assert_invariants(&g);
 }
@@ -527,7 +449,11 @@ fn observe_triggers_bootstrap_split() {
 fn observe_triggers_catalytic_split() {
     // Repeated hotspot should drive the tree deeper via catalytic
     // splits, checked at every step.
-    let g: GvGraph<u64, u64, 3> = GraphCreator::default_u64().hotspot(3, 10, 5).check_every(1).build();
+    let mut g: GvGraph<u64, u64, 3> = crate::tests::checked_fixture(5, 3, None);
+    for _ in 0..5 {
+        g.observe(3, 10);
+        crate::invariants::assert_invariants(&g);
+    }
     assert!(g.node_count() > 3, "repeated hotspot should trigger catalytic split");
     crate::invariants::assert_invariants(&g);
 }
@@ -541,7 +467,7 @@ fn bootstrap_split_plateau_count() {
     // The root now has both children at the same depth → still
     // one plateau (or more, depending on whether adjacent regions
     // are at the same depth).
-    let mut graph: GvGraph<u64, u64, 4> = GvGraph::new(default_config());
+    let mut graph: GvGraph<u64, u64, 4> = crate::tests::checked_fixture(5, 3, None);
     let root = graph.g_root();
     graph.gnodes.get_mut(root.index()).set_own_value(10);
     graph.gnodes.get_mut(root.index()).set_sum_center_for_test(10);
@@ -554,7 +480,7 @@ fn bootstrap_split_plateau_count() {
         attempt_split(scope, root.slot());
 
         assert_eq!(scope.violations, []);
-        scope.complete();
+        scope.complete_borrowed();
     });
     crate::invariants::assert_invariants(&graph);
 
@@ -565,7 +491,7 @@ fn bootstrap_split_plateau_count() {
 #[test]
 #[cfg(feature = "dynamic-contour-tracking")]
 fn bootstrap_split_plateau_depth() {
-    let mut graph: GvGraph<u64, u64, 4> = GvGraph::new(default_config());
+    let mut graph: GvGraph<u64, u64, 4> = crate::tests::checked_fixture(5, 3, None);
     let root = graph.g_root();
     graph.gnodes.get_mut(root.index()).set_own_value(10);
     graph.gnodes.get_mut(root.index()).set_sum_center_for_test(10);
@@ -578,7 +504,7 @@ fn bootstrap_split_plateau_depth() {
         attempt_split(scope, root.slot());
 
         assert_eq!(scope.violations, []);
-        scope.complete();
+        scope.complete_borrowed();
     });
     crate::invariants::assert_invariants(&graph);
 
@@ -592,7 +518,7 @@ fn bootstrap_split_plateau_depth() {
 fn catalytic_split_creates_boundary() {
     // Drive enough observations through observe() to trigger
     // catalytic splits that create new plateau boundaries.
-    let mut g: GvGraph<u64, u64, 4> = GvGraph::new(default_config());
+    let mut g: GvGraph<u64, u64, 4> = crate::tests::checked_fixture(5, 3, None);
     for _ in 0..10 {
         g.observe(3u64, 10u64);
     }

@@ -87,8 +87,8 @@
 
 use torrust_mudlark::invariants::assert_invariants;
 use torrust_mudlark::testing::{
-    Plan, budget_config, budget_config_unbounded, cascade_config, default_config, low_threshold_config, no_split_config,
-    plan_multi_plateau, run, run_checked, worked_example_config,
+    Plan, budget_config, cascade_config, default_config, low_threshold_config, no_split_config, plan_multi_plateau, run,
+    run_checked,
 };
 use torrust_mudlark::{BasisEdge, GvGraph};
 
@@ -102,7 +102,8 @@ use support::init_tracing;
 #[test]
 fn fresh_graph_single_plateau() {
     let _t = init_tracing();
-    let g: GvGraph<u64, u64, 4> = GvGraph::new(default_config());
+    let owner = support::checked_owner::<u64, u64, 4>(5, 3, None);
+    let g = support::ready(&owner);
     let plateaus = g.plateaus();
 
     assert_eq!(plateaus.len(), 1, "fresh graph must have exactly one plateau");
@@ -115,7 +116,7 @@ fn fresh_graph_single_plateau() {
     assert_eq!(p.depth, 0, "fresh plateau must be depth 0");
     assert_eq!(p.start, 0);
     assert_eq!(p.end, torrust_mudlark::Endpoint::Value(16), "N=4 → domain [0, 16)");
-    assert_invariants(&g);
+    assert_invariants(g);
 }
 
 /// With a high split threshold, observations never trigger splits,
@@ -139,21 +140,24 @@ fn worked_example_plateau_states() {
     let _t = init_tracing();
 
     // Step 0: fresh graph has exactly one plateau at depth 0.
-    let mut g: GvGraph<u64, u64, 3> = GvGraph::new(worked_example_config());
+    let mut owner = support::checked_owner::<u64, u64, 3>(5, 3, None);
+    let g = support::ready(&owner);
     assert_eq!(g.plateaus().len(), 1);
     assert_eq!(g.plateaus()[&BasisEdge(torrust_mudlark::Endpoint::Value(0u64))].depth, 0);
 
     // Step 1: observe(3, 10) triggers bootstrap split.
-    g.observe(3u64, 10u64);
-    assert_invariants(&g);
+    owner.observe(3u64, 10u64).expect("observation succeeds");
+    let g = support::ready(&owner);
+    assert_invariants(g);
     assert_eq!(g.plateaus().len(), 1, "bootstrap split keeps one uniform-depth plateau");
     let plateaus = g.plateaus();
     let p = plateaus.values().next().unwrap();
     assert_eq!(p.depth, 1, "bootstrap split → depth-1 plateau");
 
     // Step 2: observe(3, 15) triggers catalytic split.
-    g.observe(3u64, 15u64);
-    assert_invariants(&g);
+    owner.observe(3u64, 15u64).expect("observation succeeds");
+    let g = support::ready(&owner);
+    assert_invariants(g);
     assert!(
         g.plateaus().len() >= 2,
         "catalytic split should create a plateau boundary: got {}",
@@ -161,8 +165,9 @@ fn worked_example_plateau_states() {
     );
 
     // Step 3: observe(6, 8) → another catalytic split in the right half.
-    g.observe(6u64, 8u64);
-    assert_invariants(&g);
+    owner.observe(6u64, 8u64).expect("observation succeeds");
+    let g = support::ready(&owner);
+    assert_invariants(g);
 
     // Tiling: domain origin must always have a plateau key.
     assert!(g.plateaus().contains_key(&BasisEdge(torrust_mudlark::Endpoint::Value(0u64))));
@@ -245,7 +250,7 @@ fn simple_thatch_one_hop() {
     let plan = Plan::new()
         .spread(16, 6, 80) // build a reasonably deep tree
         .spread(16, 1, 40); // light observations → trigger evictions
-    let g = run_checked::<u64, u64, 4>(budget_config_unbounded(100), &plan, 1);
+    let g = run_checked::<u64, u64, 4>(budget_config(100), &plan, 1);
     assert_invariants(&g);
 }
 
@@ -270,15 +275,23 @@ fn thatch_lifecycle_hotspot_shift() {
 fn decay_preserves_plateau_structure() {
     let _t = init_tracing();
     let plan = Plan::new().spread(16, 6, 60);
-    let mut g = run_checked::<u64, u64, 4>(low_threshold_config(), &plan, 5);
-    assert_invariants(&g);
+    let mut owner = support::checked_owner::<u64, u64, 4>(2, 4, None);
+    for (index, &(coord, delta)) in plan.observations.iter().enumerate() {
+        owner.observe(coord, delta).expect("observation succeeds");
+        if (index + 1) % 5 == 0 {
+            assert_invariants(support::ready(&owner));
+        }
+    }
+    let g = support::ready(&owner);
+    assert_invariants(g);
 
     let keys_before: Vec<_> = g.plateaus().keys().copied().collect();
     let depths_before: Vec<_> = g.plateaus().values().map(|p| p.depth).collect();
 
     let root = g.g_root();
-    g.decay(root, 0.5, 0.0);
-    assert_invariants(&g);
+    owner.decay(root, 0.5, 0.0).expect("decay succeeds");
+    let g = support::ready(&owner);
+    assert_invariants(g);
 
     let keys_after: Vec<_> = g.plateaus().keys().copied().collect();
     let depths_after: Vec<_> = g.plateaus().values().map(|p| p.depth).collect();
@@ -291,14 +304,22 @@ fn decay_preserves_plateau_structure() {
 fn selective_decay_preserves_plateaus() {
     let _t = init_tracing();
     let plan = Plan::new().spread(16, 6, 60);
-    let mut g = run_checked::<u64, u64, 4>(low_threshold_config(), &plan, 5);
-    assert_invariants(&g);
+    let mut owner = support::checked_owner::<u64, u64, 4>(2, 4, None);
+    for (index, &(coord, delta)) in plan.observations.iter().enumerate() {
+        owner.observe(coord, delta).expect("observation succeeds");
+        if (index + 1) % 5 == 0 {
+            assert_invariants(support::ready(&owner));
+        }
+    }
+    let g = support::ready(&owner);
+    assert_invariants(g);
 
     let keys_before: Vec<_> = g.plateaus().keys().copied().collect();
 
     let root = g.g_root();
-    g.decay(root, 0.75, 0.5);
-    assert_invariants(&g);
+    owner.decay(root, 0.75, 0.5).expect("decay succeeds");
+    let g = support::ready(&owner);
+    assert_invariants(g);
 
     let keys_after: Vec<_> = g.plateaus().keys().copied().collect();
     assert_eq!(keys_before, keys_after, "selective decay must not change plateau keys");

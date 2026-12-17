@@ -64,8 +64,10 @@
 //! | [`extract_node_count_matches_graph`] | `Pewei::node_count()` equals `GvGraph::node_count()` |
 
 use torrust_mudlark::invariants::assert_invariants;
-use torrust_mudlark::testing::{Plan, default_config, f64_default_config, plan_range_tree, range_tree_config, run, run_checked};
-use torrust_mudlark::{Accumulator, Config, GvGraph};
+use torrust_mudlark::testing::{Plan, default_config, plan_range_tree, range_tree_config, run, run_checked};
+use torrust_mudlark::{Accumulator, GvGraph};
+
+mod support;
 
 /// Build a small range-tree via the shared preset.
 fn build_range_tree() -> GvGraph<u64, u64, 8> {
@@ -76,8 +78,8 @@ fn build_range_tree() -> GvGraph<u64, u64, 8> {
 
 #[test]
 fn extract_empty_tree_single_terminal_layer() {
-    let g: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
-    let p = g.extract();
+    let g = support::checked_owner::<u64, u64, 8>(5, 3, None);
+    let p = support::ready(&g).extract();
     assert_eq!(p.domain_start, 0);
     assert_eq!(p.domain_end, torrust_mudlark::Endpoint::Value(256));
     assert_eq!(p.layer_count(), 1);
@@ -96,13 +98,9 @@ fn extract_empty_tree_single_terminal_layer() {
 #[test]
 fn extract_single_root_with_intensity() {
     // High threshold prevents splitting; single root accumulates.
-    let cfg = Config {
-        split_threshold: 100,
-        ..default_config()
-    };
-    let mut g: GvGraph<u64, u64, 8> = GvGraph::new(cfg);
-    g.observe(100u64, 42u64);
-    let p = g.extract();
+    let mut g = support::checked_owner::<u64, u64, 8>(100, 3, None);
+    g.observe(100u64, 42u64).expect("observation succeeds");
+    let p = support::ready(&g).extract();
     assert_eq!(p.layer_count(), 1);
     assert_eq!(p.node_count(), 1);
     assert_eq!(p.layers[0].terminals.len(), 1);
@@ -116,27 +114,27 @@ fn extract_single_root_with_intensity() {
 
 #[test]
 fn extract_domain_bounds_n8() {
-    let g: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
-    let p = g.extract();
+    let g = support::checked_owner::<u64, u64, 8>(5, 3, None);
+    let p = support::ready(&g).extract();
     assert_eq!(p.domain_start, 0);
     assert_eq!(p.domain_end, torrust_mudlark::Endpoint::Value(256)); // 2^8
 }
 
 #[test]
 fn extract_domain_bounds_n64() {
-    let g: GvGraph<u64, u64, 64> = GvGraph::new(default_config());
-    let p = g.extract();
+    let g = support::checked_owner::<u64, u64, 64>(5, 3, None);
+    let p = support::ready(&g).extract();
     assert_eq!(p.domain_start, 0);
     assert_eq!(p.domain_end, torrust_mudlark::Endpoint::AboveMax); // full-width exclusive end
 }
 
 #[test]
 fn extract_f64_coordinates() {
-    let mut g: GvGraph<f64, f64, 4> = GvGraph::new(f64_default_config());
-    g.observe(2.0_f64, 10.0_f64);
-    g.observe(12.0_f64, 5.0_f64);
+    let mut g = support::checked_owner::<f64, f64, 4>(5.0, 3, None);
+    g.observe(2.0_f64, 10.0_f64).expect("observation succeeds");
+    g.observe(12.0_f64, 5.0_f64).expect("observation succeeds");
 
-    let p = g.extract();
+    let p = support::ready(&g).extract();
     assert!(p.layer_count() >= 1);
     assert!(p.node_count() >= 1);
     assert!((p.domain_start - 0.0).abs() < f64::EPSILON);
@@ -338,17 +336,13 @@ fn extract_multi_observation_tree() {
 #[test]
 fn extract_node_count_matches_graph() {
     // Verify across different tree shapes.
-    let configs_and_plans: Vec<(Config<u64>, Plan<u64, u64>)> = vec![
-        // Empty tree.
-        (default_config(), Plan::new()),
-        // Range tree preset.
-        (range_tree_config(), plan_range_tree()),
-        // Spread observations.
-        (range_tree_config(), Plan::new().spread(256, 6u64, 30)),
+    let graphs = [
+        run::<u64, u64, 8>(default_config(), &Plan::new()),
+        run::<u64, u64, 8>(range_tree_config(), &plan_range_tree()),
+        run::<u64, u64, 8>(range_tree_config(), &Plan::new().spread(256, 6u64, 30)),
     ];
 
-    for (cfg, plan) in &configs_and_plans {
-        let g = run::<u64, u64, 8>(cfg.clone(), plan);
+    for g in &graphs {
         let p = g.extract();
         assert_eq!(
             p.node_count(),

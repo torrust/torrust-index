@@ -365,7 +365,10 @@ pub fn try_evict_tip<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(
 
     graph.gnodes.try_dealloc(gnode_id.index())?;
     graph.node_count -= 1;
-    graph.structural_mutation_counts.evictions = graph.structural_mutation_counts.evictions.saturating_add(1);
+    graph
+        .mutation_diagnostics
+        .structural
+        .record_eviction(&mut graph.mutation_diagnostics.admission);
     // The evicted node was a terminal: −1.
     // If the parent is now terminal (both children gone): +1 → net 0.
     graph.terminal_count -= 1;
@@ -662,25 +665,6 @@ fn plateau_after_evict<C: Coordinate, V: Accumulator + Inspectable, const N: u32
     graph.place_sorted(&mut to_place);
 }
 
-/// Scan the V-Tree for eviction candidates (ADR-M-013, ADR-M-015).
-///
-/// Pre-order DFS from the V-root. Prunes subtrees where
-/// `has_evictable == false`. Collects eligible `VSlotPointer`s:
-/// entries with `depth_V > D_evict`, `is_evictable == true`,
-/// and backing G-node ≠ G-root.
-///
-/// Returns a `Vec<VSlotPointer>` of candidates (Phase 1 of the
-/// two-phase collect-then-evict pattern).
-pub fn scan_for_candidates<C: Coordinate, V: Accumulator, const N: u32>(graph: &GvGraph<C, V, N>) -> Vec<VSlotPointer> {
-    let _span = tracing::trace_span!("scan_for_candidates").entered();
-    let mut candidates = Vec::new();
-    if let Some(v_root) = graph.v_root {
-        scan_dfs(graph, v_root, 0, &mut candidates);
-    }
-    tracing::trace!(candidates = candidates.len(), "scan complete");
-    candidates
-}
-
 /// Find the current non-root terminal by greatest V-depth, then ascending cell
 /// start, then shallower geometric depth. The last key defines a complete tie
 /// rule, although distinct terminals at one V-depth cannot share a cell start
@@ -723,33 +707,6 @@ fn current_terminal_dfs<C: Coordinate, V: Accumulator, const N: u32>(
         VKind::Structural { children, .. } => {
             for (child, _) in children.iter() {
                 current_terminal_dfs(graph, child, depth + 1, best);
-            }
-        }
-    }
-}
-
-/// Internal DFS worker for `scan_for_candidates`.
-fn scan_dfs<C: Coordinate, V: Accumulator, const N: u32>(
-    graph: &GvGraph<C, V, N>,
-    v_id: VSlotPointer,
-    depth: u32,
-    candidates: &mut Vec<VSlotPointer>,
-) {
-    let node = graph.vnodes.get(v_id.index());
-    match &node.kind {
-        VKind::Entry { gnode, is_evictable, .. } => {
-            if depth > graph.live_depth_evict && *is_evictable && *gnode != graph.g_root {
-                candidates.push(v_id);
-            }
-        }
-        VKind::Structural { children, has_evictable } => {
-            // Prune: no evictable entries in this subtree.
-            if !has_evictable {
-                return;
-            }
-            for i in 0..children.len() {
-                let (child_id, _) = children.get(i);
-                scan_dfs(graph, child_id, depth + 1, candidates);
             }
         }
     }

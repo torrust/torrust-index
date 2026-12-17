@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Keep the default `budget` at 100,000 as a hard live G-node ceiling. Checked Mudlark maintenance derives an operating target of 49,999 from it and selects current terminal candidates without an eviction depth floor.
+- `ingest`, `decay` and `decay_subtree` panic when Mudlark refuses or interrupts graph mutation. After an interruption, `graph()` and later mutations panic until `reset()` replaces the degraded owner.
 - Complete Mudlark dependency coverage can change repair order and therefore the selected cells, live tracker count and batch carrying a coordination context; the investment-set bound still applies.
 - Use Mudlark's exact tagged exclusive endpoints for scoring cells and interval reports.
 - Rebuild trained state from observations when upgrading from the prior full-width geometry.
@@ -13,6 +15,7 @@
 
 ### Removed
 
+- Remove `SentinelConfig::d_evict` and its depth-buffer validation. Remove `DEvictNotGreaterThanDCreate`, `BudgetTooSmall` and `DepthBufferTooLarge`; a hard ceiling below three now reports `BudgetBelowThree`.
 - Remove the former coordinate-bound assumptions inherited from Mudlark's `domain_max` and `is_final` methods. Custom coordinate implementations must provide depth-based midpoint and cell-end methods.
 
 ### Migration

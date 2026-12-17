@@ -98,7 +98,6 @@ pub(super) fn cfg_test() -> SentinelConfig<u64> {
         clip_pressure_decay: 0.95,
         split_threshold: 100,
         d_create: 3,
-        d_evict: 6,
         budget: 100_000,
         noise_schedule: crate::config::NoiseSchedule::Explicit(vec![5]),
         noise_batch_size: 4,

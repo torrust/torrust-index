@@ -1,7 +1,7 @@
 # ADR-M-003: Violation Tracking Strategy
 
 **Status:** Decided (revised 2026-03-07)  
-**Spec divergence:** Earlier sections preserve implementation and decision context. Complete dependency coverage and explicit unsuccessful drains implement the selected amendment below. Value-ordered maintenance and public ownership remain targets.
+**Spec divergence:** Earlier sections preserve implementation and decision context. Complete dependency coverage and explicit unsuccessful drains implement the selected amendment below. Value-ordered maintenance and public owning mutation now apply to completed operations.
 
 **Date:** 2026-02-24  
 **Updated:** 2026-12-06

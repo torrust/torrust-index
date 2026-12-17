@@ -1,7 +1,7 @@
 # ADR-M-035: Benchmarking Framework
 
 **Status:** Decided  
-**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+**Spec divergence:** Earlier sections preserve implementation and decision context. Workload construction and benchmark runners use checked inputs and owning mutation; the selected budget sizing relation governs current presets.
 
 **Date:** 2026-03-04  
 **Updated:** 2026-12-06
@@ -502,4 +502,4 @@ RNG stubs are available. No special CI configuration is needed.
 
 ## Selected 2.0 amendment
 
-Budgeted workloads size an operating target of `N` nodes with a hard limit of at least `2N+1` and distinguish automatic maintenance from an explicit policy contraction. Presets no longer depend on a minimum gate gap or a relaxation factor; runners handle owning outcomes.
+Budgeted workloads size an operating target of `N` nodes with a hard limit of at least `2N+1` and distinguish automatic maintenance from an explicit policy contraction. Presets do not depend on a minimum gate gap or a relaxation factor; runners handle owning outcomes.

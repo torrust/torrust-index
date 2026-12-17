@@ -1,14 +1,14 @@
 # ADR-M-045: Constructor-Checked Configuration and Runtime Limits
 
-**Status:** Partially implemented for 2.0; arena checks in DC-045-5 are implemented, while remaining mechanisms are selected targets
+**Status:** Implemented for live 2.0 checked ownership
 
 **Date:** 2026-12-06
 
 **Spec:** §§IDEA M-7.2–7.5, §IDEA M-15.1
 
-**Spec divergence:** Yes — graph construction validates the split-threshold domain in DC-045-2, including the never-crossed meaning of positive infinity. The public checked configuration representations, capacity guarantees and runtime setters remain targets; CFG-I1 is not yet fully implemented.
+**Spec divergence:** Live construction validates checked values, capacity and the binding relation before ready ownership; runtime setters publish a coherent tuple after any required maintenance. Degraded archive metadata remains inert and unverified, as selected below.
 
-**API:** §API M-5.1 and §API M-5.2; constructors, limit setters and accessors require amendment
+**API:** §API M-5.1 and §API M-5.2 (checked construction, owner limit setters and ready snapshots)
 
 **Surface:** 2 (Film); allocation checks also affect Emulsion
 

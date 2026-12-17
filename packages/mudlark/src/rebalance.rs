@@ -1452,8 +1452,12 @@ fn escalate_after_promote<V: Accumulator>(
 // ── Resolve (§IDEA M-11.9) ─────────────────────────────────────────
 
 /// A normal mutation refusal with a package-defined reason.
+///
 /// The enclosing scope determines whether it is pre-write or interrupted.
+/// Additional refusal kinds may be needed as checked operations grow; external
+/// callers should retain a fallback match arm.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum RepairFailure {
     Validation { operation: &'static str, reason: &'static str },
     InvalidOwn,
@@ -1489,69 +1493,52 @@ pub enum DrainOutcome {
     SignedDiagnostic(Vec<GSlotPointer>),
 }
 
-/// Restoration permission for one drain; legacy graphs retain their depth gate.
+/// Restoration permission for one drain under the committed ceiling.
 #[derive(Clone, Copy)]
 pub enum CreationAdmission {
-    Legacy,
-    #[cfg(test)]
     Checked {
         ceiling: Option<u32>,
         maintenance: bool,
+        budget_trace: Option<crate::graph_budget::BudgetTrace>,
     },
 }
 
 impl CreationAdmission {
-    pub const fn is_checked(self) -> bool {
-        #[cfg(test)]
-        {
-            matches!(self, Self::Checked { .. })
-        }
-        #[cfg(not(test))]
-        {
-            let _ = self;
-            false
-        }
-    }
-
     /// Test prospective G growth against the committed ceiling without recording an attempt.
-    #[cfg(test)]
     pub fn permits_growth<C: Coordinate, V: Accumulator>(self, gnodes: &Arena<GNode<C, V>>, growth: u32) -> bool {
-        match self {
-            Self::Legacy => true,
-            Self::Checked { ceiling, .. } => {
-                ceiling.is_none_or(|hard| gnodes.count().checked_add(growth).is_some_and(|next| next <= hard))
-            }
-        }
-    }
-
-    /// Public construction uses legacy creation until checked limits are activated.
-    #[cfg(not(test))]
-    pub const fn permits_growth<C: Coordinate, V: Accumulator>(self, _gnodes: &Arena<GNode<C, V>>, _growth: u32) -> bool {
-        let _ = self;
-        true
+        let Self::Checked { ceiling, .. } = self;
+        ceiling.is_none_or(|hard| gnodes.count().checked_add(growth).is_some_and(|next| next <= hard))
     }
 
     pub fn permits_restoration<C: Coordinate, V: Accumulator>(
         self,
         gnodes: &Arena<GNode<C, V>>,
-        vnodes: &Arena<VNode<V>>,
-        candidate: VSlotPointer,
-        depth_evict: u32,
+        _vnodes: &Arena<VNode<V>>,
+        _candidate: VSlotPointer,
+        _depth_evict: u32,
         diagnostics: &mut crate::graph::AdmissionDiagnostics,
     ) -> bool {
-        #[cfg(not(test))]
-        let _ = (gnodes, diagnostics);
         match self {
-            Self::Legacy => v_depth(vnodes, candidate) <= depth_evict,
-            #[cfg(test)]
-            Self::Checked { ceiling, maintenance } => {
+            Self::Checked {
+                ceiling,
+                maintenance,
+                budget_trace,
+            } => {
                 if maintenance {
                     diagnostics.restoration_suppressed();
                     return false;
                 }
-                let admitted = Self::Checked { ceiling, maintenance }.permits_growth(gnodes, 1);
+                let admitted = Self::Checked {
+                    ceiling,
+                    maintenance,
+                    budget_trace,
+                }
+                .permits_growth(gnodes, 1);
                 if !admitted {
                     diagnostics.restoration_refused();
+                    if let Some(trace) = budget_trace {
+                        trace.emit("admission", "restoration_refused", gnodes.count(), None);
+                    }
                 }
                 admitted
             }
@@ -1563,7 +1550,7 @@ impl CreationAdmission {
 pub struct RepairContext<'a> {
     admission: CreationAdmission,
     diagnostics: &'a mut crate::graph::AdmissionDiagnostics,
-    node_count: Option<&'a mut u32>,
+    node_count: &'a mut u32,
 }
 
 impl<'a> RepairContext<'a> {
@@ -1573,21 +1560,10 @@ impl<'a> RepairContext<'a> {
         diagnostics: &'a mut crate::graph::AdmissionDiagnostics,
         node_count: &'a mut u32,
     ) -> Self {
-        let node_count = if admission.is_checked() { Some(node_count) } else { None };
         Self {
             admission,
             diagnostics,
             node_count,
-        }
-    }
-
-    /// Direct legacy repair has no graph-level population to credit.
-    #[cfg(test)]
-    pub const fn legacy(diagnostics: &'a mut crate::graph::AdmissionDiagnostics) -> Self {
-        Self {
-            admission: CreationAdmission::Legacy,
-            diagnostics,
-            node_count: None,
         }
     }
 }
@@ -1633,9 +1609,9 @@ fn prepare_parent_for_resolve<V: Accumulator>(
 /// before skip promotion. A broken post-contraction parent link returns a
 /// structural failure. `Ok(Some(_))` reports a newly restored G child.
 ///
-/// On the legacy route, `depth_evict` gates restoration; a deeper candidate
-/// takes skip promotion. On the checked route, the repair context instead
-/// permits restoration from live-count admission outside maintenance.
+/// Restoration follows the repair context's live-count admission outside
+/// maintenance. The retained depth argument is inert for direct primitive
+/// fixtures and is not a graph-level controller.
 pub fn resolve<C: Coordinate, V: Accumulator>(
     vnodes: &mut Arena<VNode<V>>,
     gnodes: &mut Arena<GNode<C, V>>,
@@ -1722,7 +1698,7 @@ pub fn resolve<C: Coordinate, V: Accumulator>(
                     .permits_restoration(gnodes, vnodes, c, depth_evict, context.diagnostics)
             {
                 tracing::debug!("phase 2: legacy promote (semi-internal entry)");
-                let new_g = try_legacy_promote_with_count(vnodes, gnodes, c, n, context.node_count.as_deref_mut())?;
+                let new_g = try_legacy_promote_with_count(vnodes, gnodes, c, n, Some(&mut *context.node_count))?;
                 result = Some(new_g);
                 // Legacy promote replaces c (high intensity) with ne
                 // (zero intensity) inside p. This collapses the uncle
@@ -1975,8 +1951,7 @@ fn report_repair_ceiling<V: Accumulator>(
 /// repair refusal if it reaches its defensive iteration ceiling. Proven
 /// nonnegative repair continues after reporting the ceiling; signed repair
 /// stops diagnostically with pending candidates retained.
-/// `depth_evict` is the current live $D_{\text{evict}}$, forwarded to
-/// [`resolve`] for the legacy-promotion depth gate (§IDEA M-11.9).
+/// The retained depth argument is inert under checked admission.
 #[cfg(test)]
 pub fn rebalance<C: Coordinate, V: Accumulator + Inspectable>(
     vnodes: &mut Arena<VNode<V>>,
@@ -1986,7 +1961,16 @@ pub fn rebalance<C: Coordinate, V: Accumulator + Inspectable>(
     n: u32,
 ) -> Vec<GSlotPointer> {
     let mut diagnostics = crate::graph::AdmissionDiagnostics::default();
-    let mut context = RepairContext::legacy(&mut diagnostics);
+    let mut node_count = gnodes.count();
+    let mut context = RepairContext::new(
+        CreationAdmission::Checked {
+            ceiling: None,
+            maintenance: false,
+            budget_trace: None,
+        },
+        &mut diagnostics,
+        &mut node_count,
+    );
     rebalance_with_state(vnodes, gnodes, violations, depth_evict, n, None, &mut context)
         .unwrap_or_else(|error| error.panic_legacy())
         .into_new_gnodes()
@@ -2003,7 +1987,16 @@ pub fn rebalance_with_entry_state<C: Coordinate, V: Accumulator + Inspectable>(
     all_entries_finite: bool,
 ) -> Result<DrainOutcome, RepairFailure> {
     let mut diagnostics = crate::graph::AdmissionDiagnostics::default();
-    let mut context = RepairContext::legacy(&mut diagnostics);
+    let mut node_count = gnodes.count();
+    let mut context = RepairContext::new(
+        CreationAdmission::Checked {
+            ceiling: None,
+            maintenance: false,
+            budget_trace: None,
+        },
+        &mut diagnostics,
+        &mut node_count,
+    );
     rebalance_with_state(
         vnodes,
         gnodes,

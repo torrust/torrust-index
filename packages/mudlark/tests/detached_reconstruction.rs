@@ -11,7 +11,9 @@
 //! - `serde_round_trip_keeps_wire_shape_but_loses_evidence`: serialization
 //!   retains scalar image behavior and cannot create a certificate.
 
-use torrust_mudlark::{Config, Endpoint, GvGraph, Layer, Pewei, ReconstructionError, Terminal, Transition};
+use torrust_mudlark::{Endpoint, Layer, Pewei, ReconstructionError, Terminal, Transition};
+
+mod support;
 
 fn literal_image() -> Pewei<u64, f32> {
     Pewei {
@@ -56,17 +58,11 @@ fn literal_image_keeps_equality_and_fallible_scalar_behavior() {
 
 #[test]
 fn graph_reconstruction_uses_private_evidence() {
-    let mut graph = GvGraph::<u64, f32, 8>::new(Config {
-        split_threshold: 5.0,
-        depth_create: 5,
-        depth_evict: 7,
-        budget: Some(48),
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    });
+    let mut owner = support::checked_owner::<u64, f32, 8>(5.0, 5, Some(48));
     for step in 0..400u64 {
-        graph.observe(255 - (step * 73) % 256, 1.1);
+        owner.observe(255 - (step * 73) % 256, 1.1).expect("fixture observation");
     }
+    let graph = support::ready(&owner);
     assert!(graph.structural_mutation_counts().evictions > 0);
     let nodes: Vec<_> = graph.layers().map(|(_, node)| node).collect();
     let mut witnessed = false;
@@ -83,20 +79,25 @@ fn graph_reconstruction_uses_private_evidence() {
         else {
             continue;
         };
-        let mut trial = graph.clone();
-        trial.decay(parent.gnode_id, 2f64.powi(-24) / f64::from(parent.own), 0.0);
-        trial.decay(right.gnode_id, 0.0, 0.0);
-        trial.observe(right.start, 2f32.powi(-27));
-        let prior_child_sum = trial
+        let mut trial = support::checked_owner::<u64, f32, 8>(5.0, 5, Some(48));
+        for step in 0..400u64 {
+            trial.observe(255 - (step * 73) % 256, 1.1).expect("replayed observation");
+        }
+        trial
+            .decay(parent.gnode_id, 2f64.powi(-24) / f64::from(parent.own), 0.0)
+            .expect("parent decay");
+        trial.decay(right.gnode_id, 0.0, 0.0).expect("right decay");
+        trial.observe(right.start, 2f32.powi(-27)).expect("right observation");
+        let prior_child_sum = support::ready(&trial)
             .layers()
             .find(|(_, node)| node.gnode_id == child.gnode_id)
             .unwrap()
             .1
             .sum;
-        trial.observe(child.start, 1.0 - prior_child_sum);
-        let image = trial.extract();
+        trial.observe(child.start, 1.0 - prior_child_sum).expect("child observation");
+        let image = support::ready(&trial).extract();
         for limit in 0..image.layer_count() {
-            let scalar = trial.extract_to(u32::try_from(limit).unwrap());
+            let scalar = support::ready(&trial).extract_to(u32::try_from(limit).unwrap());
             let has_child = |start| {
                 scalar.layers.iter().any(|layer| {
                     layer
@@ -119,7 +120,7 @@ fn graph_reconstruction_uses_private_evidence() {
                 && has_child(child.start)
                 && !has_child(right.start)
                 && scalar.try_reconstruct(limit) == Err(ReconstructionError::NegativeWithoutEvidence)
-                && trial.try_reconstruct(limit).is_ok_and(|spans| {
+                && support::ready(&trial).try_reconstruct(limit).is_ok_and(|spans| {
                     spans
                         .iter()
                         .any(|span| span.start == right.start && span.end == right.end && span.intensity == 0.0)

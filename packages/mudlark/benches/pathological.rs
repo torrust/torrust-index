@@ -4,11 +4,10 @@
 use std::time::Duration;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use torrust_mudlark::GvGraph;
+mod support;
 use torrust_mudlark::testing::{
-    Plan, budget_config, default_config, f64_default_config, plan_adversarial, plan_budget_burst, plan_cousin_rivalry,
-    plan_diamond, plan_fractal_fill, plan_gray_code, plan_growth_pressure_relax, plan_left_deep, plan_phase_shifted,
-    plan_right_deep, plan_single_hotspot, run, tight_budget_config,
+    Plan, default_config, plan_adversarial, plan_budget_burst, plan_cousin_rivalry, plan_diamond, plan_fractal_fill,
+    plan_gray_code, plan_growth_pressure_relax, plan_left_deep, plan_phase_shifted, plan_right_deep, plan_single_hotspot, run,
 };
 
 // ── Spine comparison group ──────────────────────────────────────
@@ -24,9 +23,9 @@ fn bench_path_spine(c: &mut Criterion) {
             b.iter_batched(
                 || plan_left_deep(6, n),
                 |plan| {
-                    let mut g = GvGraph::<u64, u64, 8>::new(default_config());
+                    let mut g = support::owner::<u64, u64, 8>(5, 3, None);
                     for &(coord, delta) in &plan.observations {
-                        g.observe(coord, delta);
+                        g.observe(coord, delta).expect("benchmark observation succeeds");
                     }
                     g
                 },
@@ -38,9 +37,9 @@ fn bench_path_spine(c: &mut Criterion) {
             b.iter_batched(
                 || plan_right_deep(256, 6, n),
                 |plan| {
-                    let mut g = GvGraph::<u64, u64, 8>::new(default_config());
+                    let mut g = support::owner::<u64, u64, 8>(5, 3, None);
                     for &(coord, delta) in &plan.observations {
-                        g.observe(coord, delta);
+                        g.observe(coord, delta).expect("benchmark observation succeeds");
                     }
                     g
                 },
@@ -52,9 +51,9 @@ fn bench_path_spine(c: &mut Criterion) {
             b.iter_batched(
                 || plan_adversarial(256, n),
                 |plan| {
-                    let mut g = GvGraph::<u64, u64, 8>::new(default_config());
+                    let mut g = support::owner::<u64, u64, 8>(5, 3, None);
                     for &(coord, delta) in &plan.observations {
-                        g.observe(coord, delta);
+                        g.observe(coord, delta).expect("benchmark observation succeeds");
                     }
                     g
                 },
@@ -76,9 +75,9 @@ fn bench_path_single_hotspot(c: &mut Criterion) {
             b.iter_batched(
                 || plan_single_hotspot(128, 6, n),
                 |plan| {
-                    let mut g = GvGraph::<u64, u64, 8>::new(default_config());
+                    let mut g = support::owner::<u64, u64, 8>(5, 3, None);
                     for &(coord, delta) in &plan.observations {
-                        g.observe(coord, delta);
+                        g.observe(coord, delta).expect("benchmark observation succeeds");
                     }
                     g
                 },
@@ -97,9 +96,9 @@ fn bench_path_budget_burst(c: &mut Criterion) {
         b.iter_batched(
             || plan_budget_burst(256, 5_000, 1_000),
             |plan| {
-                let mut g = GvGraph::<u64, u64, 8>::new(budget_config(500));
+                let mut g = support::owner::<u64, u64, 8>(5, 3, Some(500));
                 for &(coord, delta) in &plan.observations {
-                    g.observe(coord, delta);
+                    g.observe(coord, delta).expect("benchmark observation succeeds");
                 }
                 g
             },
@@ -113,9 +112,9 @@ fn bench_path_growth_pressure_relax(c: &mut Criterion) {
         b.iter_batched(
             || plan_growth_pressure_relax(256, 100),
             |plan| {
-                let mut g = GvGraph::<u64, u64, 8>::new(default_config());
+                let mut g = support::owner::<u64, u64, 8>(5, 3, None);
                 for &(coord, delta) in &plan.observations {
-                    g.observe(coord, delta);
+                    g.observe(coord, delta).expect("benchmark observation succeeds");
                 }
                 g
             },
@@ -129,9 +128,9 @@ fn bench_path_oscillating_hotspot(c: &mut Criterion) {
         b.iter_batched(
             || Plan::<u64, u64>::new().oscillating_hotspot(0, 255, 10, 200, 20),
             |plan| {
-                let mut g = GvGraph::<u64, u64, 8>::new(budget_config(500));
+                let mut g = support::owner::<u64, u64, 8>(5, 3, Some(500));
                 for &(coord, delta) in &plan.observations {
-                    g.observe(coord, delta);
+                    g.observe(coord, delta).expect("benchmark observation succeeds");
                 }
                 g
             },
@@ -145,9 +144,9 @@ fn bench_path_tight_budget_spray(c: &mut Criterion) {
         b.iter_batched(
             || Plan::<u64, u64>::new().random_spray(42, 256, 6, 10_000),
             |plan| {
-                let mut g = GvGraph::<u64, u64, 8>::new(tight_budget_config());
+                let mut g = support::owner::<u64, u64, 8>(5, 3, Some(82));
                 for &(coord, delta) in &plan.observations {
-                    g.observe(coord, delta);
+                    g.observe(coord, delta).expect("benchmark observation succeeds");
                 }
                 g
             },
@@ -291,9 +290,9 @@ fn bench_path_left_deep_f64(c: &mut Criterion) {
             b.iter_batched(
                 || Plan::<f64, f64>::new().hotspot(0.0, 6.0, n),
                 |plan| {
-                    let mut g = GvGraph::<f64, f64, 52>::new(f64_default_config());
+                    let mut g = support::owner::<f64, f64, 52>(5.0, 3, None);
                     for &(coord, delta) in &plan.observations {
-                        g.observe(coord, delta);
+                        g.observe(coord, delta).expect("benchmark observation succeeds");
                     }
                     g
                 },

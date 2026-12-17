@@ -87,38 +87,29 @@ use std::mem::size_of;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::GNodeId;
-use crate::evict::scan_for_candidates;
 use crate::gnode::GNode;
-use crate::graph::{CommitState, Config, GvGraph};
+use crate::graph::{CommitState, GvGraph};
 use crate::handle::{GSlotPointer, VSlotPointer};
-use crate::vnode::{VKind, VNode};
-
-fn handle_config() -> Config<u64> {
-    Config {
-        split_threshold: 1,
-        depth_create: 1,
-        depth_evict: 2,
-        budget: None,
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    }
-}
+use crate::vnode::VNode;
 
 fn graph_with_eviction_candidates() -> (GvGraph<u64, u64, 4>, Vec<GNodeId>) {
-    let mut graph = GvGraph::<u64, u64, 4>::new(handle_config());
+    let mut graph: GvGraph<u64, u64, 4> = crate::tests::checked_fixture(1, 1, None);
     graph.observe(3, 10);
-    graph.live_depth_evict = 1;
-    let candidates: Vec<_> = scan_for_candidates(&graph)
-        .into_iter()
-        .map(|entry| {
-            let VKind::Entry { gnode, .. } = &graph.vnodes.get(entry.index()).kind else {
-                panic!("eviction candidate must be a G entry");
-            };
-            graph.gnode_id_from_slot(*gnode)
-        })
+    let candidates: Vec<_> = graph
+        .gnodes
+        .iter_occupied()
+        .filter(|(index, node)| *index != graph.g_root.index() && node.is_terminal())
+        .map(|(index, _)| graph.gnode_id_from_slot(GSlotPointer::from_index(index)))
         .collect();
     assert!(!candidates.is_empty(), "fixture needs an eviction candidate");
     (graph, candidates)
+}
+
+fn remove_handle_candidates(graph: &mut GvGraph<u64, u64, 4>) -> u32 {
+    let mut scope = crate::graph::MutationScope::new(graph);
+    let removed = scope.try_maintain_to(1, true).expect("terminal removal succeeds");
+    scope.complete();
+    removed
 }
 
 fn panic_message(payload: &(dyn Any + Send)) -> &str {
@@ -136,7 +127,7 @@ fn public_eviction_retires_exhausted_handles() {
     for id in &candidates {
         graph.gnodes.set_generation_for_test(id.index(), u32::MAX);
     }
-    let removed = graph.check_evictions();
+    let removed = remove_handle_candidates(&mut graph);
     assert!(removed > 0, "public eviction must remove a candidate");
     let retired: Vec<_> = candidates
         .into_iter()
@@ -147,7 +138,6 @@ fn public_eviction_retires_exhausted_handles() {
         assert!(graph.gnode_info(GNodeId::from_parts(id.index(), u32::MAX)).is_none());
     }
 
-    graph.live_depth_evict = 6;
     for coordinate in 0..16 {
         graph.observe(coordinate, 10);
     }
@@ -162,7 +152,7 @@ fn public_eviction_retires_exhausted_handles() {
 
 #[test]
 fn graph_v_arena_reuses_exhausted_generation() {
-    let mut graph = GvGraph::<u64, u64, 4>::new(handle_config());
+    let mut graph: GvGraph<u64, u64, 4> = crate::tests::checked_fixture(1, 1, None);
     let root = graph.v_root.expect("constructed graph has a V root");
     graph.vnodes.set_generation_for_test(root.index(), u32::MAX);
     graph.vnodes.dealloc(root.index());
@@ -189,7 +179,7 @@ fn public_handle_resolution_checks_addressability_and_generation() {
     );
     assert_eq!(graph.commit_state, CommitState::Ready);
 
-    assert!(graph.check_evictions() > 0);
+    assert!(remove_handle_candidates(&mut graph) > 0);
     let old = candidates
         .into_iter()
         .find(|id| !graph.gnodes.is_occupied(id.index()))
@@ -199,7 +189,6 @@ fn public_handle_resolution_checks_addressability_and_generation() {
     assert!(graph.gnode_children(non_live).is_none());
     assert!(!graph.is_ancestor_of(non_live, graph.g_root()));
 
-    graph.live_depth_evict = 6;
     for coordinate in 0..16 {
         if graph.gnodes.is_occupied(old.index()) {
             break;
@@ -227,7 +216,7 @@ fn public_handle_resolution_checks_addressability_and_generation() {
 
 #[test]
 fn allocation_refusal_keeps_the_commit_boundary() {
-    let mut typed = GvGraph::<u64, u64, 4>::new(handle_config());
+    let mut typed: GvGraph<u64, u64, 4> = crate::tests::checked_fixture(1, 1, None);
     typed.gnodes.limit_new_slots_for_test(typed.gnodes.slot_len());
     let typed_result = typed.with_test_mutation(|scope| scope.try_observe_inner(3, 10));
     assert_eq!(
@@ -237,7 +226,7 @@ fn allocation_refusal_keeps_the_commit_boundary() {
     assert_eq!(typed.commit_state, CommitState::Interrupted);
     assert_eq!(typed.gnodes.slot_len(), 1);
 
-    let mut graph = GvGraph::<u64, u64, 4>::new(handle_config());
+    let mut graph: GvGraph<u64, u64, 4> = crate::tests::checked_fixture(1, 1, None);
     graph.gnodes.limit_new_slots_for_test(graph.gnodes.slot_len());
     let after = catch_unwind(AssertUnwindSafe(|| graph.observe(3, 10)))
         .expect_err("public observation must refuse exhausted addressability");
@@ -249,7 +238,7 @@ fn allocation_refusal_keeps_the_commit_boundary() {
         "addressability refusal must precede G-slot growth"
     );
 
-    let mut ready = GvGraph::<u64, u64, 4>::new(handle_config());
+    let mut ready: GvGraph<u64, u64, 4> = crate::tests::checked_fixture(1, 1, None);
     ready.gnodes.limit_new_slots_for_test(ready.gnodes.slot_len());
     let slots_before = ready.gnodes.slot_len();
     let count_before = ready.gnodes.count();

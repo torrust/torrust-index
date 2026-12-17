@@ -31,9 +31,9 @@
 //!
 //! | Test | Focus |
 //! |------|-------|
-//! | [`plateaus_valid_after_budget_eviction`] | plateaus structurally valid |
+//! | [`plateaus_valid_after_target_maintenance`] | plateaus structurally valid after contraction |
 //! | [`plateau_count_nonzero_after_eviction`] | at least one plateau survives |
-//! | [`plateau_depths_plausible_after_eviction`] | depths bounded by *N* |
+//! | [`plateau_depths_plausible_after_maintenance`] | depths bounded by *N* after contraction |
 //!
 //! ## Manual `check_evictions` + plateau stability
 //!
@@ -59,10 +59,22 @@
 
 use torrust_mudlark::invariants::assert_invariants;
 use torrust_mudlark::testing::{
-    Plan, budget_config_unbounded, plan_evictable, run, run_budget_checked, run_checked, run_soft_checked, small_buffer_config,
+    Plan, budget_config, plan_evictable, run, run_budget_checked, run_checked, run_soft_checked, small_buffer_config,
 };
 mod support;
 use support::init_tracing;
+
+fn spread_under_current_target() -> torrust_mudlark::GraphOwner<u64, u64, 8> {
+    let plan = Plan::new().spread(256, 6, 50);
+    let mut owner = support::checked_owner::<u64, u64, 8>(5, 3, None);
+    owner.extend_observations(plan.observations).expect("spread observations");
+    let removed = owner
+        .set_policy_limit(Some(torrust_mudlark::PolicyLimit::new(3).expect("positive target")))
+        .expect("contraction succeeds")
+        .removed;
+    assert!(removed > 0, "fixture requires terminal removal");
+    owner
+}
 
 // ── Evictable-graph reproduction (original P-I4 regression) ─────
 
@@ -126,16 +138,15 @@ fn energy_conserved_spread_under_budget() {
 
 // ── Plateau count and tiling after eviction ─────────────────────
 
-/// After budget-triggered evictions, the plateau map must have at
+/// After current-target maintenance, the plateau map must have at
 /// least one entry whose key starts at the domain origin, and all
 /// structural invariants (including P-I1 tiling) must hold.
 #[test]
-fn plateaus_valid_after_budget_eviction() {
+fn plateaus_valid_after_target_maintenance() {
     let _t = init_tracing();
 
-    let cfg = small_buffer_config(15);
-    let plan = Plan::new().spread(256, 6, 50);
-    let g = run_budget_checked::<u64, u64, 8>(cfg, &plan, 15, 50);
+    let owner = spread_under_current_target();
+    let g = support::ready(&owner);
     let plateaus = g.plateaus();
 
     // Domain for N=8 is [0, 256).
@@ -152,7 +163,7 @@ fn plateaus_valid_after_budget_eviction() {
     }
 
     // Full invariant suite (includes P-I1 tiling checks).
-    assert_invariants(&g);
+    assert_invariants(g);
 }
 
 /// At least one plateau must survive eviction.
@@ -170,79 +181,76 @@ fn plateau_count_nonzero_after_eviction() {
 /// Plateau depths must not exceed N (the tree arity — maximum
 /// possible G-tree depth for the domain).
 #[test]
-fn plateau_depths_plausible_after_eviction() {
+fn plateau_depths_plausible_after_maintenance() {
     let _t = init_tracing();
 
-    let cfg = small_buffer_config(15);
-    let plan = Plan::new().spread(256, 6, 50);
-    let g = run_budget_checked::<u64, u64, 8>(cfg, &plan, 15, 50);
+    let owner = spread_under_current_target();
+    let g = support::ready(&owner);
     for plateau in g.plateaus().values() {
         assert!(plateau.depth <= 8, "plateau depth {} exceeds N=8", plateau.depth);
     }
-    assert_invariants(&g);
+    assert_invariants(g);
 }
 
 // ── Manual check_evictions + plateau stability ──────────────────
 
-/// Build without budget, then manually trigger `check_evictions` and
-/// verify all plateau invariants hold afterward.
+/// Contract the target and verify all plateau invariants afterward.
 #[test]
 fn manual_check_evictions_preserves_plateaus() {
     let _t = init_tracing();
 
-    let cfg = torrust_mudlark::Config {
-        split_threshold: 5,
-        depth_create: 3,
-        depth_evict: 4,
-        budget: None,
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    };
     let plan = plan_evictable();
-    let mut g = run::<u64, u64, 8>(cfg, &plan);
-    assert_invariants(&g);
+    let mut g = support::checked_owner::<u64, u64, 8>(5, 3, None);
+    for &(coord, delta) in &plan.observations {
+        g.observe(coord, delta).expect("observation succeeds");
+    }
+    assert_invariants(support::ready(&g));
 
-    let count_before = g.node_count();
-    let evicted = g.check_evictions();
-    tracing::debug!(evicted, count_before, count_after = g.node_count(), "post-eviction");
+    let count_before = support::ready(&g).node_count();
+    let evicted = g
+        .set_policy_limit(Some(torrust_mudlark::PolicyLimit::new(3).expect("positive target")))
+        .expect("contraction succeeds")
+        .removed;
+    tracing::debug!(
+        evicted,
+        count_before,
+        count_after = support::ready(&g).node_count(),
+        "post-eviction"
+    );
 
     // Node count must not increase.
-    assert!(g.node_count() <= count_before);
+    assert!(support::ready(&g).node_count() <= count_before);
     // Return value must match the delta.
-    assert_eq!(count_before - g.node_count(), evicted);
+    assert_eq!(count_before - support::ready(&g).node_count(), evicted);
 
     // Plateaus must still be valid.
-    assert_invariants(&g);
+    assert_invariants(support::ready(&g));
 
     // Energy must be conserved.
     let expected: u64 = plan.observations.iter().map(|&(_, d)| d).sum();
-    assert_eq!(g.total_sum(), expected);
+    assert_eq!(support::ready(&g).total_sum(), expected);
 }
 
-/// Two consecutive `check_evictions` calls must converge: the second
-/// call should not evict more than the first, and plateaus must be
-/// valid after both.
+/// A contraction followed by another maintenance call leaves valid plateaus.
 #[test]
 fn repeated_check_evictions_stable() {
     let _t = init_tracing();
 
-    let cfg = torrust_mudlark::Config {
-        split_threshold: 5,
-        depth_create: 3,
-        depth_evict: 4,
-        budget: None,
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    };
     // Use a bigger observation set so there's something to evict.
     let plan = Plan::new().spread(256, 6, 30);
-    let mut g = run::<u64, u64, 8>(cfg, &plan);
+    let mut g = support::checked_owner::<u64, u64, 8>(5, 3, None);
+    for &(coord, delta) in &plan.observations {
+        g.observe(coord, delta).expect("observation succeeds");
+    }
 
-    let first = g.check_evictions();
-    assert_invariants(&g);
+    let first = g
+        .set_policy_limit(Some(torrust_mudlark::PolicyLimit::new(3).expect("positive target")))
+        .expect("contraction succeeds")
+        .removed;
+    assert_invariants(support::ready(&g));
 
-    let second = g.check_evictions();
-    assert_invariants(&g);
+    let second = g.maintain().expect("maintenance succeeds");
+    assert_invariants(support::ready(&g));
 
     assert!(
         second <= first,
@@ -297,7 +305,7 @@ fn oscillating_hotspot_plateau_survives() {
 fn burst_then_evict_plateaus_valid() {
     let _t = init_tracing();
 
-    let cfg = budget_config_unbounded(100);
+    let cfg = budget_config(100);
     let plan = Plan::new().burst(256, 6, 30, 42u64, 50, 20);
     let g = run_budget_checked::<u64, u64, 8>(cfg, &plan, 100, 50);
     assert_invariants(&g);

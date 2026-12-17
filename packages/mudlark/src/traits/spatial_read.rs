@@ -38,6 +38,7 @@ use super::{Accumulator, Coordinate};
 /// Accept any readable spatial structure via a trait bound:
 ///
 /// ```
+/// use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
 /// use torrust_mudlark::{SpatialRead, Cell};
 ///
 /// fn lookup<S: SpatialRead<Coord = u64, Accum = u64>>(
@@ -47,18 +48,11 @@ use super::{Accumulator, Coordinate};
 ///     s.get(coord)
 /// }
 ///
-/// # use torrust_mudlark::{Config, GvGraph};
-/// # let cfg = Config {
-/// #     split_threshold: 5u64,
-/// #     depth_create: 3,
-/// #     depth_evict: 6,
-/// #     budget: None,
-/// #     alpha_relax: 0.75,
-/// #     bounded_eviction: true,
-/// # };
-/// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-/// g.observe(42, 3u64);
-/// let cell = lookup(&g, 42);
+/// # use torrust_mudlark::{CheckedConfig, GvGraph};
+/// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+/// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+/// g.observe(42, 3u64).unwrap();
+/// let cell = lookup(g.ready().unwrap(), 42);
 /// assert_eq!(cell.intensity, 3);
 /// ```
 ///
@@ -90,19 +84,13 @@ pub trait SpatialRead {
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph};
     /// use torrust_mudlark::SpatialRead;
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// g.observe(10, 5u64);
-    /// let plateaus = g.plateaus();
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// g.observe(10, 5u64).unwrap();
+    /// let plateaus = g.ready().unwrap().plateaus();
     /// assert!(!plateaus.is_empty());
     /// ```
     #[allow(clippy::type_complexity)]
@@ -131,19 +119,13 @@ pub trait SpatialRead {
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph};
     /// use torrust_mudlark::SpatialRead;
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// g.observe(42, 3u64);
-    /// let cell = SpatialRead::get(&g, 42);
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// g.observe(42, 3u64).unwrap();
+    /// let cell = SpatialRead::get(g.ready().unwrap(), 42);
     /// assert!(cell.end.contains_from(cell.start, 42));
     /// assert_eq!(cell.intensity, 3);
     /// ```

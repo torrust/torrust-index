@@ -331,29 +331,12 @@ pub struct SentinelConfig<V: Accumulator> {
     /// Default: `3`  (§ALGO S-13.3: `D_create`)
     pub d_create: u32,
 
-    /// G-V Graph: minimum V-Tree depth at which entries become eviction-eligible.
-    ///
-    /// Must be strictly greater than `d_create`. The gap (`d_evict − d_create`)
-    /// is the buffer zone — entries too deep to create children but not yet
-    /// deep enough to be evicted.
-    ///
-    /// Maps to `torrust_mudlark::Config::depth_evict`.
-    ///
-    /// Must be > `d_create`.
-    ///
-    /// Default: `6`  (§ALGO S-13.3: `D_evict`)
-    pub d_evict: u32,
-
     /// G-V Graph: hard ceiling on live G-node count.
     ///
-    /// Enables dynamic depth control — the graph adjusts depth gates
-    /// at runtime to keep the live node count under this ceiling.
-    /// The sentinel always operates in budgeted mode.
-    ///
-    /// Maps to `torrust_mudlark::Config::budget` (wrapped in `Some`).
-    ///
-    /// Must be > 0 and large enough to satisfy mudlark's headroom
-    /// requirement: `budget > max(3^(d_evict − d_create + 1), 2*(d_create − 1))`.
+    /// The sentinel always installs this as an explicit checked hard ceiling.
+    /// The corresponding operating target is `(budget - 1) / 2`; the default
+    /// ceiling of `100_000` therefore has an operating target of `49_999`.
+    /// Must be at least three.
     ///
     /// Default: `100_000`  (§ALGO S-13.3: `budget` / `G_max`)
     pub budget: usize,
@@ -432,7 +415,6 @@ impl<V: Inspectable> Default for SentinelConfig<V> {
             analysis_depth_cutoff: 6,
             split_threshold: V::from_f64(100.0),
             d_create: 3,
-            d_evict: 6,
             budget: 100_000,
             noise_schedule: NoiseSchedule::default(),
             noise_batch_size: 16,
@@ -496,12 +478,10 @@ pub enum ConfigError {
     SplitThresholdNotPositive(f64),
     /// `d_create` must be at least 1.
     DCreateZero,
-    /// `d_evict` must be strictly greater than `d_create`.
-    DEvictNotGreaterThanDCreate { d_create: u32, d_evict: u32 },
     /// `budget` must be positive.
     BudgetZero,
-    /// `budget` must exceed mudlark's headroom requirement.
-    BudgetTooSmall { budget: usize, required_minimum: usize },
+    /// `budget` must be at least three for a checked hard ceiling.
+    BudgetBelowThree { budget: usize },
     /// `noise_batch_size` must be ≥ 1 when noise is enabled.
     NoiseBatchSizeZero,
     /// An enabled noise batch requires an allocation larger than the address space permits.
@@ -510,10 +490,6 @@ pub enum ConfigError {
     NoiseScheduleDecayOutOfRange(f64),
     /// `NoiseSchedule::Geometric::root` must be > 0 when `min` > 0.
     NoiseScheduleRootZero,
-    /// The headroom requirement the depth pair implies — a power of three in
-    /// the gap between the two depths, or twice the depth at which cells are
-    /// created — is too large to represent, so no budget can satisfy it.
-    DepthBufferTooLarge { d_create: u32, d_evict: u32 },
     /// The coordinate width `N` is below the smallest width a subspace
     /// tracker can model.
     TrackerDimensionTooSmall { width: u32, minimum: usize },
@@ -571,19 +547,8 @@ impl std::fmt::Display for ConfigError {
                 write!(f, "split_threshold must be > 0, got {v}")
             }
             Self::DCreateZero => write!(f, "d_create must be >= 1"),
-            Self::DEvictNotGreaterThanDCreate { d_create, d_evict } => {
-                write!(f, "d_evict ({d_evict}) must be > d_create ({d_create})")
-            }
             Self::BudgetZero => write!(f, "budget must be > 0"),
-            Self::BudgetTooSmall {
-                budget,
-                required_minimum,
-            } => {
-                write!(
-                    f,
-                    "budget ({budget}) must be > {required_minimum} (mudlark headroom requirement)"
-                )
-            }
+            Self::BudgetBelowThree { budget } => write!(f, "budget ({budget}) must be >= 3"),
             Self::NoiseBatchSizeZero => {
                 write!(f, "noise_batch_size must be >= 1 when noise is enabled")
             }
@@ -595,14 +560,6 @@ impl std::fmt::Display for ConfigError {
             }
             Self::NoiseScheduleRootZero => {
                 write!(f, "noise_schedule geometric root must be > 0 when min > 0")
-            }
-            Self::DepthBufferTooLarge { d_create, d_evict } => {
-                write!(
-                    f,
-                    "the depth pair d_create ({d_create}) / d_evict ({d_evict}) implies a headroom \
-                     requirement — max(3^(buffer+1), 2*(d_create-1)) — that exceeds the \
-                     addressable range, so no budget can satisfy it"
-                )
             }
             Self::TrackerDimensionTooSmall { width, minimum } => {
                 write!(
@@ -756,28 +713,6 @@ impl std::fmt::Display for ConfigWarning {
     }
 }
 
-/// The node budget the depth pair demands, or `None` when the requirement
-/// cannot be represented.
-///
-/// Mudlark's headroom requirement is `max(3^(buffer+1), 2*(d_create-1))`,
-/// where `buffer = d_evict - d_create`. Every step is computed in checked
-/// form, not the power alone: the exponent is one past a buffer that can
-/// already be the widest number its type holds, and the convergence term
-/// doubles a depth that on a thirty-two-bit target can be half the address
-/// space. A step that cannot be represented leaves no representable budget
-/// that could clear the requirement, so the caller refuses the depth pair on
-/// its own terms rather than measuring a budget against a figure that wrapped
-/// — and the validation that promises to hand back every fault hands them
-/// back, rather than aborting on the arithmetic of a pair that is already
-/// faulty for other reasons.
-fn headroom_requirement(d_create: u32, d_evict: u32) -> Option<usize> {
-    let buffer = d_evict.checked_sub(d_create)?;
-    let exponent = buffer.checked_add(1)?;
-    let headroom = 3usize.checked_pow(exponent)?;
-    let convergence = (d_create as usize).saturating_sub(1).checked_mul(2)?;
-    Some(headroom.max(convergence))
-}
-
 fn validate_eps(eps: f64, errors: &mut Vec<ConfigError>) {
     if !eps.is_finite() {
         errors.push(ConfigError::EpsNotFinite(eps));
@@ -850,34 +785,10 @@ impl<V: Inspectable> SentinelConfig<V> {
         if self.d_create < 1 {
             errors.push(ConfigError::DCreateZero);
         }
-        if self.d_evict <= self.d_create {
-            errors.push(ConfigError::DEvictNotGreaterThanDCreate {
-                d_create: self.d_create,
-                d_evict: self.d_evict,
-            });
-        }
         if self.budget == 0 {
             errors.push(ConfigError::BudgetZero);
-        }
-        // The budget must exceed the headroom the depth gates imply. Only
-        // checked when d_evict > d_create, since otherwise the pair is already
-        // refused above and the requirement would describe nothing.
-        if self.budget > 0 && self.d_evict > self.d_create {
-            match headroom_requirement(self.d_create, self.d_evict) {
-                Some(required) if self.budget <= required => {
-                    errors.push(ConfigError::BudgetTooSmall {
-                        budget: self.budget,
-                        required_minimum: required,
-                    });
-                }
-                Some(_) => {}
-                None => {
-                    errors.push(ConfigError::DepthBufferTooLarge {
-                        d_create: self.d_create,
-                        d_evict: self.d_evict,
-                    });
-                }
-            }
+        } else if self.budget < 3 {
+            errors.push(ConfigError::BudgetBelowThree { budget: self.budget });
         }
 
         // ── Noise injection fields (§ALGO S-13.5, §ALGO S-11.1.3) ──

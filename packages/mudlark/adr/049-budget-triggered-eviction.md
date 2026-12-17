@@ -1,12 +1,12 @@
 # ADR-M-049: Budget-Triggered Eviction and Policy-Limit Setting
 
-**Status:** Selected target for 2.0
+**Status:** Implemented for live 2.0 graphs
 
 **Date:** 2026-12-06
 
 **Spec:** §IDEA M-7.4, §IDEA M-12.7, §IDEA M-14.4, §IDEA M-19, §THEORY M-A.11
 
-**Spec divergence:** Yes — all eviction entry points, runtime setters and decay orchestration must implement the selected scope before this describes current behavior.
+**Spec divergence:** Current-terminal maintenance, runtime setters and decay completion implement the selected scope. The old manual sweep and depth-gated controller are retired.
 
 **API:** Replacement of `check_evictions()` and `Config.bounded_eviction` by runtime hard-limit and policy-limit setting
 

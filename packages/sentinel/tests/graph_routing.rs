@@ -443,7 +443,6 @@ fn assert_full_width_encodings<C: torrust_sentinel::CentredBitSource, const N: u
     let config = SentinelConfig::<u64> {
         split_threshold: 1,
         d_create: 2,
-        d_evict: 3,
         analysis_k: 16,
         max_rank: 1,
         noise_schedule: torrust_sentinel::NoiseSchedule::Explicit(Vec::new()),
@@ -529,7 +528,6 @@ fn narrow_suffix_widths_follow_cell_depth() {
     let config = SentinelConfig::<u64> {
         split_threshold: 1,
         d_create: 1,
-        d_evict: 2,
         analysis_k: 8,
         max_rank: 1,
         noise_schedule: torrust_sentinel::NoiseSchedule::Explicit(Vec::new()),

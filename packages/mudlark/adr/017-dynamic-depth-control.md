@@ -8,14 +8,11 @@
 
 **Updated:** 2026-12-06
 
-**Spec divergence:** The shipped graph still has coupled depth gates and a relaxation factor. Independent creation depth and direct target maintenance are selected for the owning budget implementation.
+**Spec divergence:** Coupled depth gates and relaxation in the earlier sections are retired 1.x history. The fixed creation depth and direct current-target maintenance are implemented in 2.0.
 
 **Superseded in part by:** [ADR-M-018](018-hard-budget-guarantee.md) (derived operating target and creation admission)
 
-**API:** [§API M-5.2](../docs/api.md#52-gvgraphc-v-n--the-negative)
-(accessors: `depth_evict`, `depth_create`, `depth_buffer`),
-[§API M-5.1](../docs/api.md#51-configv) (`alpha_relax`,
-`bounded_eviction`)
+**API:** §API M-5.1 (checked creation depth and limits), §API M-5.2 (owner maintenance)
 
 **Surface:** 3 (Emulsion)
 

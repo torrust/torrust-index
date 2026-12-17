@@ -55,12 +55,10 @@
 //! | [`split_creates_bootstrap_split_span`] | `bootstrap_split` span on first split |
 //! | [`catalytic_split_creates_span`] | `catalytic_split` span on threshold-triggered split |
 //! | [`rebalance_creates_span`] | `rebalance` span present |
-//! | [`evict_tip_creates_span`] | `evict_tip` span under budget pressure |
+//! | [`evict_tip_creates_span`] | `evict_tip` span under current-target maintenance |
 //! | [`decay_creates_span`] | `decay*` span on explicit decay call |
 //! | [`nested_eviction_from_decay_span_keeps_both_counts`] | a subscriber's second graph owns its eviction count |
-//! | [`observe_eviction_sees_pending_observation_stages`] | the budget batch sees the enclosing observation's pending stages |
-//! | [`eviction_pipeline_creates_spans`] | `evict_batch` + `scan_for_candidates` spans |
-//! | [`vtree_remove_leaf_creates_span`] | `vtree_remove_leaf` span during eviction |
+//! | [`vtree_remove_leaf_creates_span`] | `vtree_remove_leaf` span during maintenance |
 //! | [`normalize_plateaus_creates_span`] | `normalize_plateaus` span (dynamic-contour-tracking) |
 //!
 //! ## Events are emitted at expected levels
@@ -98,9 +96,8 @@ use std::sync::{Arc, OnceLock};
 
 use tracing_subscriber::layer::SubscriberExt;
 
-use crate::graph::Config;
 use crate::invariants::assert_invariants;
-use crate::testing::{GraphCreator, Plan, evictable_config, low_threshold_config, run};
+use crate::testing::{GraphCreator, Plan, run};
 use crate::{GvGraph, diagnostic};
 
 // ── Helpers ─────────────────────────────────────────────────────
@@ -120,29 +117,23 @@ fn multi_split_plan() -> Plan<u64, u64> {
 }
 
 fn make_graph(threshold: u64) -> GvGraph<u64, u64, 4> {
-    GvGraph::new(Config {
-        split_threshold: threshold,
-        ..low_threshold_config()
-    })
+    crate::tests::checked_fixture(threshold, 4, None)
 }
 
 /// Build a populated N=4 graph via `GraphCreator` with the canonical
 /// multi-split plan and invariant checking on every step.
 fn build_multi_split_graph() -> GvGraph<u64, u64, 4> {
-    GraphCreator::new(Config {
-        split_threshold: 5,
-        ..low_threshold_config()
-    })
-    .observe(3, 6)
-    .observe(12, 6)
-    .observe(5, 6)
-    .observe(10, 6)
-    .observe(7, 6)
-    .observe(14, 6)
-    .observe(1, 6)
-    .observe(15, 6)
-    .check_every(1)
-    .build()
+    GraphCreator::new(crate::tests::checked_config(5, 4, None))
+        .observe(3, 6)
+        .observe(12, 6)
+        .observe(5, 6)
+        .observe(10, 6)
+        .observe(7, 6)
+        .observe(14, 6)
+        .observe(1, 6)
+        .observe(15, 6)
+        .check_every(1)
+        .build()
 }
 
 // ── Custom tracing layer that counts new spans ──────────────────
@@ -260,6 +251,13 @@ thread_local! {
     static RUN_NESTED_EVICTION: Cell<bool> = const { Cell::new(false) };
 }
 
+fn remove_nested_terminals(graph: &mut GvGraph<u64, f64, 8>) -> u32 {
+    let mut scope = crate::graph::MutationScope::new(graph);
+    let removed = scope.try_maintain_to(3, true).expect("nested removal completes");
+    scope.complete();
+    removed
+}
+
 struct EvictOnDecayEnter;
 
 impl<S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>> tracing_subscriber::Layer<S>
@@ -277,7 +275,7 @@ impl<S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'
                 let mut slot = slot.borrow_mut();
                 let graph = slot.as_mut().expect("nested graph");
                 let before = graph.consistency_evidence.count;
-                assert!(graph.check_evictions() > 0);
+                assert!(remove_nested_terminals(graph) > 0);
                 assert!(graph.consistency_evidence.count > before);
             });
         }
@@ -285,13 +283,10 @@ impl<S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'
 }
 
 fn float_graph_for_nested_eviction() -> GvGraph<u64, f64, 8> {
-    let mut config = crate::testing::f64_default_config();
-    config.depth_evict = 4;
-    let mut graph = GvGraph::new(config);
+    let mut graph: GvGraph<u64, f64, 8> = crate::tests::checked_fixture(5.0, 3, None);
     for coordinate in [0, 128, 64, 192, 32, 96, 160, 224] {
         graph.observe(coordinate, 6.0);
     }
-    graph.live_depth_evict = 2;
     graph.live_depth_create = 1;
     graph
 }
@@ -301,11 +296,11 @@ fn nested_eviction_from_decay_span_keeps_both_counts() {
     let template = float_graph_for_nested_eviction();
     let mut plain_inner = template.clone();
     let inner_before = plain_inner.consistency_evidence.count.expect("float count");
-    assert!(plain_inner.check_evictions() > 0);
+    assert!(remove_nested_terminals(&mut plain_inner) > 0);
     let expected_inner = plain_inner.consistency_evidence.count.expect("float count");
     assert!(expected_inner > inner_before);
 
-    let mut plain_outer = GvGraph::<u64, f64, 8>::new(crate::testing::f64_default_config());
+    let mut plain_outer = crate::tests::checked_fixture::<u64, f64, 8>(5.0, 3, None);
     plain_outer.observe(42, 10.0);
     let mut nested_outer = plain_outer.clone();
     let plain_root = plain_outer.g_root();
@@ -326,54 +321,6 @@ fn nested_eviction_from_decay_span_keeps_both_counts() {
     });
 }
 
-thread_local! {
-    static OBSERVE_EVICTION_PENDING: Cell<Option<u64>> = const { Cell::new(None) };
-}
-
-struct CaptureObserveEvictionCount;
-
-impl<S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>> tracing_subscriber::Layer<S>
-    for CaptureObserveEvictionCount
-{
-    fn on_enter(&self, id: &tracing::span::Id, ctx: tracing_subscriber::layer::Context<'_, S>) {
-        if ctx.span(id).is_some_and(|span| span.name() == "evict_batch") {
-            let before = crate::observe::PENDING_BEFORE_BUDGET_EVICTION
-                .with(Cell::get)
-                .expect("pending observation stages");
-            let crate::rounding_count::PendingCount::Count(during) = crate::rounding_count::pending() else {
-                panic!("expected active count during eviction");
-            };
-            assert!(before > 0, "observation must have staged rounding work");
-            assert_eq!(during, before, "eviction batch lost the observation's pending stages");
-            OBSERVE_EVICTION_PENDING.with(|pending| pending.set(Some(during)));
-        }
-    }
-}
-
-#[test]
-fn observe_eviction_sees_pending_observation_stages() {
-    let mut config = crate::testing::f64_default_config();
-    config.depth_create = 5;
-    config.depth_evict = 7;
-    config.budget = Some(48);
-    let mut graph: GvGraph<u64, f64, 8> = GvGraph::new(config);
-    OBSERVE_EVICTION_PENDING.with(|pending| pending.set(None));
-    keep_capture_callsites_interested();
-    let subscriber = tracing_subscriber::registry().with(CaptureObserveEvictionCount);
-    tracing::subscriber::with_default(subscriber, || {
-        for step in 0..400u64 {
-            graph.observe((step * 73) % 256, 1.1);
-            if OBSERVE_EVICTION_PENDING.with(Cell::get).is_some() {
-                break;
-            }
-        }
-    });
-    assert!(
-        OBSERVE_EVICTION_PENDING.with(Cell::get).is_some(),
-        "observation did not enter a budget eviction batch"
-    );
-}
-
 // ═════════════════════════════════════════════════════════════════
 // 1. audit_violations
 // ═════════════════════════════════════════════════════════════════
@@ -388,13 +335,7 @@ fn audit_violations_returns_empty_when_no_violations() {
 
 #[test]
 fn audit_violations_returns_empty_after_single_observe() {
-    let g: GvGraph<u64, u64, 4> = run(
-        Config {
-            split_threshold: 100,
-            ..low_threshold_config()
-        },
-        &Plan::new().observe(5, 7),
-    );
+    let g: GvGraph<u64, u64, 4> = run(crate::tests::checked_config(100, 4, None), &Plan::new().observe(5, 7));
     let missed = diagnostic::audit_violations(&g.vnodes, &g.violations, "SINGLE");
     assert!(
         missed.is_empty(),
@@ -427,12 +368,9 @@ fn gn_display_for_root() {
 
 #[test]
 fn gn_display_after_split() {
-    let g: GvGraph<u64, u64, 4> = GraphCreator::new(Config {
-        split_threshold: 5,
-        ..low_threshold_config()
-    })
-    .observe(3, 10) // triggers bootstrap split
-    .build();
+    let g: GvGraph<u64, u64, 4> = GraphCreator::new(crate::tests::checked_config(5, 4, None))
+        .observe(3, 10) // triggers bootstrap split
+        .build();
 
     let root_display = format!("{}", diagnostic::Gn::<_, _, 4>(&g.gnodes, g.g_root));
     // Root should now be Internal (I) or SemiInternal (S).
@@ -516,10 +454,7 @@ fn observe_runs_post_observe_audit_without_tracing() {
 fn rebalance_runs_residual_audit_without_tracing() {
     // Same pattern: the hard `assert!` inside `rebalance()` must
     // fire in debug builds without a tracing subscriber.
-    let cfg = Config {
-        split_threshold: 5,
-        ..low_threshold_config()
-    };
+    let cfg = crate::tests::checked_config(5, 4, None);
     let g: GvGraph<u64, u64, 4> = run(cfg, &Plan::new().observe(3, 6).observe(12, 6).observe(5, 6).observe(10, 6));
     assert_invariants(&g);
 }
@@ -539,10 +474,7 @@ fn plateau_mirror_consistency_runs_without_tracing() {
 #[cfg(feature = "dynamic-contour-tracking")]
 #[test]
 fn plateau_sum_check_runs_without_tracing() {
-    let cfg = Config {
-        split_threshold: 5,
-        ..low_threshold_config()
-    };
+    let cfg = crate::tests::checked_config(5, 4, None);
     let g: GvGraph<u64, u64, 4> = run(
         cfg,
         &Plan::new()
@@ -614,10 +546,7 @@ fn catalytic_split_creates_span() {
 #[test]
 fn rebalance_creates_span() {
     let (names, ()) = with_span_capture(|| {
-        let cfg = Config {
-            split_threshold: 5,
-            ..low_threshold_config()
-        };
+        let cfg = crate::tests::checked_config(5, 4, None);
         let _g: GvGraph<u64, u64, 4> = run(cfg, &multi_split_plan());
     });
     assert!(
@@ -628,14 +557,7 @@ fn rebalance_creates_span() {
 
 #[test]
 fn evict_tip_creates_span() {
-    let (names, ()) = with_span_capture(|| {
-        let cfg = Config {
-            budget: Some(20),
-            ..evictable_config()
-        };
-        let plan = Plan::new().spread(256, 6, 30);
-        let _g: GvGraph<u64, u64, 8> = run(cfg, &plan);
-    });
+    let (names, ()) = with_span_capture(checked_eviction_workload);
     assert!(
         names.iter().any(|name| name == "evict_tip"),
         "expected 'evict_tip' span in: {names:?}"
@@ -656,42 +578,34 @@ fn decay_creates_span() {
     );
 }
 
-#[test]
-fn eviction_pipeline_creates_spans() {
-    let (names, ()) = with_span_capture(|| {
-        let cfg = Config {
-            budget: Some(20),
-            ..evictable_config()
-        };
-        let plan = Plan::new().spread(256, 6, 30);
-        let _g: GvGraph<u64, u64, 8> = run(cfg, &plan);
-    });
-    // The eviction pipeline (triggered by observe → budget check)
-    // uses `evict_candidates` which creates `evict_batch` and
-    // `scan_for_candidates` spans.
+fn checked_eviction_workload() {
+    let capacity = crate::config::AddressableCapacity::for_graph::<u64, u64>();
+    let hard = crate::config::NodeBudget::explicit(9, capacity)
+        .expect("valid ceiling")
+        .budget();
+    let checked = crate::config::CheckedConfig::<u64, u64, 8>::new(
+        crate::config::SplitThreshold::new(1).expect("positive threshold"),
+        crate::config::CreationDepth::new(3),
+        Some(hard),
+        None,
+    )
+    .expect("checked configuration");
+    let mut owner = crate::GraphOwner::from_checked(checked);
+    for step in 0..96u64 {
+        owner.observe((step * 73) % 256, 1).expect("observation completes");
+    }
     assert!(
-        names.iter().any(|name| name == "evict_batch"),
-        "expected 'evict_batch' span in: {names:?}"
-    );
-    assert!(
-        names.iter().any(|name| name == "scan_for_candidates"),
-        "expected 'scan_for_candidates' span in: {names:?}"
+        owner.ready_diagnostics().expect("ready diagnostics").structural.evictions > 0,
+        "fixture must remove a terminal"
     );
 }
 
 #[test]
 fn vtree_remove_leaf_creates_span() {
-    let (names, ()) = with_span_capture(|| {
-        let cfg = Config {
-            budget: Some(20),
-            ..evictable_config()
-        };
-        let plan = Plan::new().spread(256, 6, 30);
-        let _g: GvGraph<u64, u64, 8> = run(cfg, &plan);
-    });
+    let (names, ()) = with_span_capture(checked_eviction_workload);
     assert!(
         names.iter().any(|name| name == "vtree_remove_leaf"),
-        "expected 'vtree_remove_leaf' span in: {names:?}"
+        "expected 'vtree_remove_leaf' span"
     );
 }
 
@@ -699,10 +613,7 @@ fn vtree_remove_leaf_creates_span() {
 #[test]
 fn normalize_plateaus_creates_span() {
     let (names, ()) = with_span_capture(|| {
-        let cfg = Config {
-            split_threshold: 5,
-            ..low_threshold_config()
-        };
+        let cfg = crate::tests::checked_config(5, 4, None);
         let _g: GvGraph<u64, u64, 4> = run(cfg, &multi_split_plan());
     });
     assert!(
@@ -718,10 +629,7 @@ fn normalize_plateaus_creates_span() {
 #[test]
 fn observe_emits_debug_events() {
     let (_spans, debug_count, _trace, ()) = with_counting_subscriber(|| {
-        let cfg = Config {
-            split_threshold: 5,
-            ..low_threshold_config()
-        };
+        let cfg = crate::tests::checked_config(5, 4, None);
         // Trigger split + rebalance → debug events.
         let plan = Plan::new()
             .observe(3, 6)

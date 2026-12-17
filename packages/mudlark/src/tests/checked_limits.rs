@@ -10,10 +10,15 @@
 //! | [`contraction_precedes_hard_move`] | prospective policy target, old ceiling, and no removal on hard moves |
 //! | [`policy_only_source_and_refusals`] | derived source, binding validation, and no-op publication |
 //! | [`publication_interruptions_keep_the_respective_tuple`] | old tuple before assignment and new tuple after it |
+//! | [`public_setter_interruptions_withhold_ready_storage`] | owning hard setter withholds readiness around metadata publication |
 //! | [`later_deposit_refusal_keeps_old_limits_and_prior_removals`] | a post-write repair failure is not a validation rejection |
+//! | [`public_later_deposit_refusal_is_interrupted`] | owning setter reports an armed arithmetic refusal with old limits |
 //! | [`first_deposit_refusal_keeps_ready_graph_unchanged`] | a refusal before the first write leaves ready storage intact |
 //! | [`policy_only_contraction_uses_old_derived_ceiling`] | maintenance reads the old derived ceiling until publication |
 //! | [`checked_limit_traces_name_committed_inputs`] | setter and maintenance events carry the committed values and outcome |
+//! | [`restoration_refusal_traces_committed_budget`] | a refused restoration emits the same committed budget fields as other admission decisions |
+//! | [`observation_restoration_refusal_emits_budget_event`] | the observation drain reaches the restoration event with committed inputs |
+//! | [`ready_checker_uses_committed_operating_target`] | ready occupancy is checked against the selected target |
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -25,10 +30,33 @@ use crate::config::{
     PolicyLimit, SplitThreshold,
 };
 use crate::graph::{CommitState, GvGraph};
+use crate::graph_owner::{GraphOwner, OwnerMutationError};
 use crate::rebalance::RepairFailure;
 use crate::tests::traits::SparseExact;
 
 type Graph = GvGraph<u64, u64, 8>;
+
+#[test]
+fn ready_checker_uses_committed_operating_target() {
+    let graph = {
+        let mut graph = checked_graph(None, None);
+        for cell in 0..8 {
+            graph.observe(cell, 10);
+        }
+        crate::tests::stage_limits(&mut graph, Some(21), Some(2));
+        graph
+    };
+    let occupied = graph.gnodes.count();
+    assert!(occupied > 2, "fixture exceeds the ready operating target");
+    let report = crate::invariants::check_all_invariants(&graph);
+    assert!(
+        report
+            .violations
+            .iter()
+            .any(|entry| entry.contains("Ready operating target violated")),
+        "ready graph above the committed target must be reported: {report:?}"
+    );
+}
 
 fn policy(value: u32) -> PolicyLimit {
     PolicyLimit::new(value).expect("positive policy")
@@ -52,7 +80,7 @@ fn checked_graph(explicit: Option<NodeBudget>, policy_limit: Option<PolicyLimit>
 }
 
 fn snapshot(graph: &Graph) -> (Option<u32>, Option<u32>, Option<u32>, LimitSource, BindingSource, Option<u32>) {
-    let limits = graph.committed_limits.as_ref().expect("checked limits");
+    let limits = &graph.committed_limits;
     (
         limits.explicit().map(NodeBudget::ceiling),
         limits.effective().map(NodeBudget::ceiling),
@@ -64,14 +92,7 @@ fn snapshot(graph: &Graph) -> (Option<u32>, Option<u32>, Option<u32>, LimitSourc
 }
 
 fn sparse_deposit_fixture() -> GvGraph<u64, SparseExact, 8> {
-    let mut graph: GvGraph<u64, SparseExact, 8> = GvGraph::new(crate::Config {
-        split_threshold: SparseExact(2),
-        depth_create: 3,
-        depth_evict: 6,
-        budget: None,
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    });
+    let mut graph: GvGraph<u64, SparseExact, 8> = crate::tests::checked_fixture(SparseExact(2), 3, None);
     for (cell, value) in [(42, 3), (200, 1), (42, 3), (200, 1)] {
         graph.observe(cell, SparseExact(value));
     }
@@ -88,7 +109,7 @@ fn sparse_deposit_fixture() -> GvGraph<u64, SparseExact, 8> {
     )
     .expect("checked limits");
     let (_, _, old_limits) = checked.into_parts();
-    graph.committed_limits = Some(std::sync::Arc::new(old_limits));
+    graph.committed_limits = std::sync::Arc::new(old_limits);
     graph
 }
 
@@ -96,7 +117,7 @@ fn change(graph: &mut Graph, request: LimitRequest) -> Result<bool, RepairFailur
     graph.try_change_checked_limits(request).expect("valid prospective pair")
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct EventFields(BTreeMap<&'static str, String>);
 
 impl tracing::field::Visit for EventFields {
@@ -124,6 +145,77 @@ impl<S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'
 }
 
 #[test]
+fn restoration_refusal_traces_committed_budget() {
+    super::diagnostic::keep_capture_callsites_interested();
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::registry().with(BudgetEventCapture(Arc::clone(&captured)));
+    let mut graph = checked_graph(None, None);
+    graph.observe(42, 2);
+    crate::tests::stage_limits(&mut graph, Some(3), None);
+    assert_eq!(graph.gnodes.count(), 3, "fixture fills the committed ceiling");
+    let root = graph.g_root();
+    let left = graph.gnodes.get(root.index()).left.expect("split left child");
+    let candidate = graph.gnodes.get(left.index()).entry.expect("split entry");
+    tracing::subscriber::with_default(subscriber, || {
+        assert!(
+            !graph.creation_admission(false).permits_restoration(
+                &graph.gnodes,
+                &graph.vnodes,
+                candidate,
+                0,
+                &mut graph.mutation_diagnostics.admission,
+            ),
+            "a full committed ceiling refuses restoration"
+        );
+    });
+    assert_eq!(graph.mutation_diagnostics.admission.restoration_budget_refusals, 1);
+    let events = captured.lock().expect("capture lock").clone();
+    assert_eq!(events.len(), 1, "one refused decision emits one event");
+    let fields = &events[0].0;
+    for (name, value) in [
+        ("phase", "admission"),
+        ("outcome", "restoration_refused"),
+        (
+            "explicit",
+            "Some(PlainNodeCountUnrestrictedRestorations(CheckedNodeCeiling(3)))",
+        ),
+        ("policy", "None"),
+        (
+            "effective",
+            "Some(PlainNodeCountUnrestrictedRestorations(CheckedNodeCeiling(3)))",
+        ),
+        ("source", "Explicit"),
+        ("current_count", "3"),
+        ("target", "1"),
+    ] {
+        assert_eq!(fields.get(name).map(String::as_str), Some(value), "incorrect {name} field");
+    }
+}
+
+#[test]
+fn observation_restoration_refusal_emits_budget_event() {
+    super::diagnostic::keep_capture_callsites_interested();
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::registry().with(BudgetEventCapture(Arc::clone(&captured)));
+    let mut graph = super::admission::checked_nested_graph();
+    super::admission::leave_nested_child_missing(&mut graph);
+    crate::tests::stage_limits(&mut graph, Some(4), None);
+    assert_eq!(graph.gnodes.count(), 4, "the committed ceiling is full before observation");
+    tracing::subscriber::with_default(subscriber, || graph.observe(3, 1000));
+    assert_eq!(graph.mutation_diagnostics.admission.restoration_budget_refusals, 1);
+    let events = captured.lock().expect("capture lock").clone();
+    let refused: Vec<_> = events
+        .iter()
+        .filter(|event| event.0.get("outcome").is_some_and(|outcome| outcome == "restoration_refused"))
+        .collect();
+    assert_eq!(refused.len(), 1, "the production drain emits the refusal exactly once");
+    let fields = &refused[0].0;
+    assert_eq!(fields.get("phase").map(String::as_str), Some("admission"));
+    assert_eq!(fields.get("current_count").map(String::as_str), Some("4"));
+    assert_eq!(fields.get("target").map(String::as_str), Some("1"));
+}
+
+#[test]
 fn checked_limit_traces_name_committed_inputs() {
     super::diagnostic::keep_capture_callsites_interested();
     let captured = Arc::new(Mutex::new(Vec::new()));
@@ -139,7 +231,7 @@ fn checked_limit_traces_name_committed_inputs() {
         assert_eq!(change(&mut graph, LimitRequest::SetExplicit(Some(hard(21)))), Ok(false));
         assert_eq!(change(&mut contraction, LimitRequest::SetPolicy(Some(policy(24)))), Ok(true));
     });
-    let events = captured.lock().expect("capture lock");
+    let events = captured.lock().expect("capture lock").clone();
     assert_eq!(events.len(), 5, "publication, no-op, maintenance entry and exit, publication");
     for (event, (phase, outcome, target)) in events.iter().zip([
         ("setter", "published", "10"),
@@ -468,6 +560,76 @@ fn publication_interruptions_keep_the_respective_tuple() {
 }
 
 #[test]
+fn public_setter_interruptions_withhold_ready_storage() {
+    for (before, message) in [
+        (true, "interrupted before limit publication"),
+        (false, "interrupted after limit publication"),
+    ] {
+        let mut owner = GraphOwner::new(checked_graph(Some(hard(100)), Some(policy(20))));
+        let old_tuple = snapshot(owner.ready().expect("ready fixture"));
+        if before {
+            crate::graph_budget::PANIC_BEFORE_LIMIT_PUBLICATION.with(|flag| flag.set(true));
+        } else {
+            crate::graph_budget::PANIC_AFTER_LIMIT_PUBLICATION.with(|flag| flag.set(true));
+        }
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = owner.set_hard_limit(Some(hard(50)));
+        }));
+        let payload = outcome.expect_err("publication interruption");
+        let actual = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .expect("string payload");
+        assert_eq!(actual, message);
+        assert!(owner.ready().is_none(), "an armed interruption withholds ready storage");
+        assert!(
+            owner.ready_limits().is_none(),
+            "an interrupted owner exposes no ready snapshot"
+        );
+        let graph = owner.scope_graph().expect("retained storage for diagnostic inspection");
+        assert_eq!(
+            snapshot(graph),
+            if before {
+                old_tuple
+            } else {
+                (
+                    Some(50),
+                    Some(50),
+                    Some(20),
+                    LimitSource::Explicit,
+                    BindingSource::Policy,
+                    Some(20),
+                )
+            },
+            "publication changes one complete tuple at its boundary"
+        );
+    }
+}
+
+#[test]
+fn public_later_deposit_refusal_is_interrupted() {
+    let mut owner = GraphOwner::new(sparse_deposit_fixture());
+    let before = owner.ready().expect("ready fixture").structural_mutation_counts().evictions;
+    assert_eq!(
+        owner.set_policy_limit(Some(policy(2))),
+        Err(OwnerMutationError::Interrupted(RepairFailure::Arithmetic(
+            "absorption deposit is not representable"
+        )))
+    );
+    assert!(
+        owner.ready().is_none(),
+        "earlier committed removals retain degraded ownership"
+    );
+    assert!(owner.ready_limits().is_none());
+    let graph = owner.scope_graph().expect("retained storage for diagnostic inspection");
+    assert_eq!(graph.structural_mutation_counts().evictions, before + 2);
+    assert_eq!(graph.gnodes.count(), 3);
+    assert_eq!(graph.committed_limits.effective().map(NodeBudget::ceiling), Some(11));
+    assert_eq!(graph.committed_limits.policy().map(PolicyLimit::value), Some(5));
+}
+
+#[test]
 fn later_deposit_refusal_keeps_old_limits_and_prior_removals() {
     let mut graph = sparse_deposit_fixture();
     let before = graph.structural_mutation_counts().evictions;
@@ -483,7 +645,7 @@ fn later_deposit_refusal_keeps_old_limits_and_prior_removals() {
         "two children were removed before refusal"
     );
     assert_eq!(graph.gnodes.count(), 3, "the refusing third candidate remains live");
-    let limits = graph.committed_limits.as_ref().expect("old limits retained");
+    let limits = &graph.committed_limits;
     assert_eq!(limits.effective().map(NodeBudget::ceiling), Some(11));
     assert_eq!(limits.policy().map(PolicyLimit::value), Some(5));
     assert_eq!(graph.commit_state, CommitState::Interrupted);

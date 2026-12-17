@@ -4,7 +4,7 @@
 **Date:** 2026-02-26  
 **Updated:** 2026-12-06
 
-**Spec divergence:** Degraded persistence is a selected target; current Serde support covers detached snapshots only.
+**Spec divergence:** Detached snapshot Serde and the separate degraded byte archive are implemented interfaces with different meanings; neither supplies ready-graph deserialization.
 
 **Phase:** 4 (Output)  
 **Relates to:** [ADR-M-008](008-span-type.md) (view types),

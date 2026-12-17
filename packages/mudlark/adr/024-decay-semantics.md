@@ -1,7 +1,7 @@
 # ADR-M-024: Decay Semantics
 
 **Status:** Decided  
-**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below is implemented: completed decay includes required repair and committed-target maintenance before ready publication.
 
 **Date:** 2026-02-26  
 **Updated:** 2026-12-06
@@ -256,6 +256,8 @@ Then in both cases:
 
 ### Q3: Decay triggers eviction? (DC-024-3)
 
+The selected 2.0 amendment below supersedes option B for complete owner decay.
+
 | Option | Behaviour                                            |
 | ------ | ---------------------------------------------------- |
 | **A**  | Yes — `decay()` calls `check_evictions()` internally |
@@ -390,15 +392,17 @@ actually does.
 
 ### Cost summary
 
-**Open specification inconsistency.** Both implemented decay paths and this record leave eviction to the caller. §IDEA M-14.4 instead shows a composite operation with depth-gate adjustment and `check_evictions()`. That older integration difference is not resolved by the common bulk refold/scan/drain protocol; no automatic eviction is claimed for the current API.
+**Historical integration difference.** The earlier decay paths left eviction to the caller, while §IDEA M-14.4 showed a depth-gated composite operation. The selected 2.0 amendment below resolves that difference: complete decay includes committed-target maintenance, and the depth-gated `check_evictions()` route is retired.
 
 | Q       | Steps                                                                                                                                                                                                         | Total cost            |
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
 | $q = 0$ | Scale `g.own` uniformly; recompute `g.sum` bottom-up; propagate to G-root; sync V-entries; recompute V-structural sums; detect + rebalance violations; plateau maintenance                                    | $O(S+V+d_r)+C_{\text{scan}}+R+M$ |
 | $q > 0$ | Precompute per-depth factor table; scale `g.own` per-depth; recompute `g.sum` bottom-up; propagate to G-root; sync V-entries; recompute V-structural sums; detect + rebalance violations; plateau maintenance | $O(S+V+d_r)+C_{\text{scan}}+R+M$ |
 
-Here C_scan is the complete applicable governance scan, R is actual repair work and M includes plateau maintenance; separately requested eviction has its own cost. No bound on R by the initial violation count is asserted; successful drains require the scoped theorem premises, and structural failure cannot certify completion.
+Here C_scan is the complete applicable governance scan, R is actual repair work and M includes plateau and committed-target maintenance. No bound on R by the initial violation count is asserted; successful drains require the scoped theorem premises, and structural failure cannot certify completion.
 
 ## Selected 2.0 amendment
 
 Decay stages prospective totals before commit, completes affected refolds and required maintenance before ready publication, and reports an owning failure surface after interruption. Scaling alone preserves topology; associated repair or maintenance may change it. “No eviction” therefore describes the scaling primitive, not every complete decay mutation.
+
+**DC-024-3 amendment.** The option B table and its extraction rationale describe the earlier manual-sweep interface. In 2.0, complete owner decay runs required repair and committed-target maintenance before it can return ready ownership. Maintenance removes current terminals if repair leaves the live population above the target. Callers cannot inspect the intermediate scaled state through a ready graph borrow; they can retain an independent pre-decay image if needed. The scaling operation itself does not remove a node.

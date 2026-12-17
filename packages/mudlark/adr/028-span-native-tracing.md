@@ -1,7 +1,7 @@
 # ADR-M-028: Span-Native Tracing for Recursive Tree Operations
 
 **Status:** Decided (Implemented)  
-**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+**Spec divergence:** Earlier sections preserve the older recursive trace context. Budget events now carry the committed tuple, effective ceiling and source, live count, target and outcome for split admission refusal, maintenance entry and exit, setter outcomes, and restoration admission refusal.
 
 **Date:** 2026-03-02 (updated 2026-03-07)  
 **Updated:** 2026-12-06

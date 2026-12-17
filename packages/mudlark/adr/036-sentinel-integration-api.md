@@ -1,7 +1,7 @@
 # ADR-M-036: Sentinel Integration API
 
 **Status:** Implemented
-**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below is implemented: Sentinel holds checked owning mutation and obtains graph queries through an immutable ready borrow.
 
 **Date:** 2026-03-08
 **Updated:** 2026-12-06
@@ -14,8 +14,7 @@
 [ADR-M-019](019-sampling-semantics.md) (sampling semantics)
 **Spec:** §IDEA M-5.2 (routing), §IDEA M-6.5 (sampling), §IDEA M-8 (observation
 pipeline), §IDEA M-14 (temporal decay), §IDEA M-18.1 (Fibonacci depth bound)
-**API:** [§API M-5.2](../docs/api.md#52-gvgraphc-v-n--the-negative) (GvGraph
-operations)
+**API:** §API M-5.2 (owner mutation and ready `GvGraph` queries)
 **Surface:** 1 + 2 (Prints + Film)
 
 ---

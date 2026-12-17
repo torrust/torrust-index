@@ -12,6 +12,9 @@
 //! | [`bulk_items_finish_maintenance_without_publishing_outer_ready`] | inner boundaries after restoration and contraction |
 //! | [`observation_maintenance_deposit_refusal_keeps_interrupted_state`] | an armed observation retains the declared refusal |
 //! | [`decay_paths_finish_checked_maintenance`] | both decay paths contract a transient checked population |
+//! | [`public_decay_finishes_current_target`] | owning decay finishes maintenance before ready publication |
+//! | [`public_maintain_removes_current_terminals`] | owning standalone maintenance reports its removals |
+//! | [`public_maintain_records_its_float_count_frame`] | owning maintenance records its own float additions |
 //! | [`unchecked_target_does_not_evict`] | checked configuration without either limit has no maintenance target |
 //! | [`missing_terminal_refuses_before_write`] | corrupt live population cannot masquerade as completed maintenance |
 //! | [`pending_queue_drains_at_target_without_removal`] | required repair completes even with no selected tip |
@@ -20,10 +23,12 @@
 
 use crate::config::{AddressableCapacity, CheckedConfig, CreationDepth, LimitRequest, NodeBudget, PolicyLimit, SplitThreshold};
 use crate::graph::{CommitState, GvGraph};
+use crate::graph_owner::GraphOwner;
 
 #[test]
 fn maintenance_reconsiders_new_terminal_parent() {
-    let mut graph: GvGraph<u64, u64, 4> = super::admission::admission_only(super::admission::checked_nested_graph);
+    let mut graph: GvGraph<u64, u64, 4> = super::admission::checked_nested_graph();
+    crate::tests::stage_limits(&mut graph, Some(5), None);
     let root = graph.g_root();
     let parent = graph.gnodes.get(root.index()).left.expect("left parent");
     let parent_entry = graph.gnodes.get(parent.index()).entry.expect("parent entry");
@@ -53,7 +58,7 @@ fn maintenance_reconsiders_new_terminal_parent() {
         crate::graph_budget::MAINTENANCE_SELECTIONS.with(|selections| selections.borrow_mut().clear());
         graph.with_test_mutation(|scope| {
             assert_eq!(scope.try_maintain_to(target, false).expect("one removal and repair"), 1);
-            scope.complete();
+            scope.complete_borrowed();
         });
         let selections =
             crate::graph_budget::MAINTENANCE_SELECTIONS.with(|selections| std::mem::take(&mut *selections.borrow_mut()));
@@ -77,7 +82,8 @@ fn maintenance_reconsiders_new_terminal_parent() {
 
 #[test]
 fn maintenance_suppresses_restoration_during_real_removal() {
-    let mut graph: GvGraph<u64, u64, 4> = super::admission::admission_only(super::admission::checked_nested_graph);
+    let mut graph: GvGraph<u64, u64, 4> = super::admission::checked_nested_graph();
+    crate::tests::stage_limits(&mut graph, Some(5), None);
     let root = graph.g_root();
     let parent = graph.gnodes.get(root.index()).left.expect("left parent");
     let parent_entry = graph.gnodes.get(parent.index()).entry.expect("left entry");
@@ -89,7 +95,10 @@ fn maintenance_suppresses_restoration_during_real_removal() {
     graph.violations = crate::rebalance::find_violated_nodes(&graph.vnodes);
     let before = graph.structural_mutation_counts();
 
-    assert_eq!(graph.check_evictions(), 3, "maintenance removes to target two");
+    graph.with_test_mutation(|scope| {
+        assert_eq!(scope.try_maintain_to(2, false).expect("maintenance removes to target two"), 3);
+        scope.complete_borrowed();
+    });
     assert_eq!(graph.gnodes.count(), 2);
     assert_eq!(
         graph.structural_mutation_counts().restorations,
@@ -97,7 +106,7 @@ fn maintenance_suppresses_restoration_during_real_removal() {
         "trailing repair must not restore during maintenance"
     );
     assert!(
-        graph.admission_diagnostics.maintenance_suppressions > 0,
+        graph.mutation_diagnostics.admission.maintenance_suppressions > 0,
         "fixture must offer restoration"
     );
     assert_eq!(graph.commit_state, CommitState::Ready);
@@ -147,18 +156,21 @@ fn bulk_items_finish_maintenance_without_publishing_outer_ready() {
     let entry = graph.gnodes.get(child.index()).entry.expect("nested entry");
     graph.with_test_mutation(|scope| {
         crate::evict::evict_tip(scope, entry);
-        scope.complete();
+        scope.complete_borrowed();
     });
     assert_eq!(graph.gnodes.count(), 4, "fixture exposes a restoration opportunity");
 
     let snapshots = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let before_restorations = graph.structural_mutation_counts().restorations;
+    let mut owner = crate::GraphOwner::new(graph);
     crate::graph_extract::BULK_ITEM_SNAPSHOT.with(|capture| capture.set(None));
     crate::graph_extract::CAPTURE_BULK_ITEM.with(|capture| capture.set(true));
-    graph.extend(Probe {
-        phase: 0,
-        snapshots: snapshots.clone(),
-    });
+    owner
+        .extend_observations(Probe {
+            phase: 0,
+            snapshots: snapshots.clone(),
+        })
+        .expect("bulk observations complete");
     crate::graph_extract::CAPTURE_BULK_ITEM.with(|capture| capture.set(false));
 
     let snapshots = snapshots.borrow();
@@ -169,27 +181,21 @@ fn bulk_items_finish_maintenance_without_publishing_outer_ready() {
         assert!(snapshot.folds_coherent, "inner folds must finish");
         assert!(snapshot.live_count <= 5, "inner boundary must meet the operating target");
     }
+    let graph = owner.ready().expect("bulk completion publishes ready storage");
     assert!(
         graph.structural_mutation_counts().restorations > before_restorations,
         "fixture must restore outside maintenance"
     );
     assert_eq!(graph.commit_state, CommitState::Ready);
-    crate::invariants::assert_invariants(&graph);
+    crate::invariants::assert_invariants(graph);
 }
 
 #[test]
 fn observation_maintenance_deposit_refusal_keeps_interrupted_state() {
     use crate::tests::traits::SparseExact;
-    let mut graph: GvGraph<u64, SparseExact, 8> = GvGraph::new(crate::Config {
-        split_threshold: SparseExact(2),
-        depth_create: 3,
-        depth_evict: 6,
-        budget: None,
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    });
+    let mut graph: GvGraph<u64, SparseExact, 8> = crate::tests::checked_fixture(SparseExact(2), 3, None);
     graph.observe(42, SparseExact(3));
-    graph.config.split_threshold = SparseExact(11);
+    graph.split_threshold = SparseExact(11);
     graph.observe(200, SparseExact(1));
     graph.observe(42, SparseExact(3));
     let root = graph.g_root();
@@ -206,7 +212,7 @@ fn observation_maintenance_deposit_refusal_keeps_interrupted_state() {
     )
     .expect("checked configuration");
     let (_, _, limits) = checked.into_parts();
-    graph.committed_limits = Some(std::sync::Arc::new(limits));
+    graph.committed_limits = std::sync::Arc::new(limits);
 
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(200, SparseExact(0))));
     let payload = outcome.expect_err("maintenance deposit must refuse");
@@ -226,7 +232,8 @@ fn observation_maintenance_deposit_refusal_keeps_interrupted_state() {
 #[test]
 fn decay_paths_finish_checked_maintenance() {
     for q in [0.0, 0.5] {
-        let mut graph: GvGraph<u64, u64, 4> = super::admission::admission_only(super::admission::checked_nested_graph);
+        let mut graph: GvGraph<u64, u64, 4> = super::admission::checked_nested_graph();
+        crate::tests::stage_limits(&mut graph, Some(5), None);
         assert_eq!(graph.gnodes.count(), 5, "fixture begins above target two");
         let before = graph.structural_mutation_counts().evictions;
         let root = graph.g_root();
@@ -235,6 +242,65 @@ fn decay_paths_finish_checked_maintenance() {
         assert_eq!(graph.structural_mutation_counts().evictions, before + 3);
         assert_eq!(graph.commit_state, CommitState::Ready);
         crate::invariants::assert_invariants(&graph);
+    }
+}
+
+#[test]
+fn public_maintain_removes_current_terminals() {
+    let mut graph: GvGraph<u64, u64, 4> = super::admission::checked_nested_graph();
+    crate::tests::stage_limits(&mut graph, Some(5), None);
+    let mut owner = GraphOwner::new(graph);
+    assert_eq!(owner.ready().expect("ready fixture").node_count(), 5);
+    let before = owner.ready().expect("ready fixture").structural_mutation_counts().evictions;
+    assert_eq!(owner.maintain(), Ok(3));
+    let ready = owner.ready().expect("maintenance publishes ready storage");
+    assert_eq!(ready.node_count(), 2);
+    assert_eq!(ready.structural_mutation_counts().evictions, before + 3);
+    crate::invariants::assert_invariants(ready);
+}
+
+#[test]
+fn public_maintain_records_its_float_count_frame() {
+    let checked = CheckedConfig::<u64, f64, 4>::new(
+        SplitThreshold::new(1.0).expect("positive threshold"),
+        CreationDepth::new(4),
+        None,
+        None,
+    )
+    .expect("checked configuration");
+    let mut graph = GvGraph::new_with_checked_limits(checked);
+    graph.observe(3, 10.0);
+    graph.observe(3, 10.0);
+    assert_eq!(graph.gnodes.count(), 5, "fixture begins above target two");
+    crate::tests::stage_limits(&mut graph, Some(5), None);
+    let mut owner = GraphOwner::new(graph);
+
+    crate::graph_budget::PENDING_DURING_CHECKED_MAINTENANCE.with(|pending| pending.set(None));
+    assert_eq!(owner.maintain(), Ok(3));
+    let pending = crate::graph_budget::PENDING_DURING_CHECKED_MAINTENANCE.with(std::cell::Cell::get);
+    assert_eq!(pending, Some(0), "standalone maintenance starts its own count frame");
+    let ready = owner.ready().expect("maintenance publishes ready storage");
+    assert!(
+        ready.consistency_evidence.count.expect("float count is available") > 0,
+        "the maintenance frame records performed additions"
+    );
+    assert_eq!(ready.node_count(), 2);
+    crate::invariants::assert_invariants(ready);
+}
+
+#[test]
+fn public_decay_finishes_current_target() {
+    for q in [0.0, 0.5] {
+        let mut graph: GvGraph<u64, u64, 4> = super::admission::checked_nested_graph();
+        crate::tests::stage_limits(&mut graph, Some(5), None);
+        let mut owner = GraphOwner::new(graph);
+        let root = owner.ready().expect("ready fixture").g_root();
+        let before = owner.ready().expect("ready fixture").structural_mutation_counts().evictions;
+        assert_eq!(owner.decay(root, 0.5, q), Ok(()));
+        let ready = owner.ready().expect("decay publishes after maintenance");
+        assert_eq!(ready.node_count(), 2);
+        assert_eq!(ready.structural_mutation_counts().evictions, before + 3);
+        crate::invariants::assert_invariants(ready);
     }
 }
 
@@ -273,43 +339,38 @@ fn missing_terminal_refuses_before_write() {
         .try_alloc(crate::gnode::GNode::root(0))
         .expect("unreachable fixture node");
     let before = graph.structural_mutation_counts();
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.check_evictions()));
-    let payload = outcome.expect_err("missing terminal must refuse");
-    let message = payload
-        .downcast_ref::<String>()
-        .map(String::as_str)
-        .or_else(|| payload.downcast_ref::<&str>().copied())
-        .expect("declared string payload");
+    let mut owner = crate::graph_owner::GraphOwner::new(graph);
     assert_eq!(
-        message,
-        "graph repair refused: structural failure: no non-root terminal above maintenance target"
+        owner.maintain(),
+        Err(crate::graph_owner::OwnerMutationError::Refused(
+            crate::rebalance::RepairFailure::Structural("no non-root terminal above maintenance target")
+        ))
     );
-    assert_eq!(
-        graph.commit_state,
-        CommitState::Ready,
-        "selection refused before the first write"
-    );
+    let graph = owner.ready().expect("selection refused before the first write");
     assert_eq!(graph.structural_mutation_counts(), before);
     assert_eq!(graph.gnodes.count(), 2);
 }
 
 #[test]
 fn pending_queue_drains_at_target_without_removal() {
-    let mut graph = super::admission::admission_only(|| {
+    let mut graph = {
         let capacity = AddressableCapacity::for_graph::<u64, u64>();
         let hard = NodeBudget::explicit(9, capacity).expect("valid ceiling").budget();
         let checked = CheckedConfig::<u64, u64, 4>::new(
             SplitThreshold::new(1).expect("positive threshold"),
             CreationDepth::new(4),
-            Some(hard),
+            None,
             None,
         )
         .expect("checked configuration");
         let mut graph = GvGraph::new_with_checked_limits(checked);
         graph.observe(3, 10);
         graph.observe(3, 10);
+        graph.committed_limits = std::sync::Arc::new(
+            crate::config::LimitState::derive_for_test(Some(hard), None, capacity).expect("valid transient limits"),
+        );
         graph
-    });
+    };
     let (parent, entry) = super::admission::leave_nested_child_missing(&mut graph);
     assert_eq!(graph.gnodes.count(), 4, "fixture meets the operating target");
     graph.gnodes.get_mut(parent.index()).set_own_value(1000);
@@ -321,11 +382,13 @@ fn pending_queue_drains_at_target_without_removal() {
     assert!(!graph.violations.is_empty(), "fixture needs queued repair");
     let before = graph.structural_mutation_counts();
 
-    assert_eq!(graph.check_evictions(), 0, "no tip removal is required");
+    let mut scope = crate::graph::MutationScope::new(&mut graph);
+    assert_eq!(scope.try_maintain_to(4, true).expect("pending repair completes"), 0);
+    scope.complete();
     assert!(graph.violations.is_empty(), "pending repair still completes");
     assert_eq!(graph.structural_mutation_counts().evictions, before.evictions);
     assert_eq!(graph.structural_mutation_counts().restorations, before.restorations);
-    assert!(graph.admission_diagnostics.maintenance_suppressions > 0);
+    assert!(graph.mutation_diagnostics.admission.maintenance_suppressions > 0);
     assert_eq!(graph.commit_state, CommitState::Ready);
     crate::invariants::assert_invariants(&graph);
 }
@@ -348,30 +411,22 @@ fn prospective_policy_contraction_uses_old_ceiling_until_publication() {
     let requested = PolicyLimit::new(2).expect("positive policy target");
     let transition = graph
         .committed_limits
-        .as_ref()
-        .expect("committed limits")
         .transition(LimitRequest::SetPolicy(Some(requested)))
         .expect("valid prospective pair");
     assert_eq!(transition.maintenance_target(), Some(2));
-    let old_policy = graph.committed_limits.as_ref().expect("committed limits").policy();
+    let old_policy = graph.committed_limits.policy();
     graph.with_test_mutation(|scope| {
         scope.try_maintain_to(2, true).expect("contraction completes");
         assert_eq!(scope.gnodes.count(), 2);
         assert_eq!(scope.commit_state, CommitState::Interrupted);
-        assert_eq!(
-            scope.committed_limits.as_ref().expect("old limits during drain").policy(),
-            old_policy
-        );
+        assert_eq!(scope.committed_limits.policy(), old_policy);
         let next = transition
             .publish(scope.gnodes.count())
             .expect("population meets prospective target");
-        scope.committed_limits = Some(std::sync::Arc::new(next));
-        scope.complete();
+        scope.committed_limits = std::sync::Arc::new(next);
+        scope.complete_borrowed();
     });
-    assert_eq!(
-        graph.committed_limits.as_ref().expect("published limits").policy(),
-        Some(requested)
-    );
+    assert_eq!(graph.committed_limits.policy(), Some(requested));
     assert_eq!(graph.commit_state, CommitState::Ready);
     crate::invariants::assert_invariants(&graph);
 }

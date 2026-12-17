@@ -72,20 +72,14 @@ use crate::{Endpoint, Extent};
 /// **Floor-key lookup** — find which plateau contains a given point:
 ///
 /// ```
-/// use torrust_mudlark::{Config, GvGraph, BasisEdge};
+/// use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+/// use torrust_mudlark::{CheckedConfig, GvGraph, BasisEdge};
 ///
-/// let cfg = Config {
-///     split_threshold: 5u64,
-///     depth_create: 3,
-///     depth_evict: 6,
-///     budget: None,
-///     alpha_relax: 0.75,
-///     bounded_eviction: true,
-/// };
-/// let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-/// g.observe(42, 10u64);
+/// let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+/// let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+/// g.observe(42, 10u64).unwrap();
 ///
-/// let plateaus = g.plateaus();
+/// let plateaus = g.ready().unwrap().plateaus();
 ///
 /// // The entry whose key is ≤ 42 owns the plateau containing it.
 /// let (_edge, plateau) = plateaus
@@ -165,20 +159,14 @@ impl<C: Coordinate> Eq for BasisEdge<C> {}
 /// Inspect how the contour evolves as observations arrive:
 ///
 /// ```
-/// use torrust_mudlark::{Config, GvGraph, BasisEdge};
+/// use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+/// use torrust_mudlark::{CheckedConfig, GvGraph, BasisEdge};
 ///
-/// let cfg = Config {
-///     split_threshold: 5u64,
-///     depth_create: 3,
-///     depth_evict: 6,
-///     budget: None,
-///     alpha_relax: 0.75,
-///     bounded_eviction: true,
-/// };
-/// let mut g = GvGraph::<u64, u64, 8>::new(cfg);
+/// let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+/// let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
 ///
 /// // A fresh graph has a single plateau covering the entire domain.
-/// let p = g.plateaus();
+/// let p = g.ready().unwrap().plateaus();
 /// assert_eq!(p.len(), 1);
 /// let only = p.values().next().unwrap();
 /// assert_eq!(only.start, 0);
@@ -186,9 +174,9 @@ impl<C: Coordinate> Eq for BasisEdge<C> {}
 ///
 /// // Observations that exceed the split threshold refine the contour.
 /// for i in 0..10 {
-///     g.observe(i * 25, 10u64);
+///     g.observe(i * 25, 10u64).unwrap();
 /// }
-/// let p = g.plateaus();
+/// let p = g.ready().unwrap().plateaus();
 /// assert!(p.len() >= 2, "contour refined after observations");
 ///
 /// // Every plateau covers a non-empty range and is self-describing.
@@ -202,14 +190,12 @@ impl<C: Coordinate> Eq for BasisEdge<C> {}
 /// reconstruction or rendering code:
 ///
 /// ```
-/// # use torrust_mudlark::{Config, GvGraph};
-/// # let cfg = Config {
-/// #     split_threshold: 5u64, depth_create: 3, depth_evict: 6,
-/// #     budget: None, alpha_relax: 0.75, bounded_eviction: true,
-/// # };
-/// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-/// # g.observe(42, 10u64);
-/// let plateau = *g.plateaus().values().next().unwrap();
+/// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+/// # use torrust_mudlark::{CheckedConfig, GvGraph};
+/// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+/// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+/// # g.observe(42, 10u64).unwrap();
+/// let plateau = *g.ready().unwrap().plateaus().values().next().unwrap();
 /// let span = plateau.to_span();
 /// assert_eq!(span.start, plateau.start);
 /// assert_eq!(span.intensity, plateau.sum);
@@ -246,14 +232,12 @@ impl<C: Coordinate, V: Accumulator> Plateau<C, V> {
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64, depth_create: 3, depth_evict: 6,
-    /// #     budget: None, alpha_relax: 0.75, bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// # g.observe(42, 10u64);
-    /// for plateau in g.plateaus().values() {
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// # g.observe(42, 10u64).unwrap();
+    /// for plateau in g.ready().unwrap().plateaus().values() {
     ///     assert_eq!(plateau.width(), torrust_mudlark::Extent::Value(plateau.end.value().unwrap() - plateau.start));
     /// }
     /// ```
@@ -272,14 +256,12 @@ impl<C: Coordinate, V: Accumulator> Plateau<C, V> {
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64, depth_create: 3, depth_evict: 6,
-    /// #     budget: None, alpha_relax: 0.75, bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// # g.observe(42, 10u64);
-    /// let plateau = *g.plateaus().values().next().unwrap();
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// # g.observe(42, 10u64).unwrap();
+    /// let plateau = *g.ready().unwrap().plateaus().values().next().unwrap();
     /// let span = plateau.to_span();
     ///
     /// // All fields transfer: start, end, sum→intensity, depth.

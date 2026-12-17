@@ -283,11 +283,11 @@ Three forces shape the contour:
 
 **Refinement.** When a fully exposed contour cell accumulates sufficient importance and holds a shallow enough V-Tree position, it splits into two finer cells. The split is _catalytic_: the parent persists as a frozen competitive benchmark; its children start at zero importance and must earn their way up. No information is destroyed by spatial refinement.
 
-**Eviction.** Unprotected contour cells (zero children) that sit past a configurable V-Tree depth threshold are removed. The parent absorbs the evicted cell's accumulated value and partially or fully re-joins the contour. Eviction proceeds from the tips inward — only nodes with no dependents can be removed — so the contour coarsens gradually, never catastrophically.
+**Eviction.** When the live population exceeds the operating target, current non-root terminal cells are selected by greatest V-Tree depth, then ascending cell start. After each removal and its repair the next candidate is selected from the resulting tree. The parent absorbs the removed cell's accumulated value and partially or fully re-joins the contour. Only nodes with no dependents can be removed.
 
-**Restoration.** When a semi-internal node (one child present, one evicted) accumulates enough importance through the competitive mechanism, the V-Tree promotes it. This promotion creates the missing child as a side effect, restoring the contour without any separate operation. The V-Tree's competitive mechanism is the sole gate for contour growth.
+**Restoration.** When a semi-internal node (one child present, one removed) accumulates enough importance through the competitive mechanism, a promotion can create its missing child. Creation also requires admission under the current hard ceiling. Maintenance suppresses restoration through its trailing repair, so contraction cannot recreate a child it just removed.
 
-**Depth gates** govern the lifecycle. Two V-Tree depth thresholds — a creation gate and an eviction gate separated by a mandatory buffer zone — control where new resolution may be added and where it is withdrawn. A node-count budget enables dynamic adjustment of these thresholds under memory pressure, providing a hard ceiling on total materialised nodes.
+A creation-depth policy limits refinement. The configured `budget` is a hard ceiling on live G-Tree nodes. Its derived operating target is `(budget - 1) / 2`; successful mutation boundaries finish current-terminal maintenance before the graph is ready again. The default ceiling of 100,000 therefore has an operating target of 49,999.
 
 ### 3.6 Temporal Decay · `sec:sentinel:algorithm-spatial-temporal-decay`
 
@@ -346,7 +346,7 @@ Every G-Tree node exists in one of three states, determined by how many children
 
 | Children | State         | Contour relationship               | Observation behaviour                         | Eviction eligible                     |
 | -------- | ------------- | ---------------------------------- | --------------------------------------------- | ------------------------------------- |
-| 0        | Terminal      | On the contour — fully exposed     | Receives all observations in its range        | Yes (if past depth gate and not root) |
+| 0        | Terminal      | On the contour — fully exposed     | Receives all observations in its range        | Yes, except the root                  |
 | 1        | Semi-internal | On the contour — partially exposed | Receives observations in the uncovered half   | No (has a dependent)                  |
 | 2        | Internal      | Above the contour                  | Receives no observations (children intercept) | No (has dependents)                   |
 
@@ -360,10 +360,9 @@ Since the G-Tree is fully materialised (§3.1), the investment set's ancestor cl
 | ----------------------------------- | ---------------------------------------- | ----------------------------------- |
 | $N$ (domain bit-width)              | Tree height, analysis width at root      | 128 (default) or 64                 |
 | $\theta$ (split threshold)          | Minimum importance for split eligibility | Application-dependent               |
-| $D_{\text{create}}$ (creation gate) | Maximum V-Tree depth for splits          | Application-dependent               |
-| $D_{\text{evict}}$ (eviction gate)  | Minimum V-Tree depth for eviction        | $D_{\text{create}} + \text{buffer}$ |
-| Budget                              | Soft node-count target                   | Application-dependent               |
-| $G_{\max}$                          | Hard ceiling on total G-Tree nodes       | $> \text{budget}$, $\geq 5$         |
+| $D_{\text{create}}$ (creation gate) | Maximum V-Tree depth for splits          | 3                                   |
+| $G_{\max}$ (`budget`)                | Hard ceiling on live G-Tree nodes        | 100,000                             |
+| Operating target (derived)          | Ready-boundary live-node target          | 49,999                              |
 
 The Sentinel treats these as pass-through configuration: it forwards them to the G-V Graph at construction time and does not modify them during operation. The host controls all spatial policy through these parameters and through the timing and parameters of decay calls.
 
@@ -1735,16 +1734,16 @@ Per-axis empirical coefficients of variation at steady state (windowed-mean):
 | ---------- | ------------------------- | -------------------- | ----------------- |
 | $G_{\max}$ | Hard spatial node ceiling | Total spatial nodes  | Spatial Layer     |
 | $K$        | Analysis budget           | Competitive trackers | Analysis Selector |
-| $\Vert\mathcal{I}\Vert$ | (derived)                 | $\leq 1 + K\bar{D}$ before sharing; dominated by $2K$ in practice (§8.2) | Analysis Selector |
+| $\Vert\mathcal{I}\Vert$ | (derived)                 | $\leq 1 + K\bar{D}$ before sharing (§8.2) | Analysis Selector |
 | $\Vert\mathcal{A}^\ast\Vert$ | (derived)                 | $\leq \Vert\mathcal{I}\Vert$; equals $\Vert\mathcal{I}\Vert$ in steady state | Analysis Selector |
 
-The budget $K$ governs competitive selection; ancestor trackers are not counted against the budget. Total invested tracker count $|\mathcal{I}|$ is bounded by $1 + K\bar{D}$ before sharing (§8.2), where $\bar{D}$ is the average G-Tree depth of competitive targets. Because the competitive mechanism and depth gate keep trees shallow (§3.1), $\bar{D}$ is typically 2–6, and ancestor sharing under concentration brings the practical size close to $2K$. Peak memory is determined by $|\mathcal{I}|$ (including warming trackers); per-batch computation is determined by $|\mathcal{A}^*|$ (online trackers only). Total memory: $G_{\max} \times (\text{per-node size}) + |\mathcal{I}| \times (\text{max per-tracker size})$. Both terms are hard-bounded.
+The budget $K$ governs competitive selection; ancestor trackers are not counted against the budget. Total invested tracker count $|\mathcal{I}|$ is bounded by $1 + K\bar{D}$ before sharing (§8.2), where $\bar{D}$ is the average G-Tree depth of competitive targets. The selected targets' actual depths, rather than a fixed eviction gate, determine that contribution. Peak memory is determined by $|\mathcal{I}|$ (including warming trackers); per-batch computation is determined by $|\mathcal{A}^*|$ (online trackers only). Total memory: $G_{\max} \times (\text{per-node size}) + |\mathcal{I}| \times (\text{max per-tracker size})$. Both terms are hard-bounded.
 
 ### 12.2 Spray Resistance · `sec:sentinel:algorithm-resource-spray-resistance`
 
 A **spray** is a high-entropy input pattern: an adversary (or a degenerate data source) emitting maximally diverse values, forcing the system to allocate structure across the full domain rather than concentrating precision on structured regions. The spray is an entropy attack on the spatial partition budget — it attempts to exhaust the spatial layer's node ceiling through diversity rather than volume.
 
-**Spatial budget.** The spatial layer's budget invariant $|G| + S + 2 \leq G_{\max}$ (§3.12, property 8) bounds node creation absolutely. Its spray defence mechanisms are inherited in full.
+**Spatial budget.** Split admission checks the two prospective children against the committed hard ceiling, and restoration admission checks its prospective child. At a successful ready boundary the live count is at most $\lfloor(G_{\max}-1)/2\rfloor$; the reserve relation $2\lfloor(G_{\max}-1)/2\rfloor+1 \leq G_{\max}$ bounds ordinary observation growth before current-terminal maintenance completes. The hard ceiling and maintenance apply to spray as to any other workload (§3.12, property 8).
 
 **Analysis budget.** New cells start at ground importance and sit deep in the V-Tree — far below the analysis cutoff $L$. Only sustained observation volume pushes a cell into the top $K$. **Value diversity creates spatial nodes but not competitive trackers.** The competitive budget $K$ is inherently robust against diversity-based spray. Ancestor trackers are bounded by the investment set's ancestor closure (§8.2): at most $K\bar{D}$ additional ancestor nodes before sharing (reduced to near $K$ under typical concentration), regardless of how many spatial nodes exist.
 
@@ -1879,10 +1878,8 @@ These are passed through to the spatial layer (§3) at construction time. The Se
 | Parameter                           | Description                              | Default | Constraint | Guidance                                                                                                                                       |
 | ----------------------------------- | ---------------------------------------- | ------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | Split threshold ($\theta$)          | Minimum importance for split eligibility | 100     | $> 0$      | Lower → finer resolution faster. Must be reachable by sustained observations in the desired response time. Type is the accumulator $V$ (§1.2). |
-| Creation gate ($D_{\text{create}}$) | Maximum V-Tree depth for splits          | 3       | $\geq 0$   | Application-dependent.                                                                                                                         |
-| Eviction gate ($D_{\text{evict}}$)  | Minimum V-Tree depth for eviction        | 6       | $\geq 1$   | Must exceed $D_{\text{create}}$ by a buffer.                                                                                                   |
-| Soft budget                         | Soft node-count target                   | 100,000 | $> 0$      | Application-dependent.                                                                                                                         |
-| Hard ceiling ($G_{\max}$)           | Absolute maximum spatial nodes           | 200,000 | $\geq 5$   | Must exceed soft budget.                                                                                                                       |
+| Creation gate ($D_{\text{create}}$) | Maximum V-Tree depth for splits          | 3       | $\geq 1$   | Application-dependent.                                                                                                                         |
+| Hard ceiling ($G_{\max}$, `budget`) | Maximum live G-Tree nodes                | 100,000 | $\geq 3$   | The derived operating target is $(G_{\max}-1)/2$, or 49,999 at the default.                                                                  |
 
 ### 13.4 Temporal Policy (Host-Controlled) · `sec:sentinel:algorithm-configuration-host-controlled-temporal-policy`
 

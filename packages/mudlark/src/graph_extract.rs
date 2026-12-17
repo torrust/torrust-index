@@ -6,7 +6,7 @@
 //!
 //! Extracted from `graph.rs` per ADR-M-030 Phase D.
 
-use crate::graph::{Config, GvGraph};
+use crate::graph::GvGraph;
 use crate::handle::{GSlotPointer, VSlotPointer};
 use crate::traits::{Accumulator, Coordinate, Inspectable, Proratable};
 
@@ -57,18 +57,12 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// g.observe(42, 10u64);
-    /// let pewei = g.extract();
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// g.observe(42, 10u64).unwrap();
+    /// let pewei = g.ready().unwrap().extract();
     /// assert!(pewei.layer_count() >= 1);
     /// assert!(pewei.total_energy() >= 10);
     ///
@@ -97,19 +91,13 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// for _ in 0..20 { g.observe(42, 10u64); }
-    /// let full = g.extract();
-    /// let limited = g.extract_to(0);
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// for _ in 0..20 { g.observe(42, 10u64).unwrap(); }
+    /// let full = g.ready().unwrap().extract();
+    /// let limited = g.ready().unwrap().extract_to(0);
     /// assert!(limited.layer_count() <= full.layer_count());
     /// assert!(limited.total_energy() <= full.total_energy());
     /// assert_eq!(limited.v_depth_limit, Some(0));
@@ -273,15 +261,13 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64, depth_create: 3, depth_evict: 6,
-    /// #     budget: None, alpha_relax: 0.75, bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// # g.observe(42, 10u64);
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// # g.observe(42, 10u64).unwrap();
     /// // Each yielded node covers a valid interval.
-    /// let nodes: Vec<_> = g.layers().collect();
+    /// let nodes: Vec<_> = g.ready().unwrap().layers().collect();
     /// assert!(!nodes.is_empty());
     /// for (layer, node) in &nodes {
     ///     assert!(node.end.contains_from(node.start, node.start));
@@ -301,15 +287,13 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64, depth_create: 3, depth_evict: 6,
-    /// #     budget: None, alpha_relax: 0.75, bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// # for _ in 0..20 { g.observe(42, 10u64); }
-    /// let full: Vec<_> = g.layers().collect();
-    /// let limited: Vec<_> = g.layers_to(0).collect();
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// # for _ in 0..20 { g.observe(42, 10u64).unwrap(); }
+    /// let full: Vec<_> = g.ready().unwrap().layers().collect();
+    /// let limited: Vec<_> = g.ready().unwrap().layers_to(0).collect();
     /// assert!(limited.len() <= full.len());
     /// for (layer, _) in &limited {
     ///     assert_eq!(*layer, 0);
@@ -325,45 +309,6 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
             queue,
             v_depth_limit,
         }
-    }
-
-    /// Construct a `GvGraph` and populate it with observations from
-    /// an iterator.
-    ///
-    /// Equivalent to:
-    /// ```ignore
-    /// let mut g = GvGraph::new(config);
-    /// g.extend(iter);
-    /// ```
-    ///
-    /// This replaces `FromIterator`, which would require a fictitious
-    /// `Config::default()` — `Config<V>` has no sensible `Default`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use torrust_mudlark::{Config, GvGraph};
-    /// let cfg = Config {
-    ///     split_threshold: 5u64,
-    ///     depth_create: 3,
-    ///     depth_evict: 6,
-    ///     budget: None,
-    ///     alpha_relax: 0.75,
-    ///     bounded_eviction: true,
-    /// };
-    /// let observations = vec![(10u64, 1u64), (20, 2), (30, 3)];
-    /// let g = GvGraph::<u64, u64, 8>::from_observations(cfg, observations);
-    /// assert_eq!(g.total_sum(), 6);
-    /// ```
-    #[must_use]
-    pub fn from_observations<O, I>(config: Config<V>, iter: I) -> Self
-    where
-        O: crate::traits::Observation<V>,
-        I: IntoIterator<Item = (C, O)>,
-    {
-        let mut graph = Self::new(config);
-        graph.extend(iter);
-        graph
     }
 }
 
@@ -397,72 +342,6 @@ fn transition_from_node<C: Coordinate, V: Accumulator, const N: u32, const WITH_
         depth,
         v_depth,
     })
-}
-
-/// Bulk-insert observations from an iterator
-///
-/// Each `(coordinate, observation)` pair is fed to
-/// [`GvGraph::observe`] in order.  This is the idiomatic way to
-/// populate a graph from a collection or stream of data.
-/// The first inner write arms one boundary for the whole call. A later
-/// refused observation, iterator failure, or iterator destructor panic after
-/// an earlier commit leaves the graph interrupted. Before any inner commit,
-/// a refusal leaves the graph usable. An interrupted graph is refused before
-/// the iterator is converted.
-///
-/// After an inner commit, a failure delegated from an observation follows the
-/// outer mutation boundary: earlier items are not rolled back, and the graph
-/// remains interrupted.
-///
-/// # Examples
-///
-/// ```
-/// # use torrust_mudlark::{Config, GvGraph};
-/// # let cfg = Config {
-/// #     split_threshold: 5u64, depth_create: 3, depth_evict: 6,
-/// #     budget: None, alpha_relax: 0.75, bounded_eviction: true,
-/// # };
-/// let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-///
-/// let data = vec![(10u64, 1u64), (20, 2), (30, 3)];
-/// g.extend(data);
-///
-/// assert_eq!(g.total_sum(), 6);
-/// ```
-impl<C, V, O, const N: u32> Extend<(C, O)> for GvGraph<C, V, N>
-where
-    C: Coordinate,
-    V: Accumulator + Inspectable,
-    O: crate::traits::Observation<V>,
-{
-    fn extend<I: IntoIterator<Item = (C, O)>>(&mut self, iter: I) {
-        let mut scope = crate::graph::MutationScope::new(self);
-        {
-            let iterator = iter.into_iter();
-            for (coord, delta) in iterator {
-                scope.observe_inner(coord, delta);
-                #[cfg(test)]
-                if CAPTURE_BULK_ITEM.with(std::cell::Cell::get) {
-                    let g_total = scope.gnodes.get(scope.g_root.index()).sum_value();
-                    let snapshot = BulkItemSnapshot {
-                        state: scope.commit_state,
-                        folds_coherent: scope
-                            .v_root
-                            .is_some_and(|root| g_total == scope.vnodes.get(root.index()).intensity_value()),
-                        queue_empty: scope.violations.is_empty(),
-                        live_count: scope.gnodes.count(),
-                        hard_ceiling: scope
-                            .committed_limits
-                            .as_ref()
-                            .and_then(|limits| limits.effective().map(crate::config::NodeBudget::ceiling)),
-                        operating_target: scope.committed_limits.as_ref().and_then(|limits| limits.soft_target()),
-                    };
-                    BULK_ITEM_SNAPSHOT.with(|capture| capture.set(Some(snapshot)));
-                }
-            }
-        }
-        scope.complete();
-    }
 }
 
 /// BFS iterator over V-Tree entries, yielding `(layer_index, Node)`.

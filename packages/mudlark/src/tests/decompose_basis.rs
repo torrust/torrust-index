@@ -104,22 +104,22 @@
 
 #![cfg(feature = "dynamic-contour-tracking")]
 
+use crate::config::{CheckedConfig, CreationDepth, SplitThreshold};
 use crate::testing::GraphCreator;
-use crate::{BasisEdge, Config, GvGraph, I128Overlap};
+use crate::{BasisEdge, GvGraph, I128Overlap};
 
 // ── Helper: low-threshold config for controlled splits ──────────
 
 /// `θ`=2, `D_create`=3, `D_evict`=6 — splits easily but stays shallow
 /// enough for element-level verification.
-const fn basis_test_config() -> Config<u64> {
-    Config {
-        split_threshold: 2,
-        depth_create: 3,
-        depth_evict: 6,
-        budget: None,
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    }
+fn basis_test_config<const N: u32>() -> CheckedConfig<u64, u64, N> {
+    CheckedConfig::new(
+        SplitThreshold::new(2).expect("positive threshold"),
+        CreationDepth::new(3),
+        None,
+        None,
+    )
+    .expect("valid basis fixture")
 }
 
 // ── Graph builders via testing infra ────────────────────────────

@@ -7,19 +7,18 @@
 //  observation-pattern method to `Plan` via the `delegate!` macro,
 //  so adding a new pattern to `Plan` automatically surfaces here.
 
-use std::fmt::Debug;
-
 use super::config::{budget_config, default_config};
 use super::plan::Plan;
 use super::runner::{run, run_checked};
-use crate::graph::{Config, GvGraph};
+use crate::config::CheckedConfig;
+use crate::graph::GvGraph;
 use crate::traits::{Accumulator, Coordinate, Inspectable};
 
 /// Fluent builder that accumulates a [`Plan<C, V>`] and an
-/// associated [`Config<V>`], then produces either the raw plan or a
+/// associated checked configuration, then produces either the raw plan or a
 /// fully-built graph.
-pub struct GraphCreator<C: Copy + Debug, V: Accumulator + Inspectable> {
-    config: Config<V>,
+pub struct GraphCreator<C: Coordinate, V: Accumulator + Inspectable, const N: u32> {
+    config: CheckedConfig<C, V, N>,
     plan: Plan<C, V>,
     check_invariants_every: Option<usize>,
 }
@@ -50,10 +49,10 @@ macro_rules! delegate {
     };
 }
 
-impl<C: Coordinate, V: Accumulator + Inspectable> GraphCreator<C, V> {
+impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GraphCreator<C, V, N> {
     /// Start building with the given config.
     #[must_use]
-    pub const fn new(config: Config<V>) -> Self {
+    pub const fn new(config: CheckedConfig<C, V, N>) -> Self {
         Self {
             config,
             plan: Plan::new(),
@@ -283,7 +282,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable> GraphCreator<C, V> {
 
     /// Extract the config.
     #[must_use]
-    pub const fn config(&self) -> &Config<V> {
+    pub const fn config(&self) -> &CheckedConfig<C, V, N> {
         &self.config
     }
 
@@ -292,7 +291,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable> GraphCreator<C, V> {
     /// If `check_every` was set, `assert_invariants` is called at
     /// the specified interval.
     #[must_use]
-    pub fn build<const N: u32>(self) -> GvGraph<C, V, N> {
+    pub fn build(self) -> GvGraph<C, V, N> {
         match self.check_invariants_every {
             Some(k) => run_checked::<C, V, N>(self.config, &self.plan, k),
             None => run::<C, V, N>(self.config, &self.plan),
@@ -302,30 +301,30 @@ impl<C: Coordinate, V: Accumulator + Inspectable> GraphCreator<C, V> {
 
 // ── u64-specific convenience constructors ───────────────────────
 
-impl GraphCreator<u64, u64> {
+impl<const N: u32> GraphCreator<u64, u64, N> {
     /// Start building with `default_config()`.
     #[must_use]
-    pub const fn default_u64() -> Self {
+    pub fn default_u64() -> Self {
         Self::new(default_config())
     }
 
     /// Start building with `budget_config(budget)`.
     #[must_use]
-    pub const fn with_budget(budget: usize) -> Self {
+    pub fn with_budget(budget: usize) -> Self {
         Self::new(budget_config(budget))
     }
 }
 
-impl GraphCreator<f64, f64> {
+impl<const N: u32> GraphCreator<f64, f64, N> {
     /// Start building with `f64_default_config()`.
     #[must_use]
-    pub const fn default_f64() -> Self {
+    pub fn default_f64() -> Self {
         Self::new(super::config::f64_default_config())
     }
 
     /// Start building with `f64_deep_config()`.
     #[must_use]
-    pub const fn deep_f64() -> Self {
+    pub fn deep_f64() -> Self {
         Self::new(super::config::f64_deep_config())
     }
 }

@@ -61,24 +61,18 @@ use super::Accumulator;
 /// In context — `Proratable` enables range queries on a `GvGraph`:
 ///
 /// ```
-/// # use torrust_mudlark::{Config, GvGraph};
-/// # let cfg = Config {
-/// #     split_threshold: 5u64,
-/// #     depth_create: 3,
-/// #     depth_evict: 6,
-/// #     budget: None,
-/// #     alpha_relax: 0.75,
-/// #     bounded_eviction: true,
-/// # };
-/// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-/// g.observe(50, 10u64);
-/// g.observe(150, 20u64);
+/// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+/// # use torrust_mudlark::{CheckedConfig, GvGraph};
+/// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+/// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+/// g.observe(50, 10u64).unwrap();
+/// g.observe(150, 20u64).unwrap();
 ///
-/// let total = g.range_sum(..);
+/// let total = g.ready().unwrap().range_sum(..);
 /// assert_eq!(total, 30);
 ///
 /// // Sub-range containing only the first observation's region.
-/// let partial = g.range_sum(0..128);
+/// let partial = g.ready().unwrap().range_sum(0..128);
 /// assert!(partial > 0);
 /// ```
 ///

@@ -50,13 +50,11 @@ use std::fmt::Debug;
 /// # Examples
 ///
 /// ```
-/// use torrust_mudlark::{Config, GvGraph};
-/// let mut graph = GvGraph::<u64, u64, 8>::new(Config {
-///     split_threshold: 5, depth_create: 3, depth_evict: 6,
-///     budget: None, alpha_relax: 0.75, bounded_eviction: true,
-/// });
-/// graph.observe(42, 10);
-/// assert!(graph.get(42).end.contains_from(graph.get(42).start, 42));
+/// use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+/// use torrust_mudlark::{CheckedConfig, GvGraph};
+/// let mut graph = GraphOwner::<u64, u64, 8>::from_checked(CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5).unwrap(), CreationDepth::new(3), None, None).unwrap());
+/// graph.observe(42, 10).unwrap();
+/// assert!(graph.ready().unwrap().get(42).end.contains_from(graph.ready().unwrap().get(42).start, 42));
 /// ```
 ///
 /// ```
@@ -69,24 +67,19 @@ use std::fmt::Debug;
 /// ```
 ///
 /// A float graph cannot request more levels than its exact dyadic
-/// resolution. These examples must fail during code generation:
+/// resolution. Checked construction refuses both requests:
 ///
-/// ```compile_fail
-/// use torrust_mudlark::{Config, GvGraph};
-/// let config = Config {
-///     split_threshold: 5u64, depth_create: 3, depth_evict: 6,
-///     budget: None, alpha_relax: 0.75, bounded_eviction: true,
-/// };
-/// let _graph = GvGraph::<f32, u64, 25>::new(config);
 /// ```
-///
-/// ```compile_fail
-/// use torrust_mudlark::{Config, GvGraph};
-/// let config = Config {
-///     split_threshold: 5u64, depth_create: 3, depth_evict: 6,
-///     budget: None, alpha_relax: 0.75, bounded_eviction: true,
-/// };
-/// let _graph = GvGraph::<f64, u64, 54>::new(config);
+/// use torrust_mudlark::{CheckedConfig, ConfigError, CreationDepth, SplitThreshold};
+/// let threshold = SplitThreshold::new(5u64).unwrap();
+/// assert!(matches!(
+///     CheckedConfig::<f32, u64, 25>::new(threshold, CreationDepth::new(3), None, None),
+///     Err(ConfigError::GeometryDepthOutOfRange)
+/// ));
+/// assert!(matches!(
+///     CheckedConfig::<f64, u64, 54>::new(threshold, CreationDepth::new(3), None, None),
+///     Err(ConfigError::GeometryDepthOutOfRange)
+/// ));
 /// ```
 pub trait Coordinate: Copy + PartialOrd + Debug + Default + Send + Sync + 'static {
     /// Maximum exact dyadic resolution admitted for this coordinate.

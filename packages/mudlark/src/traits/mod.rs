@@ -15,8 +15,8 @@
 //! refinements of existing operations; declaring a property does not change
 //! an operation's base contract. Numerical consistency policy controls
 //! evidence and diagnostics, while sampling uses its own weight capability.
-//! Overlap arithmetic providers are available; public ready/degraded
-//! ownership remains a selected target.
+//! Overlap arithmetic providers and public ready/degraded ownership are
+//! available through the checked owner surface.
 //!
 //! Built-in unsigned integers and floats implement the operation capabilities
 //! listed here. Optional arithmetic properties are separate assertions with
@@ -128,32 +128,26 @@
 //! read, sample, decay, range query, and extract:
 //!
 //! ```
-//! use torrust_mudlark::{Config, GvGraph, Rng};
+//! use torrust_mudlark::{AddressableCapacity, CheckedConfig, CreationDepth, GraphOwner, NodeBudget, Rng, SplitThreshold};
 //!
-//! let config = Config {
-//!     split_threshold: 10u64,
-//!     depth_create: 2,
-//!     depth_evict: 5,
-//!     budget: Some(128),
-//!     alpha_relax: 0.5,
-//!     bounded_eviction: true,
-//! };
-//! let mut g = GvGraph::<u64, u64, 16>::new(config);
+//! let hard = NodeBudget::explicit(128, AddressableCapacity::for_graph::<u64, u64>()).unwrap().budget();
+//! let config = CheckedConfig::<u64, u64, 16>::new(SplitThreshold::new(10u64).unwrap(), CreationDepth::new(2), Some(hard), None).unwrap();
+//! let mut g = GraphOwner::<u64, u64, 16>::from_checked(config);
 //!
 //! // SpatialWrite::observe — photon strike on the emulsion.
-//! g.observe(100, 5u64);
-//! g.observe(200, 3u64);
+//! g.observe(100, 5u64).unwrap();
+//! g.observe(200, 3u64).unwrap();
 //!
 //! // SpatialRead::get — spot densitometer reading.
-//! let cell = g.get(100);
+//! let cell = g.ready().unwrap().get(100);
 //! assert!(cell.intensity >= 5);
 //!
 //! // SpatialRead::plateaus — isodensity contour map.
-//! let plateaus = g.plateaus();
+//! let plateaus = g.ready().unwrap().plateaus();
 //! assert!(!plateaus.is_empty());
 //!
 //! // Proratable: range_sum over the full domain.
-//! let total = g.range_sum(..);
+//! let total = g.ready().unwrap().range_sum(..);
 //! assert_eq!(total, 8);
 //!
 //! // WeightedSampler::sample — random grain probe.
@@ -165,16 +159,16 @@
 //!     }
 //! }
 //! let mut rng = DemoRng(42);
-//! let sampled = g.sample(&mut rng).unwrap();
+//! let sampled = g.ready().unwrap().sample(&mut rng).unwrap();
 //! assert!(sampled.intensity > 0);
 //!
 //! // TemporalDecay::decay — thermal regression at 50%.
-//! let root = g.g_root();
-//! g.decay(root, 0.5, 0.0);
-//! assert!(g.total_sum() < 8);
+//! let root = g.ready().unwrap().g_root();
+//! g.decay(root, 0.5, 0.0).unwrap();
+//! assert!(g.ready().unwrap().total_sum() < 8);
 //!
 //! // Inspectable powers extract() — contact print from the negative.
-//! let pewei = g.extract();
+//! let pewei = g.ready().unwrap().extract();
 //! assert!(pewei.layer_count() > 0);
 //! ```
 //!

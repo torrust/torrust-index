@@ -70,16 +70,6 @@
 //! | [`evict_root_panics`] | evicting the G-root entry panics |
 //! | [`evict_structural_panics`] | evicting a structural V-node panics |
 //!
-//! ## `scan_for_candidates`
-//!
-//! | Test | Focus |
-//! |------|-------|
-//! | [`no_candidates_when_within_d_evict`] | entries within `D_evict` depth yield no candidates |
-//! | [`finds_candidates_past_d_evict`] | lowered `D_evict` surfaces non-root evictable entries |
-//! | [`prunes_subtrees_without_evictable`] | only evictable entries appear in results |
-//! | [`scan_on_single_node_graph`] | single-node graph trivially has no candidates |
-//! | [`scan_deep_tree_finds_candidates`] | deep N=8 tree with lowered `D_evict` finds non-root candidates |
-//!
 //! ## Plateau (`feature = "dynamic-contour-tracking"`)
 //!
 //! | Test | Focus |
@@ -87,8 +77,8 @@
 //! | [`evict_to_terminal_destroys_thatch`] | evicting both children destroys thatch, leaves 1 plateau |
 //! | [`evict_to_semi_internal_creates_thatch`] | evicting one child → semi-internal maintains/increases plateaus |
 
-use crate::evict::{evict_tip, scan_for_candidates};
-use crate::graph::{Config, GvGraph};
+use crate::evict::{current_terminal, evict_tip};
+use crate::graph::GvGraph;
 use crate::handle::VSlotPointer;
 use crate::invariants::assert_invariants;
 use crate::rebalance::legacy_promote;
@@ -125,7 +115,7 @@ fn graph_with_nested_split() -> GvGraph<u64, u64, 4> {
     graph.with_test_mutation(|scope| {
         attempt_split(scope, left);
         assert_eq!(scope.violations, []);
-        scope.complete();
+        scope.complete_borrowed();
     });
 
     assert_eq!(graph.node_count(), 5);
@@ -138,17 +128,22 @@ fn graph_with_nested_split() -> GvGraph<u64, u64, 4> {
 fn evict_and_rebalance<C: Coordinate, V: Accumulator + Inspectable, const N: u32>(g: &mut GvGraph<C, V, N>, v_id: VSlotPointer) {
     g.with_test_mutation(|scope| {
         evict_tip(scope, v_id);
-        let graph = &mut *scope.graph;
-        let new_gnodes = crate::rebalance::rebalance(
+        let admission = scope.creation_admission(false);
+        let graph = &mut **scope;
+        let new_gnodes = crate::rebalance::rebalance_with_admission(
             &mut graph.vnodes,
             &mut graph.gnodes,
             &mut graph.violations,
-            graph.live_depth_evict,
+            0,
             N,
-        );
+            true,
+            crate::rebalance::RepairContext::new(admission, &mut graph.mutation_diagnostics.admission, &mut graph.node_count),
+        )
+        .expect("eviction repair completes")
+        .into_new_gnodes();
         graph.handle_legacy_promotes(&new_gnodes);
         assert_eq!(scope.violations, []);
-        scope.complete();
+        scope.complete_borrowed();
     });
 }
 
@@ -223,14 +218,7 @@ fn zero_child_preserves_parent_scalar_bits() {
 
 #[test]
 fn maximum_total_moves_between_v_branches() {
-    let mut graph = GvGraph::<u8, u8, 8>::new(Config {
-        split_threshold: 1,
-        depth_create: 3,
-        depth_evict: 4,
-        budget: None,
-        alpha_relax: 0.5,
-        bounded_eviction: true,
-    });
+    let mut graph = crate::tests::checked_fixture::<u8, u8, 8>(1, 3, None);
     for (coordinate, weight) in [(0, 2), (128, 2), (64, 2), (192, 2), (32, 2), (96, 2), (0, 243)] {
         graph.observe(coordinate, weight);
     }
@@ -261,38 +249,6 @@ fn maximum_total_moves_between_v_branches() {
 }
 
 #[test]
-fn standalone_eviction_interruption_retains_owner() {
-    fn panic_text(payload: &(dyn std::any::Any + Send)) -> &str {
-        payload
-            .downcast_ref::<String>()
-            .map(String::as_str)
-            .or_else(|| payload.downcast_ref::<&str>().copied())
-            .expect("string payload")
-    }
-
-    let mut graph = graph_with_split();
-    graph.live_depth_evict = 0;
-    let before = graph.structural_mutation_counts().evictions;
-    crate::graph_budget::PANIC_AFTER_EVICTION.with(|flag| flag.set(true));
-    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.check_evictions()));
-    let payload = interrupted.expect_err("committed eviction must reach the hook");
-    assert_eq!(panic_text(&*payload), "interrupted after eviction");
-    assert!(graph.structural_mutation_counts().evictions > before);
-    assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
-    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.check_evictions()));
-    let payload = refused.expect_err("interrupted graph must refuse eviction");
-    assert_eq!(panic_text(&*payload), "graph mutation refused: interrupted commit");
-
-    let mut empty: GvGraph<u64, u64, 4> = GvGraph::new(default_config());
-    crate::graph_budget::PANIC_DURING_EVICTION_COMPLETION.with(|flag| flag.set(true));
-    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| empty.check_evictions()));
-    let payload = interrupted.expect_err("empty batch records evidence before completion");
-    assert_eq!(panic_text(&*payload), "interrupted during eviction completion");
-    assert_eq!(empty.structural_mutation_counts().evictions, 0);
-    assert_eq!(empty.commit_state, crate::graph::CommitState::Interrupted);
-}
-
-#[test]
 fn interrupted_absorption_refuses_reuse() {
     let mut graph = graph_with_split();
     graph.observe(0, 1);
@@ -310,13 +266,8 @@ fn interrupted_absorption_refuses_reuse() {
         .or_else(|| payload.downcast_ref::<&str>().copied());
     assert_eq!(message, Some("interrupted between absorption transfer phases"));
     assert_eq!(graph.commit_state, crate::graph::CommitState::Interrupted);
-    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.check_evictions()));
-    let payload = refused.expect_err("interrupted graph must refuse mutation");
-    let message = payload
-        .downcast_ref::<String>()
-        .map(String::as_str)
-        .or_else(|| payload.downcast_ref::<&str>().copied());
-    assert_eq!(message, Some("graph mutation refused: interrupted commit"));
+    let mut owner = crate::GraphOwner::new(graph);
+    assert_eq!(owner.maintain(), Err(crate::OwnerMutationError::AlreadyDegraded));
 }
 
 #[test]
@@ -343,63 +294,6 @@ fn broken_absorption_link_refuses_before_write() {
     assert_eq!(message, Some(expected.as_str()));
     assert_eq!(graph.commit_state, crate::graph::CommitState::Ready);
     assert_eq!(format!("{graph:?}"), before);
-}
-
-#[test]
-fn public_eviction_refuses_broken_membership_at_the_commit_boundary() {
-    fn break_link(graph: &mut GvGraph<u64, u64, 4>, entry: VSlotPointer) -> String {
-        let VKind::Entry { gnode: child, .. } = graph.vnodes.get(entry.index()).kind else {
-            panic!("candidate must be a V-entry");
-        };
-        let parent = graph
-            .gnodes
-            .get(child.index())
-            .parent
-            .expect("candidate must have a G-parent");
-        let p = graph.gnodes.get_mut(parent.index());
-        if p.left == Some(child) {
-            p.left = None;
-        } else {
-            assert_eq!(p.right, Some(child));
-            p.right = None;
-        }
-        format!(
-            "evict_tip: G-node {} is not a child of parent {}",
-            child.index(),
-            parent.index()
-        )
-    }
-    fn payload_text(payload: &(dyn std::any::Any + Send)) -> &str {
-        payload
-            .downcast_ref::<String>()
-            .map(String::as_str)
-            .or_else(|| payload.downcast_ref::<&str>().copied())
-            .expect("string panic payload")
-    }
-
-    let mut first = graph_with_split();
-    first.live_depth_evict = 0;
-    let candidates = scan_for_candidates(&first);
-    assert!(candidates.len() >= 2, "split must offer a later candidate");
-    let expected = break_link(&mut first, candidates[0]);
-    let before = format!("{first:?}");
-    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| first.check_evictions()));
-    let payload = refused.expect_err("first candidate must refuse");
-    assert_eq!(payload_text(&*payload), expected);
-    assert_eq!(first.commit_state, crate::graph::CommitState::Ready);
-    assert_eq!(format!("{first:?}"), before);
-
-    let mut later = graph_with_split();
-    later.live_depth_evict = 0;
-    let candidates = scan_for_candidates(&later);
-    assert!(candidates.len() >= 2, "split must offer a later candidate");
-    let expected = break_link(&mut later, candidates[1]);
-    let before_evictions = later.structural_mutation_counts().evictions;
-    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| later.check_evictions()));
-    let payload = refused.expect_err("later candidate must refuse after an eviction");
-    assert_eq!(payload_text(&*payload), expected);
-    assert!(later.structural_mutation_counts().evictions > before_evictions);
-    assert_eq!(later.commit_state, crate::graph::CommitState::Interrupted);
 }
 
 /// Return the V-entry id for a G-node's right child.
@@ -524,12 +418,7 @@ fn evict_grandchild_conserves_energy() {
     let mut g: GvGraph<u64, u64, 8> = run_checked(evictable_config(), &plan_evictable(), 1);
     assert!(g.node_count() > 3, "should have more than 3 nodes after plan_evictable");
 
-    // Lower live_depth_evict so deep terminals become candidates.
-    // Must also adjust live_depth_create to satisfy D-I3: create < evict.
-    g.live_depth_evict = 2;
-    g.live_depth_create = 2 - g.depth_buffer();
-
-    let candidates = scan_for_candidates(&g);
+    let candidates = current_terminal(&g).into_iter().collect::<Vec<_>>();
     assert!(!candidates.is_empty(), "should find evictable candidates in deep tree");
 
     let root_sum_before = g.gnodes.get(g.g_root().index()).sum_value();
@@ -553,16 +442,11 @@ fn sequential_evictions_conserve_energy() {
     let initial_count = g.node_count();
     assert!(initial_count > 3);
 
-    // Lower live_depth_evict so scan finds candidates.
-    // Must also adjust live_depth_create to satisfy D-I3: create < evict.
-    g.live_depth_evict = 2;
-    g.live_depth_create = 2 - g.depth_buffer();
-
     let root_sum = g.gnodes.get(g.g_root().index()).sum_value();
     let mut evicted = 0u32;
 
     loop {
-        let candidates = scan_for_candidates(&g);
+        let candidates = current_terminal(&g).into_iter().collect::<Vec<_>>();
         if candidates.is_empty() {
             break;
         }
@@ -649,7 +533,7 @@ fn full_width_u8_missing_half_and_restoration_route_exactly() {
     graph.with_test_mutation(|scope| {
         attempt_split(scope, parent);
         assert_eq!(scope.violations, []);
-        scope.complete();
+        scope.complete_borrowed();
     });
 
     let child = graph
@@ -675,11 +559,13 @@ fn full_width_u8_missing_half_and_restoration_route_exactly() {
             .get(parent.index())
             .entry
             .expect("semi-internal parent must retain its entry");
-        let graph = &mut *scope.graph;
+        let graph = &mut **scope;
         let restored_child = legacy_promote(&mut graph.vnodes, &mut graph.gnodes, parent_entry, 8);
+        // The raw test primitive allocates without the repair context that credits creation.
+        graph.node_count += 1;
         graph.handle_legacy_promotes(&[restored_child]);
         assert_eq!(scope.violations, []);
-        scope.complete();
+        scope.complete_borrowed();
     });
     assert_eq!(graph.structural_mutation_counts().restorations, 1);
     for point in u8::MIN..=u8::MAX {
@@ -718,11 +604,13 @@ fn legacy_promotion_records_a_restoration() {
             .get(parent.index())
             .entry
             .expect("semi-internal parent must retain its entry");
-        let graph = &mut *scope.graph;
+        let graph = &mut **scope;
         let restored_child = legacy_promote(&mut graph.vnodes, &mut graph.gnodes, parent_entry, 4);
+        // The raw test primitive allocates without the repair context that credits creation.
+        graph.node_count += 1;
         graph.handle_legacy_promotes(&[restored_child]);
         assert_eq!(scope.violations, []);
-        scope.complete();
+        scope.complete_borrowed();
     });
 
     let after_restoration = graph.structural_mutation_counts();
@@ -779,11 +667,13 @@ fn semi_internal_count_returns_to_zero_on_restoration() {
             .get(parent.index())
             .entry
             .expect("semi-internal parent must retain its entry");
-        let graph = &mut *scope.graph;
+        let graph = &mut **scope;
         let restored_child = legacy_promote(&mut graph.vnodes, &mut graph.gnodes, parent_entry, 4);
+        // The raw test primitive allocates without the repair context that credits creation.
+        graph.node_count += 1;
         graph.handle_legacy_promotes(&[restored_child]);
         assert_eq!(scope.violations, []);
-        scope.complete();
+        scope.complete_borrowed();
     });
 
     // Restoration is the transition that ends the semi-internal state
@@ -800,7 +690,7 @@ fn splits_saturate_at_the_ceiling() {
     // below the ceiling crosses it in a single step: the saturating form
     // holds at the ceiling where a wrapping one would read zero.
     let mut graph = graph_with_nested_split();
-    graph.structural_mutation_counts.splits = u64::MAX - 1;
+    graph.mutation_diagnostics.structural.splits = u64::MAX - 1;
 
     let root = graph.g_root();
     let right = graph.gnodes.get(root.index()).right.expect("root must have a right child");
@@ -815,7 +705,7 @@ fn splits_saturate_at_the_ceiling() {
     graph.with_test_mutation(|scope| {
         attempt_split(scope, right);
         assert_eq!(scope.violations, []);
-        scope.complete();
+        scope.complete_borrowed();
     });
 
     assert_eq!(graph.node_count(), 7, "the bisection created both children");
@@ -823,6 +713,10 @@ fn splits_saturate_at_the_ceiling() {
     assert_eq!(counts.splits, u64::MAX, "two more splits at the ceiling stay at the ceiling");
     assert_eq!(counts.evictions, 0, "a bisection removes nothing");
     assert_eq!(counts.restorations, 0, "a bisection recreates nothing");
+    assert!(
+        graph.mutation_diagnostics.admission.count_saturated,
+        "split count loss is reported"
+    );
     assert_invariants(&graph);
 }
 
@@ -832,7 +726,7 @@ fn evictions_saturate_at_the_ceiling() {
     // itself is the boundary: `+1` there must hold, where a wrapping
     // form would read zero.
     let mut g = graph_with_split();
-    g.structural_mutation_counts.evictions = u64::MAX;
+    g.mutation_diagnostics.structural.evictions = u64::MAX;
 
     let entry = left_entry(&g);
     evict_and_rebalance(&mut g, entry);
@@ -846,6 +740,10 @@ fn evictions_saturate_at_the_ceiling() {
     );
     assert_eq!(counts.splits, 2, "the bootstrap bisection is untouched");
     assert_eq!(counts.restorations, 0, "the surviving sibling needs no recreation");
+    assert!(
+        g.mutation_diagnostics.admission.count_saturated,
+        "eviction count loss is reported"
+    );
     assert_invariants(&g);
 }
 
@@ -869,17 +767,19 @@ fn restorations_saturate_at_the_ceiling() {
 
     graph.with_test_mutation(|scope| {
         evict_tip(scope, child_entry);
-        scope.structural_mutation_counts.restorations = u64::MAX;
+        scope.mutation_diagnostics.structural.restorations = u64::MAX;
         let parent_entry = scope
             .gnodes
             .get(parent.index())
             .entry
             .expect("semi-internal parent must retain its entry");
-        let graph = &mut *scope.graph;
+        let graph = &mut **scope;
         let restored_child = legacy_promote(&mut graph.vnodes, &mut graph.gnodes, parent_entry, 4);
+        // The raw test primitive allocates without the repair context that credits creation.
+        graph.node_count += 1;
         graph.handle_legacy_promotes(&[restored_child]);
         assert_eq!(scope.violations, []);
-        scope.complete();
+        scope.complete_borrowed();
     });
 
     assert_eq!(graph.node_count(), 5, "the missing child is back");
@@ -891,6 +791,10 @@ fn restorations_saturate_at_the_ceiling() {
     );
     assert_eq!(counts.splits, 4, "a restoration is not a bisection");
     assert_eq!(counts.evictions, 1, "the eviction that left the gap");
+    assert!(
+        graph.mutation_diagnostics.admission.count_saturated,
+        "restoration count loss is reported"
+    );
     assert_invariants(&graph);
 }
 
@@ -921,97 +825,6 @@ fn evict_structural_panics() {
     assert!(is_structural, "V-root should be structural after a split");
 
     g.with_test_mutation(|scope| evict_tip(scope, v_root));
-}
-
-// ── scan_for_candidates ─────────────────────────────────────────
-
-#[test]
-fn no_candidates_when_within_d_evict() {
-    // Default D_evict = 6. After a bootstrap split, child entries
-    // are at V-depth 2 or 3 — well within bounds.
-    let g = graph_with_split();
-    let candidates = scan_for_candidates(&g);
-    assert!(candidates.is_empty(), "unexpected eviction candidates: {candidates:?}");
-}
-
-#[test]
-fn finds_candidates_past_d_evict() {
-    let config = Config {
-        depth_create: 1,
-        depth_evict: 2,
-        ..default_config()
-    };
-    let mut g: GvGraph<u64, u64, 4> = GvGraph::new(config);
-    g.observe(3u64, 10u64); // bootstrap split
-
-    // Lower live_depth_evict so entries at depth 2 satisfy `depth > D_evict`.
-    g.live_depth_evict = 1;
-    assert_eq!(g.node_count(), 3);
-
-    let candidates = scan_for_candidates(&g);
-    assert!(!candidates.is_empty(), "should find candidates past D_evict");
-    // All candidates must be evictable entries (not root).
-    for &c in &candidates {
-        let VKind::Entry { gnode, is_evictable, .. } = &g.vnodes.get(c.index()).kind else {
-            panic!("candidate {} should be an entry, not structural", c.index());
-        };
-        assert!(is_evictable);
-        assert_ne!(*gnode, g.g_root().slot());
-    }
-}
-
-#[test]
-fn prunes_subtrees_without_evictable() {
-    let config = Config {
-        depth_create: 1,
-        depth_evict: 2,
-        ..default_config()
-    };
-    let mut g: GvGraph<u64, u64, 4> = GvGraph::new(config);
-    g.observe(3u64, 10u64);
-    g.live_depth_evict = 0; // everything past depth 0 is eligible
-
-    let candidates = scan_for_candidates(&g);
-    // No candidate should be a non-evictable entry.
-    for &c in &candidates {
-        let VKind::Entry { is_evictable, .. } = &g.vnodes.get(c.index()).kind else {
-            panic!("candidate {} should be an entry, not structural", c.index());
-        };
-        assert!(is_evictable, "only evictable entries should be candidates");
-    }
-}
-
-#[test]
-fn scan_on_single_node_graph() {
-    // Before any observation: single root, trivially no candidates.
-    let g: GvGraph<u64, u64, 4> = GvGraph::new(default_config());
-    assert_eq!(g.node_count(), 1);
-    let candidates = scan_for_candidates(&g);
-    assert!(candidates.is_empty(), "single-node graph should have no candidates");
-}
-
-#[test]
-fn scan_deep_tree_finds_candidates() {
-    // Build a deep tree with plan_evictable and verify scan
-    // discovers candidates once live_depth_evict is lowered.
-    let mut g: GvGraph<u64, u64, 8> = run_checked(evictable_config(), &plan_evictable(), 1);
-
-    // At the default live_depth_evict, there may or may not be
-    // candidates. Lower it to force candidates.
-    g.live_depth_evict = 2;
-    g.live_depth_create = 2 - g.depth_buffer();
-
-    let candidates = scan_for_candidates(&g);
-    assert!(!candidates.is_empty(), "deep tree should have candidates at low D_evict");
-
-    // Every candidate must be a non-root evictable entry.
-    for &c in &candidates {
-        let VKind::Entry { gnode, is_evictable, .. } = &g.vnodes.get(c.index()).kind else {
-            panic!("candidate {} should be an entry", c.index());
-        };
-        assert!(is_evictable, "candidate {} must be evictable", c.index());
-        assert_ne!(*gnode, g.g_root().slot(), "candidate must not be the G-root");
-    }
 }
 
 // ── Plateau unit tests (feature = "dynamic-contour-tracking") ───

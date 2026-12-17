@@ -309,18 +309,18 @@ fn energy_conserved_through_cascade() {
 fn energy_conserved_after_every_step() {
     let _t = init_tracing();
     let plan = Plan::new().spread(16, 4, 20).hotspot(0, 50, 10).zigzag(0, 15, 8, 30);
-    let mut g = torrust_mudlark::GvGraph::<u64, u64, 4>::new(cascade_config());
+    let mut g = support::checked_owner::<u64, u64, 4>(3, 4, None);
     let mut cumulative = 0u64;
     for &(coord, delta) in &plan.observations {
         cumulative += delta;
-        g.observe(coord, delta);
+        g.observe(coord, delta).expect("observation succeeds");
         assert_eq!(
-            g.total_sum(),
+            support::ready(&g).total_sum(),
             cumulative,
             "energy conservation violated at cumulative={cumulative}"
         );
     }
-    assert_invariants(&g);
+    assert_invariants(support::ready(&g));
 }
 
 // =====================================================================

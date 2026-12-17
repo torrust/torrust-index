@@ -43,7 +43,7 @@ fn panic_text(payload: &(dyn std::any::Any + Send)) -> &str {
 
 #[test]
 fn graph_reconstruction_refuses_after_interrupted_commit() {
-    let mut graph: crate::GvGraph<u64, f64, 8> = crate::GvGraph::new(crate::testing::f64_default_config());
+    let mut graph: crate::GvGraph<u64, f64, 8> = crate::tests::checked_fixture(5.0, 3, None);
     let needs_revalidation = |graph: &crate::GvGraph<u64, f64, 8>| graph.consistency_evidence.needs_establishment();
     assert!(!needs_revalidation(&graph));
     graph.observe(42, 10.0);
@@ -57,7 +57,7 @@ fn graph_reconstruction_refuses_after_interrupted_commit() {
     let payload = reused.expect_err("interrupted graph must refuse reuse");
     assert_eq!(panic_text(&*payload), "graph mutation refused: interrupted commit");
 
-    let mut exact: crate::GvGraph<u64, u64, 8> = crate::GvGraph::new(crate::testing::default_config());
+    let mut exact: crate::GvGraph<u64, u64, 8> = crate::tests::checked_fixture(5, 3, None);
     exact.observe(42, 10);
     crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
     let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exact.observe(42, 1)));
@@ -120,14 +120,7 @@ impl crate::Proratable for RefusingValue {
 
 #[test]
 fn graph_extraction_refolds_refinement_without_subtraction() {
-    let mut graph: crate::GvGraph<u64, RefusingValue, 8> = crate::GvGraph::new(crate::Config {
-        split_threshold: RefusingValue(5),
-        depth_create: 3,
-        depth_evict: 6,
-        budget: None,
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    });
+    let mut graph: crate::GvGraph<u64, RefusingValue, 8> = crate::tests::checked_fixture(RefusingValue(5), 3, None);
     graph.observe(42, RefusingValue(10));
     graph.observe(200, RefusingValue(10));
     let transition_layer = graph
@@ -153,14 +146,7 @@ fn graph_extraction_refolds_refinement_without_subtraction() {
 
 #[test]
 fn checked_extraction_refuses_unavailable_child_sum() {
-    let mut graph: crate::GvGraph<u64, RefusingValue, 8> = crate::GvGraph::new(crate::Config {
-        split_threshold: RefusingValue(5),
-        depth_create: 3,
-        depth_evict: 6,
-        budget: None,
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    });
+    let mut graph: crate::GvGraph<u64, RefusingValue, 8> = crate::tests::checked_fixture(RefusingValue(5), 3, None);
     graph.observe(42, RefusingValue(10));
     graph.observe(200, RefusingValue(10));
     assert!(graph.extract().layers.iter().any(|layer| !layer.transitions.is_empty()));
@@ -177,14 +163,7 @@ fn checked_extraction_refuses_unavailable_child_sum() {
 
 #[test]
 fn bounded_reconstruction_extracts_only_requested_layers() {
-    let mut graph: crate::GvGraph<u64, f32, 8> = crate::GvGraph::new(crate::Config {
-        split_threshold: 5.0,
-        depth_create: 4,
-        depth_evict: 6,
-        budget: None,
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    });
+    let mut graph: crate::GvGraph<u64, f32, 8> = crate::tests::checked_fixture(5.0, 4, None);
     for coordinate in [20, 70, 140, 220, 30, 80, 150, 230] {
         graph.observe(coordinate, 10.0);
     }
@@ -233,18 +212,25 @@ fn fresh_local_image_producer_bounds_survive_eviction_and_truncation() {
     let mut saw_gap = false;
     let mut saw_fully_truncated = false;
     for mirror in [false, true] {
-        let mut graph: crate::GvGraph<u64, f32, 8> = crate::GvGraph::new(crate::graph::Config {
-            split_threshold: 5.0,
-            depth_create: 5,
-            depth_evict: 7,
-            budget: Some(48),
-            alpha_relax: 0.75,
-            bounded_eviction: true,
-        });
+        let capacity = crate::config::AddressableCapacity::for_graph::<u64, f32>();
+        let hard = crate::config::NodeBudget::explicit(48, capacity)
+            .expect("valid ceiling")
+            .budget();
+        let checked = crate::config::CheckedConfig::<u64, f32, 8>::new(
+            crate::config::SplitThreshold::new(5.0).expect("positive threshold"),
+            crate::config::CreationDepth::new(5),
+            Some(hard),
+            None,
+        )
+        .expect("checked configuration");
+        let mut owner = crate::GraphOwner::from_checked(checked);
         for step in 0..400u64 {
             let coord = (step * 73) % 256;
-            graph.observe(if mirror { 255 - coord } else { coord }, 1.1);
+            owner
+                .observe(if mirror { 255 - coord } else { coord }, 1.1)
+                .expect("observation completes");
         }
+        let graph = owner.ready().expect("observations leave ready storage");
         assert!(graph.structural_mutation_counts().evictions > 0);
 
         let full = graph.extract();
@@ -252,7 +238,7 @@ fn fresh_local_image_producer_bounds_survive_eviction_and_truncation() {
             let image = graph.extract_to(u32::try_from(limit).unwrap());
             for layer in &image.layers {
                 for transition in &layer.transitions {
-                    let id = find_local_node(&graph, graph.g_root, transition.start, transition.depth).unwrap();
+                    let id = find_local_node(graph, graph.g_root, transition.start, transition.depth).unwrap();
                     let node = graph.gnodes.get(id.index());
                     let left = node.left.map_or(0.0, |child| graph.gnodes.get(child.index()).sum_value());
                     let right = node.right.map_or(0.0, |child| graph.gnodes.get(child.index()).sum_value());

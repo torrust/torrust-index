@@ -67,16 +67,11 @@
 //!
 //! ## Depth gates & budget
 //!
-//! | Test | Invariant |
-//! |------|-----------|
-//! | [`catches_depth_gate_violation`] | D-I3 (depth gate ordering) |
-//! | [`catches_hard_budget_violation`] | hard budget (ADR-M-018) |
-
 #[cfg(debug_assertions)]
 use crate::ExactOverlapCarrier;
 use crate::GvGraph;
 use crate::invariants::check_all_invariants;
-use crate::testing::{Plan, budget_config, default_config, run};
+use crate::testing::Plan;
 use crate::vnode::VKind;
 
 // ── Helpers ─────────────────────────────────────────────────────
@@ -84,7 +79,10 @@ use crate::vnode::VKind;
 /// Build a graph that has had at least one split (3+ G-nodes).
 fn split_graph() -> GvGraph<u64, u64, 8> {
     let plan = Plan::new().observe(42, 10u64);
-    let g: GvGraph<u64, u64, 8> = run(default_config(), &plan);
+    let mut g: GvGraph<u64, u64, 8> = crate::tests::checked_fixture(5, 3, None);
+    for &(coord, delta) in &plan.observations {
+        g.observe(coord, delta);
+    }
     assert!(g.node_count() >= 3, "need a split for this test");
     g
 }
@@ -92,7 +90,10 @@ fn split_graph() -> GvGraph<u64, u64, 8> {
 /// Build a richer graph with structural V-nodes and multiple splits.
 fn complex_graph() -> GvGraph<u64, u64, 8> {
     let plan = Plan::new().spread(256, 6, 20);
-    let g: GvGraph<u64, u64, 8> = run(default_config(), &plan);
+    let mut g: GvGraph<u64, u64, 8> = crate::tests::checked_fixture(5, 3, None);
+    for &(coord, delta) in &plan.observations {
+        g.observe(coord, delta);
+    }
     assert!(g.node_count() >= 5, "need multiple splits for this test");
     g
 }
@@ -598,7 +599,7 @@ fn invalid_g_identity_and_reachability_return_findings() {
     );
     assert!(report.assessments.is_empty(), "unreachable nodes must stop numerical checks");
 
-    let mut signed_zero: GvGraph<f64, f64, 8> = GvGraph::new(crate::testing::f64_default_config());
+    let mut signed_zero: GvGraph<f64, f64, 8> = crate::tests::checked_fixture(5.0, 3, None);
     signed_zero.observe(42.0, 10.0);
     let root = signed_zero.g_root.index();
     let child = signed_zero.gnodes.get(root).left.expect("split root has a left child");
@@ -704,38 +705,5 @@ fn catches_terminal_count_mismatch() {
     assert!(
         errors.violations.iter().any(|e| e.contains("Terminal count")),
         "expected terminal count mismatch, got: {errors:?}",
-    );
-}
-
-// ── D-I3: Depth gate invariants ─────────────────────────────────
-
-/// Violate D-I3 by setting `live_depth_create >= live_depth_evict`.
-#[test]
-fn catches_depth_gate_violation() {
-    let mut g = split_graph();
-    g.live_depth_create = g.live_depth_evict;
-
-    let errors = check_all_invariants(&g);
-    assert!(
-        errors.violations.iter().any(|e| e.contains("D-I3")),
-        "expected D-I3 violation, got: {errors:?}",
-    );
-}
-
-// ── Hard budget (ADR-M-018) ─────────────────────────────────────
-
-/// Set a tiny budget below the actual node count.
-#[test]
-fn catches_hard_budget_violation() {
-    let plan = Plan::new().observe(42, 10u64);
-    let mut g: GvGraph<u64, u64, 8> = run(budget_config(200), &plan);
-
-    // Shrink the budget below the actual node count.
-    g.config.budget = Some(1);
-
-    let errors = check_all_invariants(&g);
-    assert!(
-        errors.violations.iter().any(|e| e.contains("Hard budget")),
-        "expected hard budget violation, got: {errors:?}",
     );
 }

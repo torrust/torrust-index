@@ -16,7 +16,6 @@ use crate::{gtree, rebalance, split, vtree};
 
 #[cfg(test)]
 thread_local! {
-    pub(crate) static PENDING_BEFORE_BUDGET_EVICTION: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
     pub(crate) static SPLIT_HOOK_CAPTURE: std::cell::Cell<Option<(crate::graph::CommitState, u64)>> = const { std::cell::Cell::new(None) };
     pub(crate) static ESTABLISHMENT_SCANS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     pub(crate) static ESTABLISHMENT_MERGED_QUEUE: std::cell::RefCell<Vec<VSlotPointer>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -88,23 +87,18 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// g.observe(42, 10u64);
-    /// assert_eq!(g.total_sum(), 10);
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph};
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+    /// g.observe(42, 10u64).unwrap();
+    /// assert_eq!(g.ready().unwrap().total_sum(), 10);
     ///
-    /// g.observe(42, 5u64);
-    /// assert_eq!(g.total_sum(), 15);
+    /// g.observe(42, 5u64).unwrap();
+    /// assert_eq!(g.ready().unwrap().total_sum(), 15);
     /// ```
-    pub fn observe<O: Observation<V>>(&mut self, coord: C, delta: O) {
+    #[cfg(test)]
+    pub(crate) fn observe<O: Observation<V>>(&mut self, coord: C, delta: O) {
         let mut scope = MutationScope::new(self);
         scope.observe_inner(coord, delta);
         scope.complete();
@@ -195,13 +189,13 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
     fn rebalance_observation(&mut self) -> Result<Vec<crate::handle::GSlotPointer>, rebalance::RepairFailure> {
         let all_entries_finite = self.entries_finite();
         let admission = self.creation_admission(false);
-        let graph = &mut *self.graph;
-        let context = rebalance::RepairContext::new(admission, &mut graph.admission_diagnostics, &mut graph.node_count);
+        let graph = &mut **self;
+        let context = rebalance::RepairContext::new(admission, &mut graph.mutation_diagnostics.admission, &mut graph.node_count);
         rebalance::rebalance_with_admission(
             &mut graph.vnodes,
             &mut graph.gnodes,
             &mut graph.violations,
-            graph.live_depth_evict,
+            0,
             N,
             all_entries_finite,
             context,
@@ -209,25 +203,8 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
         .map(rebalance::DrainOutcome::into_new_gnodes)
     }
 
-    fn evict_over_soft_limit(&mut self) -> Result<(), rebalance::RepairFailure> {
-        if let Some(soft_limit) = self.soft_limit
-            && self.node_count as usize > soft_limit
-        {
-            #[cfg(test)]
-            PENDING_BEFORE_BUDGET_EVICTION.with(|pending| {
-                let count = match crate::rounding_count::pending() {
-                    crate::rounding_count::PendingCount::Count(count) => Some(count),
-                    _ => None,
-                };
-                pending.set(count);
-            });
-            let stop_at = self.config.bounded_eviction.then_some(self.node_count as usize - soft_limit);
-            self.try_check_evictions_within_observe(stop_at)?;
-        }
-        Ok(())
-    }
-
     /// Commit staged observation values and finish all trailing work under one authority.
+    #[cfg(test)]
     pub fn observe_inner<O: Observation<V>>(&mut self, coord: C, delta: O) {
         self.try_observe_inner(coord, delta)
             .unwrap_or_else(|failure| self.panic_legacy_failure(failure));
@@ -285,7 +262,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
             //    propagation.  The spec's step 6 (rebalance) finds
             //    violated nodes; our queue must push eagerly.
             //    Cost: O(depth_v), matching propagate_v_sums.
-            let graph = &mut *self.graph;
+            let graph = &mut **self;
             rebalance::push_changed_path_violations(&graph.vnodes, entry_id, &mut graph.violations);
             // A lowered entry weakens uncle shields under every
             // nonnegative policy, including exact arithmetic.
@@ -320,7 +297,8 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
 
         #[cfg(test)]
         if crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.replace(false)) {
-            SPLIT_HOOK_CAPTURE.with(|capture| capture.set(Some((self.commit_state, self.structural_mutation_counts.splits))));
+            SPLIT_HOOK_CAPTURE
+                .with(|capture| capture.set(Some((self.commit_state, self.mutation_diagnostics.structural.splits))));
             panic!("interrupted before rebalance");
         }
 
@@ -340,13 +318,8 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
             self.debug_assert_plateau_mirror_consistency("POST-REBALANCE");
         }
 
-        // Checked limits maintain the current target after each repair;
-        // public legacy construction retains its depth-gated reserve path.
         if let Some(target) = self.checked_maintenance_target() {
             self.try_maintain_to(target, false)?;
-        } else {
-            self.adjust_depth_gates();
-            self.evict_over_soft_limit()?;
         }
 
         // 9. [ADR-M-031] Normalize plateau map — gated behind dirty
