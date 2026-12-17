@@ -284,14 +284,13 @@ Hard correctness checks that must panic remain compile-time gated:
 - `evict.rs`: `is_evictable` precondition, G-root guard
 - `gtree.rs`: Zero-width interval check
 - `plateau.rs`: Basis insertion duplicate check
-- `rebalance.rs`: Safety-net panic (exceeded max iterations)
 - `vnode.rs`: `PackedChildren` bounds check
 
 ### DC-028-4: Level discipline — ✅ Implemented
 
 | Level   | Semantics                                                         | Example                                                    |
 | ------- | ----------------------------------------------------------------- | ---------------------------------------------------------- |
-| `ERROR` | Bug detected at runtime (should never fire)                       | Missed violation, safety-net exceeded                      |
+| `ERROR` | Repair failure or invariant breach detected at runtime            | Missed violation, unfinished nonnegative repair            |
 | `WARN`  | Unexpected but recoverable state                                  | Node still violated after resolve, P-I2 spot-check failure |
 | `DEBUG` | Tree operations at algorithm level                                | Contract, promote, split, evict, decay                     |
 | `TRACE` | Queue bookkeeping, guard skips, audit passes, plateau basis walks | Skip destroyed node, plateau key scan                      |

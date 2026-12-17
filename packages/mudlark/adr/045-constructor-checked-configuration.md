@@ -1,6 +1,6 @@
 # ADR-M-045: Constructor-Checked Configuration and Runtime Limits
 
-**Status:** Partially implemented for 2.0; remaining mechanisms are selected targets
+**Status:** Partially implemented for 2.0; arena checks in DC-045-5 are implemented, while remaining mechanisms are selected targets
 
 **Date:** 2026-12-06
 
@@ -70,6 +70,8 @@ A coherent V-tree containing `n` entries has at most `n−1` structural nodes. T
 
 Use a proved conservative addressability cap. This is an addressing guarantee, not a reservation of physical memory or a guarantee against allocation failure.
 
+Retired public-handle slots remain physical and can consume addressability over an exhausting lifetime even while the live-node count stays low; a live-node limit alone does not bound that cumulative use.
+
 Runtime acceptance is tested against the **effective clamped value**, not the oversized request. Constructing a valid value does not itself authorize installing it in a particular graph.
 
 A policy-derived ceiling must equal `2Q+1`. If that value cannot be represented or addressed, the pair is refused rather than clamping the ceiling and silently changing the relation. Visible clamping of an explicit request produces a different effective value; it is not an exception allowing an invalid derived pair.
@@ -89,6 +91,8 @@ A hard limit of three permits the transient root split, but derives a soft limit
 A policy limit is at least one. With no explicit hard limit, construction or setting validates the effective hard limit `2Q+1`. A policy value above `f(H)` under an explicit hard limit is accepted and stored as nonbinding; that pair does not need to be valid in derived mode until removal of the explicit input is requested.
 
 **DC-045-5 — Arena checks.** Allocation validates addressability and required capacity before altering free lists, occupied slots or counters. Graph admission and arena validation serve different purposes.
+
+Current public graph mutations arm their commit scope before arena allocation. An allocation refusal on those paths therefore leaves the graph interrupted; direct arena preflight outside a mutation scope has no graph commit transition.
 
 ## Consequences
 

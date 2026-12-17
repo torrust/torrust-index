@@ -9,7 +9,7 @@
 //! | [`competitive_set_at_k_equals_one`] | resistance | cites (´claim:resistance:a-spray-across-many-ranges-cannot-enlarge-the-competitive-set-beyond-its-cap´) |
 //! | [`full_set_bounded_by_steiner`] | resistance | Capping the winners would be hollow if the ancestors pulled in to connect them to the root were unbounded, since each of those also carries a tracker. After a spray across many ranges the materialised set stays within the root plus the cap times the deepest level reached — the connecting chains are shared and counted, so the total cost of attention is a function of the cap and the depth alone, never of how many ranges were touched. |
 //! | [`g_nodes_bounded_by_budget_under_spray`] | resistance | Feeding a long run of one-value batches, each a distinct coordinate spread over the ranges, leaves the tree inside its node budget rather than growing a node per distinct value. The bound asserted is the budget itself, which is the figure the structure's own invariant refuses to exceed — a guard at twice it would let the test pass through states the structure calls violations. Memory is the resource an attacker would most like to exhaust, so the budget is enforced by eviction as the tree grows and is not merely a hint the structure is asked to respect. |
-//! | [`cells_tracked_bounded_under_diverse_traffic`] | resistance | Sustained traffic to every leading range at once leaves the number of live trackers bounded by roughly twice the competitive cap. Trackers are the expensive objects — each carries a learned subspace and its baselines — so what bounds them is the cap on attention rather than the diversity of the traffic. Diverse traffic that is not adversarial is held to the same bound as a spray, because the sentinel does not need to tell them apart to stay within budget. |
+//! | [`cells_tracked_bounded_under_diverse_traffic`] | resistance | In a synchronous run, live trackers equal the selected targets and their G-tree ancestors; their count follows the selected depths and the configuration-wide depth ceiling (§ALGO S-8.2). |
 //! | [`concentrated_range_survives_spray`] | resistance | A range carrying the great bulk of the traffic is still represented in the reports after a thin spray touches every other range — as a competitor in its own right or through an ancestor below the root that covers it. The root does not count towards that: it contains every coordinate and receives every batch, so a reading that accepted it would be satisfied by a report in which the concentrated range had lost every cell of its own. Attention is bought with accumulated weight rather than with novelty, which is what stops a cheap spray from evicting the model of the range an operator actually cares about. |
 //! | [`invariants_hold_under_spray`] | resistance | The structural guarantees are checked after every single batch of a wide spray and again through the concentrated burst that follows it, and none of them breaks. The bounds, the ordering of the reports and the presence of the root are not properties of a settled sentinel: they hold batch by batch while the tree is being churned by hostile traffic and while it is reconverging afterwards, which is the only time they matter. |
 
@@ -26,7 +26,7 @@
 //! the ancestors dragged in to connect those winners to the root are bounded in
 //! turn by that count times the depth reached, the tree beneath it all is held
 //! under an explicit node budget, and the number of live trackers is bounded by
-//! the competitive cap. None of those bounds is a function of how many distinct
+//! the selected targets' ancestor paths. None of those bounds is a function of how many distinct
 //! values arrived, which is precisely why spraying more of them buys nothing.
 //!
 //! The caps alone would be a poor defence if they were satisfied by dropping
@@ -199,15 +199,12 @@ fn g_nodes_bounded_by_budget_under_spray() {
     );
 }
 
-/// Sustained traffic to every leading range at once leaves the number of live
-/// trackers bounded by roughly twice the competitive cap. Trackers are the
-/// expensive objects — each carries a learned subspace and its baselines — so
-/// what bounds them is the cap on attention rather than the diversity of the
-/// traffic. Diverse traffic that is not adversarial is held to the same bound
-/// as a spray, because the sentinel does not need to tell them apart to stay
-/// within budget.
+/// Sustained traffic to every leading range leaves each online tracker in the
+/// selected targets' ancestor closure. With synchronous warming, the live
+/// tracker count equals that investment set and is bounded by the actual
+/// target depths, then by the configuration-wide depth ceiling.
 ///
-/// ´claim:resistance:the-number-of-live-trackers-stays-near-the-competitive-cap-however-diverse-the-traffic´
+/// ´claim:resistance:live-trackers-stay-within-selected-target-ancestor-paths´
 /// ´test:integration:cells-tracked-bounded-under-diverse-traffic´
 #[test]
 fn cells_tracked_bounded_under_diverse_traffic() {
@@ -220,20 +217,28 @@ fn cells_tracked_bounded_under_diverse_traffic() {
     };
     let mut s = Sentinel128::new(cfg).unwrap();
 
-    // Send traffic to all 16 leading-nibble ranges.
+    // Send traffic to all 16 leading-nibble ranges and check each completed
+    // nonempty batch against its current selection.
     for nibble in 0..16u128 {
         for _ in 0..12 {
             s.ingest(&cell_values(nibble, 16));
+            let selection = s.analysis_set();
+            let targets = selection.competitive();
+            let investment = selection.full();
+            let depth_bound = 1 + targets.iter().map(|target| target.depth as usize).sum::<usize>();
+            assert!(targets.len() <= k, "competitive targets exceed the configured cap");
+            assert_eq!(
+                s.cells_tracked(),
+                investment.len(),
+                "online trackers must equal synchronous investment"
+            );
+            assert!(investment.len() <= depth_bound, "investment exceeds selected target paths");
+            assert!(
+                investment.len() <= 1 + k * (128 - 2),
+                "investment exceeds the configuration-wide depth ceiling"
+            );
         }
     }
-
-    assert!(
-        s.cells_tracked() <= 2 * k + 1,
-        "cells_tracked {} exceeds 2K+1={} (K={})",
-        s.cells_tracked(),
-        2 * k + 1,
-        k,
-    );
 }
 
 // ═══════════════════════════════════════════════════════════

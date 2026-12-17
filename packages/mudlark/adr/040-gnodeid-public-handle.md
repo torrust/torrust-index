@@ -1,7 +1,7 @@
 # ADR-M-040: GNodeId — Generational Public Handle
 
 **Status:** Accepted  
-**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 handle path and is implemented; the owning mutation surface remains pending.
 
 **Date:** 2026-03-27  
 **Updated:** 2026-12-06
@@ -106,9 +106,9 @@ the current `GSlotPointer` public surface.
 `Arena<T>` gains a parallel `Vec<u32>` of generation counters. On
 `alloc()`, the counter for the slot is read (defaulting to 0 for
 newly grown slots) and included in the returned handle. On
-`dealloc()`, the counter is incremented. A subsequent `alloc()` into
-the same slot reads the incremented value, producing a `GNodeId` with
-a higher generation than any previously issued handle for that slot.
+`dealloc()`, the counter advances while a new generation exists. A subsequent
+`alloc()` into the same reusable slot reads the advanced value, producing a
+`GNodeId` with a higher generation than any previously issued handle for that slot.
 
 ```rust
 pub struct Arena<T: Default> {
@@ -124,13 +124,11 @@ The generation `Vec` is cold data — touched only on alloc/dealloc,
 never on the read/write hot path. Cache impact: negligible (same
 access pattern as the existing `occupied` bitset).
 
-**Overflow:** `u32` gives ~4 billion reuses per slot. At a
-hypothetical worst case of 1 million evict-realloc cycles per second
-on a single slot, saturation takes ~71 minutes. This is far
-beyond any realistic workload. If the generation counter wraps
-(which should not happen in practice), it wraps silently via
-`wrapping_add(1)`. The probability of an ABA collision from a
-wrapped counter is astronomically low.
+**Statement.** An arena issuing public node handles never reissues a slot generation. A slot whose final generation has been used is retired when that allocation is removed and is never placed on the reusable free list. Generation exhaustion itself does not fail that removal. Internal arenas that issue no public handles do not acquire this retirement requirement.
+
+**Argument.** Reuse advances the generation only while a new generation exists. Once exhausted, excluding the slot from every subsequent allocation prevents recurrence of a previously issued public identity.
+
+**Falsifiers.** Wrapping a public generation; re-enqueuing a retired slot; issuing a new public handle for it; or imposing the retirement policy on the V arena merely because it shares storage code.
 
 ### D3 — `GSlotPointer` becomes `pub(crate)` internal handle
 
@@ -300,4 +298,6 @@ specifically to bound memory usage. Rejected.
 
 ## Selected 2.0 amendment
 
-The selected ready-owner surface checks public handle addressability, including generation wrap behavior. Handle fields encoded in a degraded archive are inert identity data, never validated capabilities. The shipped handle path has not yet adopted the selected owner-level check.
+Public handle resolution now checks physical slot addressability before generation and occupancy; an unknown slot follows the consuming method's non-live-handle contract. The G arena retires exhausted generations while the internal V arena continues to reuse them. Handle fields encoded in a degraded archive are inert identity data, never validated capabilities. The ready-owner mutation surface remains pending.
+
+Retired slots remain physical and consume addressability over an exhausting lifetime even if few nodes remain live. A handle carries no cross-graph provenance: its index and generation are interpreted by whichever graph receives it, and a clone reissues the same identities.

@@ -1,14 +1,16 @@
 # Mudlark — Public API Reference
 
-**Current surface and selected target.** The signatures and compiling examples below describe the current code. A common first-commit guard refuses later mutation after an interrupted commit under every value policy. Observation and decay check prospective whole totals before their first writes, and observation plateaus use law-selected replacement or fresh current-basis folds. ADR-M-045 through ADR-M-050 also select checked configuration and limits, an independently controlled creation depth, complete value-ordered budget maintenance, an owning ready/degraded mutation surface, a distinct contour overlap carrier, and a degraded-only archive. Those further APIs are not implemented yet; a target statement in the records is not a callable method in this reference until its implementation arrives.
+**Current surface and selected target.** The signatures and compiling examples below describe the current code. A common first-commit guard refuses later mutation after an interrupted commit under every value policy. Observation and decay check prospective whole totals before their first writes. Required G/V mutation folds use checked arithmetic; structural regrouping retains an enclosing sum only under declared exact addition, while observation plateaus use two-law replacement or fresh current-basis folds. ADR-M-045 through ADR-M-050 also select checked configuration and limits, an independently controlled creation depth, complete value-ordered budget maintenance, an owning ready/degraded mutation surface, a distinct contour overlap carrier, and a degraded-only archive. The restricted `GraphOwner` and `DegradedGraph` types and consuming `GvGraph::degrade` operation are available; the other target APIs are not callable until implemented.
 
-A required plateau fold in the current mutable surface can panic in every build profile after the first write when an intermediate cannot be represented. This applies to observation, decay and eviction maintenance; earlier writes remain, and the graph is interrupted. Without live contour tracking, an on-demand `plateaus()` rebuild can panic on the same arithmetic refusal without mutating the graph.
+A required G, V or plateau fold in the current mutable surface can panic in every build profile after the mutation is armed when an intermediate cannot be represented. This applies to observation, decay and eviction maintenance; earlier writes, if any, remain, and the graph is interrupted. Without live contour tracking, an on-demand `plateaus()` rebuild can panic on the same arithmetic refusal without mutating the graph.
 
-The target removes public `Config` struct literals and its `budget`, `depth_evict`, `alpha_relax` and `bounded_eviction` fields; removes `GvGraph::check_evictions`, `depth_evict` and `depth_buffer`; and replaces direct mutable `GvGraph` mutation and mutation-trait calls with an owning handle that reports ready, refused or degraded outcomes. `depth_create` becomes an independent validated creation-policy input. Checked `SplitThreshold<V>`, `NodeBudget` and `PolicyLimit` values, runtime hard/policy-limit setters, effective-ceiling/source accessors and a consuming `degrade` operation are selected targets. Explicit hard-limit construction reports the requested and effective values and whether addressability clamped the request before installation. Ready graph reads remain ready-only; degraded state has persistence but no graph inspection or restoration API in 2.0.
+The target removes public `Config` struct literals and its `budget`, `depth_evict`, `alpha_relax` and `bounded_eviction` fields; removes `GvGraph::check_evictions`, `depth_evict` and `depth_buffer`; and replaces direct mutable `GvGraph` mutation and mutation-trait calls with an owning handle that reports ready, refused or degraded outcomes. `depth_create` becomes an independent validated creation-policy input. Checked `SplitThreshold<V>`, `NodeBudget` and `PolicyLimit` values, runtime hard/policy-limit setters, effective-ceiling/source accessors and a consuming `degrade` operation are selected; `degrade` is now callable. Explicit hard-limit construction reports the requested and effective values and whether addressability clamped the request before installation. Ready graph reads remain ready-only; degraded state has persistence but no graph inspection or restoration API in 2.0.
+
+`GraphOwner::new` consumes a graph and classifies an already interrupted legacy graph as degraded. `ready()` returns only an immutable ready borrow; `degraded()` returns a restricted degraded-object borrow; `into_inner()` consumes the owner and returns the actual `GraphOwnership::Ready` or `GraphOwnership::Degraded` variant. `GraphOwner::from_degraded` installs retained degraded storage. `GvGraph::degrade` consumes a graph without graph traversal, arithmetic or allocation and returns a `DegradedGraph` with a `Requested` or `Interrupted` cause. `DegradationCause` is non-exhaustive: external matches must include a wildcard arm so future causes remain possible. The cause tag does not inspect graph contents. No degraded graph read, clone, formatting or ready conversion is available. Legacy mutable graph methods remain until mutation moves to the owner; degraded persistence is still pending.
 
 For the selected plain-node-count policy, a target of $N$ nodes requires $H\geq2N+1$ to reserve room for structural creation and unrestricted restoration outside maintenance. A policy input $Q$ alone derives $H=2Q+1$ and $L=Q$; removing an explicit hard input retains that derived ceiling while $Q$ remains. The readout distinguishes explicit and derived sources even when their numeric ceilings are equal. Runtime hard-limit installation requires a policy input and checks the prospective pair before publication. A lower policy target completes maintenance before the new tuple is published. A refusal before the first write leaves ready ownership; an interruption after commit begins yields degraded ownership, including a reported failure distinct from an unwind. These are selected behavior, not current callable signatures.
 
-`NonnegativeOrder`, `ExactRealisedAddition`, `ExactDifference` and `BoundedShare` are available optional properties refining existing operations without changing their base contracts. Addition and difference properties are derived from required sealed law associations; unsigned built-ins declare both exact laws. Observation plateau maintenance dispatches on the two arithmetic declarations; other graph algorithms do not acquire a property requirement from them. The sealed consistency policy controls numerical evidence, and sampling depends on its weight capability separately. The overlap-provider traits and contour-carrier migration remain selected targets. Integer reconstruction now conserves represented mass for additive-consistent images with representable totals by assigning an odd remainder to the geometric right half. Validation checks both-visible total identity for declared exact addition; other carriers receive no exact-total certificate. The selected contour result embeds ledger energy into a sufficient overlap carrier before accumulating plateau energy or computing cross energy; current fields still use the ledger type.
+`NonnegativeOrder`, `ExactRealisedAddition`, `ExactDifference` and `BoundedShare` are available optional properties refining existing operations without changing their base contracts. Addition and difference properties are derived from required sealed law associations; unsigned built-ins declare both exact laws. Observation plateau replacement requires both exact arithmetic declarations; retaining unchanged enclosing structural sums requires exact addition alone. Other required structural folds use current children. The sealed consistency policy controls numerical evidence, and sampling depends on its weight capability separately. Query-local `ExactOverlapCarrier` and `RoundedOverlapCarrier` providers are available; contour result and consumer migration remain selected targets. Integer reconstruction now conserves represented mass for additive-consistent images with representable totals by assigning an odd remainder to the geometric right half. Validation checks both-visible total identity for declared exact addition; other carriers receive no exact-total certificate. The selected contour result embeds ledger energy into a sufficient overlap carrier before accumulating plateau energy or computing cross energy; current fields still use the ledger type.
 
 The definitive specification for the public surface of the `torrust-mudlark` crate.
 Everything listed here is intentionally public. Everything else is
@@ -85,6 +87,8 @@ pub use pewei::ReconstructionError;
 
 // Surface 2 — Film (opaque operational types).
 pub use graph::{Config, GvGraph, StructuralMutationCounts};
+pub use degraded::{DegradationCause, DegradedGraph};
+pub use graph_owner::{GraphOwner, GraphOwnership};
 pub use traits::{Accumulator, AdditionLaw, Attenuatable, BoundedShare, Coordinate, DifferenceLaw,
                  ExactCancellativeAddition, ExactDifference, ExactRealisedAddition, ExactRepresentedDifference,
                  Inspectable, NonnegativeOrder, Unspecified,
@@ -703,11 +707,15 @@ parameter), `g_root()`, `gnode_info()`, `gnode_children()`,
 and `BasisElement.gnode_id`.
 
 The generation counter detects stale handles after arena slot reuse.
+The public G-node arena retires a slot after its final generation is removed,
+so no previously issued slot generation recurs. The internal V-node arena
+continues to reuse slots. An out-of-range public slot follows the consuming
+method's non-live-handle result without consulting a fabricated generation.
 Any consuming method panics with a diagnostic message if the
 generation does not match the slot's current generation.
 
-**Size:** 8 bytes. `Option<GNodeId>` is 12 bytes (no niche
-optimisation on `generation`). The internal hot paths use the
+**Size:** 8 bytes. `Option<GNodeId>` is also 8 bytes, using the
+`NonZeroU32` index niche. The internal hot paths use the
 4-byte `GSlotPointer` (`pub(crate)`) — `GNodeId` exists only at
 the API boundary.
 
@@ -736,8 +744,9 @@ Neither is re-exported from the crate root.
 > an arbitrary index could mint a handle that bypasses validation — is
 > real but already mitigated: every consuming method (`gnode_info`,
 > `is_ancestor_of`, `decay`) validates the handle against the arena's
-> generation counter and occupancy bitmap, panicking on stale or
-> fabricated handles. The handle is an opaque index + generation, not
+> generation counter and occupancy bitmap, panicking on a stale generation
+> while following each consuming method's non-live-handle contract for an
+> unknown slot. The handle is an opaque index + generation, not
 > a capability token. Refusing to serialize it would force callers to
 > use the `#[doc(hidden)]` `from_parts()`/`index()`/`generation()`
 > triple manually — strictly worse ergonomics for the same trust
@@ -920,7 +929,7 @@ asymptotic cost at a glance.
 5. `#[doc(hidden)]` — available but not part of the stable surface.
 6. Requires `dynamic-contour-tracking` feature (enabled by default).
 7. **Bound abbreviations:** `Insp` = `Inspectable`, `Att` = `Attenuatable`, `Pror` = `Proratable`, `Weigh` = `Weighable`. All methods additionally require the struct-level `V: Accumulator` bound.
-8. $O(G_{\max})$ applies to `semi_internal_count` alone: it scans the G-node arena instead of reading a maintained counter, because the transitions that create and destroy a semi-internal node are spread across splitting, eviction and legacy promotion. The scan visits every slot the arena has allocated and filters on occupancy, and freed slots are kept on a free list for reuse rather than released, so $G_{\max}$ is the arena's slot length — the high-water mark of the live G-node count — and not the current population: a graph that has shrunk through eviction still pays for its peak. The current `budget` field alone does not establish an every-instant hard ceiling; the selected admission rule will bound the peak when an effective hard limit is present. Every other accessor is a field or counter read in $O(1)$.
+8. $O(G_{\max})$ applies to `semi_internal_count` alone: it scans the G-node arena instead of reading a maintained counter, because the transitions that create and destroy a semi-internal node are spread across splitting, eviction and legacy promotion. The scan visits every physical slot and filters on occupancy. Reusable slots remain on a free list; retired public-handle slots remain physical and may make $G_{\max}$ exceed the high-water mark of live G-nodes over an exhausting lifetime. The current `budget` field alone does not establish an every-instant hard ceiling, and a live-node ceiling alone cannot bound cumulative retirement. Every other accessor is a field or counter read in $O(1)$.
 
 #### Construction
 
@@ -1028,7 +1037,10 @@ Recursive G-Tree descent with pro-rated `g.own` at partial overlaps.
 For nonnegative values, a partial contribution is capped at `g.own`
 when floating conversion would round it above the stored value.
 Accepts `a..b`, `a..=b`, `..b`, `a..`, `..`. Out-of-domain bounds are
-clamped. Empty ranges return `V::zero()`. NaN bounds panic.
+clamped. Empty ranges return `V::zero()`. NaN bounds panic. A required
+partial-range addition that is unavailable panics in every profile with
+`range_sum(): unrepresentable query addition`. This is a read failure and
+does not change graph readiness.
 
 Cost: $O(N)$.
 
@@ -1071,7 +1083,19 @@ fields: contour range energy (§CR.6, `Σ basis.sum`), exact energy
 plateaus, §CR.10.4), and cross-plateau energy (`energy − plateau_energy`,
 §CR.10.4). See the `ContourRange` field table above for full definitions.
 
-Cost: $O(N)$ — segment-tree decomposition plus one `range_sum()` pass.
+The ledger basis fold uses checked addition and panics in every profile
+with `contour_range(): unrepresentable basis addition` if a required
+intermediate is unavailable. The exact-energy `range_sum` pass can also
+panic with `range_sum(): unrepresentable query addition`. Without dynamic
+contour tracking, acquiring plateaus can independently refuse an
+unrepresentable on-demand fold. These are read failures; they do not
+change graph readiness. The current plateau fold and cross subtraction
+retain their ledger arithmetic until the overlap carrier migration. The
+ledger cross subtraction can panic, for example on unsigned underflow.
+
+Cost: $O(N + P)$ for the depth-bounded decomposition and the selected
+plateau range of $P$ entries, plus on-demand plateau rebuild when tracking
+is disabled.
 
 ```rust
 pub fn contour_range_energy(
@@ -1081,12 +1105,12 @@ pub fn contour_range_energy(
 ) -> Option<ContourRangeEnergy<V>>;
 ```
 
-Energy-only variant — same lattice-endpoint requirement, same $O(N)$
-cost. Returns only the scalar energy fields; the basis set is
+Energy-only variant — same lattice-endpoint requirement, same $O(N + P)$
+cost and delegated arithmetic refusal. Returns only the scalar energy fields; the basis set is
 computed but not exposed. (A dedicated fast path that skips the
 allocation is a natural future optimisation.)
 
-Cost: $O(N)$.
+Cost: $O(N + P)$, plus on-demand plateau rebuild when tracking is disabled.
 
 #### Plateau selection
 
@@ -1291,7 +1315,7 @@ pub fn check_evictions(&mut self) -> u32;
 Evict all eligible candidates (unbounded). Returns the number evicted.
 Trailing rebalance restores V-I3.
 
-Each absorbed terminal leaves the V tree before its value is deposited into the G parent; the receiving V path is then refreshed in the resulting topology. Nonzero IEEE transfers refold changed G sums and reconcile affected plateau references, while a proven zero terminal skips those added numerical walks. A caught interruption after removal leaves the graph unusable for further mutation under the common commit boundary.
+Each absorbed terminal leaves the V tree before its value is deposited into the G parent; the receiving V path is then refreshed in the resulting topology. The deposit is checked before the eviction's first write. For a nonzero transfer, declared exact addition permits retaining unchanged enclosing G totals; other carriers refold the current G path. IEEE values reconcile changed plateau references and unqualified non-IEEE carriers rebuild current plateau sums. A proven zero terminal skips those added numerical walks. A caught interruption after removal leaves the graph unusable for further mutation under the common commit boundary.
 
 Cost per call includes the candidate scan, each actual eviction’s maintenance and the trailing repair work. Charge selected IEEE evidence and exact-key comparisons as in ADR-M-044. §THEORY M-A.7 leaves the linear-cascade hypothesis open and supplies no total convergence-cost guarantee with or without P4; individual successful drains require the exact or selected finite IEEE premises of §THEORY M-A.8.
 
@@ -1402,7 +1426,7 @@ values, which start at their `Config` counterparts and may diverge
 after budget-driven depth-gate adjustment (§IDEA M-7.4).
 `depth_buffer` is invariant — fixed at construction.
 
-`semi_internal_count` returns the number of G-nodes carrying exactly one G-child. These are the half-subdivided cells of the observation-receiving contour: the half that was never subdivided still accumulates locally, so the node is a cell in its own right as well as an ancestor. It is the one accessor that scans rather than reads, because splitting, eviction and legacy promotion all move nodes into and out of that state and a counter threaded through every one of those sites would have to be correct at all of them to be trustworthy at any. The scan visits every slot the G-node arena has allocated and filters on occupancy, and freed slots are kept on a free list for reuse rather than released, so it is linear in the arena's slot length — the high-water mark of the live node count — and not in the current population: a graph that has shrunk through eviction still pays for its peak. The selected effective hard limit bounds that peak by creation admission; the current `budget` field alone does not establish this every-instant bound.
+`semi_internal_count` returns the number of G-nodes carrying exactly one G-child. These are the half-subdivided cells of the observation-receiving contour: the half that was never subdivided still accumulates locally, so the node is a cell in its own right as well as an ancestor. It is the one accessor that scans rather than reads, because splitting, eviction and legacy promotion all move nodes into and out of that state and a counter threaded through every one of those sites would have to be correct at all of them to be trustworthy at any. The scan visits every physical G-node slot and filters on occupancy. Reusable slots remain on a free list; retired public-handle slots remain physical and may make the arena's slot length exceed the high-water mark of the live node count. The current `budget` field alone does not establish an every-instant bound, and the selected live-node ceiling alone cannot bound cumulative retirement.
 
 `structural_mutation_counts` returns the monotonic totals specified immediately below. A fresh graph starts at zero, so replacing a graph opens a new counter epoch — callers that report interval deltas snapshot the value right after construction or replacement, otherwise the replacement itself reads as a collapse to zero.
 
@@ -1515,7 +1539,7 @@ arithmetic is handled by `Observation<V>`.
 
 Every carrier must make equality at zero compatible with addition: whenever a represented `x == V::zero()`, adding `x` to a represented `a` compares equal to `a` when that sum is representable. Terminal eviction uses that equality for its zero-child shortcut. A custom equality that groups a non-identity value with zero violates this value-trait contract.
 
-Every custom accumulator names `Addition` and `Difference` separately. `Unspecified` makes no optional assertion; `ExactCancellativeAddition` asserts the exact-addition law, and `ExactRepresentedDifference` asserts represented difference under that law's premise. `AdditionLaw` and `DifferenceLaw` are sealed library traits; callers choose the provided law types rather than implementing new ones. A carrier may declare exact addition and leave difference unspecified, or make neither declaration. A difference declaration alone does not qualify a stored replacement. Observation plateaus use checked replacement from captured old and current contributions when both laws are declared and all required arithmetic succeeds; otherwise each affected key is freshly folded from its current basis. A successful replacement establishes the mathematical current aggregate even if a different fold order has an unrepresentable intermediate. A required fallback fold can itself refuse and cannot publish a partial aggregate. Numerical consistency policy owns comparison and certificates, not this arithmetic selection.
+Every custom accumulator names `Addition` and `Difference` separately. `Unspecified` makes no optional assertion; `ExactCancellativeAddition` asserts the exact-addition law, and `ExactRepresentedDifference` asserts represented difference under that law's premise. `AdditionLaw` and `DifferenceLaw` are sealed library traits; callers choose the provided law types rather than implementing new ones. A carrier may declare exact addition and leave difference unspecified, or make neither declaration. A difference declaration alone does not qualify a stored replacement. Unchanged enclosing structural aggregates may retain their current value under exact addition alone; new aggregates and changed parts require checked current-child folds. Observation plateaus use checked replacement from captured old and current contributions when both laws are declared and all required arithmetic succeeds; otherwise each affected key is freshly folded from its current basis. A successful replacement establishes the mathematical current aggregate even if a different fold order has an unrepresentable intermediate. A required fallback fold can itself refuse and cannot publish a partial aggregate. Numerical consistency policy owns comparison and certificates, not this arithmetic selection.
 
 | Custom carrier | `Consistency` | `Addition` | `Difference` | Present property bounds |
 |---|---|---|---|---|
@@ -1549,6 +1573,13 @@ violations; it prints indeterminate assessments without treating them
 as failures. Count evidence assumes a completed graph mutation;
 same-thread callback mutations use separate count frames. After a caught
 committed mutation panic, partial writes are not rolled back. The current mutable API marks the graph interrupted before its first commit write under every policy and permanently refuses later mutation; pre-commit validation or arithmetic refusal leaves it usable. Infallible reads, including `extract`, `extract_to`, `layers` and `layers_to`, are unsupported on an interrupted legacy graph. `GvGraph::try_reconstruct` returns `GraphNeedsRevalidation` before traversal under every policy, with no recovery operation despite that compatibility name. Retained count data cannot certify a non-ready checker snapshot; the snapshot omits count availability, including while a commit is armed. This does not make arbitrary interrupted storage safe to inspect. In the selected owning surface, every policy retains degraded ownership after a committed interruption, with no graph read or restoration operation in 2.0. A returned post-write failure and an actual unwind both leave the retained owner degraded, though only the former returns a typed result.
+
+A nonnegative repair drain without a stopping theorem refuses at its defensive iteration ceiling with `graph repair refused: incomplete nonnegative repair`; a broken post-contraction parent link refuses with `graph repair refused: structural failure: no grandparent after g-contraction`. The mutable adapter panics with these messages. A refusal after arming keeps the graph interrupted and its candidate pending. Under exact nonnegative or finite nonnegative IEEE stopping premises, the ceiling is diagnostic and repair continues; signed drains may stop at the ceiling with pending work as a diagnostic, without claiming nonnegative governance. An admitted infinite leaf does not gain the finite stopping theorem. Required structural G and V folds refuse an unavailable intermediate explicitly. Absorption also checks its receiving deposit before writing and refuses an unavailable result with `graph repair refused: absorption deposit is not representable`; the graph remains ready if eviction had not already been armed by an outer operation. An unavailable required G refold after the transfer leaves an armed graph interrupted. A custom exact-law carrier with representation gaps must provide a truthful checked addition; required repair folds and the absorption deposit do not use a wrapping or saturating `add` to bypass that check. Observation stores the value returned by `Observation::accumulate`, which for a same-type observation uses `add`; the prospective whole total is checked separately.
+
+An addressability or arena-capacity refusal panics with `graph allocation refused: <reason>` in the current mutable surface. Public mutation paths arm before allocating, so a refused allocation leaves the graph interrupted, with any earlier writes retained.
+
+A required current G refold checks each child-before-own addition, including the zero operands of absent children, before publishing that node's value and evidence. A required V fold checks current children before publishing the structural node's sum and child cache; newly assembled nodes are initialized before publication. Unavailable intermediates panic in every profile with `graph repair refused: required G fold is not representable` or `graph repair refused: required V fold is not representable`; earlier armed writes remain and the graph is interrupted. Prospective whole-total validation does not certify every later performed intermediate.
+
 NaN own values and nonnegative-domain copy corruption are violations;
 matching NaN stored aggregates arising from admitted mixed-sign infinite
 arithmetic in a signed graph remain indeterminate. A NaN versus finite
@@ -1612,6 +1643,10 @@ pub trait Proratable: Accumulator {
 ```
 
 `checked_partition_half` returns geometric left and right parts. Its provided form computes `left = prorate(1, 2)` and obtains `right` by checked subtraction. Built-in unsigned values therefore preserve odd units on the right; floats and signed float wrappers return two copies of their existing rounded half. Exact custom overrides return a pair whose realised sum equals the input, with nonnegative parts in a nonnegative domain. Rounded overrides document their subdivision. `None` means the selected operation cannot represent both parts, without ruling out another mathematical partition. No optional arithmetic declaration or consistency policy selects this operation; user arithmetic panics are not caught.
+
+#### Overlap providers
+
+`ExactOverlapCarrier<V>` and `RoundedOverlapCarrier<V>` are public query-local capabilities. They supply a carrier, zero, embedding, checked addition and checked subtraction without a graph-wide association on `Accumulator`. The exact provider requires declared exact realised ledger addition and a carrier sufficient for every admitted plateau and cross-plateau energy. `I128Overlap` serves unsigned ledgers through `u64`; `F64Overlap` serves `f32`, `f64`, `SignedF32` and `SignedF64`. A built-in `u128` ledger can use a sufficiently wide provider implemented on a local type. The current contour result fields still use the ledger type until the query surface moves.
 
 #### `Inspectable`
 
@@ -1824,7 +1859,7 @@ plain `for` loop with no deferred or batched structural work. Each
 observation runs the full `observe()` pipeline (accumulate →
 propagate → split → rebalance → evict → plateau normalise), so the
 graph's invariants hold after every element, not just at the end.
-The current loop has one outer interruption boundary: the first inner commit arms it, and each inner observation finishes its repair and evidence work before the iterator supplies another item. A later refusal, iterator failure or iterator destructor panic leaves the graph interrupted after any committed prefix. A failure before the first inner commit leaves it usable. The iterator is destroyed before readiness is published.
+The current loop has one outer interruption boundary: the first inner commit arms it, and each inner observation finishes its repair and evidence work before the iterator supplies another item. A later refusal, iterator failure or iterator destructor panic leaves the graph interrupted after any committed prefix. A failure before the first inner commit leaves it usable. A delegated observation failure follows the same boundary: it is not rolled back by `Extend`. The iterator is destroyed before readiness is published.
 
 No batch optimisation is feasible here: every `observe()` may trigger
 splits that change routing boundaries, rebalances that reshape the

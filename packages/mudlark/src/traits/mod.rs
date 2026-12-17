@@ -15,8 +15,8 @@
 //! refinements of existing operations; declaring a property does not change
 //! an operation's base contract. Numerical consistency policy controls
 //! evidence and diagnostics, while sampling uses its own weight capability.
-//! The overlap-provider traits and owning mutation surface remain selected
-//! targets and are not implemented here.
+//! Overlap arithmetic providers are available; public ready/degraded
+//! ownership remains a selected target.
 //!
 //! Built-in unsigned integers and floats implement the operation capabilities
 //! listed here. Optional arithmetic properties are separate assertions with
@@ -57,6 +57,8 @@
 //! | [`ExactRealisedAddition`] | Exact combination | Represented addition under cancellative mathematical addition |
 //! | [`ExactDifference`] | Exact material difference | Represented subtraction under exact addition |
 //! | [`BoundedShare`] | Bounded portion | Nonamplifying pro-ration and scaling |
+//! | [`ExactOverlapCarrier`] | Exact overlap developer | Query-local signed contour arithmetic |
+//! | [`RoundedOverlapCarrier`] | Rounded overlap developer | Query-local floating contour arithmetic |
 //! | [`Inspectable`] | Lab densitometer calibration | Diagnostic `f64` projection for logging and synthesis |
 //! | [`Observation`] | Photon characteristics (wavelength, energy) | How a single event affects the accumulator |
 //! | [`ScalableObservation`] | Photon attenuation characteristics | How an observation can scale (multiply) the accumulator — cross-type only |
@@ -214,6 +216,9 @@ pub use proratable::Proratable;
 
 mod properties;
 pub use properties::{BoundedShare, ExactDifference, ExactRealisedAddition, NonnegativeOrder};
+
+mod overlap;
+pub use overlap::{ExactOverlapCarrier, F64Overlap, I128Overlap, RoundedOverlapCarrier};
 
 mod inspectable;
 pub use inspectable::Inspectable;

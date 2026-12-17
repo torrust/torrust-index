@@ -1,6 +1,6 @@
 # Mudlark — Implementation Architecture
 
-**Implementation status.** This module and field map describes the current code, including the plain common commit state that refuses reuse after interruption under every value policy. The selected 2.0 structure in ADR-M-045 through ADR-M-050 further changes configuration ownership, creation admission, eviction selection, public mutation ownership and degraded persistence; those public types and paths are not present yet. In that target, the budget owner holds checked effective limits, the existing graph and arena owners enumerate retained records for degraded persistence, and one maintenance owner selects current non-root terminals by V-depth with geometric ties. No second graph walker is implied.
+**Implementation status.** This module and field map describes the current code, including the plain common commit state that refuses reuse after interruption under every value policy. The selected 2.0 structure in ADR-M-045 through ADR-M-050 further changes configuration ownership, creation admission, eviction selection, public mutation ownership and degraded persistence; the restricted owner and degraded types are present; owning mutation and persistence paths are not yet. In that target, the budget owner holds checked effective limits, the existing graph and arena owners enumerate retained records for degraded persistence, and one maintenance owner selects current non-root terminals by V-depth with geometric ties. No second graph walker is implied.
 
 The selected plain-count relation needs $H\geq2N+1$ for an operating target $N$; admission checks the effective ceiling at creation, while maintenance restores the derived target before ready publication. A policy input alone derives $H=2Q+1$; an explicit input overrides its numeric ceiling but does not erase the policy. Limit publication records the source, binding status and current tuple separately from initial configuration. These budget and maintenance responsibilities are targets, not descriptions of the current gate fields below. The current bulk insertion path completes each inner observation's existing work before requesting the next item and publishes common readiness only after the whole iterator succeeds.
 
@@ -198,8 +198,8 @@ in development; compiles to bare array access in release. std-only.
 ### 3.2 Handle types
 
 `GNodeId` is the public generational handle (8 bytes: slot index +
-generation counter, ADR-M-040). `Option<GNodeId>` is 12 bytes (no
-niche optimisation on `generation`). The generation counter detects
+generation counter, ADR-M-040). `Option<GNodeId>` is 8 bytes through
+the `NonZeroU32` index niche. The generation counter detects
 stale handles after slot reuse — a mismatch panics with a diagnostic
 message.
 
@@ -353,6 +353,8 @@ child. Handles 3→2 node contraction and root-entry removal.
 ### 5.3 Rebalancing — `rebalance::rebalance` (ADR-M-003)
 
 Eager violation tracking uses a `Vec<VSlotPointer>` work queue and the producer sites in §IDEA M-11.12. Successful drains on valid trees exhaust it under the applicable exact or selected finite NonNegative IEEE premises in §§THEORY M-A.8–M-A.8.6. Structural failure does not certify an empty boundary; Q-I1 and recovery requirements are specified in §IDEA M-11.1.3 and V-K4.
+
+The private drain distinguishes complete repair, a signed diagnostic stop with pending candidates, and unsuccessful nonnegative or structural repair. It keeps the next candidate in the queue until resolution begins and requeues a live residual after a normal resolver return. The defensive ceiling is diagnostic under the exact nonnegative and finite nonnegative IEEE stopping premises; without either premise, nonnegative repair refuses completion at the ceiling. The current mutable caller converts that failure to a declared panic, leaving an armed graph interrupted. Signed repair retains its diagnostic ceiling and completes unrelated finishing work.
 
 Operations:
 
@@ -519,7 +521,7 @@ exist on the struct. All maintenance hooks compile to no-ops.
   AND `v_depth > D_evict` AND not G-root.
 - **Scan:** `scan_for_candidates()` — pre-order DFS with
   `has_evictable` pruning.
-- **Tip eviction (ADR-M-014):** `evict_tip()` validates the G/V identities and captures the old V removal neighborhood, receiving entry identity and affected plateau keys before writing. It removes the child's V leaf and refolds its path, then unlinks the G child and deposits its value into the parent without an intervening designated fold. It refreshes the G and receiving V paths, repairs affected plateau expressions, enqueues both dependency paths and deallocates the G node. The enclosing operation drains the queue before publication.
+- **Tip eviction (ADR-M-014):** `evict_tip()` validates the G/V identities, checks the receiving deposit and captures the old V removal neighborhood, receiving entry identity and applicable affected plateau keys before writing. It removes the child's V leaf and refolds its path, then unlinks the G child and deposits its value into the parent without an intervening designated fold. Exact declared addition retains unchanged enclosing G totals; other carriers refold the current G path. IEEE values reconcile affected plateau references and unqualified non-IEEE carriers rebuild current plateau sums. It refreshes the receiving V path, enqueues both dependency paths and deallocates the G node. The enclosing operation drains the queue before publication.
 - **Two-phase pattern:** collect candidates, then re-verify and evict.
   Bounded mode stops after a budget-derived limit.
 - **Wiring:** `observe()` triggers eviction automatically when
@@ -646,7 +648,7 @@ implement `Accumulator` and all four sub-traits. A user-defined
 type needs only `Accumulator`; sub-traits are opt-in per
 capability needed.
 
-`NonnegativeOrder`, `ExactRealisedAddition`, `ExactDifference` and `BoundedShare` are optional semantic properties. The addition and difference properties are derived from sealed law associations on `Accumulator`; unsigned built-ins declare both exact laws, while floats leave them unspecified. The nonnegative and share properties remain direct implementations. Existing graph operations do not yet dispatch on these laws. They refine existing arithmetic without replacing operations or following from a consistency policy.
+`NonnegativeOrder`, `ExactRealisedAddition`, `ExactDifference` and `BoundedShare` are optional semantic properties. The addition and difference properties are derived from sealed law associations on `Accumulator`; unsigned built-ins declare both exact laws, while floats leave them unspecified. The nonnegative and share properties remain direct implementations. Observation plateau replacement requires both exact arithmetic declarations, while retaining an unchanged enclosing structural sum requires exact addition alone. New and changed aggregates fold current parts with checked arithmetic. The properties refine existing operations and do not follow from a consistency policy.
 
 `Inspectable` is required by `SpatialRead`, `SpatialWrite`,
 `TemporalDecay`, and `WeightedSampler` trait impls on `GvGraph`

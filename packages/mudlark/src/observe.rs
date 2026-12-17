@@ -60,12 +60,18 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// An interrupted commit permanently refuses later mutation under every
     /// value policy. Validation or arithmetic failure before the first graph
     /// write leaves the graph usable. Signed IEEE graphs carry no numerical
-    /// governance guard and use native comparison. A required plateau fold
+    /// governance guard and use native comparison. A required G, V or plateau fold
     /// can panic in every build profile after the first write if an intermediate
     /// is unrepresentable; earlier writes remain and the graph stays interrupted.
+    /// An addressability or arena-capacity refusal panics with
+    /// `graph allocation refused: <reason>` after arming and leaves the graph interrupted.
+    /// Budget eviction can also refuse an unrepresentable absorption deposit
+    /// after observation has armed; the graph then stays interrupted.
     /// A finite represented-leaf comparison can panic if its tree is
     /// incoherent or scratch allocation fails; an incomplete finite repair
-    /// also panics. Numerical diagnostic
+    /// also panics. An unfinished nonnegative drain at its defensive ceiling
+    /// or a structural resolver failure panics with a declared repair message
+    /// in every build profile after arming and leaves the graph interrupted. Numerical diagnostic
     /// findings panic in debug builds and are logged in release builds.
     ///
     /// # Examples
@@ -247,7 +253,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
         }
 
         // 3. Recompute G-sums from receiver to root (ADR-M-012).
-        gtree::recompute_g_sums(&mut self.gnodes, g_id);
+        gtree::recompute_g_sums(&mut self.gnodes, g_id).unwrap_or_else(|error| error.panic_legacy());
 
         // 4. Replace captured plateau contributions or refold current bases.
         // A panic here is armed trailing work and leaves the graph interrupted.
@@ -280,7 +286,9 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
             graph.live_depth_evict,
             N,
             all_entries_finite,
-        );
+        )
+        .unwrap_or_else(|error| error.panic_legacy())
+        .into_new_gnodes();
         if !new_gnodes.is_empty() {
             self.handle_legacy_promotes(&new_gnodes);
             self.repair_p_i4();

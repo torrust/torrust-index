@@ -343,6 +343,9 @@ impl<C: Coordinate, V: Accumulator + Proratable, const N: u32> GvGraph<C, V, N> 
     /// # Panics
     ///
     /// Panics if either bound is NaN (float coordinate types).
+    /// Panics with `range_sum(): unrepresentable query addition` if either
+    /// performed addition in a partial-range fold is unavailable. This is a
+    /// read failure and leaves graph readiness unchanged.
     ///
     /// # Examples
     ///
@@ -452,7 +455,12 @@ impl<C: Coordinate, V: Accumulator + Proratable, const N: u32> GvGraph<C, V, N> 
             |right_id| self.range_sum_inner_tracked(right_id, query_lo, query_hi),
         );
 
-        own_tracked.add(left_sum.add(right_sum))
+        let children = left_sum
+            .checked_add(right_sum)
+            .expect("range_sum(): unrepresentable query addition");
+        own_tracked
+            .checked_add(children)
+            .expect("range_sum(): unrepresentable query addition")
     }
 }
 
@@ -465,8 +473,9 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
     /// pre-computed energy fields.  Endpoints must lie on the
     /// endpoint lattice (CR-I1).
     ///
-    /// Cost: O(N) — standard segment-tree decomposition plus one
-    /// additional O(N) pass via `range_sum()` for the exact energy.
+    /// Cost: O(N + P) for decomposition, exact-energy descent, and the
+    /// selected plateau range of `P` entries. Without dynamic tracking,
+    /// acquiring the plateau map adds its on-demand rebuild cost.
     ///
     /// Returns `None` if either endpoint is not in the endpoint lattice
     /// or `start >= end`.
@@ -474,6 +483,13 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
     /// # Panics
     ///
     /// Panics if validated plateau bounds fail to resolve to a finite start.
+    /// Panics with `contour_range(): unrepresentable basis addition` if a
+    /// required basis fold is unavailable. Exact-energy computation can also
+    /// panic with `range_sum(): unrepresentable query addition`. Without
+    /// dynamic contour tracking, acquiring plateaus can independently panic
+    /// if its on-demand fold is unavailable. The ledger cross subtraction
+    /// can also panic, for example on unsigned underflow. These read failures
+    /// do not change graph readiness.
     ///
     /// # Examples
     ///
@@ -514,23 +530,6 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
 
         // 3. Compute plateau energy.
         let (plateau_energy, plateau_count) = compute_plateau_energy(&plateaus, start, end);
-        #[cfg(debug_assertions)]
-        let plateau_energy_tracked =
-            plateaus
-                .range(start..end)
-                .fold(crate::traits::consistency::Tracked::zero(), |total, (key, plateau)| {
-                    #[cfg(feature = "dynamic-contour-tracking")]
-                    let value = {
-                        let _ = plateau;
-                        self.plateau_sum_pair(*key)
-                    };
-                    #[cfg(not(feature = "dynamic-contour-tracking"))]
-                    let value = {
-                        let _ = key;
-                        crate::traits::consistency::Tracked::uncertified_plateau(plateau)
-                    };
-                    total.add(value)
-                });
 
         // 4. Collect basis set.
         let mut basis = Vec::new();
@@ -540,20 +539,11 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
         // 5. Compute energy fields.
         //
         // §CR.6: contour range energy = Σ basis[i].sum
-        let energy = basis.iter().fold(V::zero(), |acc, b| V::add(acc, b.sum));
-        #[cfg(debug_assertions)]
-        let basis_tracked = basis
-            .iter()
-            .map(|b| {
-                let g = self.gnodes.get(b.gnode_id.index());
-                g.sum_pair()
-            })
-            .collect::<Vec<_>>();
-        #[cfg(debug_assertions)]
-        let energy_tracked = basis_tracked.iter().copied().fold(
-            crate::traits::consistency::Tracked::zero(),
-            crate::traits::consistency::Tracked::add,
-        );
+        let energy = basis.iter().fold(V::zero(), |total, element| {
+            total
+                .checked_add(element.sum)
+                .expect("contour_range(): unrepresentable basis addition")
+        });
         //
         // §CR.13: exact energy = range_sum(start..end)
         let exact_energy = self.range_sum_inner(self.g_root, query_start, end.0);
@@ -575,42 +565,29 @@ impl<C: Coordinate, V: Accumulator + Proratable + Inspectable, const N: u32> GvG
 
         // 7. Debug-build invariant assertions.
         #[cfg(debug_assertions)]
-        {
-            debug_assert_contour_range_invariants(&result);
-            let mut report = crate::invariants::InvariantReport::default();
-            crate::invariants::assess_tracked_fold(
-                "C11",
-                basis_tracked,
-                energy_tracked,
-                &self.consistency_evidence,
-                crate::traits::consistency::RelationKind::Replay,
-                &mut report,
-            );
-            let expected_cross = energy_tracked.sub(plateau_energy_tracked);
-            crate::invariants::assess_tracked(
-                "C12",
-                expected_cross,
-                expected_cross.diagnostic_center(result.cross_plateau_energy),
-                &self.consistency_evidence,
-                1,
-                crate::traits::consistency::RelationKind::Replay,
-                &mut report,
-            );
-            crate::invariants::emit_mutation_report(&report, "contour range radii");
-        }
+        debug_assert_contour_range_invariants(&result);
 
         Some(result)
     }
 
     /// Energy-only contour-range query (§CR.6, §CR.13).
     ///
-    /// Same lattice-endpoint requirement and O(N) cost as
+    /// Same lattice-endpoint requirement and O(N + P) cost as
     /// [`contour_range()`](Self::contour_range) — the basis set is
     /// computed internally but not exposed.  Returns only the scalar
     /// energy fields.
     ///
     /// Returns `None` if either endpoint is not in the endpoint lattice
     /// or `start >= end`.
+    ///
+    /// # Panics
+    ///
+    /// Delegates to [`contour_range()`](Self::contour_range) and can panic
+    /// with `contour_range(): unrepresentable basis addition` or
+    /// `range_sum(): unrepresentable query addition`. Without dynamic contour
+    /// tracking, its on-demand plateau fold can also refuse. The delegated
+    /// ledger cross subtraction can also panic on unsigned underflow. These
+    /// read failures leave graph readiness unchanged.
     ///
     /// # Examples
     ///

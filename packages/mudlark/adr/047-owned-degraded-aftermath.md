@@ -6,7 +6,7 @@
 
 **Spec:** §IDEA M-17.4, §THEORY M-A.18
 
-**Spec divergence:** Yes — the common first-commit boundary, outer bulk boundary and removal of implicit recovery are implemented. Legacy public graph methods remain; distinct public ready/degraded ownership, typed mutation handoff and deliberate degradation require implementation.
+**Spec divergence:** Yes — the common first-commit boundary, outer bulk boundary and removal of implicit recovery are implemented. Legacy public graph mutations remain; distinct owner and degraded types, restricted borrowing and deliberate degradation are available, while exclusive public mutation ownership and typed handoff require implementation.
 
 **API:** Every public graph mutation, deliberate degradation, and degraded ownership
 
@@ -64,7 +64,7 @@ Graph reads that can be supported safely are deferred, not ruled out for future 
 
 This transition moves ownership without graph traversal, arithmetic, allocation or maintenance. The graph was intact when deliberately degraded, but the resulting type makes no stronger promise than any other degraded object. There is no inverse operation in 2.0.
 
-A fixed cause tag distinguishes requested from interrupted degradation. It retains no arbitrary panic payload and grants no graph-read capability.
+A cause tag distinguishes requested from interrupted degradation. Its public enum is non-exhaustive so later causes can be added without breaking exhaustive matches in consumers; consumers include a wildcard arm. The tag retains no arbitrary panic payload and grants no graph-read capability.
 
 **DC-047-4 — No-panic degraded operations.** Degraded serialization and deserialization satisfy DG-I2. They report supported failures as errors and never use graph algorithms to recover a serialization view.
 
@@ -142,7 +142,7 @@ A call on an owner already containing a degraded object refuses without graph ac
 
 This applies to observation, decay, bulk insertion, standalone maintenance and runtime limit setting. Iterator or callback panics remain possible during ready mutation; they do not weaken the degraded object’s own no-panic contract.
 
-An unchanged `&mut GvGraph` API that leaves an interrupted value publicly typed as an ordinary graph does not implement this ownership contract. Existing mutation traits migrate to the owner.
+An unchanged `&mut GvGraph` API that leaves an interrupted value publicly typed as an ordinary graph does not implement this ownership contract. The current mutable implementation converts private unsuccessful repair outcomes to declared panics and leaves an armed graph interrupted; this adapter does not provide typed public ownership. Existing mutation traits migrate to the owner.
 
 ## Ownership alternative considered: consuming mutations
 

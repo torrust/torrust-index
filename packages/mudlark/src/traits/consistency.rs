@@ -795,21 +795,9 @@ impl<V: Accumulator> Tracked<V> {
         Self::stored(V::default(), unavailable_radius::<V>())
     }
 
-    /// Retain the prior enclosure when the current absorption recomputation is representable.
-    pub(crate) fn checked_absorption_recompute(self, own: V, left: V, right: V) -> Option<Self> {
-        let children = left.checked_add(right)?;
-        let center = own.checked_add(children)?;
-        Some(Self::stored(center, self.radius))
-    }
-
     /// An unpublished structural copy has no stored enclosure until its refold.
     pub(crate) fn unpublished_copy(self) -> Self {
         Self::stored(self.center, unavailable_radius::<V>())
-    }
-
-    /// Keep a structural placeholder's scalar addition before its paired refold.
-    pub(crate) fn unpublished_sum(self, right: Self) -> Self {
-        Self::stored(V::add(self.center, right.center), unavailable_radius::<V>())
     }
 
     /// A partial own projection has no certified represented-leaf enclosure.
@@ -843,15 +831,9 @@ impl<V: Accumulator> Tracked<V> {
     }
 
     /// Attach an unavailable enclosure to a diagnostic plateau scalar.
-    #[cfg(any(debug_assertions, feature = "dynamic-contour-tracking"))]
+    #[cfg(feature = "dynamic-contour-tracking")]
     pub(crate) fn uncertified_plateau<C: crate::Coordinate>(plateau: &crate::plateau::Plateau<C, V>) -> Self {
         Self::stored(plateau.sum, unavailable_radius::<V>())
-    }
-
-    /// Compare a public scalar result against a derived pair in debug diagnostics.
-    #[cfg(debug_assertions)]
-    pub(crate) const fn diagnostic_center(self, center: V) -> Self {
-        Self::stored(center, self.radius)
     }
 
     /// Keep exact plateau evidence paired with a checked replacement center.
@@ -935,18 +917,12 @@ impl<V: Accumulator> Tracked<V> {
         Some(Self { center, radius })
     }
 
-    #[cfg(debug_assertions)]
-    pub(crate) fn sub(self, right: Self) -> Self {
-        let center = V::sub(self.center, right.center);
-        let radius = <<V as Accumulator>::Consistency as private::SealedPolicy<V>>::Radius::sub(
-            RadiusPermit(()),
-            self.center,
-            self.radius,
-            right.center,
-            right.radius,
-            center,
-        );
-        Self { center, radius }
+    /// Complete a required mutation fold with its matching radius and count.
+    /// Independent reference folds use `checked_add` and do not record history.
+    pub(crate) fn checked_production_add(self, right: Self) -> Option<Self> {
+        let pair = self.checked_add(right)?;
+        <V::Consistency as private::SealedPolicy<V>>::record_production_add(PolicyPermit(()));
+        Some(pair)
     }
 
     pub(crate) fn checked_sub(self, right: Self) -> Option<Self> {
@@ -1294,6 +1270,7 @@ pub mod private {
             String::new()
         }
         fn record(_: super::PolicyPermit, evidence: &mut Self::Evidence, stages: Option<u64>);
+        fn record_production_add(_: super::PolicyPermit) {}
         fn own(_: super::PolicyPermit, evidence: &mut Self::Evidence, value: V);
         fn observation(_: super::PolicyPermit, evidence: &mut Self::Evidence, stages: Option<u32>, increment: V);
         fn restore_plateau(_: super::PolicyPermit, evidence: &mut Self::Evidence, all_finite_nonnegative: bool);
@@ -1468,6 +1445,9 @@ pub mod private {
                         .count
                         .zip(stages)
                         .and_then(|(count, stages)| count.checked_add(stages));
+                }
+                fn record_production_add(_: super::PolicyPermit) {
+                    crate::rounding_count::stage();
                 }
                 fn own(_: super::PolicyPermit, evidence: &mut FloatEvidence, value: $value) {
                     let value = ($scalar)(value);

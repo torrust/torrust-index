@@ -24,6 +24,8 @@
 //! |------|-------|
 //! | [`dealloc_and_reuse`] | free-list recycles a single slot |
 //! | [`multiple_alloc_dealloc_cycles`] | 100 slots, free half, realloc into freed indices |
+//! | [`public_generation_exhaustion_retires_slot`] | final public generation is used once and never recycled |
+//! | [`internal_generation_exhaustion_still_wraps`] | internal slots retain reuse after wrap |
 //!
 //! ## Bitset internals
 //!
@@ -119,6 +121,38 @@ fn multiple_alloc_dealloc_cycles() {
         assert!(idx < 100, "should reuse existing slots");
     }
     assert_eq!(arena.count(), 100);
+}
+
+#[test]
+fn public_generation_exhaustion_retires_slot() {
+    let mut arena = Arena::<u64>::with_public_handles();
+    let (index, _) = arena.alloc(1);
+    arena.set_generation_for_test(index, u32::MAX - 1);
+    assert_eq!(arena.dealloc(index), 1);
+    assert_eq!(arena.generation(index), u32::MAX);
+
+    let (reused, final_generation) = arena.alloc(2);
+    assert_eq!(reused, index);
+    assert_eq!(final_generation, u32::MAX);
+    let mut cloned = arena.clone();
+    assert_eq!(arena.dealloc(index), 2);
+    assert_eq!(arena.generation(index), u32::MAX, "retired generation must not wrap");
+    let (fresh, _) = arena.alloc(3);
+    assert_ne!(fresh, index, "retired public slot returned to the free list");
+    assert!(!arena.is_occupied(index));
+
+    cloned.dealloc(index);
+    assert_ne!(cloned.alloc(4).0, index, "clone lost the retirement mode");
+}
+
+#[test]
+fn internal_generation_exhaustion_still_wraps() {
+    let mut arena = Arena::<u64>::new();
+    let (index, _) = arena.alloc(1);
+    arena.set_generation_for_test(index, u32::MAX);
+    assert_eq!(arena.dealloc(index), 1);
+    assert_eq!(arena.generation(index), 0);
+    assert_eq!(arena.alloc(2), (index, 0));
 }
 
 // ── Bitset internals ────────────────────────────────────────────

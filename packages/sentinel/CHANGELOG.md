@@ -4,6 +4,7 @@
 
 ### Changed
 
+- Complete Mudlark dependency coverage can change repair order and therefore the selected cells, live tracker count and batch carrying a coordination context; the investment-set bound still applies.
 - Use Mudlark's exact tagged exclusive endpoints for scoring cells and interval reports.
 - Rebuild trained state from observations when upgrading from the prior full-width geometry.
 - Expose tagged exclusive ends in cell reports, coordination reports, cell inspections, member scores and analysis entries; callers compare `Endpoint` values directly instead of treating an unsigned maximum as the domain end.

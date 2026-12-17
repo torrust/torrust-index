@@ -406,6 +406,10 @@ fn transition_from_node<C: Coordinate, V: Accumulator, const N: u32, const WITH_
 /// a refusal leaves the graph usable. An interrupted graph is refused before
 /// the iterator is converted.
 ///
+/// After an inner commit, a failure delegated from an observation follows the
+/// outer mutation boundary: earlier items are not rolled back, and the graph
+/// remains interrupted.
+///
 /// # Examples
 ///
 /// ```

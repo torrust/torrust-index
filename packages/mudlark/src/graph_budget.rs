@@ -150,9 +150,16 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     ///
     /// An interrupted graph refuses this call before candidate scanning.
     /// Arithmetic or structural failures during a committed batch can also panic.
-    /// A required plateau fold with an unrepresentable intermediate can fail
-    /// after an eviction has written; earlier writes remain and the graph stays
+    /// An unavailable receiving deposit refuses before that tip's first write;
+    /// a prior eviction in the same batch still leaves the outer scope interrupted.
+    /// A required G, V or plateau fold with an unrepresentable intermediate panics in every profile
+    /// after the batch is armed; earlier writes, if any, remain and the graph stays
     /// interrupted. A first candidate refused before arming leaves it ready.
+    /// An unfinished nonnegative repair at its defensive ceiling or a
+    /// structural resolver failure panics with a declared repair message in every build profile;
+    /// an armed batch remains interrupted.
+    /// An arena-capacity refusal panics with `graph allocation refused: <reason>`;
+    /// after arming, any earlier writes remain and the graph stays interrupted.
     ///
     /// # Examples
     ///
@@ -285,7 +292,9 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
                 graph.live_depth_evict,
                 N,
                 all_entries_finite,
-            );
+            )
+            .unwrap_or_else(|error| error.panic_legacy())
+            .into_new_gnodes();
             if !new_gnodes.is_empty() {
                 self.handle_legacy_promotes(&new_gnodes);
             }

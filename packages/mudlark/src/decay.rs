@@ -56,14 +56,17 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
     /// - `attenuation < 0.0` or `attenuation.is_nan()`.
     /// - `q < 0.0`, `q > 1.0`, or `q.is_nan()`.
     /// - The staged own values produce an unrepresentable whole G total.
-    /// - A required plateau fold after the first write has an unrepresentable
+    /// - A required G, V or plateau fold after the first write has an unrepresentable
     ///   intermediate. Earlier writes remain and the graph stays interrupted.
     /// - An interrupted commit permanently refuses later mutation under every
     ///   value policy, including a factor-one call. Invalid parameters or
     ///   staged own values refuse before the first graph write. Signed IEEE
     ///   graphs carry no numerical governance guard. A finite represented-leaf
     ///   comparison cannot inspect its tree or allocate scratch storage,
-    ///   or a finite repair is incomplete. Numerical diagnostic findings panic in debug builds
+    ///   or a finite repair is incomplete. An unfinished nonnegative drain at
+    ///   its defensive ceiling or structural resolver failure panics with a
+    ///   declared repair message in every build profile after arming and leaves the graph interrupted.
+    ///   Numerical diagnostic findings panic in debug builds
     ///   and are logged in release builds.
     ///
     /// # Cost
@@ -177,11 +180,11 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
         }
 
         // 2. Recompute g.sum bottom-up within subtree.
-        gtree::recompute_g_sums_subtree(&mut self.gnodes, &order);
+        gtree::recompute_g_sums_subtree(&mut self.gnodes, &order).unwrap_or_else(|error| error.panic_legacy());
 
         // 3. Fix G-sums above the subtree.
         if !is_global && let Some(parent) = self.gnodes.get(root.index()).parent {
-            gtree::recompute_g_sums(&mut self.gnodes, parent);
+            gtree::recompute_g_sums(&mut self.gnodes, parent).unwrap_or_else(|error| error.panic_legacy());
         }
 
         // 3. Recompute all V-structural intensities bottom-up.
@@ -203,7 +206,9 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
             self.live_depth_evict,
             N,
             all_entries_finite,
-        );
+        )
+        .unwrap_or_else(|error| error.panic_legacy())
+        .into_new_gnodes();
         if !new_gnodes.is_empty() {
             self.handle_legacy_promotes(&new_gnodes);
         }
@@ -348,11 +353,11 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
         }
 
         // 4. Recompute g.sum bottom-up within subtree.
-        gtree::recompute_g_sums_subtree(&mut self.gnodes, &order);
+        gtree::recompute_g_sums_subtree(&mut self.gnodes, &order).unwrap_or_else(|error| error.panic_legacy());
 
         // 5. Propagate G-sums above the subtree.
         if !is_global && let Some(parent) = self.gnodes.get(root.index()).parent {
-            gtree::recompute_g_sums(&mut self.gnodes, parent);
+            gtree::recompute_g_sums(&mut self.gnodes, parent).unwrap_or_else(|error| error.panic_legacy());
         }
 
         // 6. Sync V-entry intensities from g.own.
@@ -390,7 +395,9 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
             self.live_depth_evict,
             N,
             all_entries_finite,
-        );
+        )
+        .unwrap_or_else(|error| error.panic_legacy())
+        .into_new_gnodes();
         if !new_gnodes.is_empty() {
             self.handle_legacy_promotes(&new_gnodes);
         }

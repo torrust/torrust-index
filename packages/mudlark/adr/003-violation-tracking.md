@@ -1,7 +1,7 @@
 # ADR-M-003: Violation Tracking Strategy
 
 **Status:** Decided (revised 2026-03-07)  
-**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below governs the 2.0 target and is not yet implemented.
+**Spec divergence:** Earlier sections preserve implementation and decision context. Complete dependency coverage and explicit unsuccessful drains implement the selected amendment below. Value-ordered maintenance and public ownership remain targets.
 
 **Date:** 2026-02-24  
 **Updated:** 2026-12-06
@@ -297,19 +297,13 @@ The guard checks handle three cases:
 - Violation was resolved as a side effect of another resolution.
 - Duplicate entries in the queue (harmless, skipped).
 
-A `debug_assert!` full-tree audit runs after the loop in debug
-builds, confirming no residual violations were missed by the
-queue-based approach. A pre-resolve and post-resolve audit
-(`debug_audit_violation_queue`) also runs at each iteration in debug
-builds to catch push-site omissions early.
+A full-tree audit runs after the loop in debug
+builds, asserting no residual violations in the nonnegative domain and
+reporting signed residuals diagnostically. Pre-rebalance and post-resolve audits also run when debug tracing is enabled to expose push-site omissions early.
 
-The implementation includes a safety-net iteration limit proportional
-to arena size (`20 × node_count`, floor 10 000). In debug builds
-the limit panics; in release builds it breaks out with an error log.
+The implementation has a defensive iteration ceiling proportional to arena size (`20 × node_count`, floor 10 000). Under exact nonnegative and finite nonnegative IEEE stopping premises it reports the ceiling once and continues required repair. Other nonnegative drains refuse completion with pending work retained; signed drains stop diagnostically with pending work retained. The ceiling is not a bound on the number of repairs.
 
-`rebalance()` returns `Vec<GSlotPointer>` — the G-nodes created by
-legacy promotions (§IDEA M-11.6) during the drain, so the caller can handle
-plateau and depth-control bookkeeping.
+The production drain returns its private outcome with the G-nodes created by legacy promotions (§IDEA M-11.6), so the caller can complete plateau and depth-control bookkeeping after a successful or signed-diagnostic drain. The direct test adapter returns that node list and converts unsuccessful repair to the legacy panic surface.
 
 ### Decay uses full-tree scan
 
@@ -353,7 +347,7 @@ pub struct ViolationSources {
 - Bounded queue growth: each restructuring pushes O(1) candidates;
   the ancestor walk pushes O(h_V) per observation; the
   leaf-removal walk pushes O(h_V) per eviction.
-- No `HashSet` needed: duplicates are harmless (guard skips them).
+- No queue-wide `HashSet` needed: a duplicate's current predicate is rechecked when consumed. Additional pushes can change LIFO resolution order and the resulting valid tree; duplicate tolerance does not promise identical tree shape.
 - Successful mutation batches on valid trees within the applicable stopping theorem’s scope drain the queue before returning; structural failure does not establish boundary emptiness. See Q-I1 in §IDEA M-11.1.3 and the exact/finite-IEEE theorems in §§THEORY M-A.8–M-A.8.6.
 - No full-tree scan required in release builds for observe/evict;
   debug-only audit catches any push-site omissions during
@@ -367,3 +361,5 @@ pub struct ViolationSources {
 ## Selected 2.0 amendment
 
 Required budget maintenance retains removal, collapse, reparenting, changed-uncle and receiving-path candidates until each affected repair completes. A mutation interrupted after commit begins transfers ownership to degraded state; an in-flight candidate is never a ready-state omission.
+
+Old and new adjacency candidates are captured and rechecked for every value regime. The comparison method and the stopping theorem still follow their own premises; complete scheduling alone does not grant finite IEEE certification or signed termination.

@@ -1,9 +1,6 @@
 # ADR-M-014: Value Absorption Semantics
 
-**2.0 qualification:** ADR-M-044 selects a G-ancestor refold after
-nonzero IEEE absorption and propagates the corresponding evidence and
-plateau reference shift. Exact-zero absorption retains the ghost fast
-path. Exact and Opaque values keep their existing scalar mutation path.
+**2.0 qualification:** ADR-M-044 selects a checked receiving deposit and law-selected G maintenance after nonzero absorption. IEEE values refold G ancestors and reconcile plateau references; a general unqualified carrier refolds G ancestors and current plateau bases. Declared exact addition permits retaining unchanged enclosing totals. Exact-zero absorption retains the ghost fast path.
 
 **Status:** Decided
 
@@ -62,7 +59,7 @@ And a global accounting identity:
 
 ### Absorption rule (§IDEA M-12.4, §IDEA M-12.5)
 
-When terminal G-child `c` is removed, its G-parent `p` absorbs the child's energy. Membership, values, old adjacency and required identities are captured before commit, and the receiving value is computed before either source is overwritten:
+When terminal G-child `c` is removed, its G-parent `p` absorbs the child's energy. Membership, values, old adjacency and required identities are captured before commit, and the receiving value is checked before either source is overwritten. An unavailable deposit refuses before the eviction's first write:
 
 ```
 p.own += c.sum
@@ -80,7 +77,7 @@ For qualifying nonnegative exact values, withdrawal lowers the intermediate tota
 
 ### G-sum is invariant under terminal absorption
 
-For exact arithmetic, the final G-sum is algebraically invariant under absorption of a terminal child. This does not excuse a designated intermediate fold that has not yet been updated.
+Under declared exact realised addition, the final G-sum is algebraically invariant under absorption of a terminal child. This does not excuse a designated intermediate fold that has not yet been updated.
 
 Proof of the end-state identity (§IDEA M-12.5):
 
@@ -97,14 +94,10 @@ When `c` is the only child (no sibling), `sibling.sum = 0` and the
 identity holds trivially. When both children are evicted in the same
 pass, each absorption independently preserves `p.sum`.
 
-For IEEE arithmetic, the algebraic identity does not imply equality of
-rounded stored values. The parent and its ancestors are refolded from
-their current own and child sums after nonzero absorption, carrying
-their error radii with the centers. The G-side cost then includes the
-ancestor walk; a stale scalar is not treated as fresh evidence.
+For other arithmetic, the algebraic identity does not establish equality of stored values after regrouping. The parent and its ancestors are refolded from their current own and child sums after nonzero absorption, carrying their evidence with the centers. The G-side cost then includes the ancestor walk; a stale scalar is not treated as fresh evidence. An unqualified non-IEEE carrier also refolds its maintained plateau bases from current parts. IEEE values reconcile unchanged references and rebuild changed bases instead.
 
 **Both trees conserve represented energy algebraically** (§IDEA M-12.4).
-For exact values, the G-Tree root's sum is unchanged and the V-Tree's
+Under declared exact addition, the G-Tree root's sum is unchanged and the V-Tree's
 total intensity is also unchanged:
 the parent's entry gains `g.sum` while the evicted entry (also
 carrying `g.sum`, since `g` is terminal) is removed. The two trees'
@@ -113,12 +106,7 @@ identity from §IDEA M-8. IEEE refolding can change stored totals by
 rounding; the paired radii and retained count assessment check their
 relation.
 
-**Implementation:** check the recomputed parent against its previous
-sum. For IEEE values, translate the previous radius by the child
-reference uncertainty and absorption rounding before comparing it
-with the fresh fold. The count certificate does not apply across
-this leaf-reference change. Nonzero IEEE absorption refolds the G
-ancestor path; exact policies retain their existing scalar work.
+**Implementation:** check the receiving deposit before writing, then assess the prior parent sum against an independent current-operand fold. An unavailable independent fold is indeterminate; a completed mismatch remains a violation. Under declared exact addition the unchanged enclosing sum is retained without requiring another represented fold. Other carriers refold the G ancestor path with checked additions. For IEEE values, translate the previous radius by the child reference uncertainty and absorption rounding before comparing it with the fresh fold. The count certificate does not apply across this leaf-reference change.
 
 ### Ghost fast path (§IDEA M-12.9.3(G.1))
 
@@ -134,7 +122,7 @@ The child's represented V-entry value is withdrawn before the parent's V-entry i
 capture child and parent values, topology and entry identities
 withdraw child V-leaf and refold the removal path
 unlink child and deposit its captured value into the parent G-node
-refold affected G ancestors and plateau sums
+retain justified unchanged aggregates or refold current G and plateau sums
 raise parent V-entry in the resulting topology; refold its path
 refresh flags and counts; retain both paths' violation candidates
 ```

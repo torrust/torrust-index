@@ -41,6 +41,7 @@
 //!
 //! | Test | Focus |
 //! |------|-------|
+//! | [`checked_g_recompute_counts_only_production_adds`] | Required G folds count float stages once; independent checks count none |
 //! | [`recompute_single_node`] | leaf: `sum = own` |
 //! | [`recompute_from_root`] | recompute starting at root itself (no parent walk) |
 //! | [`recompute_with_two_children`] | `root.sum = own + left.sum + right.sum` |
@@ -67,6 +68,18 @@ use crate::gnode::GNode;
 use crate::gtree::{recompute_g_sums, recompute_g_sums_subtree, route_to_receiver};
 use crate::handle::GSlotPointer;
 use crate::traits::{Accumulator, Coordinate};
+
+#[test]
+fn checked_g_recompute_counts_only_production_adds() {
+    let mut arena: Arena<GNode<u64, f64>> = Arena::new();
+    let root = GSlotPointer::from_index(arena.alloc(GNode::default()).0);
+    arena.get_mut(root.index()).set_own_value(2.0);
+    let count = crate::rounding_count::Scope::begin();
+    recompute_g_sums(&mut arena, root).unwrap();
+    assert_eq!(arena.get(root.index()).sum_value(), 2.0);
+    let _ = crate::traits::consistency::Tracked::<f64>::zero().checked_add(crate::traits::consistency::Tracked::zero());
+    assert_eq!(count.finish(), Some(2));
+}
 
 // ── Helpers ─────────────────────────────────────────────────
 
@@ -231,7 +244,7 @@ fn recompute_single_node() {
     let mut arena = Arena::new();
     let root = make_terminal(&mut arena, 0, 0);
     arena.get_mut(root.index()).set_own_value(42);
-    recompute_g_sums(&mut arena, root);
+    recompute_g_sums(&mut arena, root).unwrap();
     assert_eq!(arena.get(root.index()).sum_value(), 42);
 }
 
@@ -250,7 +263,7 @@ fn recompute_from_root() {
     arena.get_mut(right.index()).set_sum_center_for_test(5);
     arena.get_mut(root.index()).set_own_value(1);
 
-    recompute_g_sums(&mut arena, root);
+    recompute_g_sums(&mut arena, root).unwrap();
     // root.sum = own(1) + left.sum(10) + right.sum(5) = 16.
     assert_eq!(arena.get(root.index()).sum_value(), 16);
 }
@@ -271,7 +284,7 @@ fn recompute_with_two_children() {
     arena.get_mut(root.index()).set_own_value(3);
 
     // Recompute from left — root.sum = root.own + left.sum + right.sum = 3+10+5.
-    recompute_g_sums(&mut arena, left);
+    recompute_g_sums(&mut arena, left).unwrap();
     assert_eq!(arena.get(left.index()).sum_value(), 10); // leaf: sum = own
     assert_eq!(arena.get(root.index()).sum_value(), 18);
 }
@@ -287,7 +300,7 @@ fn recompute_semi_internal() {
     arena.get_mut(left.index()).set_sum_center_for_test(7);
     arena.get_mut(root.index()).set_own_value(2);
 
-    recompute_g_sums(&mut arena, left);
+    recompute_g_sums(&mut arena, left).unwrap();
     // root.sum = own(2) + left.sum(7) + right.sum(0) = 9.
     assert_eq!(arena.get(root.index()).sum_value(), 9);
 }
@@ -301,7 +314,7 @@ fn subtree_recompute_single_node() {
     arena.get_mut(root.index()).set_own_value(99);
     arena.get_mut(root.index()).set_sum_center_for_test(0); // stale
 
-    recompute_g_sums_subtree(&mut arena, &[root]);
+    recompute_g_sums_subtree(&mut arena, &[root]).unwrap();
     assert_eq!(arena.get(root.index()).sum_value(), 99);
 }
 
@@ -322,7 +335,7 @@ fn subtree_recompute_three_nodes() {
     arena.get_mut(right.index()).set_sum_center_for_test(0);
     arena.get_mut(root.index()).set_sum_center_for_test(0);
 
-    recompute_g_sums_subtree(&mut arena, &[root, left, right]);
+    recompute_g_sums_subtree(&mut arena, &[root, left, right]).unwrap();
     assert_eq!(arena.get(left.index()).sum_value(), 10);
     assert_eq!(arena.get(right.index()).sum_value(), 5);
     assert_eq!(arena.get(root.index()).sum_value(), 18); // 3 + 10 + 5
@@ -349,7 +362,7 @@ fn subtree_recompute_three_levels() {
 
     // Pre-order traversal.
     let preorder = [root, left, ll, lr, right];
-    recompute_g_sums_subtree(&mut arena, &preorder);
+    recompute_g_sums_subtree(&mut arena, &preorder).unwrap();
 
     assert_eq!(arena.get(ll.index()).sum_value(), 1);
     assert_eq!(arena.get(lr.index()).sum_value(), 2);
@@ -374,7 +387,7 @@ fn subtree_recompute_dirty_sums() {
     arena.get_mut(root.index()).set_own_value(1);
     arena.get_mut(root.index()).set_sum_center_for_test(777); // wildly wrong
 
-    recompute_g_sums_subtree(&mut arena, &[root, left, right]);
+    recompute_g_sums_subtree(&mut arena, &[root, left, right]).unwrap();
     assert_eq!(arena.get(left.index()).sum_value(), 10);
     assert_eq!(arena.get(right.index()).sum_value(), 5);
     assert_eq!(arena.get(root.index()).sum_value(), 16); // 1 + 10 + 5
