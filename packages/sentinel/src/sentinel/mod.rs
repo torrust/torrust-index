@@ -612,6 +612,9 @@ where
     /// # Panics
     ///
     /// Panics if the internal staging mutex is poisoned.
+    /// Panics if an earlier graph mutation was interrupted and the caller
+    /// retained this sentinel by catching the unwind. The graph remains
+    /// degraded until `reset()` replaces it.
     #[must_use]
     #[allow(clippy::too_many_lines)]
     pub fn health(&self) -> HealthReport {

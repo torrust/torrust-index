@@ -634,6 +634,8 @@ where
 | `cell_gnodes`             | Accessor      | $O(\Vert cells\Vert)$        | List all tracked cell handles               |
 | `inspect_cell`            | Diagnostic    | $O(1)$                | Detailed cell state snapshot                |
 
+`ingest`, `decay` and `decay_subtree` retain infallible signatures but panic if Mudlark refuses or interrupts graph mutation. A refusal panics for that call; after an interruption, `graph()`, `health()` and later graph mutations panic while the owner is degraded, until `reset()` replaces it. These operational failures apply in addition to the argument-validation panics listed below.
+
 #### `new(config: SentinelConfig<V>) -> Result<Self, ConfigErrors>` · `sec:sentinel:api-spectral-sentinel-new`
 
 Validates the configuration and creates the root tracker. The root tracker is automatically warmed with synthetic noise (§ALGO S-11.1). No other cells are created until the first `ingest()` call triggers analysis set computation.
