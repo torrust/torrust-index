@@ -16,6 +16,9 @@ use crate::traits::{Accumulator, Coordinate};
 use crate::vnode::VNode;
 
 /// A checked value or relationship refused before configuration changes.
+///
+/// New refusal reasons may be added in later releases.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConfigError {
     ThresholdNotPositive,
@@ -140,6 +143,9 @@ impl AddressableCapacity {
 }
 
 /// Arena inequality responsible for a fresh-graph ceiling.
+///
+/// Additional capacity constraints may be reported in later releases.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CapacitySource {
     GSlots,
@@ -313,6 +319,9 @@ impl<C: Coordinate, V: Accumulator, const N: u32> CheckedConfig<C, V, N> {
 }
 
 /// Which input supplies the effective hard ceiling.
+///
+/// Later limit forms may add sources.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LimitSource {
     Explicit,
@@ -321,6 +330,9 @@ pub enum LimitSource {
 }
 
 /// Which input fixes the operating target.
+///
+/// Later limit forms may add binding relationships.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BindingSource {
     HardRelation,

@@ -76,6 +76,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Checked configuration reports refusals and limit sources through non-exhaustive `ConfigError`, `CapacitySource`, `LimitSource` and `BindingSource`; external matches need a wildcard arm.
 - Add `CodecLimits`, non-exhaustive `CodecError` and non-exhaustive `CodecAllowance` for a versioned degraded archive. `CodecError::ResourceLimit { allowance }` names the exhausted byte, item, nesting or allocation allowance. Built-in unsigned integer and floating scalars are supported, with signed floating values in the value role. The archive is separate from detached snapshot Serde.
 
 - Add `GraphOwner`, `DegradedGraph` and non-exhaustive `DegradationCause`. `GraphOwner::degrade` consumes storage without graph work; the owner exposes immutable ready and restricted degraded borrows. No degraded graph read or ready reconstruction is offered.

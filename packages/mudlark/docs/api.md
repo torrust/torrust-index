@@ -1718,6 +1718,8 @@ Two modules are **`pub`** + `#[doc(hidden)]` as testing affordances
 ### 7.1 Error handling
 
 Checked construction returns `ConfigError` for invalid configuration.
+`ConfigError`, `CapacitySource`, `LimitSource` and `BindingSource` are
+non-exhaustive public enums: external matches must handle future variants.
 Owning mutation returns `OwnerMutationError`: a refusal before the first
 write keeps ready ownership, while a failure after arming retains degraded
 storage. A true panic or unwind returns no result and likewise cannot
