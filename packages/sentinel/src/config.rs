@@ -376,9 +376,10 @@ pub struct SentinelConfig<V: Accumulator> {
     ///
     /// When `true`, newly created analysis cells are warmed by a
     /// dedicated background thread instead of being warmed inline
-    /// during `ingest()`. This eliminates the latency spike that
-    /// accompanies cell creation at the cost of a short delay before
-    /// new cells participate in scoring.
+    /// during `ingest()`. This removes inline cell-tracker warm-up; cell
+    /// selection, tracker creation, staging and the first-use warm-up of a new
+    /// coordination context remain on the ingest path. New cells participate in
+    /// scoring only after warm-up.
     ///
     /// When `false`, warm-up runs synchronously within `reconcile_analysis_set()` — identical to the Step 2 behaviour. This mode is deterministic for the same configuration and input with a fixed `noise_seed` on a fixed build, and is used by the test suite.
     ///

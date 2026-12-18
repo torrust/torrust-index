@@ -384,7 +384,7 @@ Every newly created tracker is warmed with synthetic noise before it receives re
 | `Geometric { root, decay, min }` | `rounds(depth) = max(min, root × decay^depth)`. This is the default schedule. |
 | `Explicit(Vec<u32>)` | Per-depth round counts. The last entry repeats for deeper cells; an empty vector disables noise. |
 
-Synchronous warm-up (`background_warming: false`) is deterministic and used heavily by tests. Background warm-up (`true`) is intended for production paths where cell creation should not introduce a latency spike.
+Synchronous warm-up (`background_warming: false`) is deterministic and used heavily by tests. Background warm-up (`true`) moves cell-tracker warm-up off `ingest()` for production paths; selection, creation, staging and first-use coordination warm-up still run on the call.
 
 ## Architecture in brief · `sec:sentinel:readme-architecture-in-brief`
 
@@ -539,7 +539,7 @@ Spectral Sentinel uses the same three-surface visibility model as Mudlark. Publi
 
 The Mudlark `budget` field is the hard ceiling on live spatial nodes. Its operating target is `(budget - 1) / 2`, so the default hard ceiling of 100,000 yields a target of 49,999. `split_threshold` and `d_create` control refinement; current-terminal maintenance contracts the graph under pressure without a depth gate. The reserve permits restoration outside maintenance; `budget` is not an operating-size setting. An operational graph refusal or interruption panics at Sentinel’s infallible ingestion and decay boundary; after interruption, `graph()`, `health()` and later `ingest`, `decay` and `decay_subtree` calls keep panicking until `reset()` replaces the degraded owner.
 
-Warm-up work is usually the largest cold-start cost. Use `background_warming: true` when avoiding `ingest()` latency spikes matters more than immediate participation by brand-new cells.
+Warm-up work is usually the largest cold-start cost. Use `background_warming: true` to move cell-tracker noise warm-up off `ingest()` when that matters more than immediate participation by brand-new cells; selection, creation, staging and first-use coordination warm-up still run on the call.
 
 Criterion benchmarks live in [benches/sentinel.rs](benches/sentinel.rs):
 
@@ -553,7 +553,7 @@ cargo bench -p torrust-sentinel
 - **One-dimensional domain.** Spectral Sentinel expects one-dimensional coordinates. Multi-dimensional data needs an external encoding, such as a space-filling curve composition.
 - **Measurements only.** Spectral Sentinel has no policy thresholds, threat levels, labels, or actions. Hosts must interpret reports in context.
 - **Single-writer mutation.** Mutating methods take `&mut self`; concurrent writers need external synchronisation.
-- **Warm-up tradeoff.** Synchronous warm-up is deterministic but can add latency when cells are created. Background warm-up avoids that spike but delays scoring for new cells.
+- **Warm-up tradeoff.** Synchronous warm-up is deterministic but can add latency when cells are created. Background warm-up removes inline cell-tracker warm-up but retains selection, creation, staging and first-use coordination warm-up; new cells score after warming.
 - **Timing equalisation out of scope.** Deferred warm-up is implemented; timing-protection padding and equalisation from §ALGO S-12.9 are outside this crate.
 
 ## Documentation · `sec:sentinel:readme-documentation`

@@ -203,8 +203,8 @@ pub fn uniform_contour_depth_of<C: Coordinate, V: Accumulator>(gnodes: &Arena<GN
 /// | Method | Analogy | Cost |
 /// |--------|---------|------|
 /// | [`get()`](Self::get) | Spot densitometer | $O(\text{depth})$ |
-/// | [`plateaus()`](Self::plateaus) | Isodensity contour map | $O(1)$ borrowed |
-/// | [`sample()`](Self::sample) | Random grain probe | $O(1.44\,H)$ expected (requires `V:` [`Weighable`](crate::Weighable)) |
+/// | [`plateaus()`](Self::plateaus) | Isodensity contour map | $O(1)$ borrow when the consistency check is inactive; the check rebuilds the reference |
+/// | [`sample()`](Self::sample) | Random grain probe | Expected visits at most `H/log₂φ + O(1)` under exact nonnegative proportional weights and the V-tree uncle constraint; rounded conversion and floating-point selection need separate error accounts (requires `V:` [`Weighable`](crate::Weighable)) |
 ///
 /// See the crate-level documentation and ADR-M-032 for the full
 /// analogy, including where it breaks: adaptive subdivision,
@@ -837,11 +837,10 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     /// right at every site to be trustworthy at any. The scan visits every
     /// slot the arena has allocated and filters on occupancy, and freed slots
     /// are kept on a free list for reuse rather than released, so the cost is
-    /// linear in the arena's slot length — the high-water mark of the live
-    /// node count — rather than in the current one: a graph that has shrunk
-    /// through eviction still pays for its peak. A configured `budget` is a
-    /// ceiling on the live count at every step, so it bounds that peak too;
-    /// without one neither is bounded.
+    /// linear in the arena's slot length, which can exceed the high-water
+    /// mark of the live node count: reusable slots stay on a free list,
+    /// while a slot removed at its final generation is retired. A configured
+    /// `budget` bounds live nodes, not cumulative retirement.
     ///
     /// # Examples
     ///

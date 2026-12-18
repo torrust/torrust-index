@@ -363,7 +363,9 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// - **Count:** `plateaus.len()`
     ///
     /// With `dynamic-contour-tracking` (default): O(1) borrow of the
-    /// actively-maintained mirror.
+    /// actively-maintained mirror when the consistency check is inactive.
+    /// Debug builds, and release builds with DEBUG tracing enabled, rebuild
+    /// the reference for that check before returning the borrow.
     ///
     /// Without `dynamic-contour-tracking`: O(G) on-demand build from
     /// the current G-tree state. Caller owns the returned map.
@@ -415,7 +417,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// Assert that the dynamically-maintained plateau mirror matches
     /// a freshly-built version from the G-tree state.
     ///
-    /// Only compiled in debug builds with `dynamic-contour-tracking`.
+    /// Compiled with `dynamic-contour-tracking`; runs when debug assertions are enabled or the subscriber enables DEBUG for Mudlark.
     /// The `label` argument is included in any panic message to help
     /// identify which mutation path caused divergence.
     #[cfg(feature = "dynamic-contour-tracking")]

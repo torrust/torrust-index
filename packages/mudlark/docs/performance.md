@@ -11,6 +11,11 @@ describe the 1.x implementation. They do not measure or predict the
 exact-reference governance costs. In particular, they establish no
 height-only repair bound for 2.0.
 
+In 2.0, `plateaus()` borrows the maintained map in $O(1)$ only when its
+consistency check is inactive; debug builds and release builds with DEBUG
+tracing rebuild the reference before returning that borrow. The historical
+plateau timings below do not bound those checked calls.
+
 Measurements taken with [Criterion 0.5](https://crates.io/crates/criterion)
 on a release build. 143 benchmarks across six families exercise every
 public operation and several adversarial workloads.

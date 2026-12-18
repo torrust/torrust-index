@@ -4,8 +4,8 @@
 //! Staging area for deferred cell warm-up (S1, §ALGO S-11.6).
 //!
 //! New analysis cells are enqueued here for background noise injection
-//! instead of being warmed inline during `ingest()`. This decouples
-//! cell-creation latency from the observation hot path.
+//! instead of being warmed inline during `ingest()`. With background warming this moves
+//! cell-tracker noise warm-up off the observation path; creation and staging remain inline.
 //!
 //! # Lifecycle
 //!

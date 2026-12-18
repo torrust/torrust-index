@@ -10,9 +10,11 @@ use super::{Rng, SpatialRead};
 /// Extends [`SpatialRead`] — read-only access to the contour and
 /// point queries.  [`sample()`](Self::sample) draws a random leaf
 /// cell with probability proportional to its accumulated intensity.
-/// Expected cost is $O(1.44\,H)$ where $H$ is the Shannon entropy
-/// of the intensity distribution (§IDEA M-18.2, §THEORY M-4.3,
-/// [ADR-M-019]).
+/// Under exact nonnegative proportional weights and the V-tree uncle
+/// constraint, expected node visits are at most `H/log₂φ + O(1)`, where $H$
+/// is the Shannon entropy of the intensity distribution (§IDEA M-18.2,
+/// §THEORY M-4.3, [ADR-M-019]). Rounded weight conversion and floating-point selection need their own
+/// error accounts.
 ///
 /// Use this trait as a capability bound when a function only needs
 /// to read and sample — it documents that no mutation occurs.

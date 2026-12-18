@@ -944,7 +944,9 @@ pub fn plateaus(&self) -> Cow<'_, BTreeMap<BasisEdge<C>, Plateau<C, V>>>;
 ```
 
 Returns the live `BTreeMap` mirror of the G-Tree's bottom contour.
-With `dynamic-contour-tracking` (default): `Cow::Borrowed` — $O(1)$.
+With `dynamic-contour-tracking` (default): `Cow::Borrowed` — $O(1)$
+when its consistency check is inactive. Debug builds and release builds
+with DEBUG tracing rebuild the reference before returning the borrow.
 Without: `Cow::Owned` — $O(G)$ rebuild.
 
 The standard `BTreeMap` query surface is available directly:
@@ -1121,9 +1123,10 @@ semi-internal or internal (with frozen pre-split intensity — see
   `intensity = g.own` (frozen baseline from before the split).
   Both halves have children, so no narrowing occurs.
 
-Expected cost: $\leq 1.44\thinspace H + O(1)$ node visits, where $H$ is the
-Shannon entropy of the weight distribution. See §THEORY M-4.3 for
-the tight bound and §IDEA M-18.1 for the Fibonacci overhead analysis.
+Under exact nonnegative proportional weights and the V-tree uncle
+constraint, expected node visits are $\leq H/\log_2\varphi + O(1)$,
+where $H$ is the Shannon entropy of the weight distribution. Rounded weight conversion and floating-point selection need their own error accounts. See §THEORY M-4.3 for
+the bound and §IDEA M-18.1 for the Fibonacci overhead analysis.
 
 #### PEWEI extraction
 
@@ -1305,7 +1308,7 @@ that doesn't fit a structural-decomposition table):
 | **Tree**     | V-Tree (significance)        | G-Tree (spatial)                | G-Tree (spatial)                  |
 | **Ordering** | Significance (V-depth BFS)   | Spatial (left-to-right contour) | Spatial (segment-tree descent)    |
 | **Question** | What's important?            | What shape did adaptation take? | What's the energy breakdown here? |
-| **Cost**     | $O(n)$, allocates            | $O(1)$ borrow                   | $O(N)$, allocates                 |
+| **Cost**     | $O(n)$, allocates            | $O(1)$ borrow when its reference check is inactive | $O(N)$, allocates                 |
 | **Path**     | Cold (checkpointing, export) | Hot (per-query)                 | Warm (analytical strip queries)   |
 
 No single projection subsumes the others. Together they form the
@@ -1743,7 +1746,7 @@ Concurrent writes require external `RwLock` or `Mutex`.
 
 | Feature                    | Default | Effect                                                                                                                            |
 | -------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `dynamic-contour-tracking` | yes     | Live plateau mirror; `plateaus()` returns `Cow::Borrowed` in O(1).                                                                |
+| `dynamic-contour-tracking` | yes     | Live plateau mirror; `plateaus()` borrows in O(1) when its reference check is inactive.                                            |
 | `serde`                    | no      | `Serialize`/`Deserialize` on all Surface 1 types (view, PEWEI, plateau, `GState`, handles). Handles serialize their opaque index. |
 | `rand`                     | yes     | Blanket `Rng` impl for all `rand_core::Rng` types.                                                                                |
 

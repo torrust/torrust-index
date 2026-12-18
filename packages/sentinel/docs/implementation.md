@@ -294,7 +294,7 @@ There is no manual noise API — the sentinel owns the injection lifecycle entir
 
 ### 8.4 Deferred Cell Warm-Up (§ALGO S-11.6) · `sec:sentinel:implementation-deferred-cell-warmup`
 
-Cell warm-up is decoupled from the `ingest()` hot path to bound per-call work variance:
+Cell warm-up is staged. Under background warming it runs off the `ingest()` path; in the synchronous default, `reconcile_analysis_set()` drains it inline. Staging does not bound per-call work:
 
 1. **Enqueue** — `reconcile_analysis_set()` creates a `CellState` and enqueues it into the `StagingArea` with the target round count from `NoiseSchedule`. The cell holds an **investment slot** in $\mathcal{I}$ but not a production slot in $\mathcal{A}$.
 2. **Warm** — the background thread (or synchronous drain) picks the highest-priority cell by g.sum (§ALGO S-11.6.2) and injects one noise batch at a time. The g.sum ordering ensures ancestors come online before descendants.

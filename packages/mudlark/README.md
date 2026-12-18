@@ -7,9 +7,10 @@
 
 An adaptive spatial index that reallocates resolution toward observed
 significance, backed by two interlocking trees — one spatial, one
-significance-ordered. In the exact nonnegative standard model they support near-entropy-optimal
-proportional sampling (within factor 1.44 of Shannon entropy), adaptive
-resolution, and temporal decay. Formally: a Dual-Tree Value-Stratified
+significance-ordered. Under exact nonnegative proportional weights and the V-tree uncle constraint,
+they support proportional sampling within $H/\log_2\varphi + O(1)$ expected
+visits, where $H$ is Shannon entropy, as well as adaptive
+resolution and temporal decay. Formally: a Dual-Tree Value-Stratified
 Index (φ-Bounded Geometric-Value Graph, or `GvGraph`).
 
 See [Architecture in brief](#architecture-in-brief) below for the
@@ -144,7 +145,7 @@ sits at tournament layer 1; `[4,8)` sits deeper, shielded by its uncle.
 let cell = g.ready().unwrap().get(3);
 assert_eq!((cell.start, cell.end, cell.depth), (2, torrust_mudlark::Endpoint::Value(4), 2));
 
-// Plateaus — the learned spatial shape, O(1) with default features
+// Plateaus — an O(1) borrow with default features when the reference check is inactive
 let plateaus = g.ready().unwrap().plateaus();
 assert_eq!(plateaus.len(), 1);  // uniform after the third observation
 
@@ -157,12 +158,14 @@ let pewei = g.ready().unwrap().extract();
 assert_eq!(pewei.total_energy(), g.ready().unwrap().total_sum());
 ```
 
-**Proportional sampling** draws from the V-Tree tournament at expected
-cost 𝒪(1.44 H + 1) where H is the Shannon entropy of the weight
-distribution. A balanced segment tree always pays Θ(log n) per sample
-regardless of how concentrated the weights are. The V-Tree's cost
-tracks entropy, not tree size — so for concentrated distributions
-(Zipf, geometric, a handful of hotspots) sampling is 𝒪(1). Under
+**Proportional sampling** draws from the V-Tree tournament. Under exact
+nonnegative proportional weights and the V-tree uncle constraint, its
+expected node visits are at most H/log₂φ + O(1), where H is the Shannon
+entropy of the weight distribution. Rounded weight conversion needs its
+own error account. A balanced segment tree always pays Θ(log n) per sample
+regardless of how concentrated the weights are. Under those premises,
+the V-Tree's cost tracks entropy rather than tree size — so for concentrated distributions
+(Zipf with exponent above one, geometric, a handful of hotspots) sampling is 𝒪(1). Under
 fixed concentration, the advantage over Θ(log n) grows without bound
 as the index grows:
 
@@ -443,8 +446,10 @@ for plateau in g.ready().unwrap().plateaus().values() {
 }
 ```
 
-`plateaus()` is 𝒪(1) with the default `dynamic-contour-tracking`
-feature — it returns a borrowed `BTreeMap`, so the iteration itself is
+`plateaus()` borrows the map in 𝒪(1) with the default
+`dynamic-contour-tracking` feature when its consistency check is inactive.
+Debug builds and release builds with DEBUG tracing rebuild the reference
+before returning the borrow. Iteration itself is
 𝒪(P) where P is the number of plateaus (contiguous depth-uniform
 regions).
 
@@ -490,14 +495,15 @@ deeper.
 
 **The two trees protect each other.** The V-Tree decides what earns
 spatial resolution; the G-Tree's routing controls which entries receive
-observations. Together they provide proportional sampling within factor
-1.44 of Shannon entropy.
+observations. Under exact nonnegative proportional weights and the V-tree
+uncle constraint, expected sampling visits are at most $H/\log_2\varphi + O(1)$,
+where $H$ is Shannon entropy.
 
 `GvGraph` is `Send + Sync`. Reads can proceed concurrently; writes take
 `&mut self` and require external synchronisation (e.g. `RwLock`).
 
 The architecture is a dynamic prefix-free code (G-Tree) governed by a
-near-entropy-optimal significance ordering (V-Tree) —
+significance ordering (V-Tree) —
 [docs/theory.md](docs/theory.md) develops this foundation from first
 principles.
 
@@ -619,7 +625,7 @@ mutation, decay, or sampling.
 
 | Feature                    | Default | Effect                                                            |
 | -------------------------- | ------- | ----------------------------------------------------------------- |
-| `dynamic-contour-tracking` | yes     | Live plateau mirror; `plateaus()` returns `Cow::Borrowed` in 𝒪(1) |
+| `dynamic-contour-tracking` | yes     | Live plateau mirror; `plateaus()` borrows in 𝒪(1) when its reference check is inactive |
 | `serde`                    | no      | `Serialize`/`Deserialize` on all Surface 1 snapshot types         |
 | `rand`                     | yes     | Blanket `Rng` impl for all `rand_core::Rng` types                 |
 

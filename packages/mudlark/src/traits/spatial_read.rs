@@ -78,7 +78,8 @@ pub trait SpatialRead {
     /// — no gaps, no overlaps.
     ///
     /// With the `dynamic-contour-tracking` feature (on by default):
-    /// `Cow::Borrowed` — $O(1)$.
+    /// `Cow::Borrowed` — $O(1)$ when the consistency check is inactive;
+    /// debug builds and release builds with DEBUG tracing rebuild the reference.
     /// Without: `Cow::Owned` — $O(G)$ tree walk to rebuild.
     ///
     /// # Examples

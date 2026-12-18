@@ -157,7 +157,7 @@ tests/
 
 | Feature                    | Default | Effect                                                              |
 | -------------------------- | ------- | ------------------------------------------------------------------- |
-| `dynamic-contour-tracking` | yes     | Live plateau mirror; `plateaus()` returns `Cow::Borrowed` in $O(1)$ |
+| `dynamic-contour-tracking` | yes     | Live plateau mirror; `plateaus()` borrows in $O(1)$ when its reference check is inactive |
 | `serde`                    | no      | `Serialize`/`Deserialize` on all Surface 1 snapshot types           |
 | `rand`                     | yes     | Blanket `Rng` impl for all `rand_core::Rng` types                   |
 
@@ -358,8 +358,9 @@ Weighted random walk from V-root to leaf entry, choosing each child
 with probability proportional to its cached intensity via
 cumulative-sum scan over `PackedChildren::intensities`. Returns
 `Option<Cell<C, V>>` — `None` when total intensity is zero.
-Expected cost: $O(1.44\thinspace H)$ where $H$ is the Shannon entropy.
-Requires `V: Weighable`.
+Under exact nonnegative proportional weights and the V-tree uncle
+constraint, expected node visits are at most $H/\log_2\varphi + O(1)$,
+where $H$ is the Shannon entropy. Rounded weight conversion and floating-point selection need their own error accounts. Requires `V: Weighable`.
 
 ### 5.5 Evictable flag propagation — `vtree::propagate_evictable_flags`
 
@@ -494,7 +495,9 @@ Checked replacement keeps plateau numerical maintenance path-sized when both exa
 ### 8.5 Dynamic-contour-tracking vs. on-demand build
 
 With `dynamic-contour-tracking` (default): `plateaus()` returns
-`Cow::Borrowed` — $O(1)$ borrow of the actively-maintained mirror.
+`Cow::Borrowed` — an $O(1)$ borrow of the actively-maintained mirror
+when its consistency check is inactive. Debug builds and release builds
+with DEBUG tracing rebuild the reference before returning the borrow.
 
 Without the feature: `plateaus()` returns `Cow::Owned` — $O(G)$
 on-demand build from the current G-tree state. No plateau fields

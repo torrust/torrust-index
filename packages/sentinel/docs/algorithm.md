@@ -34,7 +34,7 @@ All formulas throughout this specification are stated in terms of $N$. Concrete 
 
 > _Design note (why volume-only importance)._ If anomaly scores boosted importance, the affected cell would earn finer resolution, changing its statistical model, changing its scores, changing its importance — an unstable feedback loop. With $\Delta = 1$, an adversary cannot influence the spatial structure except through observation volume, which is precisely what the spatial layer is designed to handle.
 
-> _Design note (why timing matters)._ An observer who can measure response latency learns when the spatial structure changes: a spike means "a new cell was created for this region," leaking distribution evolution and split dynamics. Moving warm-up work off the hot path (§11) eliminates the structural source of variance.
+> _Design note (why timing matters)._ An observer who can measure response latency may learn when the spatial structure changes. Moving cell-tracker warm-up off the ingest path (§11.6) removes that inline noise injection; first-use coordination warm-up, selection, creation and staging still vary with structure.
 
 ### 1.4 Three-Layer Architecture · `sec:sentinel:algorithm-three-layer-architecture`
 
@@ -275,7 +275,7 @@ Three siblings of comparable importance coexist indefinitely under a 3-node pare
 
 **V-Tree depth as a significance measure.** The competitive mechanism pushes high-importance entries to shallow V-Tree depths and low-importance entries deep. V-Tree depth is therefore a global significance ranking: shallow entries have proven sustained competitive importance against their neighbourhood; deep entries have not. The Sentinel's analysis selector (§8) uses V-Tree depth as the eligibility criterion for statistical modelling.
 
-The max-uncle constraint implies at least Fibonacci-rate decay along root-to-leaf paths, yielding a depth bound of $\log_\varphi(1/w_i) + O(1)$ for an entry with weight fraction $w_i$, where $\varphi = (1+\sqrt{5})/2 \approx 1.618$. Expected proportional sampling cost is at most $1.44 H + O(1)$ where $H$ is the Shannon entropy of the importance distribution.
+The max-uncle constraint implies at least Fibonacci-rate decay along root-to-leaf paths, yielding a depth bound of $\log_\varphi(1/w_i) + O(1)$ for an entry with weight fraction $w_i$, where $\varphi = (1+\sqrt{5})/2 \approx 1.618$. Under exact nonnegative proportional weights and the V-tree uncle constraint, expected sampling visits are at most $H/\log_2\varphi + O(1)$, where $H$ is the Shannon entropy of the importance distribution.
 
 ### 3.5 Spatial Lifecycle · `sec:sentinel:algorithm-spatial-lifecycle`
 
@@ -326,9 +326,9 @@ The Sentinel uses the following G-V Graph operations:
 
 | Operation                        | Description                                          | Cost                               |
 | -------------------------------- | ---------------------------------------------------- | ---------------------------------- |
-| Observe(coordinate, $\Delta$)    | Route, accumulate, trigger structural updates        | $O(d_{\text{geo}} + h_V)$          |
+| Observe(coordinate, $\Delta$)    | Route, accumulate, trigger structural updates        | Routing and path propagation, plus splitting, scheduling, repair, maintenance and plateau work |
 | RouteToReceiver($x$)             | Find the receiving cell for coordinate $x$           | $O(d_{\text{geo}})$                |
-| Decay(root, factor, selectivity) | Apply temporal scaling to a subtree                  | $O(\text{subtree size} \cdot h_V)$ |
+| Decay(root, factor, selectivity) | Apply temporal scaling to a subtree                  | Subtree transform, whole-V refold and violation scan, plateau refolds, repair and maintenance |
 | Value Tree depth query           | V-Tree depth of a cell's entry                       | $O(h_V)$ or $O(1)$ cached          |
 | Value Tree importance query      | Importance value of a cell's entry                   | $O(1)$                             |
 | Plateau point query              | Plateau containing a coordinate                      | $O(\log P)$                        |
@@ -337,8 +337,8 @@ The Sentinel uses the following G-V Graph operations:
 | G-Tree ancestor walk             | All materialised ancestors of a node                 | $O(d_{\text{geo}})$                |
 | G-Tree node sum query            | g.sum of a node (own accumulation + descendant sums) | $O(1)$                             |
 | Total importance                 | Sum of all importance in the graph                   | $O(1)$                             |
-| Node count                       | Total materialised G-Tree nodes                      | $O(1)$                             |
-| Semi-internal count              | Number of one-child nodes                            | $O(1)$                             |
+| Node count                       | Live G-Tree nodes                                    | $O(1)$                             |
+| Semi-internal count              | Number of one-child nodes                            | Scans physical G slots             |
 
 ### 3.10 Node States · `sec:sentinel:algorithm-spatial-node-states`
 
@@ -1732,12 +1732,12 @@ Per-axis empirical coefficients of variation at steady state (windowed-mean):
 
 | Ceiling    | Parameter                 | Bounds               | Layer             |
 | ---------- | ------------------------- | -------------------- | ----------------- |
-| $G_{\max}$ | Hard spatial node ceiling | Total spatial nodes  | Spatial Layer     |
+| $G_{\max}$ | Hard spatial node ceiling | Live G nodes         | Spatial Layer     |
 | $K$        | Analysis budget           | Competitive trackers | Analysis Selector |
 | $\Vert\mathcal{I}\Vert$ | (derived)                 | $\leq 1 + K\bar{D}$ before sharing (§8.2) | Analysis Selector |
 | $\Vert\mathcal{A}^\ast\Vert$ | (derived)                 | $\leq \Vert\mathcal{I}\Vert$; equals $\Vert\mathcal{I}\Vert$ in steady state | Analysis Selector |
 
-The budget $K$ governs competitive selection; ancestor trackers are not counted against the budget. Total invested tracker count $|\mathcal{I}|$ is bounded by $1 + K\bar{D}$ before sharing (§8.2), where $\bar{D}$ is the average G-Tree depth of competitive targets. The selected targets' actual depths, rather than a fixed eviction gate, determine that contribution. Peak memory is determined by $|\mathcal{I}|$ (including warming trackers); per-batch computation is determined by $|\mathcal{A}^*|$ (online trackers only). Total memory: $G_{\max} \times (\text{per-node size}) + |\mathcal{I}| \times (\text{max per-tracker size})$. Both terms are hard-bounded.
+The budget $K$ governs competitive selection; ancestor trackers are not counted against the budget. Total invested tracker count $|\mathcal{I}|$ is bounded by $1 + K\bar{D}$ before sharing (§8.2), where $\bar{D}$ is the average G-Tree depth of competitive targets. The selected targets' actual depths, rather than a fixed eviction gate, determine that contribution. The invested-tracker population includes warming trackers; online trackers in $|\mathcal{A}^*|$ participate in per-batch scoring. Memory for the live G nodes and invested trackers is at most $G_{\max} \times (\text{per-node size}) + |\mathcal{I}| \times (\text{max per-tracker size})$. This is not a bound on total allocation: retired physical G slots, V storage, the plateau mirror and its evidence, coordination contexts, selection and staging bookkeeping, a model the warming worker still holds after its cell leaves the set, and temporary and report buffers lie outside it.
 
 ### 12.2 Spray Resistance · `sec:sentinel:algorithm-resource-spray-resistance`
 
@@ -1779,7 +1779,7 @@ The SVD input $M \in \mathbb{R}^{w \times (k+b)}$ is a thin SVD whose cost depen
 
 ### 12.7 Per-Batch Complexity · `sec:sentinel:algorithm-resource-per-batch-complexity`
 
-**Step 2 (spatial layer).** Per observation: $O(d_{\text{geo}} + h_V)$. Per batch: $O(n(d_{\text{geo}} + h_V))$ plus amortised structural operations.
+**Step 2 (spatial layer).** $O(d_{\text{geo}} + h_V)$ covers routing an observation and propagating its sums along the geometric and value-tree paths. A complete observation also performs producer scheduling and required predicate checks, any split, actual repair, current-terminal maintenance and plateau work; their costs depend on the affected graph state, so the path expression does not bound the call.
 
 **Step 4 (per-cell scoring, all online trackers in $\mathcal{A}^*$).** Each tracker's cost depends on its per-tracker batch size $b$, which varies by cell (§2.6 batch-size note). Only trackers with $b > 0$ execute the core loop; the effective cost is $\sum_{c \in \mathcal{A}^* :\thinspace b_c > 0} O\negthinspace\big(\min(w_c,\thinspace k_c + b_c)^2 \cdot \max(w_c,\thinspace k_c + b_c)\big)$, dominated by SVD. The worst-case bound, assuming all trackers receive observations, is $O\negthinspace\big(|\mathcal{A}^*| \cdot \min(w_{\max},\thinspace k + b_{\max})^2 \cdot \max(w_{\max},\thinspace k + b_{\max})\big)$. In steady state $|\mathcal{A}^*| = |\mathcal{I}| \leq 1 + K\bar{D}$ before sharing (§8.2); under realistic observation distributions with concentration-driven sharing, the effective size approaches $2K$.
 
@@ -1817,20 +1817,16 @@ The coordination SVD is at most $(4, K + 4)$ — trivial.
 
 ### 12.9 Work Variance · `sec:sentinel:algorithm-resource-work-variance`
 
-With deferred warm-up (§11.6), the per-call cost of the observation algorithm is bounded by:
-
-$$O\negthinspace\Big(n(d_{\text{geo}} + h_V) \mskip 5mu+\mskip 5mu |\mathcal{A}^*| \cdot \min(w_{\max},\thinspace k + b)^2 \cdot \max(w_{\max},\thinspace k + b) \mskip 5mu+\mskip 5mu |\mathcal{E}|\log|\mathcal{E}| \mskip 5mu+\mskip 5mu |\mathcal{I}|\log|\mathcal{I}| \mskip 5mu+\mskip 5mu |\mathcal{I}| \cdot w_{\max}\min(w_{\max},\thinspace r_{\max})\Big)$$
-
-on **every** call. (The previous expression $|\mathcal{A}^*| \cdot w_{\max} \cdot (k + b)^2$ is a valid but loose upper bound for the scoring term; the $\min/\max$ form is tight in both the tall-matrix and wide-matrix regimes — see §12.6.) Noise injection contributes zero cost to an observation call: deferred warm-up moves it to the background worker. Cell creation does not — the selection that identifies a new cell and the tracker allocated for it stay on the call, and they are the last three terms. Selection is recomputed after each observation pass, changed or unchanged (§8.1): the eligible set $\mathcal{E}$ is ranked by importance for the top-$K$ cut and closed under ancestry into $\mathcal{I}$ (§8.2), with the entry and exit bookkeeping over both sets absorbed in the $|\mathcal{I}|\log|\mathcal{I}|$ term. The $|\mathcal{E}|\log|\mathcal{E}|$ ranking term is the cost of that recomputation; an implementation maintaining $\mathcal{T}$ incrementally (§8.1) pays for the ranking during rebalancing instead. Allocation gives each cell entering $\mathcal{I}$ a $w \times \text{cap}$ basis and the latent state beside it (§4.1), $\text{cap} = \min(w, r_{\max})$; its multiplier is the number of cells entering on the call — none on a typical call, at most $|\mathcal{I}| \leq 1 + K\bar{D}$ when the selection turns over entirely (§8.2). The call-to-call variance arises from:
+With background warming (§11.6), an observation call still pays for graph routing and propagation, producer scheduling, required predicate checks, splitting, repair, current-terminal maintenance and plateau work; selection, cell creation and staging; promotion of warmed cells; tracker scoring; coordination scoring, including the inline warm-up of a newly activated coordination context; and the report's health snapshot, which scans physical G slots. The matrix-work bounds of §12.6 and §12.7 do not bound the complete call. Cell-tracker noise warm-up moves to the background worker; without background warming, reconciliation runs it inline. The call-to-call variance arises from:
 
 - **Batch size variation** ($b$ differs per cell and per call; $n$ differs between calls).
-- **Producing set size variation** ($|\mathcal{A}^*|$ changes by $O(1)$ per call as cells promote or exit via investment set reconciliation).
+- **Producing set size variation** ($|\mathcal{A}^*|$ changes as cells promote or exit via investment set reconciliation).
 - **Rank variation** ($k$ changes by at most 1 per rank update interval).
 - **Entering cell count** (zero on a call that leaves the selection unchanged; bounded by $|\mathcal{I}|$ on one that changes it).
 
-The first three change slowly relative to call frequency. The fourth does not: it is zero on most calls and a bounded burst on the calls that change the selection, paid once per cell entry against the whole warm-up schedule that entry commits to (§11.6).
+These quantities can vary between calls. Entering cells add selection, allocation and staging work on calls that change the investment set (§11.6).
 
-> _Design note._ The deferred warm-up removes the dominant structural source of timing variance (inline noise injection), making the observation algorithm operationally predictable. It does **not** make it constant-time — the remaining variance, though small, is observable to a sufficiently precise adversary. Constant-time guarantees, if required, are an implementation concern beyond this specification.
+> _Design note._ Background warming removes inline cell-tracker noise injection from ingestion. First-use coordination warm-up, selection, creation, staging and graph maintenance still vary between calls, so it supplies no constant-time or fixed-latency guarantee. Constant-time guarantees, if required, are an implementation concern beyond this specification.
 
 ---
 

@@ -44,9 +44,10 @@ impl<C: Coordinate, V: Accumulator + Weighable, const N: u32> GvGraph<C, V, N> {
     /// negative delta that leaves a nonnegative own value is admitted.
     /// Signed built-in carriers do not expose this method.
     ///
-    /// Expected cost: $O(H / \log_2 \varphi) = O(1.44\,H)$ node
-    /// visits, where $H$ is the Shannon entropy of the intensity
-    /// distribution (§IDEA M-18.2, §THEORY M-4.3).
+    /// Under exact nonnegative proportional weights and the V-tree uncle
+    /// constraint, expected node visits are at most `H/log₂φ + O(1)`, where
+    /// $H$ is the Shannon entropy of the intensity distribution (§IDEA M-18.2,
+    /// §THEORY M-4.3). Rounded weight conversion and floating-point selection need their own error accounts.
     ///
     /// With the `rand` feature (enabled by default), any
     /// `rand_core::Rng` type satisfies the [`Rng`](crate::Rng)

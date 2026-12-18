@@ -12,7 +12,7 @@
 //! (φ-Bounded Geometric-Value Graph, or [`GvGraph`]), where φ is the
 //! split-threshold parameter that governs when a spatial region earns
 //! finer resolution. The index provides adaptive-resolution spatial
-//! queries and entropy-optimal proportional sampling.
+//! queries and proportional sampling.
 //!
 //! The structure consists of two trees sharing a common set of G-nodes:
 //!
@@ -25,8 +25,9 @@
 //!
 //! The two trees protect each other: the V-Tree decides what earns spatial
 //! resolution, while the G-Tree's routing controls which entries receive
-//! observations. Together they provide entropy-optimal proportional sampling
-//! within factor 1.44 of Shannon entropy (see §IDEA M-7 for the proof
+//! observations. Under exact nonnegative proportional weights and the V-tree
+//! uncle constraint, expected sampling visits are at most `H/log₂φ + O(1)`,
+//! where $H$ is the Shannon entropy (see §§IDEA M-18.1–18.2 for the proof
 //! sketch).
 //!
 //! The value type `V` (implementing [`Accumulator`]) declares its sign

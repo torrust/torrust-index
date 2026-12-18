@@ -619,12 +619,12 @@ where
 
 | Method                    | Category      | Cost                  | Description                                 |
 | ------------------------- | ------------- | --------------------- | ------------------------------------------- |
-| `new`                     | Construction  | $O(w)$ noise          | Validated config → warmed root tracker      |
-| `ingest`                  | Observation   | $O(n × \text{cells})$ | Batch processing, returns `BatchReport`     |
-| `decay`                   | Temporal      | $O(\Vert G\Vert)$            | Global importance attenuation               |
-| `decay_subtree`           | Temporal      | $O(\Vert G_{sub}\Vert)$      | Subtree importance attenuation              |
-| `reset`                   | Lifecycle     | $O(w)$                | Re-initialise to fresh state                |
-| `health`                  | Diagnostic    | $O(\Vert cells\Vert)$        | Operational health snapshot                 |
+| `new`                     | Construction  | Configured root noise rounds, matrix work, allocation and optional warming-worker spawn | Validated config → warmed root tracker |
+| `ingest`                  | Observation   | Per-value graph routing, propagation, splitting, repair and maintenance; selection with tracker creation and, unless background warming is on, inline cell warm-up; tracker and coordination scoring, including first-use coordination warm-up; a health snapshot that scans physical G slots | Batch processing, returns `BatchReport` |
+| `decay`                   | Temporal      | Validated G transform and refold, whole-V refold and violation scan, plateau refolds, repair and maintenance | Global importance attenuation |
+| `decay_subtree`           | Temporal      | Validated subtree transform and G refold to the root, then a whole-V refold and violation scan, plateau refolds, repair and maintenance | Subtree importance attenuation |
+| `reset`                   | Lifecycle     | Worker stop and restart when configured, state replacement and configured root noise warm-up | Re-initialise to fresh state |
+| `health`                  | Diagnostic    | Active cells, coordination contexts, staging and physical G slots | Operational health snapshot |
 | `config`                  | Accessor      | $O(1)$                | Read-only config reference                  |
 | `graph`                   | Accessor      | $O(1)$                | Read-only G-V Graph reference               |
 | `analysis_set`            | Accessor      | $O(1)$                | Current analysis set                        |
@@ -633,6 +633,8 @@ where
 | `degenerate_cells_skipped`| Accessor      | $O(1)$                | Cells excluded for width < 2                |
 | `cell_gnodes`             | Accessor      | $O(\Vert cells\Vert)$        | List all tracked cell handles               |
 | `inspect_cell`            | Diagnostic    | $O(1)$                | Detailed cell state snapshot                |
+
+In debug builds, or when the subscriber enables DEBUG for Mudlark, `ingest` also rebuilds the plateau reference when it reads `plateaus()` and runs post-mutation checks.
 
 `ingest`, `decay` and `decay_subtree` retain infallible signatures but panic if Mudlark refuses or interrupts graph mutation. A refusal panics for that call; after an interruption, `graph()`, `health()` and later graph mutations panic while the owner is degraded, until `reset()` replaces it. These operational failures apply in addition to the argument-validation panics listed below.
 
