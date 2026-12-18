@@ -557,10 +557,11 @@ where
         let (competitive, ancestors): (Vec<_>, Vec<_>) = cell_reports.into_iter().partition(|r| r.is_competitive);
 
         let (splits, net_removals, terminal_count) = self.take_structural_mutation_counts();
+        let semi_internal_count = self.graph().semi_internal_count() as usize;
 
         let contour = ContourSnapshot {
             plateau_count: self.graph().plateaus().len(),
-            cell_count: terminal_count as usize + self.graph().semi_internal_count() as usize,
+            cell_count: terminal_count as usize + semi_internal_count,
             total_importance: self.graph().total_sum().to_f64_approx(),
             splits_since_last_report: splits,
             net_removals_since_last_report: net_removals,
@@ -583,7 +584,7 @@ where
             ancestor_reports: ancestors,
             coordination_reports,
             contour,
-            health: self.health(),
+            health: self.health_with_semi_internal_count(semi_internal_count),
             analysis_set_summary,
             // Read last, so the age covers every part of the work this
             // call did on the batch, the health snapshot included.
@@ -638,8 +639,13 @@ where
     /// retained this sentinel by catching the unwind. The graph remains
     /// degraded until `reset()` replaces it.
     #[must_use]
-    #[allow(clippy::too_many_lines)]
     pub fn health(&self) -> HealthReport {
+        self.health_with_semi_internal_count(self.graph().semi_internal_count() as usize)
+    }
+
+    /// Assemble health from a semi-internal count read at the caller's graph state.
+    #[allow(clippy::too_many_lines)]
+    fn health_with_semi_internal_count(&self, semi_internal_count: usize) -> HealthReport {
         // The producing sets are the online ones. The analysis set is the
         // investment set: it names every cell the selector has decided to pay
         // for, including those still warming in staging, which have no tracker
@@ -666,7 +672,7 @@ where
         if active_trackers == 0 {
             return HealthReport {
                 total_g_nodes: self.graph().node_count() as usize,
-                semi_internal_count: self.graph().semi_internal_count() as usize,
+                semi_internal_count,
                 active_trackers: 0,
                 active_competitive_trackers: 0,
                 active_ancestor_trackers: 0,
@@ -761,7 +767,7 @@ where
 
         HealthReport {
             total_g_nodes: self.graph().node_count() as usize,
-            semi_internal_count: self.graph().semi_internal_count() as usize,
+            semi_internal_count,
             active_trackers,
             active_competitive_trackers: competitive_count,
             active_ancestor_trackers: ancestor_count,
@@ -1885,7 +1891,8 @@ where
     /// non-empty report still sees the correct "since last report"
     /// delta rather than a double-count.
     fn empty_report(&mut self) -> BatchReport<C> {
-        let health = self.health();
+        let semi_internal_count = self.graph().semi_internal_count() as usize;
+        let health = self.health_with_semi_internal_count(semi_internal_count);
         let online: BTreeSet<GNodeId> = self.cells.keys().copied().collect();
         let mut summary = self.analysis_set.summary_online(&online);
         // The tracker population, for the reason the non-empty path gives.
@@ -1901,7 +1908,7 @@ where
             coordination_reports: Vec::new(),
             contour: ContourSnapshot {
                 plateau_count: self.graph().plateaus().len(),
-                cell_count: terminal_count as usize + self.graph().semi_internal_count() as usize,
+                cell_count: terminal_count as usize + semi_internal_count,
                 total_importance: self.graph().total_sum().to_f64_approx(),
                 splits_since_last_report: splits,
                 net_removals_since_last_report: net_removals,
@@ -2469,6 +2476,11 @@ mod tests {
                 sentinel.graph().semi_internal_count() as usize,
                 "the reported figure is the graph's own count"
             );
+            let expected_cells = sentinel.graph().terminal_count() as usize + report.health.semi_internal_count;
+            assert_eq!(report.contour.cell_count, expected_cells);
+            let empty = sentinel.ingest(&[]);
+            assert_eq!(empty.health.semi_internal_count, report.health.semi_internal_count);
+            assert_eq!(empty.contour.cell_count, report.contour.cell_count);
             if report.health.semi_internal_count > 0 {
                 saw_semi_internal = true;
             }

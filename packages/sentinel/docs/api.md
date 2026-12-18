@@ -620,7 +620,7 @@ where
 | Method                    | Category      | Cost                  | Description                                 |
 | ------------------------- | ------------- | --------------------- | ------------------------------------------- |
 | `new`                     | Construction  | Configured root noise rounds, matrix work, allocation and optional warming-worker spawn | Validated config → warmed root tracker |
-| `ingest`                  | Observation   | Per-value graph routing, propagation, splitting, repair and maintenance; selection with tracker creation and, unless background warming is on, inline cell warm-up; tracker and coordination scoring, including first-use coordination warm-up; a health snapshot that scans physical G slots | Batch processing, returns `BatchReport` |
+| `ingest`                  | Observation   | Per-value graph routing, propagation, splitting, repair and maintenance; selection with tracker creation and, unless background warming is on, inline cell warm-up; tracker and coordination scoring, including first-use coordination warm-up; a health snapshot sharing the contour's physical G-slot scan | Batch processing, returns `BatchReport` |
 | `decay`                   | Temporal      | Validated G transform and refold, whole-V refold and violation scan, plateau refolds, repair and maintenance | Global importance attenuation |
 | `decay_subtree`           | Temporal      | Validated subtree transform and G refold to the root, then a whole-V refold and violation scan, plateau refolds, repair and maintenance | Subtree importance attenuation |
 | `reset`                   | Lifecycle     | Worker stop and restart when configured, state replacement and configured root noise warm-up | Re-initialise to fresh state |

@@ -1817,7 +1817,7 @@ The coordination SVD is at most $(4, K + 4)$ — trivial.
 
 ### 12.9 Work Variance · `sec:sentinel:algorithm-resource-work-variance`
 
-With background warming (§11.6), an observation call still pays for graph routing and propagation, producer scheduling, required predicate checks, splitting, repair, current-terminal maintenance and plateau work; selection, cell creation and staging; promotion of warmed cells; tracker scoring; coordination scoring, including the inline warm-up of a newly activated coordination context; and the report's health snapshot, which scans physical G slots. The matrix-work bounds of §12.6 and §12.7 do not bound the complete call. Cell-tracker noise warm-up moves to the background worker; without background warming, reconciliation runs it inline. The call-to-call variance arises from:
+With background warming (§11.6), an observation call still pays for graph routing and propagation, producer scheduling, required predicate checks, splitting, repair, current-terminal maintenance and plateau work; selection, cell creation and staging; promotion of warmed cells; tracker scoring; coordination scoring, including the inline warm-up of a newly activated coordination context; and the report's health snapshot, which shares the contour's physical G-slot scan. The matrix-work bounds of §12.6 and §12.7 do not bound the complete call. Cell-tracker noise warm-up moves to the background worker; without background warming, reconciliation runs it inline. The call-to-call variance arises from:
 
 - **Batch size variation** ($b$ differs per cell and per call; $n$ differs between calls).
 - **Producing set size variation** ($|\mathcal{A}^*|$ changes as cells promote or exit via investment set reconciliation).

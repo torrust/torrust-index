@@ -55,7 +55,7 @@ When `background_warming` is disabled, warm-up runs synchronously within `reconc
 
 ## Work Variance Components (§ALGO S-12.9) · `sec:sentinel:deferredwarmup-work-variance-bound`
 
-**Amended for 2.0.** The expression below describes routing, tracker scoring, selection and cell allocation components, not a bound on a complete `ingest()` call. Observation also performs splitting, repair, current-terminal maintenance and plateau work whose cost depends on graph state; the report's health snapshot scans physical G slots; and a newly activated coordination context is warmed inline. Background warming removes cell-tracker noise injection from the call, but does not make it free of structure-dependent latency (§ALGO S-12.9).
+**Amended for 2.0.** The expression below describes routing, tracker scoring, selection and cell allocation components, not a bound on a complete `ingest()` call. Observation also performs splitting, repair, current-terminal maintenance and plateau work whose cost depends on graph state; the report's semi-internal count is read once by a physical G-slot scan that the contour and health snapshots share; and a newly activated coordination context is warmed inline. Background warming removes cell-tracker noise injection from the call, but does not make it free of structure-dependent latency (§ALGO S-12.9).
 
 With cell-tracker warm-up deferred to the background worker, these components have the bound:
 
