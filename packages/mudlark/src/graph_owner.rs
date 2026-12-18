@@ -64,6 +64,9 @@ pub struct ReadyLimitSnapshot {
 }
 
 /// The effect of one committed limit request.
+///
+/// Later limit forms may add fields to this report.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LimitChangeReport {
     /// Whether the request published a different input tuple.
@@ -75,6 +78,9 @@ pub struct LimitChangeReport {
 /// One ready readout of structural changes and admission outcomes.
 /// A saturated unit is a lower bound, and the shared flag marks lost count
 /// precision without changing a creation or maintenance decision.
+///
+/// Later admission paths may add counters to this report.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct MutationDiagnostics {
     /// Structural creations and removals.

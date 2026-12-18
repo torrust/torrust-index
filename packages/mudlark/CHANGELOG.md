@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Checked configuration reports refusals and limit sources through non-exhaustive `ConfigError`, `CapacitySource`, `LimitSource` and `BindingSource`; external matches need a wildcard arm.
 - `GraphOwner::ready_limits()` returns a non-exhaustive `ReadyLimitSnapshot`: read its fields and end any pattern over it with `..`; it cannot be built by literal.
+- Limit setters return a non-exhaustive `LimitChangeReport`; callers may read its fields or end a pattern with `..`, but cannot construct it. `GraphOwner::ready_diagnostics()` returns a non-exhaustive `MutationDiagnostics`; callers may read its fields or end a pattern with `..`, and may still start from `MutationDiagnostics::default()` and assign fields.
 - Add `CodecLimits`, non-exhaustive `CodecError` and non-exhaustive `CodecAllowance` for a versioned degraded archive. `CodecError::ResourceLimit { allowance }` names the exhausted byte, item, nesting or allocation allowance. Built-in unsigned integer and floating scalars are supported, with signed floating values in the value role. The archive is separate from detached snapshot Serde.
 
 - Add `GraphOwner`, `DegradedGraph` and non-exhaustive `DegradationCause`. `GraphOwner::degrade` consumes storage without graph work; the owner exposes immutable ready and restricted degraded borrows. No degraded graph read or ready reconstruction is offered.

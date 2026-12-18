@@ -1726,6 +1726,12 @@ non-exhaustive public enums: external matches must handle future variants.
 `ReadyLimitSnapshot` is a non-exhaustive public report: external callers may
 read its fields and match it with a pattern ending in `..`, but cannot
 construct it by literal.
+`LimitChangeReport` and `MutationDiagnostics` are likewise non-exhaustive:
+external callers may read their fields or match them with a pattern ending
+in `..`, but cannot construct either by literal. `LimitChangeReport` has no
+`Default` implementation, so external callers cannot create one without a
+value returned by the library. `MutationDiagnostics::default()` remains available; callers
+may assign its public fields afterward.
 Owning mutation returns `OwnerMutationError`: a refusal before the first
 write keeps ready ownership, while a failure after arming retains degraded
 storage. A true panic or unwind returns no result and likewise cannot
