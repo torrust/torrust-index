@@ -56,6 +56,7 @@
 //! | [`rejects_d_create_zero`] | config | cites (´claim:config:a-capacity-of-zero-is-refused-because-it-leaves-the-sentinel-nothing-to-work-with´) |
 //! | [`rejects_budget_zero`] | config | A zero hard ceiling is refused. |
 //! | [`rejects_budget_below_three`] | config | A hard ceiling below the checked graph minimum is refused. |
+//! | [`accepts_budget_three`] | config | The minimum hard ceiling is accepted. |
 //! | [`rejects_nan_in_every_floating_point_field`] | config | Every floating-point field refuses a non-number, because the ordered comparisons that police the other values cannot see one. A comparison against a non-number is false whichever way it is written, so a bound expressed as a pair of comparisons admits it silently — and the value then spreads, since every product and sum it enters returns a non-number too. A forgetting factor admitted this way reaches the baseline arithmetic and leaves every score afterwards unusable, with nothing in the report to say which field was responsible. The guard therefore sits ahead of the bound rather than inside it. |
 //! | [`accepts_infinite_clip_width_and_refuses_infinite_rates`] | config | An infinite value is admitted where the interval is one-sided, because there it names a real limit rather than the absence of one. An infinite clip width is the unclipped configuration — the control arm the package's own clipping study runs against — and it compares correctly against every bound it is checked with, which is precisely what a non-number does not do. The fields whose intervals are two-sided still refuse it, and they refuse it through the bound they already carry rather than through a separate guard. |
 //! | [`rejects_noise_batch_size_zero_when_enabled`] | config | A noise batch of no samples is a fault only when the schedule actually asks for rounds: with an active schedule the warm-up would run rounds that feed the tracker nothing. The check is conditional on the schedule rather than absolute, because zero samples per round is coherent when there are no rounds to run. |
@@ -628,6 +629,8 @@ fn rejects_budget_zero() {
 }
 
 /// A hard ceiling below three cannot hold the root and a split pair.
+///
+/// ´test:crate:rejects-budget-below-three´
 #[test]
 fn rejects_budget_below_three() {
     let cfg = SentinelConfig::<u64> {
@@ -638,6 +641,16 @@ fn rejects_budget_below_three() {
         cfg.validate().unwrap_err().0,
         vec![ConfigError::BudgetBelowThree { budget: 2 }]
     );
+}
+
+/// Three is the smallest hard ceiling that can hold the root and a split pair.
+#[test]
+fn accepts_budget_three() {
+    let cfg = SentinelConfig::<u64> {
+        budget: 3,
+        ..SentinelConfig::<u64>::default()
+    };
+    assert!(cfg.validate().is_ok());
 }
 
 // ── Per-field validation: non-numbers and infinities ────────

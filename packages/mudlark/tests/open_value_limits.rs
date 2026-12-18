@@ -12,7 +12,6 @@ use torrust_mudlark::invariants::check_all_invariants;
 mod support;
 
 #[test]
-#[ignore = "ADR-M-018 says no split guard is needed; the dominant-path counterexample requires a separate budget decision"]
 fn dominant_path_stays_within_budget() {
     let budget = 10;
     let mut graph = support::checked_owner::<u64, u64, 16>(1, 1, Some(budget));
