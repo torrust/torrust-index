@@ -33,14 +33,18 @@ use super::Accumulator;
 ///
 /// # Contract
 ///
-/// The returned value must be non-negative (P1 guarantees this for
-/// the Standard configuration).
+/// For values admitted by the carrier's declared graph domain, `weight()`
+/// must return a nonnegative, non-NaN proportional weight. This is neither
+/// a signed diagnostic conversion nor an absolute-value projection.
+/// Calling it on a value outside that domain supplies no sampling guarantee.
 ///
 /// # Implementations
 ///
-/// All built-in types (`u8`–`u128`, `f32`, `f64`) implement
-/// `Weighable`.  Integers project to `f64` via `as` cast (lossless
-/// up to $2^{53}$); floats are identity.
+/// Built-in unsigned integers and the primitive `f32` and `f64` carriers
+/// implement `Weighable`. Their floating-point contract applies to admitted
+/// nonnegative graph values; negative values and NaNs are outside that domain.
+/// `SignedF32` and `SignedF64` do not implement this capability. Integers
+/// project via `as` (lossless up to $2^{53}$); floats use identity.
 ///
 /// # Examples
 ///
@@ -78,6 +82,31 @@ use super::Accumulator;
 /// assert!(cell.intensity > 0);
 /// ```
 ///
+/// Signed carriers have neither sampling entrance:
+///
+/// ```compile_fail,E0599
+/// use torrust_mudlark::{GvGraph, Rng, SignedF32};
+/// struct ZeroRng;
+/// impl Rng for ZeroRng { fn next_f64(&mut self) -> f64 { 0.0 } }
+/// fn draw(g: &GvGraph<u64, SignedF32, 8>) { let _ = g.sample(&mut ZeroRng); }
+/// ```
+/// ```compile_fail,E0599
+/// use torrust_mudlark::{GvGraph, Rng, SignedF64};
+/// struct ZeroRng;
+/// impl Rng for ZeroRng { fn next_f64(&mut self) -> f64 { 0.0 } }
+/// fn draw(g: &GvGraph<u64, SignedF64, 8>) { let _ = g.sample(&mut ZeroRng); }
+/// ```
+/// ```compile_fail,E0277
+/// use torrust_mudlark::{GvGraph, SignedF32, WeightedSampler};
+/// fn needs_sampler<S: WeightedSampler>() {}
+/// needs_sampler::<GvGraph<u64, SignedF32, 8>>();
+/// ```
+/// ```compile_fail,E0277
+/// use torrust_mudlark::{GvGraph, SignedF64, WeightedSampler};
+/// fn needs_sampler<S: WeightedSampler>() {}
+/// needs_sampler::<GvGraph<u64, SignedF64, 8>>();
+/// ```
+///
 /// # References
 ///
 /// - [ADR-M-032] — Three-surface visibility model
@@ -86,8 +115,7 @@ use super::Accumulator;
 pub trait Weighable: Accumulator {
     /// Project to `f64` for use as a proportional weight.
     ///
-    /// The returned value must be non-negative (P1 guarantees this
-    /// for the Standard configuration).
+    /// For an admitted graph value, the result must be nonnegative and non-NaN.
     fn weight(self) -> f64;
 }
 

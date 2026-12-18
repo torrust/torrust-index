@@ -18,8 +18,9 @@
 //! Overlap arithmetic providers and public ready/degraded ownership are
 //! available through the checked owner surface.
 //!
-//! Built-in unsigned integers and floats implement the operation capabilities
-//! listed here. Optional arithmetic properties are separate assertions with
+//! Built-in unsigned integers and primitive floats implement the operation
+//! capabilities listed here; `SignedF32` and `SignedF64` omit [`Weighable`].
+//! Optional arithmetic properties are separate assertions with
 //! per-type implementations. Unsigned built-ins assert [`NonnegativeOrder`],
 //! [`ExactRealisedAddition`], [`ExactDifference`] and [`BoundedShare`]; this does not imply that floats
 //! or signed wrappers assert them.
@@ -102,8 +103,9 @@
 //!
 //! # Which traits do I need?
 //!
-//! Built-in unsigned integers and floats implement the operation sub-traits,
-//! so they provide the listed operations. The optional arithmetic properties
+//! Built-in unsigned integers and primitive floats implement the operation
+//! sub-traits, so they provide the listed operations. `SignedF32` and
+//! `SignedF64` implement all of them except [`Weighable`]. The optional arithmetic properties
 //! are separate assertions; unsigned built-ins declare the two exact laws and
 //! directly implement the nonnegative and bounded-share properties. For
 //! **custom accumulator types**, implement only what you need:
@@ -114,7 +116,7 @@
 //! | …plus `decay()`                                  | + [`Attenuatable`]                        |
 //! | …plus `sample()`                                 | + [`Weighable`]                           |
 //! | …plus `range_sum()` / `reconstruct()`            | + [`Proratable`]                          |
-//! | All operations                                   | All four (any built-in type satisfies all) |
+//! | All operations                                   | All four (unsigned integers and primitive floats) |
 //!
 //! [`Rng`], [`Observation`] and the optional arithmetic-property traits
 //! support user extensions. The addition and difference traits are derived

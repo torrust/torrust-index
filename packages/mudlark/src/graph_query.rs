@@ -37,11 +37,12 @@ impl<C: Coordinate, V: Accumulator + Weighable, const N: u32> GvGraph<C, V, N> {
     ///
     /// Returns `None` if total intensity is zero (DC-019-2).
     ///
-    /// Correctness requires all intensities to be non-negative (P1).
-    /// Negative intensities — possible when `V = f64` and a
-    /// negative delta is observed — make probability ratios
-    /// undefined.  `observe()` guards against this with a
-    /// `debug_assert!` (ADR-M-033).
+    /// The `Weighable` capability supplies nonnegative proportional weights
+    /// for admitted graph values. A graph whose carrier declares a
+    /// nonnegative domain, including primitive `f32` and `f64`, refuses a
+    /// negative or unordered prospective own value before writing it; a
+    /// negative delta that leaves a nonnegative own value is admitted.
+    /// Signed built-in carriers do not expose this method.
     ///
     /// Expected cost: $O(H / \log_2 \varphi) = O(1.44\,H)$ node
     /// visits, where $H$ is the Shannon entropy of the intensity

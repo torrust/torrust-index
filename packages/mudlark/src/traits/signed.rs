@@ -3,15 +3,21 @@
 
 //! Signed floating value carriers for graphs.
 
-use super::{Accumulator, Attenuatable, IeeeF32, IeeeF64, Inspectable, Proratable, Unspecified, ValueDomain, Weighable};
+use super::{Accumulator, Attenuatable, IeeeF32, IeeeF64, Inspectable, Proratable, Unspecified, ValueDomain};
 
 /// A binary32 graph value admitting negative own values.
+///
+/// Does not implement [`Weighable`](crate::Weighable); proportional sampling and
+/// `Transition::snr()` are unavailable.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SignedF32(pub f32);
 
 /// A binary64 graph value admitting negative own values.
+///
+/// Does not implement [`Weighable`](crate::Weighable); proportional sampling and
+/// `Transition::snr()` are unavailable.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -55,12 +61,6 @@ macro_rules! signed_float {
             }
             fn from_f64(value: f64) -> Self {
                 Self(<$inner as Inspectable>::from_f64(value))
-            }
-        }
-
-        impl Weighable for $wrapper {
-            fn weight(self) -> f64 {
-                <$inner as Weighable>::weight(self.0)
             }
         }
 

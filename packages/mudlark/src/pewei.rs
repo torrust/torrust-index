@@ -1331,7 +1331,9 @@ impl<C: Coordinate, V: Accumulator + Weighable> Transition<C, V> {
         }
         Some(self.refinement.weight() / b)
     }
+}
 
+impl<C: Coordinate, V: Accumulator> Transition<C, V> {
     /// Width of this node's interval: `end - start`.
     ///
     /// # Examples

@@ -10,8 +10,8 @@
 //! non-negative values.  Negative deltas violate P2 (Grounded:
 //! `zero() <= v` for all `v`) and break:
 //!
-//! - **Sampling** — `sample_child` computes probability ratios
-//!   from potentially negative or zero totals.
+//! - **Sampling** — proportional weights are undefined, so signed carriers do
+//!   not implement `Weighable` and cannot sample.
 //! - **Fibonacci depth bound** — P1 fails, so the V-Tree can grow
 //!   deeper than `log_φ(n)` under adversarial sign patterns.
 //! - **Violation-free splits** — a new `zero()` entry can outrank
@@ -47,7 +47,6 @@
 //! | [`release_observe_negative_delta_goes_below_zero`] | Negative delta after positive drives below zero |
 //! | [`release_exact_cancellation_to_zero`] | Exact cancellation yields zero total |
 //! | [`signed_negative_delta_keeps_audits_diagnostic`] | Signed negative intensity leaves sum audits diagnostic in both profiles |
-//! | [`release_sample_with_mixed_sign_children`] | Sampling from incoherent probability weights |
 //! | [`release_negative_intensity_not_detected_as_ghost`] | Below-ground intensity not flagged as ghost |
 //! | [`release_catalytic_split_not_violation_free_with_negative_entries`] | Splits not violation-free with negative entries |
 //! | [`release_g_i1_summation_holds_with_negative_deltas`] | G-I1 (algebraic summation) holds regardless of sign |
@@ -56,11 +55,6 @@
 
 mod support;
 
-#[cfg(not(debug_assertions))]
-use std::panic;
-
-#[cfg(not(debug_assertions))]
-use support::FixedRng;
 use torrust_mudlark::invariants::check_all_invariants;
 use torrust_mudlark::{OwnerMutationError, RepairFailure, SignedF64};
 
@@ -217,44 +211,6 @@ fn signed_negative_delta_keeps_audits_diagnostic() {
         report.violations.iter().all(|violation| !violation.starts_with("C01:")),
         "signed sum assessment must not claim a violation: {report:?}"
     );
-}
-
-/// Negative deltas can cause the rebalancer to panic, or — if the
-/// tree survives — leave `sample()` operating on incoherent
-/// probability weights.
-#[test]
-#[cfg(not(debug_assertions))]
-fn release_sample_with_mixed_sign_children() {
-    let threshold = SignedF64(2.0);
-    let depth = 3;
-
-    let result = panic::catch_unwind(|| {
-        let mut g = support::checked_owner::<u64, SignedF64, 8>(threshold, depth, None);
-        for i in 0..30 {
-            g.observe(i * 8, SignedF64(5.0)).expect("signed observation");
-        }
-        g.observe(0u64, SignedF64(-100.0)).expect("signed observation");
-        g
-    });
-
-    match result {
-        Err(_) => {
-            // Rebalancer panicked — expected.
-        }
-        Ok(g) => {
-            let total = support::ready(&g).total_sum();
-            if total.0 > 0.0 {
-                let cell = support::ready(&g).sample(&mut FixedRng(0.5));
-                assert!(cell.is_some(), "sample should return Some when total > 0");
-            } else if total.0 == 0.0 {
-                assert!(support::ready(&g).sample(&mut FixedRng(0.5)).is_none());
-            } else {
-                // Negative total — sample() only checks `== zero()`,
-                // not `< zero()`.  It may run without panicking.
-                let _ = support::ready(&g).sample(&mut FixedRng(0.5));
-            }
-        }
-    }
 }
 
 /// A cell at `intensity = -3.0` is below ground but is NOT
