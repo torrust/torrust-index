@@ -54,6 +54,8 @@ Mudlark exposes three Cargo features:
 | `rand`                      | Yes      | `WeightedSampler` (randomised sampling) |
 | `serde`                     | Yes      | `Serialize`/`Deserialize` on all public types |
 
+**2.0 correction:** Mudlark's `serde` feature is opt-in and covers the selected snapshot, bound, value and handle types in its feature table, not every public type; Sentinel enables it through its own opt-in `serde` feature.
+
 ### Decisions · `sec:sentinel:mudlark-feature-decisions`
 
 1. **Disable mudlark's default features** (`default-features = false`).

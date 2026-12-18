@@ -975,3 +975,5 @@ in their body text.
 ## Selected 2.0 amendment
 
 The target surface separates checked configuration, operation-refining properties and the contour overlap carrier. A ready Film owner is graph capability; a degraded owner is retained state and its archive is inert data. Detached snapshot Serde is not raw graph persistence.
+
+Owner readouts (`ReadyLimitSnapshot`, `LimitChangeReport`, `MutationDiagnostics`) are Surface 1 Prints but carry no Serde derives. The `serde` feature covers the snapshot, bound, value and handle types named in the crate's feature table; the earlier blanket sentence in §1.5 does not apply to owner readouts.

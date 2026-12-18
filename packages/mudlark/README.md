@@ -626,7 +626,7 @@ mutation, decay, or sampling.
 | Feature                    | Default | Effect                                                            |
 | -------------------------- | ------- | ----------------------------------------------------------------- |
 | `dynamic-contour-tracking` | yes     | Live plateau mirror; `plateaus()` borrows in 𝒪(1) when its reference check is inactive |
-| `serde`                    | no      | `Serialize`/`Deserialize` on all Surface 1 snapshot types         |
+| `serde`                    | no      | `Serialize`/`Deserialize` for spatial, detached and contour snapshots, `Endpoint`, `Extent`, `SignedF32`/`SignedF64`, `GState` and `GNodeId` when their type parameters support Serde; owner readouts are excluded |
 | `rand`                     | yes     | Blanket `Rng` impl for all `rand_core::Rng` types                 |
 
 ## Performance

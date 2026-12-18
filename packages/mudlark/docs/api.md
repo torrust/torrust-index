@@ -1753,7 +1753,7 @@ Concurrent writes require external `RwLock` or `Mutex`.
 | Feature                    | Default | Effect                                                                                                                            |
 | -------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | `dynamic-contour-tracking` | yes     | Live plateau mirror; `plateaus()` borrows in O(1) when its reference check is inactive.                                            |
-| `serde`                    | no      | `Serialize`/`Deserialize` on all Surface 1 types (view, PEWEI, plateau, `GState`, handles). Handles serialize their opaque index. |
+| `serde`                    | no      | `Serialize`/`Deserialize` for spatial, detached and contour snapshots, `Endpoint`, `Extent`, `SignedF32`/`SignedF64`, `GState` and handles when their type parameters support Serde; owner readouts are excluded. Handles serialize their opaque index. |
 | `rand`                     | yes     | Blanket `Rng` impl for all `rand_core::Rng` types.                                                                                |
 
 > **`rand` is default-on — rationale.**
@@ -1802,9 +1802,10 @@ Concurrent writes require external `RwLock` or `Mutex`.
 >
 > Consumers who need serialisation (e.g. `torrust-index`) enable the
 > feature explicitly: `features = ["serde"]`. This keeps the default
-> dependency footprint minimal while preserving full support for
-> `Serialize`/`Deserialize` on all Surface 1 snapshot types when
-> opted in.
+> dependency footprint minimal while supporting `Serialize`/`Deserialize`
+> for spatial, detached and contour snapshots, `Endpoint`, `Extent`,
+> `SignedF32`/`SignedF64`, `GState` and handles when their type parameters
+> support Serde. Owner readouts are excluded.
 
 ### 7.4 Test organisation
 
