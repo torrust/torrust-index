@@ -1720,6 +1720,9 @@ Two modules are **`pub`** + `#[doc(hidden)]` as testing affordances
 Checked construction returns `ConfigError` for invalid configuration.
 `ConfigError`, `CapacitySource`, `LimitSource` and `BindingSource` are
 non-exhaustive public enums: external matches must handle future variants.
+`ReadyLimitSnapshot` is a non-exhaustive public report: external callers may
+read its fields and match it with a pattern ending in `..`, but cannot
+construct it by literal.
 Owning mutation returns `OwnerMutationError`: a refusal before the first
 write keeps ready ownership, while a failure after arming retains degraded
 storage. A true panic or unwind returns no result and likewise cannot

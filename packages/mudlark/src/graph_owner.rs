@@ -42,6 +42,9 @@ pub enum OwnerMutationError {
 }
 
 /// A coherent readout of the committed limits of a ready graph.
+///
+/// Later limit forms may add fields to this report.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ReadyLimitSnapshot {
     /// The caller's explicit hard ceiling, if any.
