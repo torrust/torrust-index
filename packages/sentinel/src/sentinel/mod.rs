@@ -418,6 +418,15 @@ where
     ///
     /// An empty input slice produces an empty report.
     ///
+    /// Retained in-domain observations enter one owner operation. Each
+    /// observation completes graph repair and budget maintenance before the
+    /// next begins, and ready ownership is published only after graph feeding
+    /// succeeds. A refusal before the batch's first graph write leaves the
+    /// graph ready; a refusal, interruption or unwind after that write,
+    /// including after a committed prefix, retains degraded ownership. This
+    /// boundary covers graph feeding, not earlier tracker promotion or later
+    /// reconciliation and scoring.
+    ///
     /// # Panics
     ///
     /// Panics if the internal staging mutex is poisoned.

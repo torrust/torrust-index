@@ -651,6 +651,8 @@ Values outside the domain `[0, 2^N)` (§ALGO S-2.1) take none of those steps. Me
 
 An empty input slice produces an empty report.
 
+Retained in-domain observations enter one bulk graph-owner operation in input order. Each inner observation completes repair and budget maintenance before the next begins; the graph becomes ready only after the graph-feeding phase succeeds. A refusal before the batch's first graph write leaves the graph ready; a refusal, interruption or unwind after that write, including after a committed prefix, retains degraded ownership. Sentinel panics on these failures. This boundary does not roll back earlier tracker promotion or cover later reconciliation and scoring; after degradation, graph-backed operations remain unavailable until `reset()` replaces the graph.
+
 #### `decay(&mut self, attenuation: f64, q: f64)` · `sec:sentinel:api-spectral-sentinel-decay`
 
 Apply spatial decay to the entire G-V Graph.
