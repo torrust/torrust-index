@@ -362,7 +362,7 @@ Key tuning knobs:
 | `energy_threshold` | Variance target for automatic rank adaptation. Higher values tend to grow rank. |
 | `split_threshold` | Spatial split sensitivity. Lower values refine the G-V Graph faster. |
 | `d_create` | Maximum V-tree depth for new spatial splits; terminal removal has no depth floor. |
-| `budget` | Hard ceiling on live G-nodes in the spatial substrate. The default 100,000 yields a maintenance target of 49,999. |
+| `budget` | Hard ceiling on live G-nodes in the spatial substrate. The default 100,000 yields a maintenance target of 49,999. Construction refuses a request above the graph's addressable ceiling for its coordinate and value types. |
 | `noise_schedule` | Depth-tiered warm-up schedule: geometric by default, or explicit per-depth counts. |
 | `background_warming` | Moves new-cell warm-up off the `ingest()` hot path at the cost of delayed participation. |
 | `svd_strategy` | `Brand` incremental SVD by default, with `Naive` available as a dense baseline. |

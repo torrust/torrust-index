@@ -1879,7 +1879,7 @@ These are passed through to the spatial layer (§3) at construction time. The Se
 | ----------------------------------- | ---------------------------------------- | ------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | Split threshold ($\theta$)          | Minimum importance for split eligibility | 100     | $> 0$      | Lower → finer resolution faster. Must be reachable by sustained observations in the desired response time. Type is the accumulator $V$ (§1.2). |
 | Creation gate ($D_{\text{create}}$) | Maximum V-Tree depth for splits          | 3       | $\geq 1$   | Application-dependent.                                                                                                                         |
-| Hard ceiling ($G_{\max}$, `budget`) | Maximum live G-Tree nodes                | 100,000 | $\geq 3$   | The derived operating target is $(G_{\max}-1)/2$, or 49,999 at the default.                                                                  |
+| Hard ceiling ($G_{\max}$, `budget`) | Maximum live G-Tree nodes                | 100,000 | $\geq 3$ and at most the graph's addressable ceiling | The derived operating target is $(G_{\max}-1)/2$, or 49,999 at the default. |
 
 ### 13.4 Temporal Policy (Host-Controlled) · `sec:sentinel:algorithm-configuration-host-controlled-temporal-policy`
 

@@ -336,7 +336,9 @@ pub struct SentinelConfig<V: Accumulator> {
     /// The sentinel always installs this as an explicit checked hard ceiling.
     /// The corresponding operating target is `(budget - 1) / 2`; the default
     /// ceiling of `100_000` therefore has an operating target of `49_999`.
-    /// Must be at least three.
+    /// Must be at least three and no greater than the graph's addressable
+    /// ceiling for its coordinate and value types. The latter is checked by
+    /// `SpectralSentinel::new`, where those types are known.
     ///
     /// Default: `100_000`  (§ALGO S-13.3: `budget` / `G_max`)
     pub budget: usize,
@@ -430,10 +432,10 @@ impl<V: Inspectable> Default for SentinelConfig<V> {
 /// Most variants are constraint violations that
 /// [`validate`](SentinelConfig::validate) finds by reading the configuration
 /// alone, and they are collected in one pass so a caller sees every fault at
-/// once. A few cannot be reached that way, because what they report is a
-/// resource the configuration asks the environment for rather than a value it
-/// carries; those are raised where the request is actually made, and arrive on
-/// their own.
+/// once. The coordinate width `N` and the graph's addressable ceiling for `C`
+/// and `V` depend on the sentinel's type parameters; [`SpectralSentinel::new`](crate::SpectralSentinel::new)
+/// finds them in the same pass. A refused environmental resource is reported
+/// where it is requested and arrives alone.
 ///
 /// The enumeration is marked as one that grows. Each engine capability a
 /// configuration can ask for is one more way the request can be refused, and a

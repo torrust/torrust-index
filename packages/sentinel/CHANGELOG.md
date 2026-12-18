@@ -4,6 +4,7 @@
 
 ### Changed
 
+- `SpectralSentinel::new` refuses a `budget` above Mudlark's addressable hard ceiling for the sentinel's coordinate and value types with `ConfigError::BudgetAboveAddressableCeiling { requested, ceiling }`; the installed hard ceiling always equals `config().budget`.
 - Keep the default `budget` at 100,000 as a hard live G-node ceiling. Checked Mudlark maintenance derives an operating target of 49,999 from it and selects current terminal candidates without an eviction depth floor.
 - `ingest`, `decay` and `decay_subtree` panic when Mudlark refuses or interrupts graph mutation. After an interruption, `graph()`, `health()` and later `ingest`, `decay` and `decay_subtree` calls keep panicking until `reset()` replaces the degraded owner.
 - Feed retained observations in one owner bulk operation: repair and budget maintenance still finish after each item, but a later refusal after a committed prefix retains degraded ownership instead of exposing an unscored ready graph. A refusal before the first graph write leaves the graph ready; tracker promotion before graph feeding is not rolled back.
@@ -22,6 +23,7 @@
 ### Migration
 
 - The default `budget` remains 100,000 as the hard live G-node ceiling. Plain-count admission derives an operating target of 49,999 unless a lower policy limit binds; the reserve permits restoration outside maintenance, so `budget` is not an operating-size setting. Size a custom ceiling from the desired operating target.
+- Before constructing a Sentinel with a large custom `budget`, handle `BudgetAboveAddressableCeiling` and choose a value at or below its reported ceiling. On 64-bit targets that ceiling is 2,147,483,646 for built-in graph types. The limit depends on the graph's coordinate and value types; `SentinelConfig::validate()` alone cannot assess it.
 - Sentinel constructs the underlying graph with checked Mudlark inputs through owning storage; hosts still construct Sentinel through its validated configuration. `SentinelConfig::d_evict` and the old reserve errors are removed; the creation depth still limits refinement, while current-terminal maintenance has no eviction-depth floor.
 - `ingest`, `decay` and `decay_subtree` retain infallible signatures and panic on operational graph refusal or interruption. An interrupted owner has no ready graph access; `reset()` replaces it. This is separate from Sentinel configuration validation.
 - Treat every published end as exclusive. Handle `Endpoint::AboveMax` explicitly in reports and persistence; do not convert it to `MAX`. Rebuild full-width trained cell state, routing indexes, retained aggregates and seam-sensitive reports from original observations or start a new epoch. An old scalar total cannot recover which side of a moved seam received its observations.

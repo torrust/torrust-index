@@ -571,7 +571,7 @@ pub struct SentinelConfig<V: Accumulator> {
 **G-V Graph passthrough** (§ALGO S-13.3):
 - `split_threshold`: Observations before cell subdivision.
 - `d_create`: Maximum V-Tree depth for new splits.
-- `budget`: Hard ceiling on live G-nodes; the default 100,000 derives an operating target of 49,999.
+- `budget`: Hard ceiling on live G-nodes; the default 100,000 derives an operating target of 49,999. Construction refuses a request above the graph's addressable ceiling for its coordinate and value types rather than silently lowering it.
 
 **Noise injection** (§ALGO S-11, ADR-S-015):
 - `noise_schedule`: Depth-tiered warm-up schedule.
@@ -638,7 +638,7 @@ where
 
 #### `new(config: SentinelConfig<V>) -> Result<Self, ConfigErrors>` · `sec:sentinel:api-spectral-sentinel-new`
 
-Validates the configuration and creates the root tracker. The root tracker is automatically warmed with synthetic noise (§ALGO S-11.1). No other cells are created until the first `ingest()` call triggers analysis set computation.
+Validates the configuration, including its type-dependent graph budget ceiling, and creates the root tracker. The root tracker is automatically warmed with synthetic noise (§ALGO S-11.1). No other cells are created until the first `ingest()` call triggers analysis set computation.
 
 #### `ingest(&mut self, values: &[C]) -> BatchReport<C>` · `sec:sentinel:api-spectral-sentinel-ingest`
 
@@ -797,7 +797,7 @@ These modules implement the internal machinery. Their interfaces may change with
 ### §7.1 Error Handling · `sec:sentinel:api-error-handling`
 
 - `SentinelConfig::validate() -> Result<(), ConfigErrors>` — validates all configuration parameters.
-- `SpectralSentinel::new()` propagates validation errors.
+- `SpectralSentinel::new()` propagates validation errors and refuses a budget above the graph's addressable ceiling with `BudgetAboveAddressableCeiling`. `SentinelConfig::validate()` cannot know this type-dependent ceiling.
 - Panics for stale handles (documented per-method).
 - `ConfigErrors` is a `Vec<ConfigError>` carrying all validation failures.
 - `SentinelConfig::warnings() -> Vec<ConfigWarning>` — advisory diagnostics, read once `validate()` has succeeded. A warning refuses nothing: the configuration is valid and the engine will run on it.
@@ -824,6 +824,7 @@ These modules implement the internal machinery. Their interfaces may change with
 | `DCreateZero`                        | `d_create` must be ≥ 1                                                                                                                                           |
 | `BudgetZero`                         | `budget` must be ≥ 1                                                                                                                                             |
 | `BudgetBelowThree`                   | a positive `budget` below three cannot hold the root and a split pair                                                                                           |
+| `BudgetAboveAddressableCeiling`      | requested `budget` exceeds the graph's addressable hard ceiling; the error carries both values                                                                  |
 | `NoiseBatchSizeZero`                 | `noise_batch_size` must be ≥ 1 while the noise schedule is enabled; a disabled schedule leaves the field unchecked                                                |
 | `NoiseBatchSizeTooLarge`             | with noise enabled, the matrices one warm-up batch allocates must be representable — the bound either overflows or exceeds what the address space permits          |
 | `NoiseScheduleDecayOutOfRange`       | a `Geometric` schedule's `decay` must be in `(0.0, 1.0]`; the upper bound is included, unlike the decay fields above                                              |

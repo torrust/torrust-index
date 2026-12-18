@@ -272,7 +272,9 @@ where
     /// outside the range the observation path can model — narrower than the
     /// smallest dimension a subspace tracker can work in, or wider than the
     /// centred bit vector that feeds it can carry. Every such fault is
-    /// collected in one pass. The graph type separately enforces
+    /// collected in one pass. A requested budget above Mudlark's addressable
+    /// hard ceiling for `C` and `V` returns `BudgetAboveAddressableCeiling`
+    /// with both values in that same pass. The graph type separately enforces
     /// `N <= C::BITS` at compile time; that type-level relationship can never
     /// reach this runtime error channel.
     ///
