@@ -37,6 +37,9 @@ use super::Accumulator;
 /// must return a nonnegative, non-NaN proportional weight. This is neither
 /// a signed diagnostic conversion nor an absolute-value projection.
 /// Calling it on a value outside that domain supplies no sampling guarantee.
+/// A carrier whose declared domain admits negative values (`ValueDomain::Signed`)
+/// should not implement `Weighable`: a nonnegative weight that adds like the
+/// values it projects would vanish on every value whose negation is admitted.
 ///
 /// # Implementations
 ///
