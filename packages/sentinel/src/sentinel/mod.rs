@@ -244,15 +244,16 @@ where
     ///
     /// # Panics
     ///
-    /// Panics only if a configuration accepted by Sentinel is refused by the
-    /// checked graph constructor. The caller validates before reaching this
+    /// Panics only if checked graph construction refuses a configuration
+    /// accepted by Sentinel or `NodeBudget::explicit` clamps it. [`new`](Self::new)
+    /// refuses a budget above the same addressable ceiling before this
     /// conversion, and reset reuses that validated configuration.
     fn checked_graph_config(config: &SentinelConfig<V>) -> CheckedConfig<C, V, N> {
         let threshold = SplitThreshold::new(config.split_threshold).expect("validated split threshold");
         let requested = u64::try_from(config.budget).unwrap_or(u64::MAX);
-        let hard = NodeBudget::explicit(requested, AddressableCapacity::for_graph::<C, V>())
-            .expect("validated hard ceiling")
-            .budget();
+        let report = NodeBudget::explicit(requested, AddressableCapacity::for_graph::<C, V>()).expect("validated hard ceiling");
+        assert!(!report.clamped(), "validated hard ceiling must not be clamped");
+        let hard = report.budget();
         CheckedConfig::new(threshold, CreationDepth::new(config.d_create), Some(hard), None)
             .expect("validated spatial configuration")
     }
@@ -316,6 +317,14 @@ where
         }
         if let Err(ConfigErrors(config_errors)) = config.validate() {
             errors.extend(config_errors);
+        }
+        let capacity = AddressableCapacity::for_graph::<C, V>();
+        let ceiling = capacity.maximum_ceiling();
+        if config.budget > ceiling as usize {
+            errors.push(ConfigError::BudgetAboveAddressableCeiling {
+                requested: config.budget,
+                ceiling,
+            });
         }
         if !errors.is_empty() {
             return Err(ConfigErrors(errors));
@@ -2101,6 +2110,7 @@ const _: () = {
 #[cfg(test)]
 mod tests {
     //! - `default_hard_budget_installs_derived_target` checks the installed default ceiling and target.
+    //! - `maximum_addressable_budget_installs_unclamped` checks the largest addressable ceiling in both installed limit fields.
 
     use super::*;
     use crate::config::NoiseSchedule;
@@ -2119,6 +2129,20 @@ mod tests {
             Some(49_999),
             "default hard ceiling derives the operating target"
         );
+    }
+
+    #[test]
+    fn maximum_addressable_budget_installs_unclamped() {
+        let ceiling = AddressableCapacity::for_graph::<u64, u64>().maximum_ceiling();
+        let config = SentinelConfig::<u64> {
+            budget: ceiling as usize,
+            noise_schedule: NoiseSchedule::Explicit(Vec::new()),
+            ..SentinelConfig::default()
+        };
+        let sentinel = SpectralSentinel::<u64, u64, 8>::new(config).expect("maximum is accepted");
+        let limits = sentinel.graph.ready_limits().expect("constructed graph is ready");
+        assert_eq!(limits.explicit.map(NodeBudget::ceiling), Some(ceiling));
+        assert_eq!(limits.effective.map(NodeBudget::ceiling), Some(ceiling));
     }
 
     /// Values confined to one leading nibble, so two calls with different

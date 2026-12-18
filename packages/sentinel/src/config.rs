@@ -482,6 +482,8 @@ pub enum ConfigError {
     BudgetZero,
     /// `budget` must be at least three for a checked hard ceiling.
     BudgetBelowThree { budget: usize },
+    /// `budget` exceeds the graph's addressable hard ceiling.
+    BudgetAboveAddressableCeiling { requested: usize, ceiling: u32 },
     /// `noise_batch_size` must be ≥ 1 when noise is enabled.
     NoiseBatchSizeZero,
     /// An enabled noise batch requires an allocation larger than the address space permits.
@@ -549,6 +551,9 @@ impl std::fmt::Display for ConfigError {
             Self::DCreateZero => write!(f, "d_create must be >= 1"),
             Self::BudgetZero => write!(f, "budget must be > 0"),
             Self::BudgetBelowThree { budget } => write!(f, "budget ({budget}) must be >= 3"),
+            Self::BudgetAboveAddressableCeiling { requested, ceiling } => {
+                write!(f, "budget ({requested}) exceeds addressable ceiling ({ceiling})")
+            }
             Self::NoiseBatchSizeZero => {
                 write!(f, "noise_batch_size must be >= 1 when noise is enabled")
             }
