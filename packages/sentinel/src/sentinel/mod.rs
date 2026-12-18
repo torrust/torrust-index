@@ -490,9 +490,11 @@ where
         #[cfg(debug_assertions)]
         let pre_observe_sum = self.graph().total_sum();
 
-        for &value in values {
-            finish_graph_mutation(self.graph.observe(value, unit_delta), "sentinel observation completes");
-        }
+        finish_graph_mutation(
+            self.graph
+                .extend_observations(values.iter().copied().map(|value| (value, unit_delta))),
+            "sentinel observation completes",
+        );
 
         #[cfg(debug_assertions)]
         {
@@ -504,8 +506,8 @@ where
             // lands more than the tolerance away from its projected
             // expectation, and the assertion fires on arithmetic that was
             // never wrong. Adding the unit delta once per observation
-            // reproduces exactly what the loop above did, so the comparison
-            // is against the accumulator's own notion of the sum.
+            // reproduces exactly what the bulk operation above added, so the
+            // comparison is against the accumulator's own notion of the sum.
             let expected_sum = values.iter().fold(pre_observe_sum, |acc, _| acc.add(unit_delta));
             let actual_sum = self.graph().total_sum();
             debug_assert!(

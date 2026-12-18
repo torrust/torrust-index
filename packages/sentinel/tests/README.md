@@ -4,6 +4,9 @@
 
 | Test | Area | Claim |
 |------|------|-------|
+| (`test:integration:later-item-refusal-retains-degraded-ownership`) | resistance | A later batch refusal retains degraded ownership after a committed prefix, until reset. |
+| (`test:integration:first-item-refusal-preserves-ready-graph`) | resistance | A refusal before the first graph write leaves ready storage intact. |
+| (`test:integration:bulk-feeding-matches-ordered-single-observations`) | resistance | Bulk feeding preserves ordered graph results and per-item budget maintenance. |
 | (`test:integration:empty-batch-produces-no-ancestor-reports`) | ancestry | A batch with no observations produces no ancestor reports, even from a sentinel already warmed and holding a chain of live models. Cells report what they saw, and a cell that saw nothing has nothing to say; the chain is a description of traffic rather than a periodic status broadcast, so a quiet interval costs a host no reports to filter out. |
 | (`test:integration:root-ancestor-present-after-warm-up`) | ancestry | Traffic into a refined region is reported at both ends of the chain at once: the deep cells that earned selection appear as competitive, and the root appears alongside them as an ancestor. The same observations were analysed at both scales, which is what makes the two figures comparable in the first place — without the coarse reading there is nothing to judge the fine one against. |
 | (`test:integration:root-sample-count-equals-batch-size`) | ancestry | An ancestor is credited with every observation that fell anywhere beneath it: the root's sample count for a batch drawn from two separate ranges is the whole batch. Delivery is by containment rather than by ownership, so nothing is consumed by the deepest cell that matched — this is what lets a coarse model hold a baseline for total volume that no individual cell could. |
