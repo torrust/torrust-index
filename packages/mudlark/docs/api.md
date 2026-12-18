@@ -489,8 +489,9 @@ pub struct Transition<C: Coordinate, V: Accumulator> {
 }
 ```
 
-Methods (require `V: Weighable`): `snr() -> Option<f64>`
-(`refinement / baseline`, `None` when baseline is zero), `width() -> Extent<C>`.
+Methods: `width() -> Extent<C>`, available for every `V: Accumulator`, and
+`snr() -> Option<f64>` (`refinement / baseline`, `None` when baseline is zero),
+which requires `V: Weighable`.
 
 > **`Transition.refinement` — stored vs. derived (§THEORY M-8.2).**
 >
@@ -1090,7 +1091,12 @@ Cost: $O(\log P)$ — two `BTreeMap` lookups.
 
 #### Proportional sampling
 
-Available when `V: Weighable`.
+Available when `V: Weighable`. This capability promises a nonnegative,
+non-NaN proportional weight for admitted graph values. The primitive floats
+provide it on their declared nonnegative domain; `SignedF32` and `SignedF64`
+do not. Consistency policy and arithmetic-law declarations do not grant it.
+A custom carrier with a signed declared domain may implement `Weighable` only
+if its projection is nonnegative and non-NaN throughout that admitted domain.
 
 ```rust
 pub fn sample(&self, rng: &mut impl Rng) -> Option<Cell<C, V>>;
@@ -1345,8 +1351,9 @@ The core bound on `GvGraph<C, V, N>`. The [Standard property
 profile](idea.md#27-recommended-configurations) (P0–P5, ADR-M-033)
 applies when its nonnegative and exact mathematical premises hold; the
 base trait does not assert those optional laws. IEEE addition is not exactly associative.
-Signed float wrappers admit negative own values but do not inherit
-nonnegative sampling or governance guarantees.
+Signed float wrappers admit negative own values; they do not implement
+`Weighable`, so proportional sampling is unavailable, and they do not inherit
+the nonnegative governance guarantees.
 
 ```rust
 pub trait Accumulator: Copy + PartialOrd + Debug + Default + Send + Sync + 'static {
@@ -1437,7 +1444,7 @@ constructor or image extension exposes them. `Debug` and finding text
 may show evidence for diagnosis but are unstable and must not be parsed.
 
 Additional operation capabilities are gated behind independent sub-traits
-(ADR-M-009 Addendum 3, ADR-M-033). Built-in unsigned integers and floats implement all four operation sub-traits. Optional arithmetic properties are separate assertions. The addition and difference traits are derived from declarations, while `NonnegativeOrder` and `BoundedShare` remain direct implementations. Numerical policy never implies an arithmetic law.
+(ADR-M-009 Addendum 3, ADR-M-033). Built-in unsigned integers and primitive floats implement all four operation sub-traits; the signed float wrappers omit `Weighable`. Optional arithmetic properties are separate assertions. The addition and difference traits are derived from declarations, while `NonnegativeOrder` and `BoundedShare` remain direct implementations. Numerical policy never implies an arithmetic law.
 
 #### `Attenuatable`
 
@@ -1453,7 +1460,12 @@ pub trait Attenuatable: Accumulator {
 
 Weight projection to `f64` — required by `sample()` /
 `WeightedSampler`, PEWEI `Transition::snr()`, and sampling
-internals.
+internals. For values admitted by the carrier's declared graph domain,
+the result is nonnegative and non-NaN. Primitive `f32` and `f64` satisfy
+this on their nonnegative graph domain; calls on negative values or NaNs
+carry no sampling guarantee. The signed wrappers do not implement this
+capability. Their accumulation, queries, extraction and transition width
+remain available; signed `Transition::snr()` does not.
 
 ```rust
 pub trait Weighable: Accumulator {

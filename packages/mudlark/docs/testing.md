@@ -312,6 +312,7 @@ Governed by [ADR-M-034](../adr/034-doc-comment-and-doctest-policy.md):
 | `graph_terminal.rs`          | Terminal node behaviour                                       |                                                           |
 | `hex_binary_tree_mapping.rs` | Hex ↔ binary tree coordinate bijection                        |                                                           |
 | `negative_f64.rs`            | Negative `f64` observations and property-profile violations   |                                                           |
+| `signed_capabilities.rs`     | Signed graphs without proportional sampling; custom capability-gated sampling | [ADR-M-019](../adr/019-sampling-semantics.md) |
 | `plateau.rs`                 | Plateau projection                                            |                                                           |
 | `sentinel_api.rs`            | Sentinel integration API (gnode_id, gnode_info, ancestry)     | [ADR-M-036](../adr/036-sentinel-integration-api.md)       |
 | `soft_limit_formula.rs`      | Committed operating-target derivation and source changes      |                                                           |

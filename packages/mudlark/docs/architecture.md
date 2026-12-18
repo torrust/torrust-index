@@ -599,7 +599,7 @@ query-local overlap arithmetic (ADR-M-046):
 | Sub-trait      | Method(s)                      | Required for                                                                |
 | -------------- | ------------------------------ | --------------------------------------------------------------------------- |
 | `Attenuatable` | `attenuate(self, f64) -> Self` | `decay()` (`TemporalDecay` trait)                                           |
-| `Weighable`    | `weight(self) -> f64`          | `sample()` (`WeightedSampler` trait), PEWEI extraction                      |
+| `Weighable`    | `weight(self) -> f64`          | `sample()` (`WeightedSampler` trait), `Transition::snr()`                   |
 | `Proratable`   | `prorate(…)`, `scale_by(…)`    | `range_sum()`, exact energy in `contour_range()` / `contour_range_energy()` |
 | `Inspectable`  | `to_f64_approx(self) -> f64`   | Invariant checking, diagnostic display, `contour_range()` zero-pruning      |
 | `ExactOverlapCarrier<V>` | `embed`, `checked_add`, `checked_sub` | Query-local exact overlap fields in provider-enabled contour calls |
@@ -609,6 +609,8 @@ All seven built-in numeric types (`u8`–`u128`, `f32`, `f64`)
 implement `Accumulator` and all four sub-traits. A user-defined
 type needs only `Accumulator`; sub-traits are opt-in per
 capability needed.
+The signed floating carriers omit `Weighable`; their extraction and
+transition width remain available without proportional weights.
 
 `NonnegativeOrder`, `ExactRealisedAddition`, `ExactDifference` and `BoundedShare` are optional semantic properties. The addition and difference properties are derived from sealed law associations on `Accumulator`; unsigned built-ins declare both exact laws, while floats leave them unspecified. The nonnegative and share properties remain direct implementations. Observation plateau replacement requires both exact arithmetic declarations, while retaining an unchanged enclosing structural sum requires exact addition alone. New and changed aggregates fold current parts with checked arithmetic. The properties refine existing operations and do not follow from a consistency policy.
 

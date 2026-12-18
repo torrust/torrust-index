@@ -565,11 +565,12 @@ canonical path per type.
 | `ScalableObservation<V>` | Multiplicative scaling for cross-type observation (e.g. `f64 → u16`); provided for downstream consumers — not used by the core engine                                                                                                                  |
 | `Rng`                    | Minimal RNG — blanket impl for `rand_core::Rng` with `rand` feature                                                                                                                                                                                    |
 
-**All built-in numeric types (`u8`–`u128`, `f32`, `f64`) and the signed
-floating carriers implement
-`Accumulator` and all four sub-traits (`Attenuatable`, `Weighable`,
-`Proratable`, `Inspectable`).** Custom types need to implement only
-the traits required by the operations they use.
+**Built-in unsigned integers and primitive floats implement `Accumulator`
+and all four sub-traits (`Attenuatable`, `Weighable`, `Proratable`,
+`Inspectable`).** The signed floating carriers implement the same traits
+except `Weighable`, so proportional sampling and transition SNR are
+unavailable for them. Custom types need to implement only the traits
+required by the operations they use.
 
 Optional `NonnegativeOrder`, `ExactRealisedAddition`, `ExactDifference` and `BoundedShare` assert additional laws about existing operations. Every accumulator declares addition and difference laws: unsigned built-ins declare both exact laws, while floats and signed wrappers choose `Unspecified`. The two exact traits are derived from those declarations; the nonnegative and share traits remain direct assertions. Observation plateaus select checked stored replacement only when both exact arithmetic laws are declared; structural regrouping retains an enclosing aggregate over unchanged parts when exact addition alone is declared. Other required structural folds use current children. Consistency policy and sampling capability remain separate.
 
@@ -593,7 +594,7 @@ Primitive floats and unsigned integers select `ValueDomain::NonNegative`.
 Their prospective own values must be ordered and at least zero. The
 `SignedF32` and `SignedF64` carriers select `ValueDomain::Signed` and
 admit negative observations. Signed graphs retain arithmetic values but
-do not promise nonnegative sampling, violation-free splits or the
+do not expose proportional sampling or promise violation-free splits or the
 Standard depth bound. Custom types declare their domain independently
 of their consistency policy.
 
