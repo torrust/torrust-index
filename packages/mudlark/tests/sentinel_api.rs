@@ -81,7 +81,7 @@ fn build_split_tree() -> GvGraph<u64, u64, 8> {
 /// that some of the initial handles become dead.  Returns the graph
 /// and the set of initially-captured `GNodeId`s.
 fn build_with_dead_handles() -> (GvGraph<u64, u64, 8>, Vec<GNodeId>) {
-    let mut owner = support::checked_owner::<u64, u64, 8>(1, 3, Some(100));
+    let mut owner = support::checked_owner::<u64, u64, 8>(1, 3, Some(10));
 
     // Create initial structure.
     owner.observe(42u64, 10u64).expect("observation succeeds");
@@ -93,6 +93,12 @@ fn build_with_dead_handles() -> (GvGraph<u64, u64, 8>, Vec<GNodeId>) {
         owner.observe(200 + (i % 4), 5u64).expect("observation succeeds");
     }
     assert_invariants(support::ready(&owner));
+
+    let live_ids: HashSet<GNodeId> = support::ready(&owner).layers().map(|(_, node)| node.gnode_id).collect();
+    assert!(
+        initial_ids.iter().any(|id| !live_ids.contains(id)),
+        "budget pressure must invalidate an initially captured handle"
+    );
 
     (support::ready(&owner).clone(), initial_ids)
 }
