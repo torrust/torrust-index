@@ -128,7 +128,7 @@ Key field groups:
 - CUSUM parameters (`cusum_slow_decay`, `cusum_coord_slow_decay`, `cusum_allowance_sigmas`)
 - Clip parameters (`clip_sigmas`, `clip_pressure_decay`)
 - Analysis selection (`analysis_k`, `analysis_depth_cutoff`)
-- G-V Graph passthrough (`split_threshold`, `d_create`, `d_evict`, `budget`)
+- G-V Graph inputs (`split_threshold`, `d_create`, `budget`); the retired `d_evict` passthrough is historical planning text
 - Noise injection (`noise_schedule`, `noise_seed`, `noise_batch_size`)
 - Output control (`per_sample_scores`)
 
@@ -157,17 +157,17 @@ The main orchestrator. Generic over coordinate `C`, accumulator `V`, domain widt
 | ------------------------ | ------------- | ------------------- | --------------------------------------------- |
 | `new`                    | Construction  | $O(w)$ noise        | Validated config → warmed root tracker        |
 | `ingest`                 | Observation   | $O(n × \text{obs})$ | Batch processing, returns `BatchReport`       |
-| `decay`                  | Temporal      | $O(\|G\|)$          | Global importance attenuation                 |
-| `decay_subtree`          | Temporal      | $O(\|G_{sub}\|)$    | Subtree importance attenuation                |
+| `decay`                  | Temporal      | $O(\Vert G\Vert)$          | Global importance attenuation                 |
+| `decay_subtree`          | Temporal      | $O(\Vert G_{sub}\Vert)$    | Subtree importance attenuation                |
 | `reset`                  | Lifecycle     | $O(w)$              | Re-initialise to fresh state                  |
-| `health`                 | Diagnostic    | $O(\|cells\|)$      | Operational health snapshot                   |
+| `health`                 | Diagnostic    | $O(\Vert cells\Vert)$      | Operational health snapshot                   |
 | `config`                 | Accessor      | $O(1)$              | Read-only config                              |
 | `graph`                  | Accessor      | $O(1)$              | Read-only graph                               |
 | `analysis_set`           | Accessor      | $O(1)$              | Current analysis set                          |
 | `cells_tracked`          | Accessor      | $O(1)$              | Number of active trackers                     |
 | `lifetime_observations`  | Accessor      | $O(1)$              | Total real observations                       |
 | `degenerate_cells_skipped` | Accessor    | $O(1)$              | Cells excluded for width < 2                  |
-| `cell_gnodes`            | Accessor      | $O(\|cells\|)$      | List all tracked cell handles                 |
+| `cell_gnodes`            | Accessor      | $O(\Vert cells\Vert)$      | List all tracked cell handles                 |
 
 #### 5.4 `AnalysisSet<C, V>` and `AnalysisEntry<C, V>` · `sec:sentinel:apiplan-analysis-set-and-entry`
 

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Torrust project contributors
 
-use super::{Observation, SpatialRead};
+use super::{Accumulator, Coordinate, Observation};
 
 /// Exposure instrument for recording observations.
 ///
 /// # Summary
 ///
-/// Extends [`SpatialRead`] — every writer can also read.
+/// A retained owner writes while its ready graph supplies reads.
 /// [`observe()`](Self::observe) routes a value delta to the correct
 /// spatial leaf and triggers the structural adaptation that follows
 /// — splits (§IDEA M-10), V-Tree rebalances (§IDEA M-11), and
@@ -34,35 +34,29 @@ use super::{Observation, SpatialRead};
 ///
 /// # Implementations
 ///
-/// [`GvGraph<C, V, N>`](crate::GvGraph) is the primary implementor.
+/// [`GraphOwner<C, V, N>`](crate::GraphOwner) is the primary implementor.
 ///
 /// # Examples
 ///
 /// Accept any writable spatial structure via a trait bound:
 ///
 /// ```
-/// use torrust_mudlark::{SpatialRead, SpatialWrite};
+/// use torrust_mudlark::{CheckedConfig, CreationDepth, GraphOwner, OwnerMutationError, SpatialWrite, SplitThreshold};
 ///
 /// fn inject<S: SpatialWrite<Coord = u64, Accum = u64>>(
 ///     s: &mut S,
 ///     coord: u64,
 ///     value: u64,
-/// ) {
-///     s.observe(coord, value);
+/// ) -> Result<(), OwnerMutationError> {
+///     s.observe(coord, value)
 /// }
 ///
-/// # use torrust_mudlark::{Config, GvGraph};
-/// # let cfg = Config {
-/// #     split_threshold: 5u64,
-/// #     depth_create: 3,
-/// #     depth_evict: 6,
-/// #     budget: None,
-/// #     alpha_relax: 0.75,
-/// #     bounded_eviction: true,
-/// # };
-/// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-/// inject(&mut g, 42, 3);
-/// assert_eq!(g.get(42).intensity, 3);
+/// let cfg = CheckedConfig::<u64, u64, 8>::new(
+///     SplitThreshold::new(5).unwrap(), CreationDepth::new(3), None, None,
+/// ).unwrap();
+/// let mut owner = GraphOwner::from_checked(cfg);
+/// inject(&mut owner, 42, 3).unwrap();
+/// assert_eq!(owner.ready().unwrap().get(42).intensity, 3);
 /// ```
 ///
 /// # References
@@ -70,7 +64,12 @@ use super::{Observation, SpatialRead};
 /// - [ADR-M-032] — Three-surface visibility model
 ///
 /// [ADR-M-032]: https://github.com/torrust/torrust-index/blob/develop/packages/mudlark/adr/032-three-surface-model.md
-pub trait SpatialWrite: SpatialRead {
+pub trait SpatialWrite {
+    /// Coordinate type accepted by this mutation instrument.
+    type Coord: Coordinate;
+    /// Stored accumulator type produced by its observations.
+    type Accum: Accumulator;
+
     /// Record an observation of `delta` at `coord` — photon strike.
     ///
     /// Routes through the G-Tree to the leaf covering `coord`,
@@ -86,19 +85,24 @@ pub trait SpatialWrite: SpatialRead {
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph};
-    /// use torrust_mudlark::SpatialWrite;
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-    /// SpatialWrite::observe(&mut g, 100, 3u64);
-    /// assert_eq!(g.get(100).intensity, 3);
+    /// use torrust_mudlark::{CheckedConfig, CreationDepth, GraphOwner, SpatialWrite, SplitThreshold};
+    /// let cfg = CheckedConfig::<u64, u64, 8>::new(
+    ///     SplitThreshold::new(5).unwrap(), CreationDepth::new(3), None, None,
+    /// ).unwrap();
+    /// let mut owner = GraphOwner::from_checked(cfg);
+    /// SpatialWrite::observe(&mut owner, 100, 3u64).unwrap();
+    /// assert_eq!(owner.ready().unwrap().get(100).intensity, 3);
     /// ```
-    fn observe<O: Observation<Self::Accum>>(&mut self, coord: Self::Coord, delta: O);
+    /// A normal refusal returns with ready ownership if no write began, or
+    /// interrupted ownership after a write. Successful return has finished
+    /// required repair and maintenance. An actual unwind returns no result.
+    ///
+    /// # Errors
+    ///
+    /// Returns the owning mutation outcome for validation or required work.
+    fn observe<O: Observation<Self::Accum>>(
+        &mut self,
+        coord: Self::Coord,
+        delta: O,
+    ) -> Result<(), crate::graph_owner::OwnerMutationError>;
 }

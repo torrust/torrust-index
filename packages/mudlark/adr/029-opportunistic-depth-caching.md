@@ -1,14 +1,16 @@
 # ADR-M-029: Opportunistic V-Tree Depth Caching
 
 **Status:** Decided  
+**Spec divergence:** Earlier sections preserve the retired candidate scan and depth gate. Current maintenance selection reads V depth without a cache write before arming; mutation paths place cache writes inside the common boundary.
+
 **Date:** 2026-03-02  
+**Updated:** 2026-12-06
+
 **Relates to:** [ADR-M-001](001-node-storage.md) (arena layout — 64-byte
 `VNode` preserved), [ADR-M-002](002-vtree-node-enum.md) (VNode padding
-gap), [ADR-M-015](015-eviction-scan-design.md) (eviction scan Phase 2
-re-verification)  
+gap), [ADR-M-015](015-eviction-scan-design.md) (earlier snapshot re-verification; selected maintenance ranks current candidates)
 **Spec:** §IDEA M-7 (Depth Gates), §IDEA M-10.1 (split gate), §IDEA M-11.9 (legacy
-promotion gate), §IDEA M-12.6 (eviction re-verification, depth caching
-recommendation)  
+promotion gate), §IDEA M-12.6 (current candidate ranking and re-verification)
 **API:** [§API M-6](../docs/api.md#6-surface-3--emulsion) (vtree
 module: `v_depth`, `invalidate_depth_subtree`)  
 **Surface:** 3 (Emulsion)
@@ -25,11 +27,7 @@ Without caching, depth is computed by walking from the node to the
 V-root, counting edges — O(h_V) per query, where h_V is V-Tree
 height (~log₂ E).
 
-**Primary cost concern.** During Phase 2 of eviction (§IDEA M-12.6), each
-candidate is re-verified with `v_depth()`. For E_t candidates, total
-re-check cost is O(E_t × h_V). Under sustained memory pressure with
-large eviction batches, this dominates Phase 2 cost. The spec
-recommends caching V-Tree depth to reduce re-checks to O(1) each.
+**Primary cost concern in the current scan.** During its candidate re-verification, each candidate reads `v_depth()`. For E_t candidates, the old re-check cost is O(E_t × h_V). Under large batches this can dominate that scan. The selected current-rank maintenance (§IDEA M-12.6) also needs current depth, but does not inherit the frozen candidate phase or a total O(excess) bound. A coherent depth cache can reduce each individual depth read to O(1).
 
 **Tension.** Naïve absolute depth caching requires O(subtree)
 maintenance on structural operations (contract, promote, collapse).
@@ -235,3 +233,7 @@ need to store `depth + 1` and subtract on read — adding complexity
 and off-by-one risk. The sentinel approach (`u32::MAX` = stale) is
 simpler and leaves `0..u32::MAX - 1` as valid depth values, far
 exceeding any realistic V-Tree height.
+
+## Selected 2.0 amendment
+
+Creation and maintenance consume validated limit state rather than a live eviction-depth gate. Cached depth and structural eligibility remain current at their use sites, and the first cache write belongs inside the mutation arming boundary.

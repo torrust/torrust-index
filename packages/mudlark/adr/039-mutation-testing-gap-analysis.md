@@ -1,7 +1,11 @@
 # ADR-M-039: Mutation Testing Gap Analysis
 
 **Status:** Decided  
+**Spec divergence:** Earlier sections preserve implementation and decision context. Checked-limit and typed ownership boundary witnesses are active; degraded archive operations are public and witnessed in `tests/degraded_persistence.rs`.
+
 **Date:** 2026-03-20  
+**Updated:** 2026-12-06
+
 **Relates to:** [ADR-M-032](032-three-surface-model.md) (three-surface model),
 [ADR-M-035](035-benchmarking-framework.md) (benchmarking framework),
 [ADR-M-037](037-contour-range-queries.md) (contour range queries),
@@ -76,7 +80,7 @@ reconstruction output is never checked against known expected values.
 independently computed expected values. Assert the energy
 conservation identity:
 
-$$\sum_i \text{span}_i.\text{intensity} \times \text{span}_i.\text{width} = \text{total\_sum}()$$
+$$\sum_i \text{span}_i.\text{intensity} \times \text{span}_i.\text{width} = \text{total\char95 sum}()$$
 
 Tests belong in `src/tests/` (crate-level, since `reconstruct` is
 Surface 3).
@@ -233,3 +237,7 @@ The recommended implementation order, by risk and effort:
   algorithm's numerical behaviour changes intentionally.
 - **Neutral.** Classes 2 and 3 (~125 mutants) remain structurally
   unkillable. This is acceptable and expected.
+
+## Selected 2.0 amendment
+
+Configuration-boundary tests use checked limits and typed interruption outcomes. Public degraded-persistence witnesses exercise the shipped archive surface through `tests/degraded_persistence.rs` encode and decode. Historical test results remain historical rather than evidence for current ownership behavior.

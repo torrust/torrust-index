@@ -10,9 +10,11 @@ use super::{Rng, SpatialRead};
 /// Extends [`SpatialRead`] — read-only access to the contour and
 /// point queries.  [`sample()`](Self::sample) draws a random leaf
 /// cell with probability proportional to its accumulated intensity.
-/// Expected cost is $O(1.44\,H)$ where $H$ is the Shannon entropy
-/// of the intensity distribution (§IDEA M-18.2, §THEORY M-4.3,
-/// [ADR-M-019]).
+/// Under exact nonnegative proportional weights and the V-tree uncle
+/// constraint, expected node visits are at most `H/log₂φ + O(1)`, where $H$
+/// is the Shannon entropy of the intensity distribution (§IDEA M-18.2,
+/// §THEORY M-4.3, [ADR-M-019]). Rounded weight conversion and floating-point selection need their own
+/// error accounts.
 ///
 /// Use this trait as a capability bound when a function only needs
 /// to read and sample — it documents that no mutation occurs.
@@ -50,6 +52,7 @@ use super::{Rng, SpatialRead};
 /// Accept any samplable structure via a trait bound:
 ///
 /// ```
+/// use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
 /// use torrust_mudlark::{WeightedSampler, Rng, Cell};
 ///
 /// fn draw<S: WeightedSampler<Coord = u64, Accum = u64>>(
@@ -59,17 +62,10 @@ use super::{Rng, SpatialRead};
 ///     s.sample(rng)
 /// }
 ///
-/// # use torrust_mudlark::{Config, GvGraph};
-/// # let cfg = Config {
-/// #     split_threshold: 5u64,
-/// #     depth_create: 3,
-/// #     depth_evict: 6,
-/// #     budget: None,
-/// #     alpha_relax: 0.75,
-/// #     bounded_eviction: true,
-/// # };
-/// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-/// g.observe(42, 10u64);
+/// # use torrust_mudlark::{CheckedConfig, GvGraph};
+/// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+/// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+/// g.observe(42, 10u64).unwrap();
 /// # struct SimpleRng(u64);
 /// # impl Rng for SimpleRng {
 /// #     fn next_f64(&mut self) -> f64 {
@@ -78,8 +74,8 @@ use super::{Rng, SpatialRead};
 /// #     }
 /// # }
 /// let mut rng = SimpleRng(12345);
-/// let cell = draw(&g, &mut rng).unwrap();
-/// assert!(cell.start <= 42 && 42 < cell.end);
+/// let cell = draw(g.ready().unwrap(), &mut rng).unwrap();
+/// assert!(cell.end.contains_from(cell.start, 42));
 /// ```
 ///
 /// # References
@@ -101,17 +97,11 @@ pub trait WeightedSampler: SpatialRead {
     /// # Examples
     ///
     /// ```
-    /// # use torrust_mudlark::{Config, GvGraph, Rng};
+    /// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+    /// # use torrust_mudlark::{CheckedConfig, GvGraph, Rng};
     /// use torrust_mudlark::WeightedSampler;
-    /// # let cfg = Config {
-    /// #     split_threshold: 5u64,
-    /// #     depth_create: 3,
-    /// #     depth_evict: 6,
-    /// #     budget: None,
-    /// #     alpha_relax: 0.75,
-    /// #     bounded_eviction: true,
-    /// # };
-    /// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
+    /// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+    /// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
     /// # struct SimpleRng(u64);
     /// # impl Rng for SimpleRng {
     /// #     fn next_f64(&mut self) -> f64 {
@@ -121,11 +111,11 @@ pub trait WeightedSampler: SpatialRead {
     /// # }
     /// // Empty graph — no intensity to sample from.
     /// let mut rng = SimpleRng(12345);
-    /// assert!(WeightedSampler::sample(&g, &mut rng).is_none());
+    /// assert!(WeightedSampler::sample(g.ready().unwrap(), &mut rng).is_none());
     ///
-    /// g.observe(100, 20u64);
-    /// let cell = WeightedSampler::sample(&g, &mut rng).unwrap();
-    /// assert!(cell.start <= 100 && 100 < cell.end);
+    /// g.observe(100, 20u64).unwrap();
+    /// let cell = WeightedSampler::sample(g.ready().unwrap(), &mut rng).unwrap();
+    /// assert!(cell.end.contains_from(cell.start, 100));
     /// ```
     fn sample(&self, rng: &mut impl Rng) -> Option<crate::view::Cell<Self::Coord, Self::Accum>>;
 }

@@ -16,7 +16,29 @@
 //! - **Surface 3 (Emulsion):** [`GNode`] — the full spatial node with
 //!   `pub(crate)` fields. Internal machinery, not part of the public API.
 
+use crate::Endpoint;
 use crate::handle::{GSlotPointer, VSlotPointer};
+use crate::traits::consistency::{RepresentedLeaf, Tracked};
+use crate::traits::{Accumulator, Coordinate};
+
+/// A represented own value can be changed only through its node's commit method.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy)]
+pub struct OwnSlot<V: Accumulator>(V);
+
+impl<V: Accumulator> OwnSlot<V> {
+    pub(crate) fn zero() -> Self {
+        Self(V::zero())
+    }
+
+    fn dead() -> Self {
+        Self(V::default())
+    }
+
+    const fn value(self) -> V {
+        self.0
+    }
+}
 
 /// A spatial node in the G-Tree.
 ///
@@ -28,15 +50,15 @@ use crate::handle::{GSlotPointer, VSlotPointer};
 ///
 /// See §IDEA M-4.1 for the full field description.
 #[derive(Debug, Clone)]
-pub struct GNode<C, V> {
+pub struct GNode<C, V: Accumulator> {
     /// Lower bound of the dyadic range (inclusive).
     pub(crate) lo: C,
-    /// Upper bound of the dyadic range (exclusive).
-    pub(crate) hi: C,
+    /// Geometric depth of this cell.
+    pub(crate) depth: u32,
     /// Total value: `own + children.sum`. Maintained by G-Tree propagation.
-    pub(crate) sum: V,
+    pub(crate) sum: Tracked<V>,
     /// Direct accumulation at this node (observations received here).
-    pub(crate) own: V,
+    pub(crate) own: OwnSlot<V>,
     /// Left G-child, covering `[lo, mid)`.
     pub(crate) left: Option<GSlotPointer>,
     /// Right G-child, covering `[mid, hi)`.
@@ -79,22 +101,16 @@ pub struct GNode<C, V> {
 /// branching points with finer spatial detail underneath:
 ///
 /// ```
-/// # use torrust_mudlark::{Config, GvGraph, GState};
-/// # let cfg = Config {
-/// #     split_threshold: 5u64,
-/// #     depth_create: 3,
-/// #     depth_evict: 6,
-/// #     budget: None,
-/// #     alpha_relax: 0.75,
-/// #     bounded_eviction: true,
-/// # };
-/// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
+/// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+/// # use torrust_mudlark::{CheckedConfig, GvGraph, GState};
+/// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+/// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
 /// // Enough energy to trigger subdivision.
-/// g.observe(42, 10u64);
+/// g.observe(42, 10u64).unwrap();
 ///
 /// let mut terminals = 0u32;
 /// let mut branching = 0u32;
-/// for (_layer, node) in g.layers() {
+/// for (_layer, node) in g.ready().unwrap().layers() {
 ///     match node.state {
 ///         GState::Terminal => terminals += 1,
 ///         GState::SemiInternal | GState::Internal => branching += 1,
@@ -130,7 +146,57 @@ pub enum GState {
     Internal,
 }
 
-impl<C, V> GNode<C, V> {
+impl<C, V: Accumulator> GNode<C, V> {
+    /// Create the initial represented root with its sum evidence.
+    pub(crate) fn root(lo: C) -> Self {
+        Self {
+            lo,
+            depth: 0,
+            sum: Tracked::zero(),
+            own: OwnSlot::zero(),
+            left: None,
+            right: None,
+            parent: None,
+            entry: None,
+        }
+    }
+
+    /// Return the current derived sum with its evidence.
+    pub(crate) const fn sum_pair(&self) -> Tracked<V> {
+        self.sum
+    }
+
+    /// Return the scalar center of the derived sum.
+    pub(crate) const fn sum_value(&self) -> V {
+        self.sum.parts().0
+    }
+
+    /// Replace the derived sum and evidence together.
+    pub(crate) const fn set_sum_pair(&mut self, sum: Tracked<V>) {
+        self.sum = sum;
+    }
+
+    /// Set only the stored center in a fixture, leaving its evidence unchanged.
+    #[cfg(test)]
+    pub(crate) const fn set_sum_center_for_test(&mut self, sum: V) {
+        self.sum = self.sum.with_center_for_test(sum);
+    }
+
+    /// Return the represented value received directly by this cell.
+    pub(crate) const fn own_value(&self) -> V {
+        self.own.value()
+    }
+
+    /// Read the current own slot as a represented leaf.
+    pub(crate) fn own_pair(&self) -> Tracked<V> {
+        Tracked::from_leaf(RepresentedLeaf::from_own_slot(self))
+    }
+
+    /// Commit a validated replacement for the directly received value.
+    pub(crate) const fn set_own_value(&mut self, own: V) {
+        self.own = OwnSlot(own);
+    }
+
     /// Derive the categorical state from child pointers (ADR-M-016).
     #[inline]
     #[must_use]
@@ -165,6 +231,22 @@ impl<C, V> GNode<C, V> {
         matches!(self.state(), GState::SemiInternal)
     }
 
+    /// Derives this cell's exclusive boundary.
+    pub(crate) fn end(&self, n: u32) -> Endpoint<C>
+    where
+        C: Coordinate,
+    {
+        C::cell_end(self.lo, self.depth, n)
+    }
+
+    /// Derives the midpoint of a nonfinal cell.
+    pub(crate) fn midpoint(&self, n: u32) -> C
+    where
+        C: Coordinate,
+    {
+        C::midpoint(self.lo, self.depth, n).expect("nonterminal cell must have a midpoint")
+    }
+
     /// Returns the uncovered half-interval, or `None` for internal nodes.
     ///
     /// - Terminal: entire range `(lo, hi)`.
@@ -172,32 +254,32 @@ impl<C, V> GNode<C, V> {
     /// - Semi-internal (right present): left half `(lo, mid)`.
     /// - Internal: `None`.
     #[must_use]
-    pub fn uncovered_range(&self) -> Option<(C, C)>
+    pub fn uncovered_range(&self, n: u32) -> Option<(C, Endpoint<C>)>
     where
-        C: crate::traits::Coordinate,
+        C: Coordinate,
     {
         match (self.left, self.right) {
-            (None, None) => Some((self.lo, self.hi)),
+            (None, None) => Some((self.lo, self.end(n))),
             (Some(_), None) => {
-                let mid = C::midpoint(self.lo, self.hi);
-                Some((mid, self.hi))
+                let mid = self.midpoint(n);
+                Some((mid, self.end(n)))
             }
             (None, Some(_)) => {
-                let mid = C::midpoint(self.lo, self.hi);
-                Some((self.lo, mid))
+                let mid = self.midpoint(n);
+                Some((self.lo, Endpoint::Value(mid)))
             }
             (Some(_), Some(_)) => None,
         }
     }
 }
 
-impl<C: Default, V: Default> Default for GNode<C, V> {
+impl<C: Default, V: Accumulator> Default for GNode<C, V> {
     fn default() -> Self {
         Self {
             lo: C::default(),
-            hi: C::default(),
-            sum: V::default(),
-            own: V::default(),
+            depth: 0,
+            sum: Tracked::dead(),
+            own: OwnSlot::dead(),
             left: None,
             right: None,
             parent: None,

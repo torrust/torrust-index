@@ -555,7 +555,6 @@ fn deep_spray_traffic_does_not_panic() {
     let cfg = SentinelConfig::<u64> {
         split_threshold: 2, // very aggressive splitting
         d_create: 1,
-        d_evict: 2,
         budget: 100_000,
         analysis_k: 32,             // large analysis set to pick up deep cells
         analysis_depth_cutoff: 128, // don't filter by V-depth

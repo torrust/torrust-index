@@ -151,7 +151,6 @@ fn a_failed_warming_worker_still_brings_every_cell_online() {
         analysis_k: 1,
         split_threshold: 1,
         d_create: 1,
-        d_evict: 2,
         max_rank: 1,
         noise_batch_size: 1,
         noise_schedule: NoiseSchedule::Explicit(vec![0, 2]),
@@ -236,7 +235,7 @@ fn selection_refresh_survives_warming_handoffs() {
         depth: 1,
         width: 4,
         start: 0_u128,
-        end: 16,
+        end: torrust_mudlark::Endpoint::Value(16),
         is_competitive: false,
     };
     let gnode = torrust_mudlark::GNodeId::from_parts(1, 0);

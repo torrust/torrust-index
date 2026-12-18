@@ -89,10 +89,9 @@ mod support;
 use support::{FixedRng, SeqRng, TestRng};
 use torrust_mudlark::invariants::assert_invariants;
 use torrust_mudlark::testing::{
-    Plan, budget_config, default_config, evictable_config, f64_no_split_config, no_split_config, plan_evictable, plan_range_tree,
-    range_tree_config, run, run_checked,
+    Plan, budget_config, default_config, plan_evictable, plan_range_tree, range_tree_config, run, run_checked,
 };
-use torrust_mudlark::{GvGraph, Weighable, WeightedSampler};
+use torrust_mudlark::{GvGraph, PolicyLimit, Weighable, WeightedSampler};
 
 // ── Helpers ─────────────────────────────────────────────────────
 
@@ -107,7 +106,8 @@ fn build_range_tree() -> GvGraph<u64, u64, 8> {
 
 #[test]
 fn sample_empty_graph_returns_none() {
-    let g: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
+    let owner = support::checked_owner::<u64, u64, 8>(5, 3, None);
+    let g = support::ready(&owner);
     assert!(g.sample(&mut FixedRng(0.0)).is_none());
     assert!(g.sample(&mut FixedRng(0.5)).is_none());
     assert!(g.sample(&mut FixedRng(0.999)).is_none());
@@ -116,21 +116,23 @@ fn sample_empty_graph_returns_none() {
 #[test]
 fn sample_zero_intensity_returns_none() {
     // A fresh graph with default config has zero total intensity.
-    let g: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
+    let owner = support::checked_owner::<u64, u64, 8>(5, 3, None);
+    let g = support::ready(&owner);
     assert!(g.sample(&mut TestRng(42)).is_none());
 }
 
 #[test]
 fn sample_single_root_entry() {
     // High threshold prevents splits → single root entry.
-    let mut g: GvGraph<u64, u64, 8> = GvGraph::new(no_split_config());
-    g.observe(100u64, 42u64);
-    assert_invariants(&g);
+    let mut owner = support::checked_owner::<u64, u64, 8>(100, 3, None);
+    owner.observe(100u64, 42u64).expect("observation succeeds");
+    let g = support::ready(&owner);
+    assert_invariants(g);
 
     // Any RNG value must return the root cell.
     let cell = g.sample(&mut FixedRng(0.0)).unwrap();
     assert_eq!(cell.start, 0);
-    assert_eq!(cell.end, 256);
+    assert_eq!(cell.end, torrust_mudlark::Endpoint::Value(256));
     assert_eq!(cell.intensity, 42);
     assert_eq!(cell.depth, 0);
 
@@ -143,11 +145,12 @@ fn sample_single_root_entry() {
 #[test]
 fn sample_accumulated_single_coordinate() {
     // Multiple observations at the same coordinate accumulate.
-    let mut g: GvGraph<u64, u64, 8> = GvGraph::new(no_split_config());
-    g.observe(50u64, 10u64);
-    g.observe(50u64, 20u64);
-    g.observe(50u64, 5u64);
-    assert_invariants(&g);
+    let mut owner = support::checked_owner::<u64, u64, 8>(100, 3, None);
+    owner.observe(50u64, 10u64).expect("observation succeeds");
+    owner.observe(50u64, 20u64).expect("observation succeeds");
+    owner.observe(50u64, 5u64).expect("observation succeeds");
+    let g = support::ready(&owner);
+    assert_invariants(g);
 
     let cell = g.sample(&mut FixedRng(0.5)).unwrap();
     assert_eq!(cell.intensity, 35);
@@ -172,8 +175,8 @@ fn sample_deterministic_low_picks_first_child() {
     let g = build_range_tree();
     let cell = g.sample(&mut FixedRng(0.0)).unwrap();
     // Must be a valid terminal within the domain.
-    assert!(cell.start < cell.end);
-    assert!(cell.end <= 256);
+    assert!(torrust_mudlark::Endpoint::Value(cell.start) < cell.end);
+    assert!(cell.end <= torrust_mudlark::Endpoint::Value(256));
     assert!(cell.depth > 0);
     // Repeated calls must return the same result.
     assert_eq!(cell, g.sample(&mut FixedRng(0.0)).unwrap());
@@ -185,7 +188,11 @@ fn sample_deterministic_high_picks_last_child() {
     let g = build_range_tree();
     let cell = g.sample(&mut FixedRng(0.999_999_9)).unwrap();
     // Should land on the rightmost terminal.
-    assert_eq!(cell.end, 256, "rng≈1.0 should pick the rightmost terminal");
+    assert_eq!(
+        cell.end,
+        torrust_mudlark::Endpoint::Value(256),
+        "rng≈1.0 should pick the rightmost terminal"
+    );
 }
 
 #[test]
@@ -197,8 +204,8 @@ fn sample_seq_rng_advances_per_call() {
     let mut rng = SeqRng::new(vec![0.0, 0.999]);
     let cell1 = g.sample(&mut rng).unwrap();
     let cell2 = g.sample(&mut rng).unwrap();
-    assert!(cell1.start < cell1.end);
-    assert!(cell2.start < cell2.end);
+    assert!(torrust_mudlark::Endpoint::Value(cell1.start) < cell1.end);
+    assert!(torrust_mudlark::Endpoint::Value(cell2.start) < cell2.end);
     assert_ne!(cell1, cell2, "extreme RNG values should pick different cells");
 }
 
@@ -211,8 +218,11 @@ fn sample_cell_within_domain() {
     for i in 0..100 {
         let rng_val = f64::from(i) / 100.0;
         let cell = g.sample(&mut FixedRng(rng_val)).unwrap();
-        assert!(cell.start < cell.end, "start must be < end");
-        assert!(cell.end <= 256, "cell must lie within domain [0, 256)");
+        assert!(torrust_mudlark::Endpoint::Value(cell.start) < cell.end, "start must be < end");
+        assert!(
+            cell.end <= torrust_mudlark::Endpoint::Value(256),
+            "cell must lie within domain [0, 256)"
+        );
     }
 }
 
@@ -224,7 +234,7 @@ fn sample_cell_interval_is_dyadic() {
     for i in 0..50 {
         let rng_val = f64::from(i) / 50.0;
         let cell = g.sample(&mut FixedRng(rng_val)).unwrap();
-        let width = cell.end - cell.start;
+        let width = cell.width().value().unwrap();
         assert!(width.is_power_of_two(), "width {width} must be a power of 2");
         assert_eq!(cell.start % width, 0, "start {} not aligned to width {width}", cell.start);
     }
@@ -319,7 +329,7 @@ fn sample_all_terminals_reachable() {
     for i in 0..10_000 {
         let rng_val = f64::from(i) / 10_000.0;
         let cell = g.sample(&mut FixedRng(rng_val)).unwrap();
-        seen.insert((cell.start, cell.end));
+        seen.insert((cell.start, cell.end.value().unwrap()));
     }
 
     // The range-tree plan has 3 observations (32, 96, 200) with
@@ -347,8 +357,8 @@ fn sample_deep_tree() {
     let mut rng = TestRng(99);
     for _ in 0..100 {
         let cell = g.sample(&mut rng).unwrap();
-        assert!(cell.start < cell.end);
-        assert!(cell.end <= 256);
+        assert!(torrust_mudlark::Endpoint::Value(cell.start) < cell.end);
+        assert!(cell.end <= torrust_mudlark::Endpoint::Value(256));
         assert!(cell.intensity > 0);
     }
 }
@@ -367,7 +377,7 @@ fn sample_after_spread() {
         if cell.start < 64 {
             saw_low = true;
         }
-        if cell.end > 192 {
+        if cell.end > torrust_mudlark::Endpoint::Value(192) {
             saw_high = true;
         }
     }
@@ -385,8 +395,8 @@ fn sample_budgeted_graph() {
     let mut rng = TestRng(123);
     for _ in 0..100 {
         let cell = g.sample(&mut rng).unwrap();
-        assert!(cell.start < cell.end);
-        assert!(cell.end <= 256);
+        assert!(torrust_mudlark::Endpoint::Value(cell.start) < cell.end);
+        assert!(cell.end <= torrust_mudlark::Endpoint::Value(256));
         assert!(cell.intensity > 0);
     }
 }
@@ -395,12 +405,13 @@ fn sample_budgeted_graph() {
 
 #[test]
 fn sample_f64_coordinate() {
-    let mut g: GvGraph<f64, f64, 4> = GvGraph::new(f64_no_split_config());
-    g.observe(5.0_f64, 10.0_f64);
-    assert_invariants(&g);
+    let mut owner = support::checked_owner::<f64, f64, 4>(100.0, 3, None);
+    owner.observe(5.0_f64, 10.0_f64).expect("observation succeeds");
+    let g = support::ready(&owner);
+    assert_invariants(g);
 
     let cell = g.sample(&mut FixedRng(0.5)).unwrap();
-    assert!(cell.start < cell.end);
+    assert!(torrust_mudlark::Endpoint::Value(cell.start) < cell.end);
     assert!((cell.intensity - 10.0).abs() < f64::EPSILON);
     assert_eq!(cell.depth, 0); // single root (no split)
 }
@@ -417,32 +428,36 @@ fn sample_via_weighted_sampler_trait() {
     assert_eq!(cell_direct, cell_trait, "trait and inherent sample must agree");
 
     // Also verify the empty case.
-    let empty: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
-    assert!(WeightedSampler::sample(&empty, &mut FixedRng(0.5)).is_none());
+    let empty_owner = support::checked_owner::<u64, u64, 8>(5, 3, None);
+    let empty = support::ready(&empty_owner);
+    assert!(WeightedSampler::sample(empty, &mut FixedRng(0.5)).is_none());
 }
 
 // ── Post-eviction ───────────────────────────────────────────────
 
 #[test]
 fn sample_after_explicit_eviction() {
-    // Build a graph, then trigger manual eviction rounds.
-    // Sampling must still return valid cells afterward, even if
-    // the passes are no-ops (terminal depth may be ≤ D_evict).
-    let mut g = run::<u64, u64, 8>(evictable_config(), &plan_evictable());
-    assert_invariants(&g);
+    // Contract the operating target, then recheck maintenance.
+    let mut g = support::checked_owner::<u64, u64, 8>(5, 3, None);
+    for &(coord, delta) in &plan_evictable().observations {
+        g.observe(coord, delta).expect("observation succeeds");
+    }
+    assert_invariants(support::ready(&g));
+    g.set_policy_limit(Some(PolicyLimit::new(3).expect("positive target")))
+        .expect("contraction succeeds");
 
     for _ in 0..5 {
-        g.check_evictions();
+        g.maintain().expect("maintenance succeeds");
     }
-    assert_invariants(&g);
+    assert_invariants(support::ready(&g));
 
     // Regardless of whether evictions occurred, sampling must
     // still produce valid results.
     let mut rng = TestRng(55);
     for _ in 0..100 {
-        let cell = g.sample(&mut rng).unwrap();
-        assert!(cell.start < cell.end, "valid interval");
-        assert!(cell.end <= 256, "within domain");
+        let cell = support::ready(&g).sample(&mut rng).unwrap();
+        assert!(torrust_mudlark::Endpoint::Value(cell.start) < cell.end, "valid interval");
+        assert!(cell.end <= torrust_mudlark::Endpoint::Value(256), "within domain");
         assert!(cell.intensity > 0, "positive intensity");
     }
 }
@@ -464,7 +479,7 @@ fn sample_consistent_with_get() {
         let got = g.get(sampled.start);
         let coord = sampled.start;
         assert!(
-            got.start <= coord && coord < got.end,
+            got.end.contains_from(got.start, coord),
             "get({coord}) returned [{}, {}), does not contain {coord}",
             got.start,
             got.end,

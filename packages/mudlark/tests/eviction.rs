@@ -16,7 +16,7 @@
 //!
 //! | Test | Focus |
 //! |------|-------|
-//! | [`semi_internal_routing_via_budget_eviction`] | budget-triggered eviction creates semi-internal nodes |
+//! | [`semi_internal_routing_via_current_target`] | policy contraction preserves semi-internal routing |
 //! | [`semi_internal_routing_then_observe`] | observations route correctly through semi-internal nodes |
 //!
 //! ## Bottom-up contraction (§IDEA M-12.7)
@@ -44,7 +44,7 @@
 //!
 //! | Test | Focus |
 //! |------|-------|
-//! | [`single_coord_eviction_with_tight_budget`] | all observations at coord 0, minimum budget |
+//! | [`single_coord_maintenance_with_tight_target`] | a single hotspot contracts to the operating target |
 //! | [`empty_graph_eviction_is_noop`] | `check_evictions` on empty graph returns 0 |
 //!
 //! ## Adversarial patterns
@@ -77,12 +77,6 @@
 //! |------|-------|
 //! | [`bounded_eviction_honours_budget`] | `budget_config` (bounded mode) stays within budget |
 //!
-//! ## Depth-gate dynamics
-//!
-//! | Test | Focus |
-//! |------|-------|
-//! | [`depth_gate_tightens_under_pressure`] | `depth_evict()` decreases when over soft limit |
-//!
 //! ## Evictable config preset
 //!
 //! | Test | Focus |
@@ -97,21 +91,38 @@
 
 use torrust_mudlark::invariants::assert_invariants;
 use torrust_mudlark::testing::{
-    Plan, budget_config, budget_config_unbounded, default_config, evictable_config, plan_budget_burst, plan_evictable,
-    plan_growth_pressure_relax, run, run_budget_checked, run_checked, small_buffer_config,
+    Plan, budget_config, plan_budget_burst, plan_evictable, plan_growth_pressure_relax, run, run_budget_checked, run_checked,
+    small_buffer_config,
 };
+use torrust_mudlark::{GraphOwner, PolicyLimit};
 
 mod support;
 use support::init_tracing;
 
+fn owned_plan(plan: &Plan<u64, u64>, hard: Option<u64>) -> GraphOwner<u64, u64, 8> {
+    let mut owner = support::checked_owner::<u64, u64, 8>(5, 3, hard);
+    owner
+        .extend_observations(plan.observations.clone())
+        .expect("eviction fixture observations");
+    owner
+}
+
+fn contract(owner: &mut GraphOwner<u64, u64, 8>) -> u32 {
+    owner
+        .set_policy_limit(Some(PolicyLimit::new(3).expect("positive target")))
+        .expect("eviction fixture contraction")
+        .removed
+}
+
 // ── Semi-internal routing ───────────────────────────────────────
 
 #[test]
-fn semi_internal_routing_via_budget_eviction() {
+fn semi_internal_routing_via_current_target() {
     let _t = init_tracing();
     let plan = Plan::new().spread(256, 6, 50);
-    let g = run_budget_checked::<u64, u64, 8>(small_buffer_config(15), &plan, 15, 50);
-    assert_invariants(&g);
+    let mut owner = owned_plan(&plan, None);
+    assert!(contract(&mut owner) > 0);
+    assert_invariants(support::ready(&owner));
 }
 
 #[test]
@@ -131,7 +142,7 @@ fn semi_internal_routing_then_observe() {
 fn bottom_up_contraction_via_budget() {
     let _t = init_tracing();
     let plan = Plan::new().spread(256, 6, 200);
-    let g = run_budget_checked::<u64, u64, 8>(budget_config_unbounded(100), &plan, 100, 200);
+    let g = run_budget_checked::<u64, u64, 8>(budget_config(100), &plan, 100, 200);
     assert_invariants(&g);
 }
 
@@ -139,16 +150,17 @@ fn bottom_up_contraction_via_budget() {
 fn contraction_converges_via_check_evictions() {
     let _t = init_tracing();
     let plan = plan_evictable();
-    let mut g = run::<u64, u64, 8>(evictable_config(), &plan);
-    let count_before = g.node_count();
+    let mut owner = owned_plan(&plan, None);
+    let count_before = support::ready(&owner).node_count();
     assert!(count_before > 3);
 
     // Multiple rounds of eviction should converge.
     let mut prev_count = count_before;
+    contract(&mut owner);
     for _ in 0..5 {
-        g.check_evictions();
-        assert_invariants(&g);
-        let now = g.node_count();
+        owner.maintain().expect("maintenance completes");
+        assert_invariants(support::ready(&owner));
+        let now = support::ready(&owner).node_count();
         assert!(now <= prev_count, "eviction should not increase node count");
         prev_count = now;
     }
@@ -160,7 +172,7 @@ fn contraction_converges_via_check_evictions() {
 fn energy_conserved_after_budget_evictions() {
     let _t = init_tracing();
     let plan = Plan::new().sweep(256, 100);
-    let g = run::<u64, u64, 8>(budget_config_unbounded(100), &plan);
+    let g = run::<u64, u64, 8>(budget_config(100), &plan);
     let total: u64 = plan.observations.iter().map(|&(_, d)| d).sum();
     assert_eq!(g.total_sum(), total, "G-root sum must be preserved (energy conservation)");
     assert_invariants(&g);
@@ -170,20 +182,24 @@ fn energy_conserved_after_budget_evictions() {
 fn energy_conserved_after_manual_evictions() {
     let _t = init_tracing();
     let plan = plan_evictable();
-    let mut g = run::<u64, u64, 8>(evictable_config(), &plan);
+    let mut owner = owned_plan(&plan, None);
 
-    let total_before = g.total_sum();
-    g.check_evictions();
+    let total_before = support::ready(&owner).total_sum();
+    contract(&mut owner);
 
-    assert_eq!(g.total_sum(), total_before, "manual check_evictions must preserve energy");
-    assert_invariants(&g);
+    assert_eq!(
+        support::ready(&owner).total_sum(),
+        total_before,
+        "target maintenance must preserve energy"
+    );
+    assert_invariants(support::ready(&owner));
 }
 
 #[test]
 fn clean_accounting_after_budget_eviction() {
     let _t = init_tracing();
     let plan = Plan::new().spread(256, 3, 50);
-    let g = run::<u64, u64, 8>(budget_config_unbounded(100), &plan);
+    let g = run::<u64, u64, 8>(budget_config(100), &plan);
     assert_invariants(&g);
 }
 
@@ -193,7 +209,7 @@ fn clean_accounting_after_budget_eviction() {
 fn hotspot_eviction_preserves_energy() {
     let _t = init_tracing();
     let plan = Plan::new().hotspot(42, 10, 200);
-    let g = run_budget_checked::<u64, u64, 8>(budget_config_unbounded(100), &plan, 100, 200);
+    let g = run_budget_checked::<u64, u64, 8>(budget_config(100), &plan, 100, 200);
     let total: u64 = plan.observations.iter().map(|&(_, d)| d).sum();
     assert_eq!(g.total_sum(), total);
     assert_invariants(&g);
@@ -202,21 +218,22 @@ fn hotspot_eviction_preserves_energy() {
 // ── Degenerate / boundary ───────────────────────────────────────
 
 #[test]
-fn single_coord_eviction_with_tight_budget() {
+fn single_coord_maintenance_with_tight_target() {
     let _t = init_tracing();
     let plan = Plan::new().hotspot(0, 6, 100);
-    let g = run_budget_checked::<u64, u64, 8>(small_buffer_config(10), &plan, 10, 100);
-    assert_invariants(&g);
+    let mut owner = owned_plan(&plan, None);
+    assert!(contract(&mut owner) > 0);
+    assert_invariants(support::ready(&owner));
 }
 
 #[test]
 fn empty_graph_eviction_is_noop() {
     let _t = init_tracing();
     let plan = Plan::<u64, u64>::new();
-    let mut g = run::<u64, u64, 8>(default_config(), &plan);
-    let evicted = g.check_evictions();
+    let mut owner = owned_plan(&plan, None);
+    let evicted = owner.maintain().expect("empty maintenance");
     assert_eq!(evicted, 0);
-    assert_invariants(&g);
+    assert_invariants(support::ready(&owner));
 }
 
 // ── Adversarial patterns ────────────────────────────────────────
@@ -225,7 +242,7 @@ fn empty_graph_eviction_is_noop() {
 fn adversarial_zigzag_under_eviction_pressure() {
     let _t = init_tracing();
     let plan = Plan::new().adversarial_zigzag(0, 255, 5, 3, 200);
-    let g = run_budget_checked::<u64, u64, 8>(budget_config_unbounded(100), &plan, 100, 200);
+    let g = run_budget_checked::<u64, u64, 8>(budget_config(100), &plan, 100, 200);
     assert_invariants(&g);
 }
 
@@ -233,7 +250,7 @@ fn adversarial_zigzag_under_eviction_pressure() {
 fn skewed_load_under_eviction_pressure() {
     let _t = init_tracing();
     let plan = Plan::new().skewed(256, 200);
-    let g = run_budget_checked::<u64, u64, 8>(budget_config_unbounded(100), &plan, 100, 200);
+    let g = run_budget_checked::<u64, u64, 8>(budget_config(100), &plan, 100, 200);
     let total: u64 = plan.observations.iter().map(|&(_, d)| d).sum();
     assert_eq!(g.total_sum(), total, "skewed eviction must preserve energy");
     assert_invariants(&g);
@@ -243,7 +260,7 @@ fn skewed_load_under_eviction_pressure() {
 fn oscillating_hotspot_under_eviction() {
     let _t = init_tracing();
     let plan = Plan::new().oscillating_hotspot(0, 255, 8, 10, 10);
-    let g = run_budget_checked::<u64, u64, 8>(budget_config_unbounded(100), &plan, 100, 100);
+    let g = run_budget_checked::<u64, u64, 8>(budget_config(100), &plan, 100, 100);
     let total: u64 = plan.observations.iter().map(|&(_, d)| d).sum();
     assert_eq!(g.total_sum(), total, "oscillating hotspot eviction must preserve energy");
     assert_invariants(&g);
@@ -255,7 +272,7 @@ fn oscillating_hotspot_under_eviction() {
 fn growth_pressure_relax_cycle() {
     let _t = init_tracing();
     let plan = plan_growth_pressure_relax(256, 100);
-    let g = run_checked::<u64, u64, 8>(budget_config_unbounded(100), &plan, 10);
+    let g = run_checked::<u64, u64, 8>(budget_config(100), &plan, 10);
     assert!(
         g.node_count() as usize <= 100,
         "hard budget violated: node_count={}",
@@ -268,7 +285,7 @@ fn growth_pressure_relax_cycle() {
 fn budget_burst_eviction() {
     let _t = init_tracing();
     let plan = plan_budget_burst(256, 50, 30);
-    let g = run_budget_checked::<u64, u64, 8>(budget_config_unbounded(100), &plan, 100, 80);
+    let g = run_budget_checked::<u64, u64, 8>(budget_config(100), &plan, 100, 80);
     assert_invariants(&g);
 }
 
@@ -278,12 +295,12 @@ fn budget_burst_eviction() {
 fn check_evictions_idempotent() {
     let _t = init_tracing();
     let plan = Plan::new().spread(256, 6, 30);
-    let mut g = run::<u64, u64, 8>(default_config(), &plan);
+    let mut owner = owned_plan(&plan, None);
 
-    let first = g.check_evictions();
-    assert_invariants(&g);
-    let second = g.check_evictions();
-    assert_invariants(&g);
+    let first = contract(&mut owner);
+    assert_invariants(support::ready(&owner));
+    let second = owner.maintain().expect("second maintenance");
+    assert_invariants(support::ready(&owner));
     assert!(second <= first, "second eviction pass should evict <= first");
 }
 
@@ -291,31 +308,32 @@ fn check_evictions_idempotent() {
 fn check_evictions_noop_when_none_eligible() {
     let _t = init_tracing();
     let plan = Plan::new().observe(100, 10);
-    let mut g = run::<u64, u64, 32>(default_config(), &plan);
-    let evicted = g.check_evictions();
+    let mut owner = support::checked_owner::<u64, u64, 32>(5, 3, None);
+    owner.extend_observations(plan.observations).expect("single observation");
+    let evicted = owner.maintain().expect("unbounded maintenance");
     assert_eq!(evicted, 0);
-    assert_invariants(&g);
+    assert_invariants(support::ready(&owner));
 }
 
 #[test]
 fn eviction_return_value_matches_delta() {
     let _t = init_tracing();
     let plan = plan_evictable();
-    let mut g = run::<u64, u64, 8>(evictable_config(), &plan);
+    let mut owner = owned_plan(&plan, None);
 
-    let count_before = g.node_count();
-    let evicted = g.check_evictions();
-    assert_eq!(count_before - g.node_count(), evicted);
-    assert_invariants(&g);
+    let count_before = support::ready(&owner).node_count();
+    let evicted = contract(&mut owner);
+    assert_eq!(count_before - support::ready(&owner).node_count(), evicted);
+    assert_invariants(support::ready(&owner));
 }
 
 #[test]
 fn trailing_rebalance_clears_violations() {
     let _t = init_tracing();
     let plan = Plan::new().spread(256, 6, 100);
-    let mut g = run::<u64, u64, 8>(budget_config_unbounded(100), &plan);
-    g.check_evictions();
-    assert_invariants(&g);
+    let mut owner = owned_plan(&plan, Some(100));
+    owner.maintain().expect("trailing maintenance");
+    assert_invariants(support::ready(&owner));
 }
 
 // ── Bounded vs unbounded eviction ───────────────────────────────
@@ -325,28 +343,6 @@ fn bounded_eviction_honours_budget() {
     let _t = init_tracing();
     let plan = Plan::new().spread(256, 6, 200);
     let g = run_budget_checked::<u64, u64, 8>(budget_config(100), &plan, 100, 200);
-    assert_invariants(&g);
-}
-
-// ── Depth-gate dynamics ─────────────────────────────────────────
-
-#[test]
-fn depth_gate_tightens_under_pressure() {
-    let _t = init_tracing();
-    // small_buffer_config has buffer=1, headroom=9, so budget=15 is valid.
-    // Heavy spread forces many splits, pushing over the soft limit and
-    // tightening D_evict from its initial value of 4.
-    let cfg = small_buffer_config(15);
-    let initial_d_evict = cfg.depth_evict;
-    let plan = Plan::new().spread(256, 6, 200);
-    let g = run::<u64, u64, 8>(cfg, &plan);
-
-    assert!(
-        g.depth_evict() < initial_d_evict,
-        "depth_evict should tighten under pressure, got {} (initial={})",
-        g.depth_evict(),
-        initial_d_evict
-    );
     assert_invariants(&g);
 }
 
@@ -362,19 +358,19 @@ fn evictable_config_produces_deep_entries() {
     // that energy is conserved; the entries exist at the eviction
     // boundary.
     let plan = plan_evictable();
-    let mut g = run::<u64, u64, 8>(evictable_config(), &plan);
+    let mut owner = owned_plan(&plan, None);
 
-    let total_before = g.total_sum();
-    let count_before = g.node_count();
-    let evicted = g.check_evictions();
+    let total_before = support::ready(&owner).total_sum();
+    let count_before = support::ready(&owner).node_count();
+    let evicted = contract(&mut owner);
 
     // Energy must be conserved regardless of whether eviction occurred.
-    assert_eq!(g.total_sum(), total_before, "energy must be conserved");
+    assert_eq!(support::ready(&owner).total_sum(), total_before, "energy must be conserved");
     // Node count must not increase.
-    assert!(g.node_count() <= count_before);
+    assert!(support::ready(&owner).node_count() <= count_before);
     // Return value must match actual change.
-    assert_eq!(count_before - g.node_count(), evicted);
-    assert_invariants(&g);
+    assert_eq!(count_before - support::ready(&owner).node_count(), evicted);
+    assert_invariants(support::ready(&owner));
 }
 
 // ── Serde round-trip ────────────────────────────────────────────

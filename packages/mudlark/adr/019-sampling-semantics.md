@@ -6,7 +6,9 @@
 **Relates to:** [ADR-M-008](008-span-type.md) (view types — Cell
 snapshot), [ADR-M-009](009-trait-decomposition.md) (trait decomposition —
 WeightedSampler, Rng), [ADR-M-025](025-public-api-surface.md) (public
-API surface)  
+API surface), [ADR-M-033](033-v-generic-importance-properties.md) (value profiles),
+[ADR-M-043](043-value-consistency.md) (signed value domains)
+
 **Spec:** §IDEA M-6.5 (proportional sampling)  
 **API:** [§API M-5.2](../docs/api.md#proportional-sampling)
 (proportional sampling, under GvGraph),
@@ -131,3 +133,14 @@ a V-entry at construction), so in practice `v_root` is always
   whose intensity was frozen at splitting time.
 - `sample()` is also available via the `WeightedSampler` trait
   (ADR-M-009) for capability-bounded generic code.
+
+## Addendum: Weight domain for built-in signed carriers
+
+Proportional sampling requires the `Weighable` capability. Its projection
+is nonnegative and non-NaN for values admitted by the carrier's declared
+graph domain; the primitive floating implementations apply this promise to
+their nonnegative graph domain. `SignedF32` and `SignedF64` omit the capability,
+so neither inherent sampling nor `WeightedSampler` is available for them.
+Consistency policy and arithmetic laws do not select sampling. Signed
+transition geometry remains available, while `Transition::snr()` requires
+the weight capability.

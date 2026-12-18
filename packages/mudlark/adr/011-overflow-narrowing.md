@@ -1,7 +1,11 @@
 # ADR-M-011: Overflow and Narrowing Semantics
 
 **Status:** Decided  
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected 2.0 amendment below is implemented; earlier mechanism descriptions are historical.
+
 **Date:** 2026-02-24  
+**Updated:** 2026-12-06
+
 **Relates to:** [ADR-M-010](010-observation-generics.md) (Observation
 generics — cross-type table), [ADR-M-012](012-g-sum-recomputation.md)
 (G-sum recomputation — no subtraction on hot-path),
@@ -30,9 +34,7 @@ directly, not `Observation::scale`)
 
 ### Overflow
 
-Provided `Accumulator` impls for integer types use Rust's default
-`+` and `-` operators: **panic in debug builds, wrap in release
-builds.** This is what every `+` / `-` does in Rust — no surprises.
+Provided integer `Accumulator` implementations use checked addition and subtraction. Their infallible methods panic on an unrepresentable result in every profile; `checked_add` and `checked_sub` return `None` instead. A caller of a fallible producer can refuse before committing a detectable invalid result. A panic after graph commit begins has the separate degraded-ownership consequence selected for 2.0.
 
 ### Narrowing
 
@@ -44,31 +46,29 @@ toward zero, saturating at type bounds.
 
 ### Customization
 
-Users who need different semantics implement the traits on newtype
-wrappers. The tree's internal machinery calls trait methods —
-`Accumulator::{add, sub, to_f64, from_f64, prorate}` and
-`Observation::{accumulate, scale}` — but is agnostic to the
-overflow, underflow, and narrowing policy each method embodies.
+Users who need different semantics implement the traits on newtype wrappers. The tree calls `Accumulator::{add, checked_add, sub, checked_sub}`, `Proratable::prorate`, `Attenuatable::attenuate`, `Inspectable`'s diagnostic conversion and `Observation::accumulate` at their respective sites. The selected arithmetic properties refine these operations where a stronger promise is needed; the base operation does not silently acquire that property.
 
-| Method       | Used by                                                                                                                                                                            | Policy concern                     |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| `add`        | Blanket `Observation<V>` (same-type), G-sum recomputation (ADR-M-012), V-sum propagation, eviction absorption (ADR-M-014), PEWEI reconstruction (ADR-M-023), range-sum combination | Overflow                           |
-| `sub`        | PEWEI extraction (`Transition.refinement`), `Node::refinement()`, PEWEI reconstruction remainder (ADR-M-023)                                                                       | Underflow                          |
-| `to_f64`     | Sampling weights, V-I3 comparison, range-sum pro-ration, decay (ADR-M-024), `Transition::snr()`                                                                                    | Precision loss                     |
-| `from_f64`   | Blanket `Observation::scale`, range-sum pro-ration, decay (ADR-M-024)                                                                                                              | Narrowing / truncation             |
-| `prorate`    | PEWEI reconstruction baseline pro-ration (ADR-M-023)                                                                                                                               | Intermediate overflow / truncation |
-| `accumulate` | Observation hot-path (§IDEA M-8)                                                                                                                                                   | Cross-type narrowing               |
-| `scale`      | Contract method for custom `Observation` impls; not called internally — `decay()` uses `to_f64`/`from_f64` directly (ADR-M-024)                                                    | Cross-type narrowing               |
+| Method | Current use | Policy concern |
+| --- | --- | --- |
+| `Accumulator::add` / `checked_add` | Observation, G/V folds, absorption and prospective totals | Representability of stored sums |
+| `Accumulator::sub` / `checked_sub` | Detached refinement, range and reconstruction differences | Representability of derived differences |
+| `Proratable::prorate` | Partial range contributions and reconstruction background | Fractional rounding or intermediate overflow |
+| `Attenuatable::attenuate` | Uniform and selective decay of represented own values | Scaling and narrowing |
+| `Inspectable::to_f64_approx` / `from_f64` | Diagnostics, explicit synthesis and workload helpers | Projection is not a conservation certificate |
+| `Observation::accumulate` | Same-type and cross-type observation | Stored replacement can differ from supplied delta |
+| `Weighable::weight` | Proportional sampling | Probability conversion is separate from diagnostics |
 
 ## Examples
 
 ### Saturating accumulator
 
 ```rust
-#[derive(Clone, Copy, PartialEq, PartialOrd, Debug, Default)]
+#[derive(Clone, Copy, Eq, PartialEq, PartialOrd, Debug, Default)]
 pub struct Saturating<T>(pub T);
 
 impl Accumulator for Saturating<u64> {
+    type Consistency = Exact;
+    const DOMAIN: ValueDomain = ValueDomain::NonNegative;
     fn zero() -> Self { Saturating(0) }
     fn add(self, other: Self) -> Self {
         Saturating(self.0.saturating_add(other.0))
@@ -76,12 +76,8 @@ impl Accumulator for Saturating<u64> {
     fn sub(self, other: Self) -> Self {
         Saturating(self.0.saturating_sub(other.0))
     }
-    fn to_f64(self) -> f64 { self.0 as f64 }
-    fn from_f64(val: f64) -> Self { Saturating(val as u64) }
-    fn prorate(self, portion: u64, total: u64) -> Self {
-        if total == 0 { return Self::zero(); }
-        Saturating((self.0 as u128 * portion as u128 / total as u128) as u64)
-    }
+    fn checked_add(self, other: Self) -> Option<Self> { self.0.checked_add(other.0).map(Saturating) }
+    fn checked_sub(self, other: Self) -> Option<Self> { self.0.checked_sub(other.0).map(Saturating) }
 }
 
 let mut graph: GvGraph<u64, Saturating<u64>, 32> = GvGraph::new(config);
@@ -90,11 +86,17 @@ graph.observe(42, Saturating(10));
 
 ### Wrapping accumulator
 
+Wrapping arithmetic has native modular equality, but ordinary unsigned
+ordering is not compatible with modular addition. Selecting `Exact` for
+the representation does not supply the Standard governance laws.
+
 ```rust
-#[derive(Clone, Copy, PartialEq, PartialOrd, Debug, Default)]
+#[derive(Clone, Copy, Eq, PartialEq, PartialOrd, Debug, Default)]
 pub struct Wrapping<T>(pub T);
 
 impl Accumulator for Wrapping<u64> {
+    type Consistency = Exact;
+    const DOMAIN: ValueDomain = ValueDomain::NonNegative;
     fn zero() -> Self { Wrapping(0) }
     fn add(self, other: Self) -> Self {
         Wrapping(self.0.wrapping_add(other.0))
@@ -102,12 +104,8 @@ impl Accumulator for Wrapping<u64> {
     fn sub(self, other: Self) -> Self {
         Wrapping(self.0.wrapping_sub(other.0))
     }
-    fn to_f64(self) -> f64 { self.0 as f64 }
-    fn from_f64(val: f64) -> Self { Wrapping(val as u64) }
-    fn prorate(self, portion: u64, total: u64) -> Self {
-        if total == 0 { return Self::zero(); }
-        Wrapping((self.0 as u128 * portion as u128 / total as u128) as u64)
-    }
+    fn checked_add(self, other: Self) -> Option<Self> { Some(self.add(other)) }
+    fn checked_sub(self, other: Self) -> Option<Self> { Some(self.sub(other)) }
 }
 ```
 
@@ -163,3 +161,7 @@ impl Observation<u16> for Clamped {
   ([ADR-M-024](024-decay-semantics.md)). The method exists as a
   contract for custom observation types that need control over
   multiplicative narrowing.
+
+## Selected 2.0 amendment
+
+Built-in integer and floating operation behavior depends on the operation used at each site; overflow, narrowing and saturation are not interchangeable. Detectable refusal before the first graph write leaves the ready owner usable, whereas interruption after commit begins yields degraded ownership.

@@ -1,7 +1,11 @@
 # ADR-M-036: Sentinel Integration API
 
 **Status:** Implemented
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below is implemented: Sentinel holds checked owning mutation and obtains graph queries through an immutable ready borrow.
+
 **Date:** 2026-03-08
+**Updated:** 2026-12-06
+
 **Decided:** 2026-03-08
 **Implemented:** 2026-03-08
 **Relates to:** [ADR-M-032](032-three-surface-model.md) (three-surface model),
@@ -10,8 +14,7 @@
 [ADR-M-019](019-sampling-semantics.md) (sampling semantics)
 **Spec:** §IDEA M-5.2 (routing), §IDEA M-6.5 (sampling), §IDEA M-8 (observation
 pipeline), §IDEA M-14 (temporal decay), §IDEA M-18.1 (Fibonacci depth bound)
-**API:** [§API M-5.2](../docs/api.md#52-gvgraphc-v-n--the-negative) (GvGraph
-operations)
+**API:** §API M-5.2 (owner mutation and ready `GvGraph` queries)
 **Surface:** 1 + 2 (Prints + Film)
 
 ---
@@ -533,3 +536,7 @@ than `BTreeSet`, because `GSlotPointer` implements `Hash + Eq` but not
   analysis set recomputation at high node counts, §A5 (change
   notifications) can be revisited. The API established here remains
   valid — notifications would be an optimisation, not a replacement.
+
+## Selected 2.0 amendment
+
+Integration signatures use mutation through a retained `GraphOwner`, immutable ready borrows for queries, and explicit degraded handling. No continuation of the earlier call surface is promised to external consumers.

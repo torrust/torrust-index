@@ -3,17 +3,17 @@
 
 use super::Accumulator;
 
-/// Diagnostic `f64` projection for display, logging, and invariant checks.
+/// Approximate `f64` projection for display, logging and value synthesis.
 ///
 /// # Summary
 ///
 /// Sub-trait of [`Accumulator`] that projects values to `f64` for
 /// human consumption.  Required by most core
 /// [`GvGraph`](crate::GvGraph) operations:
-/// [`observe`](crate::GvGraph::observe),
+/// [`observe`](crate::GraphOwner::observe),
 /// [`extract`](crate::GvGraph::extract),
 /// [`layers`](crate::GvGraph::layers),
-/// [`check_evictions`](crate::GvGraph::check_evictions),
+/// [`maintain`](crate::GraphOwner::maintain),
 /// [`contour_range`](crate::GvGraph::contour_range), and
 /// [`contour_range_energy`](crate::GvGraph::contour_range_energy).
 /// In practice, any useful `V` type should implement this — it is
@@ -21,14 +21,14 @@ use super::Accumulator;
 ///
 /// Semantically distinct from
 /// [`Weighable::weight`](super::Weighable::weight) — this is for
-/// human-readable output and debug assertions, not
-/// correctness-critical sampling weights.
+/// human-readable output and value synthesis, not
+/// correctness-critical sampling weights or numerical identity checks.
 ///
 /// # Analogy
 ///
 /// In the silver halide model ([ADR-M-032]), a lab densitometer
 /// converts crystal measurements to a standard numeric scale for
-/// quality-control checks and logging.  `Inspectable` is that
+/// display and logging. `Inspectable` is that
 /// calibration step — it says "this accumulator type can be
 /// projected to an approximate `f64` for human consumption."
 ///
@@ -39,8 +39,7 @@ use super::Accumulator;
 /// > core operation needing only `zero` + `add`.  This
 /// > implementation requires `Inspectable` on `observe()` because
 /// > the internal split and eviction machinery triggered during
-/// > observation uses diagnostic projections (threshold comparisons
-/// > against `to_f64_approx`, invariant assertions).  This is an
+/// > observation still uses diagnostic projections for logging. This is an
 /// > implementation-level restriction, not a spec-level one — a
 /// > future refactoring could decouple them.
 ///
@@ -69,30 +68,24 @@ use super::Accumulator;
 /// ```
 ///
 /// In context — `Inspectable` gates
-/// [`observe()`](crate::GvGraph::observe),
+/// [`observe()`](crate::GraphOwner::observe),
 /// [`extract()`](crate::GvGraph::extract), and
 /// [`layers()`](crate::GvGraph::layers):
 ///
 /// ```
-/// # use torrust_mudlark::{Config, GvGraph};
-/// # let cfg = Config {
-/// #     split_threshold: 5u64,
-/// #     depth_create: 3,
-/// #     depth_evict: 6,
-/// #     budget: None,
-/// #     alpha_relax: 0.75,
-/// #     bounded_eviction: true,
-/// # };
-/// let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-/// g.observe(42, 10u64);
-/// g.observe(100, 20u64);
+/// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+/// # use torrust_mudlark::{CheckedConfig, GvGraph};
+/// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+/// let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+/// g.observe(42, 10u64).unwrap();
+/// g.observe(100, 20u64).unwrap();
 ///
 /// // Contact print from the negative.
-/// let pewei = g.extract();
+/// let pewei = g.ready().unwrap().extract();
 /// assert!(pewei.layer_count() > 0);
 ///
 /// // Stream V-Tree layers (BFS significance order).
-/// let nodes: Vec<_> = g.layers().collect();
+/// let nodes: Vec<_> = g.ready().unwrap().layers().collect();
 /// assert!(!nodes.is_empty());
 /// ```
 ///

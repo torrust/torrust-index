@@ -7,6 +7,44 @@
 //! Include with `mod support;` in each integration test file that
 //! needs these utilities.
 
+/// Validate the scalar inputs used by an integration fixture.
+pub fn checked_config<C, V, const N: u32>(threshold: V, depth: u32, hard: Option<u64>) -> torrust_mudlark::CheckedConfig<C, V, N>
+where
+    C: torrust_mudlark::Coordinate,
+    V: torrust_mudlark::Accumulator,
+{
+    use torrust_mudlark::{AddressableCapacity, CheckedConfig, CreationDepth, NodeBudget, SplitThreshold};
+
+    let explicit = hard.map(|requested| {
+        NodeBudget::explicit(requested, AddressableCapacity::for_graph::<C, V>())
+            .expect("valid hard ceiling")
+            .budget()
+    });
+    CheckedConfig::new(
+        SplitThreshold::new(threshold).expect("positive split threshold"),
+        CreationDepth::new(depth),
+        explicit,
+        None,
+    )
+    .expect("valid checked graph configuration")
+}
+
+/// Build an owned graph for public mutation tests from checked scalar inputs.
+pub fn checked_owner<C, V, const N: u32>(threshold: V, depth: u32, hard: Option<u64>) -> torrust_mudlark::GraphOwner<C, V, N>
+where
+    C: torrust_mudlark::Coordinate,
+    V: torrust_mudlark::Accumulator,
+{
+    torrust_mudlark::GraphOwner::from_checked(checked_config::<C, V, N>(threshold, depth, hard))
+}
+
+/// Borrow the ready graph after a successful test mutation.
+pub fn ready<C: torrust_mudlark::Coordinate, V: torrust_mudlark::Accumulator, const N: u32>(
+    owner: &torrust_mudlark::GraphOwner<C, V, N>,
+) -> &torrust_mudlark::GvGraph<C, V, N> {
+    owner.ready().expect("test graph remains ready")
+}
+
 // ── Tracing ─────────────────────────────────────────────────────
 
 /// Init tracing subscriber and return an INFO-level span named after

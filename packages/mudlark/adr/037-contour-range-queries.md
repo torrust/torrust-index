@@ -1,18 +1,28 @@
 # ADR-M-037: Contour Range Queries (Revised)
 
-**Status:** Implemented  
-**Date:** 2026-03-12  
-**Supersedes:** ADR-M-037 (2026-03-11, implemented)  
-**Phase:** 4 (Output)  
+**Status:** Implemented
+
+**Date:** 2026-03-12
+**Updated:** 2026-12-06
+
+**Spec divergence:** DC-037-1 through DC-037-7 are implemented. The retained historical type and algorithm listings predate tagged endpoints and provider-enabled calls; the current public `end` field is `Endpoint<C>`. `ContourRange<C, V, E>` and `ContourRangeEnergy<V, E>` retain ledger `energy` and `exact_energy`, with overlap fields in the query-selected carrier `E`. Carrier-free calls use `E = ()` and leave overlap uncomputed. `contour_range_with_exact`, `contour_range_with_rounded` and their energy-only counterparts select a provider by reference for that query.
+
+**Supersedes:** ADR-M-037 (2026-03-11, implemented)
+
+**Phase:** 4 (Output)
+
 **Relates to:** [ADR-M-020](020-range-query-design.md) (range query design),
 [ADR-M-026](026-point-query-and-plateau-semantics.md) (plateau semantics),
 [ADR-M-032](032-three-surface-model.md) (three-surface model),
-[ADR-M-036](036-sentinel-integration-api.md) (sentinel integration API)  
+[ADR-M-036](036-sentinel-integration-api.md) (sentinel integration API)
+
 **Spec:** §CR.1–§CR.14 (Contour Ranges extension in idea.md),
-§IDEA M-5.5 (queries), §IDEA M-5.6 (plateaus)  
+§IDEA M-5.5 (queries), §IDEA M-5.6 (plateaus)
+
 **API:** [§API M-5.2, range sum](../docs/api.md#range-sum),
 [§API M-5.2, contour range](../docs/api.md#contour-range-decomposition),
-[§API M-5.2, plateau selection](../docs/api.md#plateau-selection)  
+[§API M-5.2, plateau selection](../docs/api.md#plateau-selection)
+
 **Surface:** 1 + 2 (Prints + Film)
 
 ---
@@ -138,10 +148,10 @@ The implementation currently sets `energy = range_sum(start..end)`.
 The spec defines two different quantities:
 
 - **Contour range energy** (§CR.6): $E(\mathcal{R}) = \sum_{\text{basis}} R.\text{sum}$
-- **Exact energy** (§CR.13): $\text{exact\_energy}(a_s, a_{e+1}) = \text{range\_sum}(a_s, a_{e+1})$
+- **Exact energy** (§CR.13): $\text{exact\char95 energy}(a_s, a_{e+1}) = \text{range\char95 sum}(a_s, a_{e+1})$
 
 The two measures are **not generally ordered** (§CR.13.6):
-$E(\mathcal{R}) = \text{exact\_energy} + B - A$, where $B \geq 0$
+$E(\mathcal{R}) = \text{exact\char95 energy} + B - A$, where $B \geq 0$
 (boundary thatching) and $A \geq 0$ (ancestor pro-ration) under P1.
 The sign of $B - A$ is indeterminate.
 
@@ -308,14 +318,15 @@ Rationale:
 
 ### DC-037-3 (revised): Option A — Aligned scalar set
 
-Five energy scalars plus `plateau_count`:
+Four energy fields plus `plateau_count`; the first two stay in `V`,
+and the overlap fields use the query-selected carrier `E`:
 
 | Field                  | Definition                         | Source   |
 | ---------------------- | ---------------------------------- | -------- |
 | `energy`               | $\sum_{\text{basis}} R.\text{sum}$ | §CR.6    |
 | `exact_energy`         | `range_sum(start..end)`            | §CR.13   |
-| `plateau_energy`       | $\sum_{j=s}^{e} E(P_j)$            | §CR.10.4 |
-| `cross_plateau_energy` | `energy - plateau_energy`          | §CR.10.4 |
+| `plateau_energy`       | $\sum_{j=s}^{e}\iota(E(P_j))$ in `E`, or `()` without a provider | §CR.10.4 |
+| `cross_plateau_energy` | `embed(energy) - plateau_energy` in `E`, or `()` without a provider | §CR.10.4 |
 | `plateau_count`        | Number of constituent plateaus     | §CR.1    |
 
 Dropped: `interior_energy`, `thatched_energy`. These were artifacts
@@ -356,8 +367,8 @@ Rationale:
 
 ### DC-037-5 (revised): Option A — Keep `ContourRangeEnergy`, updated
 
-The `ContourRangeEnergy` struct is retained with the new scalar set
-from DC-037-3. It remains a `Copy` type.
+The `ContourRangeEnergy` struct is retained with the scalar set
+from DC-037-3. It is `Copy` when its ledger and overlap fields are `Copy`.
 
 ```rust
 pub fn contour_range_energy(
@@ -371,6 +382,16 @@ The implementation may initially delegate to `contour_range()` and
 discard the `Vec`, with a dedicated non-allocating path added later
 if profiling warrants.
 
+Current carrier-free `contour_range` and `contour_range_energy` calls
+return `ContourRange<C, V, ()>` and `ContourRangeEnergy<V, ()>`; the
+default type parameter permits the two-parameter and one-parameter
+annotations shown above. The overlap fields mean not computed. The
+provider-enabled entry points are `contour_range_with_exact`,
+`contour_range_with_rounded`, `contour_range_energy_with_exact` and
+`contour_range_energy_with_rounded`. Each takes `(start, end, &provider)`;
+its overlap fields have the provider's `Carrier` type. The energy-only
+variants delegate to the corresponding full call.
+
 ### DC-037-6 (unchanged): Option B — Return `None` for invalid endpoints
 
 Unchanged from the original ADR. Stale endpoints are a timing
@@ -378,6 +399,14 @@ issue; returning `None` lets callers retry after re-reading the
 plateau map.
 
 ---
+
+### DC-037-7 — Distinct overlap carrier
+
+`energy` and `exact_energy` retain their ledger meanings and eligibility; the latter requires pro-ration. `plateau_energy` and `cross_plateau_energy` use a distinct carrier. Embed ledger values before summation: $\text{cross}=\iota(\text{energy})-\sum_j\iota(E(P_j))$. The overlapping sum is never formed in the ledger before widening. The base and full result forms both carry the distinction, including energy-only queries.
+
+For an unsigned width $w$, a sufficient signed carrier width is $w+\lceil\log_2(N+1)\rceil+1$. Signed ledgers need an absolute-mass bound. `i128` is a candidate through `u64` at admitted depths; `u128` requires a sufficient user carrier. The overlap-carrier provider is user-owned and keyed to the value type, so users of built-in wide integers can supply their own carrier without implementing a foreign trait on a primitive. Built-in conveniences do not own that choice.
+
+An undefined rounded result is NaN or unavailable, not invalid stored state. C11/C12 replay the result forms in the ledger and selected overlap carrier respectively; exact overlap arithmetic does not silently saturate. Carrier selection is query-local and does not change graph-wide ledger accounting.
 
 ## Types
 
@@ -434,24 +463,24 @@ pub struct BasisElement<C: Coordinate, V: Accumulator> {
 }
 ```
 
-### `ContourRange<C, V>` — Full decomposition (Surface 1, Print)
+### `ContourRange<C, V, E = ()>` — Full decomposition (Surface 1, Print)
 
 ```rust
 /// A contour-range decomposition of the G-Tree over a lattice-aligned
 /// half-open interval (§CR.2–§CR.6).
 ///
 /// Contains the basis set (§CR.2) and pre-computed energy fields
-/// (§CR.6, §CR.13).  Obtain one by calling
-/// [`GvGraph::contour_range()`](crate::GvGraph::contour_range).
+/// (§CR.6, §CR.13). A provider-enabled contour call supplies numeric overlap values;
+/// a carrier-free call leaves them as `()`.
 ///
-/// Not `Copy` — contains a `Vec`.  Derives `Clone`.
-#[derive(Debug, Clone, PartialEq)]
+/// Not `Copy` — contains a `Vec`. `Clone` depends on the fields.
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct ContourRange<C: Coordinate, V: Accumulator> {
+pub struct ContourRange<C: Coordinate, V: Accumulator, E = ()> {
     /// Range start (inclusive).  Lies on the endpoint lattice.
     pub start: C,
     /// Range end (exclusive).  Lies on the endpoint lattice.
-    pub end: C,
+    pub end: Endpoint<C>,
 
     // ── Basis set (§CR.2) ───────────────────────────────────────
 
@@ -480,46 +509,41 @@ pub struct ContourRange<C: Coordinate, V: Accumulator> {
     /// both non-negative under P1 but with indeterminate net sign.
     pub exact_energy: V,
 
-    /// Sum of individual plateau energies within the range (§CR.10.4).
-    pub plateau_energy: V,
+    /// Checked sum of embedded plateau energies, or `()` without a provider.
+    pub plateau_energy: E,
 
-    /// Cross-plateau energy (§CR.10.4): `energy - plateau_energy`.
+    /// Cross-plateau energy (§CR.10.4): `embed(energy) - plateau_energy`.
     ///
     /// Sign is **indeterminate** under P1 (§CR.10.4).  Positive
     /// when ancestor `.own` energy gained by consolidation exceeds
     /// resolved thatching; negative when resolved thatching
     /// dominates; zero when the two cancel or no interior effects
     /// exist.
-    pub cross_plateau_energy: V,
+    pub cross_plateau_energy: E,
 
     /// Number of constituent plateaus.
     pub plateau_count: usize,
 }
 ```
 
-### `ContourRangeEnergy<V>` — Energy-only result (Surface 1, Print)
+### `ContourRangeEnergy<V, E = ()>` — Energy-only result (Surface 1, Print)
 
 ```rust
 /// Energy-only result of a contour range query (§CR.6, §CR.13).
 ///
-/// Lightweight `Copy` alternative to [`ContourRange`] that carries
-/// only the scalar energy fields, not the basis set.
-// NOTE: `Eq` is derived here (unlike `ContourRange`, which derives
-// only `PartialEq`) because this struct contains no `Vec`.  For
-// float accumulators (`f32`, `f64`), Rust's orphan rules prevent
-// `Eq` from being generated — the derive silently becomes a no-op
-// when `V: !Eq`.  The asymmetry is intentional.
+/// Carries the energy fields without the basis set. `Copy`, equality
+/// and serde availability follow the capabilities of its fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct ContourRangeEnergy<V: Accumulator> {
+pub struct ContourRangeEnergy<V: Accumulator, E = ()> {
     /// Contour range energy (§CR.6): `Σ basis[i].sum`.
     pub energy: V,
     /// Exact energy (§CR.13): `range_sum(start..end)`.
     pub exact_energy: V,
     /// Sum of individual plateau energies.
-    pub plateau_energy: V,
-    /// Cross-plateau energy (§CR.10.4): `energy - plateau_energy`.
-    pub cross_plateau_energy: V,
+    pub plateau_energy: E,
+    /// Cross-plateau energy (§CR.10.4) in the selected carrier.
+    pub cross_plateau_energy: E,
     /// Number of constituent plateaus.
     pub plateau_count: usize,
 }
@@ -664,7 +688,7 @@ Updated to match the revised spec invariants (§CR.7):
 | **CR-I8 (Boundary Thatch)** | `basis.iter().filter(\|b\| b.is_boundary_thatch).count() ≤ 2`                       |
 | **Energy (§CR.6)**          | `energy == basis.iter().map(\|b\| b.sum).sum()`                                     |
 | **Energy gap (§CR.13.6)**   | `energy == exact_energy + B - A` (structural identity; both $B, A \geq 0$ under P1) |
-| **Cross-plateau**           | `cross_plateau_energy == energy - plateau_energy`                                   |
+| **Cross-plateau**           | With an exact provider, `cross_plateau_energy` is checked carrier subtraction of `embed(energy) - plateau_energy`; no universal nonnegative sign follows. Rounded arithmetic does not promise native additive equality. |
 | **CR-I7 (Consistency)**     | Single-plateau case: basis matches plateau's basis                                  |
 
 Removed: the _old_ CR-I6 (decomposition identity with the three-set
@@ -701,8 +725,9 @@ changed.
 | ★ `energy_equals_basis_sum`        | `energy == basis.iter().map(\|b\| b.sum).sum()` — trivially true by construction but verifies the assembly.                            |
 | `invalid_endpoint_returns_none`    | Non-lattice endpoints produce `None`.                                                                                                  |
 | `stale_endpoint_returns_none`      | Mutation invalidates previous endpoints → `None`.                                                                                      |
-| `cross_plateau_energy_consistency` | `cross_plateau_energy == energy - plateau_energy` (§CR.10.4); sign is indeterminate.                                                   |
-| `energy_only_matches_full`         | `contour_range_energy()` scalars match `contour_range()` scalars.                                                                      |
+| `cross_plateau_energy_can_be_negative` | A provider-enabled public query yields a negative signed carrier result under resolved thatching.                              |
+| `overlap_energy_widens_before_summing` | Embedded plateau energies can sum beyond the ledger maximum while ledger contour energy remains representable.                  |
+| `energy_only_matches_full`         | Carrier-free energy-only and full results agree; provider-enabled energy-only and full results agree in each field.                  |
 | `determinism`                      | Two calls on unmutated graph produce identical results.                                                                                |
 | `empty_range_rejected`             | `start >= end` returns `None`.                                                                                                         |
 | ★ `select_plateaus_basic`          | Arbitrary coordinates snap outward to lattice endpoints. Returned endpoints are valid for `contour_range()`.                           |

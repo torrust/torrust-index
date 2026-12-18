@@ -8,6 +8,7 @@
 //! See ADR-M-009 (trait decomposition) and §API M-5.5.
 
 use crate::graph::GvGraph;
+use crate::graph_owner::{GraphOwner, OwnerMutationError};
 use crate::traits::{Accumulator, Coordinate, Inspectable};
 
 // ── SpatialRead impl ─────────────────────────────────────────────────
@@ -29,19 +30,24 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> crate::traits::S
 
 // ── SpatialWrite impl ────────────────────────────────────────────────
 
-impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> crate::traits::SpatialWrite for GvGraph<C, V, N> {
-    fn observe<O: crate::traits::Observation<V>>(&mut self, coord: C, delta: O) {
-        self.observe(coord, delta);
+impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> crate::traits::SpatialWrite for GraphOwner<C, V, N> {
+    type Coord = C;
+    type Accum = V;
+
+    fn observe<O: crate::traits::Observation<V>>(&mut self, coord: C, delta: O) -> Result<(), OwnerMutationError> {
+        self.observe(coord, delta)
     }
 }
 
 // ── TemporalDecay impl ──────────────────────────────────────────────
 
 impl<C: Coordinate, V: Accumulator + crate::traits::Attenuatable + Inspectable, const N: u32> crate::traits::TemporalDecay
-    for GvGraph<C, V, N>
+    for GraphOwner<C, V, N>
 {
-    fn decay(&mut self, root: crate::handle::GNodeId, attenuation: f64, q: f64) {
-        self.decay(root, attenuation, q);
+    type Accum = V;
+
+    fn decay(&mut self, root: crate::handle::GNodeId, attenuation: f64, q: f64) -> Result<(), OwnerMutationError> {
+        self.decay(root, attenuation, q)
     }
 }
 

@@ -74,13 +74,12 @@
 //!
 //! | Test | Focus |
 //! |------|-------|
-//! | [`diag_eviction_noop_when_none_eligible`] | no evictions when no nodes are deep enough |
+//! | [`diag_maintenance_noop_without_target`] | no removals when the ready graph has no target |
 
-use torrust_mudlark::Config;
+use torrust_mudlark::PolicyLimit;
 use torrust_mudlark::invariants::assert_invariants;
 use torrust_mudlark::testing::{
-    Plan, budget_config_unbounded, default_config, plan_budget_burst, plan_growth_pressure_relax, run_diagnostic,
-    run_diagnostic_budgeted, small_buffer_config,
+    Plan, budget_config, plan_budget_burst, plan_growth_pressure_relax, run_diagnostic_budgeted, small_buffer_config,
 };
 
 mod support;
@@ -92,14 +91,19 @@ use support::init_tracing;
 fn diag_semi_internal_routing_via_budget() {
     let _t = init_tracing();
     let plan = Plan::new().spread(256, 6, 50);
-    let _g = run_diagnostic_budgeted::<u64, u64, 8>(small_buffer_config(15), &plan, 15, "semi_internal_routing_via_budget");
+    let _g = run_diagnostic_budgeted::<u64, u64, 8>(
+        support::checked_config(5, 3, Some(15)),
+        &plan,
+        15,
+        "semi_internal_routing_via_budget",
+    );
 }
 
 #[test]
 fn diag_semi_internal_routing_then_observe() {
     let _t = init_tracing();
     let plan = Plan::new().spread(256, 6, 50).observe(200, 5);
-    let g = run_diagnostic::<u64, u64, 8>(small_buffer_config(15), &plan, "semi_internal_routing_then_observe");
+    let g = run_diagnostic_budgeted::<u64, u64, 8>(small_buffer_config(15), &plan, 15, "semi_internal_routing_then_observe");
     let total: u64 = plan.observations.iter().map(|&(_, d)| d).sum();
     assert_eq!(g.total_sum(), total, "energy must be conserved through semi-internal routing");
 }
@@ -108,7 +112,7 @@ fn diag_semi_internal_routing_then_observe() {
 fn diag_semi_internal_surviving_child() {
     let _t = init_tracing();
     let plan = Plan::new().spread(256, 6, 30);
-    let _g = run_diagnostic::<u64, u64, 8>(small_buffer_config(15), &plan, "semi_internal_surviving_child");
+    let _g = run_diagnostic_budgeted::<u64, u64, 8>(small_buffer_config(15), &plan, 15, "semi_internal_surviving_child");
 }
 
 // ── Budget eviction ─────────────────────────────────────────────
@@ -117,21 +121,26 @@ fn diag_semi_internal_surviving_child() {
 fn diag_budget_burst_eviction() {
     let _t = init_tracing();
     let plan = plan_budget_burst(256, 20, 10);
-    let _g = run_diagnostic_budgeted::<u64, u64, 8>(budget_config_unbounded(100), &plan, 100, "budget_burst");
+    let _g = run_diagnostic_budgeted::<u64, u64, 8>(support::checked_config(5, 3, Some(100)), &plan, 100, "budget_burst");
 }
 
 #[test]
 fn diag_clean_accounting_after_budget_eviction() {
     let _t = init_tracing();
     let plan = Plan::new().spread(256, 6, 50);
-    let _g = run_diagnostic_budgeted::<u64, u64, 8>(small_buffer_config(15), &plan, 15, "clean_accounting");
+    let _g = run_diagnostic_budgeted::<u64, u64, 8>(support::checked_config(5, 3, Some(15)), &plan, 15, "clean_accounting");
 }
 
 #[test]
 fn diag_single_coord_tight_budget() {
     let _t = init_tracing();
     let plan = Plan::new().hotspot(0, 6, 100);
-    let _g = run_diagnostic_budgeted::<u64, u64, 8>(small_buffer_config(10), &plan, 10, "single_coord_tight_budget");
+    let _g = run_diagnostic_budgeted::<u64, u64, 8>(
+        support::checked_config(5, 3, Some(10)),
+        &plan,
+        10,
+        "single_coord_tight_budget",
+    );
 }
 
 // ── Energy conservation ─────────────────────────────────────────
@@ -140,7 +149,7 @@ fn diag_single_coord_tight_budget() {
 fn diag_energy_conserved_after_budget_evictions() {
     let _t = init_tracing();
     let plan = Plan::new().sweep(256, 100);
-    let g = run_diagnostic::<u64, u64, 8>(budget_config_unbounded(100), &plan, "energy_conserved");
+    let g = run_diagnostic_budgeted::<u64, u64, 8>(budget_config(100), &plan, 100, "energy_conserved");
     let total: u64 = plan.observations.iter().map(|&(_, d)| d).sum();
     assert_eq!(g.total_sum(), total, "G-root sum must be preserved (energy conservation)");
 }
@@ -151,7 +160,7 @@ fn diag_energy_conserved_after_budget_evictions() {
 fn diag_growth_pressure_relax_cycle() {
     let _t = init_tracing();
     let plan = plan_growth_pressure_relax(256, 100);
-    let _g = run_diagnostic_budgeted::<u64, u64, 8>(small_buffer_config(15), &plan, 15, "growth_pressure_relax");
+    let _g = run_diagnostic_budgeted::<u64, u64, 8>(support::checked_config(5, 3, Some(15)), &plan, 15, "growth_pressure_relax");
 }
 
 // ── Adversarial patterns ────────────────────────────────────────
@@ -160,7 +169,7 @@ fn diag_growth_pressure_relax_cycle() {
 fn diag_adversarial_zigzag_under_pressure() {
     let _t = init_tracing();
     let plan = Plan::new().adversarial_zigzag(0, 255, 5, 3, 200);
-    let _g = run_diagnostic_budgeted::<u64, u64, 8>(budget_config_unbounded(100), &plan, 100, "adversarial_zigzag");
+    let _g = run_diagnostic_budgeted::<u64, u64, 8>(support::checked_config(5, 3, Some(100)), &plan, 100, "adversarial_zigzag");
 }
 
 // ── Hotspot eviction ────────────────────────────────────────────
@@ -169,7 +178,7 @@ fn diag_adversarial_zigzag_under_pressure() {
 fn diag_hotspot_eviction_preserves_energy() {
     let _t = init_tracing();
     let plan = Plan::new().hotspot(42, 10, 200);
-    let g = run_diagnostic_budgeted::<u64, u64, 8>(budget_config_unbounded(100), &plan, 100, "hotspot_eviction");
+    let g = run_diagnostic_budgeted::<u64, u64, 8>(support::checked_config(5, 3, Some(100)), &plan, 100, "hotspot_eviction");
     let total: u64 = plan.observations.iter().map(|&(_, d)| d).sum();
     assert_eq!(g.total_sum(), total, "energy must be conserved after hotspot eviction");
 }
@@ -180,12 +189,18 @@ fn diag_hotspot_eviction_preserves_energy() {
 fn diag_eviction_idempotent() {
     let _t = init_tracing();
     let plan = Plan::new().spread(256, 6, 30);
-    let mut g = run_diagnostic::<u64, u64, 8>(default_config(), &plan, "eviction_idempotent_build");
+    let mut g = support::checked_owner::<u64, u64, 8>(5, 3, None);
+    for &(coord, delta) in &plan.observations {
+        g.observe(coord, delta).expect("observation succeeds");
+    }
 
-    let first = g.check_evictions();
-    assert_invariants(&g);
-    let second = g.check_evictions();
-    assert_invariants(&g);
+    let first = g
+        .set_policy_limit(Some(PolicyLimit::new(3).expect("positive target")))
+        .expect("contraction succeeds")
+        .removed;
+    assert_invariants(support::ready(&g));
+    let second = g.maintain().expect("maintenance succeeds");
+    assert_invariants(support::ready(&g));
     assert!(
         second <= first,
         "second eviction pass should evict <= first (got {second} > {first})"
@@ -197,14 +212,6 @@ fn diag_eviction_idempotent() {
 #[test]
 fn diag_contraction_converges() {
     let _t = init_tracing();
-    let cfg = Config {
-        split_threshold: 5,
-        depth_create: 3,
-        depth_evict: 4,
-        budget: None,
-        alpha_relax: 0.75,
-        bounded_eviction: true,
-    };
     let plan = Plan::new()
         .observe(0u64, 6u64)
         .observe(128, 6)
@@ -215,16 +222,21 @@ fn diag_contraction_converges() {
         .observe(160, 6)
         .observe(224, 6);
 
-    let mut g = run_diagnostic::<u64, u64, 8>(cfg, &plan, "contraction_build");
-    let count_before = g.node_count();
+    let mut g = support::checked_owner::<u64, u64, 8>(5, 3, None);
+    for &(coord, delta) in &plan.observations {
+        g.observe(coord, delta).expect("observation succeeds");
+    }
+    let count_before = support::ready(&g).node_count();
     assert!(count_before > 3);
 
     // Multiple rounds should converge (monotonically non-increasing).
+    g.set_policy_limit(Some(PolicyLimit::new(3).expect("positive target")))
+        .expect("contraction succeeds");
     let mut prev = count_before;
     for _ in 0..5 {
-        g.check_evictions();
-        assert_invariants(&g);
-        let now = g.node_count();
+        g.maintain().expect("maintenance succeeds");
+        assert_invariants(support::ready(&g));
+        let now = support::ready(&g).node_count();
         assert!(now <= prev, "eviction should not increase node count ({now} > {prev})");
         prev = now;
     }
@@ -233,11 +245,14 @@ fn diag_contraction_converges() {
 // ── Eviction noop ───────────────────────────────────────────────
 
 #[test]
-fn diag_eviction_noop_when_none_eligible() {
+fn diag_maintenance_noop_without_target() {
     let _t = init_tracing();
     let plan = Plan::new().observe(100u64, 10u64);
-    let mut g = run_diagnostic::<u64, u64, 32>(default_config(), &plan, "eviction_noop");
-    let evicted = g.check_evictions();
-    assert_eq!(evicted, 0, "no entries should be deep enough to evict");
-    assert_invariants(&g);
+    let mut g = support::checked_owner::<u64, u64, 32>(5, 3, None);
+    for &(coord, delta) in &plan.observations {
+        g.observe(coord, delta).expect("observation succeeds");
+    }
+    let evicted = g.maintain().expect("maintenance succeeds");
+    assert_eq!(evicted, 0, "an unlimited ready graph has no target to maintain");
+    assert_invariants(support::ready(&g));
 }

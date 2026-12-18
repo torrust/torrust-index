@@ -1,7 +1,11 @@
 # ADR-M-038: Decay Factor Table Depth Bound
 
 **Status:** Implemented  
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected 2.0 amendment below is implemented; earlier mechanism descriptions are historical.
+
 **Date:** 2026-03-20  
+**Updated:** 2026-12-06
+
 **Phase:** 4 (Output)  
 **Relates to:** [ADR-M-024](024-decay-semantics.md) (decay semantics),
 [ADR-M-017](017-dynamic-depth-control.md) (dynamic depth control)  
@@ -225,3 +229,7 @@ both `a` and `b` are `∞` (producing NaN). Debug-only issue. The
 fix: add `a == b ||` before the floating-point comparison so that
 `∞ == ∞` short-circuits before the subtraction. Applied alongside
 the primary fix.
+
+## Selected 2.0 amendment
+
+Decay factor-depth and infinity semantics remain. Configuration examples use checked hard limits rather than an eviction-depth gate; rejected sizing alternatives remain rejected.

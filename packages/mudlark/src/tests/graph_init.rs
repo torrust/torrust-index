@@ -47,8 +47,8 @@
 //!
 //! | Test | Focus |
 //! |------|-------|
-//! | [`config_accessor_returns_supplied_config`] | config fields survive construction |
-//! | [`budget_accessor_mirrors_config`] | `budget()` reflects config (unbounded and bounded) |
+//! | [`checked_configuration_survives_construction`] | checked threshold and creation depth survive construction |
+//! | [`committed_ceiling_survives_construction`] | committed ceiling reflects checked inputs |
 //!
 //! ## Invariants
 //!
@@ -65,56 +65,73 @@
 
 use std::sync::atomic::Ordering;
 
+use crate::config::{AddressableCapacity, CheckedConfig, CreationDepth, NodeBudget, SplitThreshold};
 use crate::graph::GvGraph;
 use crate::handle::GNodeId;
 use crate::invariants::assert_invariants;
-use crate::testing::{budget_config, default_config, f64_default_config};
+use crate::traits::{Accumulator, Coordinate};
+
+fn fresh_graph<C: Coordinate, V: Accumulator, const N: u32>(threshold: V, hard: Option<u64>) -> GvGraph<C, V, N> {
+    let explicit = hard.map(|requested| {
+        NodeBudget::explicit(requested, AddressableCapacity::for_graph::<C, V>())
+            .expect("fixture hard limit is addressable")
+            .budget()
+    });
+    let checked = CheckedConfig::new(
+        SplitThreshold::new(threshold).expect("fixture threshold is positive"),
+        CreationDepth::new(3),
+        explicit,
+        None,
+    )
+    .expect("fixture configuration is valid");
+    GvGraph::new_with_checked_limits(checked)
+}
 use crate::vnode::VKind;
 
 // ── G-root properties ───────────────────────────────────────────
 
 #[test]
 fn g_root_covers_full_domain_n32() {
-    let graph: GvGraph<u64, u64, 32> = GvGraph::new(default_config());
+    let graph: GvGraph<u64, u64, 32> = fresh_graph(5, None);
     let g = graph.gnodes().get(graph.g_root().index());
     assert_eq!(g.lo, 0);
-    assert_eq!(g.hi, 1u64 << 32);
+    assert_eq!(g.end(32), crate::Endpoint::Value(1u64 << 32));
 }
 
 #[test]
 fn g_root_covers_full_domain_n8() {
-    let graph: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
+    let graph: GvGraph<u64, u64, 8> = fresh_graph(5, None);
     let g = graph.gnodes().get(graph.g_root().index());
     assert_eq!(g.lo, 0);
-    assert_eq!(g.hi, 256);
+    assert_eq!(g.end(8), crate::Endpoint::Value(256));
 }
 
 #[test]
 fn g_root_covers_full_domain_n64() {
-    // N == C::BITS: `domain_max` returns `u64::MAX`.
-    let graph: GvGraph<u64, u64, 64> = GvGraph::new(default_config());
+    // Full-width domain ends above the maximum coordinate.
+    let graph: GvGraph<u64, u64, 64> = fresh_graph(5, None);
     let g = graph.gnodes().get(graph.g_root().index());
     assert_eq!(g.lo, 0);
-    assert_eq!(g.hi, u64::MAX);
+    assert_eq!(g.end(64), crate::Endpoint::AboveMax);
 }
 
 #[test]
 fn g_root_is_first_arena_slot() {
-    let graph: GvGraph<u64, u64, 32> = GvGraph::new(default_config());
+    let graph: GvGraph<u64, u64, 32> = fresh_graph(5, None);
     assert_eq!(graph.g_root(), GNodeId::from_parts(0, 0));
 }
 
 #[test]
 fn g_root_fields_are_zeroed() {
-    let graph: GvGraph<u64, u64, 32> = GvGraph::new(default_config());
+    let graph: GvGraph<u64, u64, 32> = fresh_graph(5, None);
     let g = graph.gnodes().get(graph.g_root().index());
-    assert_eq!(g.sum, 0);
-    assert_eq!(g.own, 0);
+    assert_eq!(g.sum_value(), 0);
+    assert_eq!(g.own_value(), 0);
 }
 
 #[test]
 fn g_root_has_no_children_or_parent() {
-    let graph: GvGraph<u64, u64, 32> = GvGraph::new(default_config());
+    let graph: GvGraph<u64, u64, 32> = fresh_graph(5, None);
     let g = graph.gnodes().get(graph.g_root().index());
     assert!(g.left.is_none());
     assert!(g.right.is_none());
@@ -123,7 +140,7 @@ fn g_root_has_no_children_or_parent() {
 
 #[test]
 fn g_root_entry_links_to_v_root() {
-    let graph: GvGraph<u64, u64, 32> = GvGraph::new(default_config());
+    let graph: GvGraph<u64, u64, 32> = fresh_graph(5, None);
     let g = graph.gnodes().get(graph.g_root().index());
     assert_eq!(g.entry, graph.v_root());
 }
@@ -132,13 +149,13 @@ fn g_root_entry_links_to_v_root() {
 
 #[test]
 fn v_root_is_present() {
-    let graph: GvGraph<u64, u64, 32> = GvGraph::new(default_config());
+    let graph: GvGraph<u64, u64, 32> = fresh_graph(5, None);
     assert!(graph.v_root().is_some());
 }
 
 #[test]
 fn v_root_is_entry_backed_by_g_root() {
-    let graph: GvGraph<u64, u64, 32> = GvGraph::new(default_config());
+    let graph: GvGraph<u64, u64, 32> = fresh_graph(5, None);
     let v = graph.vnodes().get(graph.v_root().unwrap().index());
     match &v.kind {
         VKind::Entry { gnode, .. } => assert_eq!(*gnode, graph.g_root().slot()),
@@ -148,7 +165,7 @@ fn v_root_is_entry_backed_by_g_root() {
 
 #[test]
 fn v_root_is_exposed_and_evictable() {
-    let graph: GvGraph<u64, u64, 32> = GvGraph::new(default_config());
+    let graph: GvGraph<u64, u64, 32> = fresh_graph(5, None);
     let v = graph.vnodes().get(graph.v_root().unwrap().index());
     match &v.kind {
         VKind::Entry {
@@ -165,9 +182,9 @@ fn v_root_is_exposed_and_evictable() {
 
 #[test]
 fn v_root_has_zero_intensity_and_depth() {
-    let graph: GvGraph<u64, u64, 32> = GvGraph::new(default_config());
+    let graph: GvGraph<u64, u64, 32> = fresh_graph(5, None);
     let v = graph.vnodes().get(graph.v_root().unwrap().index());
-    assert_eq!(v.intensity, 0);
+    assert_eq!(v.intensity_value(), 0);
     assert!(v.parent.is_none());
     assert_eq!(v.cached_depth.load(Ordering::Relaxed), 0);
 }
@@ -176,58 +193,57 @@ fn v_root_has_zero_intensity_and_depth() {
 
 #[test]
 fn node_count_is_one() {
-    let graph: GvGraph<u64, u64, 32> = GvGraph::new(default_config());
+    let graph: GvGraph<u64, u64, 32> = fresh_graph(5, None);
     assert_eq!(graph.node_count(), 1);
 }
 
 #[test]
 fn terminal_count_is_one() {
-    let graph: GvGraph<u64, u64, 32> = GvGraph::new(default_config());
+    let graph: GvGraph<u64, u64, 32> = fresh_graph(5, None);
     assert_eq!(graph.terminal_count(), 1);
 }
 
 #[test]
 fn total_sum_is_zero() {
-    let graph: GvGraph<u64, u64, 32> = GvGraph::new(default_config());
+    let graph: GvGraph<u64, u64, 32> = fresh_graph(5, None);
     assert_eq!(graph.total_sum(), 0u64);
 }
 
 #[test]
 fn no_pending_violations() {
-    let graph: GvGraph<u64, u64, 32> = GvGraph::new(default_config());
+    let graph: GvGraph<u64, u64, 32> = fresh_graph(5, None);
     assert!(!graph.has_pending_violations());
 }
 
 // ── Config round-trip ───────────────────────────────────────────
 
 #[test]
-fn config_accessor_returns_supplied_config() {
-    let graph: GvGraph<u64, u64, 32> = GvGraph::new(default_config());
-    assert_eq!(graph.config().split_threshold, 5);
-    assert_eq!(graph.config().depth_create, 3);
-    assert_eq!(graph.config().depth_evict, 6);
+fn checked_configuration_survives_construction() {
+    let graph: GvGraph<u64, u64, 32> = fresh_graph(5, None);
+    assert_eq!(graph.split_threshold, 5);
+    assert_eq!(graph.live_depth_create, 3);
 }
 
 #[test]
-fn budget_accessor_mirrors_config() {
-    let unbounded: GvGraph<u64, u64, 32> = GvGraph::new(default_config());
-    assert_eq!(unbounded.budget(), None);
+fn committed_ceiling_survives_construction() {
+    let unbounded: GvGraph<u64, u64, 32> = fresh_graph(5, None);
+    assert_eq!(unbounded.committed_limits.effective(), None);
 
-    let budgeted: GvGraph<u64, u64, 32> = GvGraph::new(budget_config(500));
-    assert_eq!(budgeted.budget(), Some(500));
+    let budgeted: GvGraph<u64, u64, 32> = fresh_graph(5, Some(500));
+    assert_eq!(budgeted.committed_limits.effective().map(NodeBudget::ceiling), Some(500));
 }
 
 // ── Invariants ──────────────────────────────────────────────────
 
 #[test]
 fn fresh_graph_satisfies_all_invariants() {
-    let graph: GvGraph<u64, u64, 32> = GvGraph::new(default_config());
+    let graph: GvGraph<u64, u64, 32> = fresh_graph(5, None);
     assert_invariants(&graph);
 }
 
 #[test]
 fn fresh_budgeted_graph_satisfies_all_invariants() {
-    let graph: GvGraph<u64, u64, 32> = GvGraph::new(budget_config(500));
+    let graph: GvGraph<u64, u64, 32> = fresh_graph(5, Some(500));
     assert_invariants(&graph);
 }
 
@@ -235,7 +251,7 @@ fn fresh_budgeted_graph_satisfies_all_invariants() {
 
 #[test]
 fn f64_graph_initializes_correctly() {
-    let graph: GvGraph<f64, f64, 32> = GvGraph::new(f64_default_config());
+    let graph: GvGraph<f64, f64, 32> = fresh_graph(5.0, None);
     assert_eq!(graph.node_count(), 1);
     assert_eq!(graph.terminal_count(), 1);
     assert!(graph.total_sum().abs() < f64::EPSILON);

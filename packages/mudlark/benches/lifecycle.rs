@@ -1,20 +1,38 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Torrust project contributors
 
-//! Family 4 — Lifecycle benchmarks: decay and eviction cost.
+//! Family 4 — Lifecycle benchmarks: decay, policy contraction and degraded archive cost.
 //!
-//! Validates O(G) decay and eviction scan claims from ADR-M-035.
+//! Exercises decay and removal-only maintenance on prepared graphs.
 //!
-//! All benchmarks use `iter_batched` because `decay()` and
-//! `check_evictions()` are `&mut self` — each iteration must start
-//! from a fresh graph.
+//! Mutation benchmarks use `iter_batched` because `decay()` and
+//! policy-limit changes mutate the owner — each iteration must start
+//! from a fresh graph. Archive benchmarks borrow retained storage.
 
 use std::time::Duration;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use torrust_mudlark::testing::{Plan, budget_config, default_config, f64_default_config, run};
+use torrust_mudlark::testing::Plan;
+use torrust_mudlark::{CodecLimits, DegradedGraph, GraphOwner, PolicyLimit};
+
+mod support;
 
 const SIZES: [usize; 3] = [100, 1_000, 10_000];
+
+fn assert_contraction<const N: u32>(mut graph: GraphOwner<u64, u64, N>, target: u32, decay_first: bool) -> u32 {
+    if decay_first {
+        let root = graph.ready().expect("ready setup graph").g_root();
+        graph.decay(root, 0.95, 0.5).expect("benchmark decay preflight");
+    }
+    let before = graph.ready_limits().expect("ready setup graph").live_count;
+    let report = graph
+        .set_policy_limit(Some(PolicyLimit::new(target).expect("positive benchmark target")))
+        .expect("benchmark contraction preflight");
+    assert!(report.removed > 0, "contraction must remove a node");
+    assert_eq!(report.removed, before - target);
+    assert_eq!(graph.ready_limits().expect("ready contraction graph").live_count, target);
+    report.removed
+}
 
 // ── bench_lifecycle_decay ───────────────────────────────────────
 //
@@ -30,11 +48,15 @@ fn bench_lifecycle_decay(c: &mut Criterion) {
             b.iter_batched(
                 || {
                     let plan = Plan::<u64, u64>::new().spread(256, 6, size);
-                    run::<u64, u64, 8>(default_config(), &plan)
+                    {
+                        let mut owner = support::owner::<u64, u64, 8>(5, 3, None);
+                        owner.extend_observations(plan.observations).expect("benchmark setup");
+                        owner
+                    }
                 },
                 |mut g| {
-                    let root = g.g_root();
-                    g.decay(root, 0.95, 0.5);
+                    let root = g.ready().expect("benchmark graph ready").g_root();
+                    g.decay(root, 0.95, 0.5).expect("benchmark decay");
                     g
                 },
                 criterion::BatchSize::SmallInput,
@@ -47,21 +69,24 @@ fn bench_lifecycle_decay(c: &mut Criterion) {
 
 // ── bench_lifecycle_eviction ────────────────────────────────────
 //
-// Measure eviction scan cost on a budgeted graph.
+// Measure an actual removal-only contraction, with setup outside timing.
 
 fn bench_lifecycle_eviction(c: &mut Criterion) {
-    let mut group = c.benchmark_group("lifecycle/eviction");
+    let mut group = c.benchmark_group("lifecycle/policy_contraction_to_one");
 
     for &size in &SIZES {
-        group.throughput(Throughput::Elements(size as u64));
+        let plan = Plan::<u64, u64>::new().spread(256, 6, size);
+        let removed = assert_contraction(support::replay::<u64, u64, 8>(5, 3, None, &plan), 1, false);
+        group.throughput(Throughput::Elements(u64::from(removed)));
         group.bench_with_input(BenchmarkId::from_parameter(size), &size, |b, &size| {
             b.iter_batched(
                 || {
                     let plan = Plan::<u64, u64>::new().spread(256, 6, size);
-                    run::<u64, u64, 8>(budget_config(500), &plan)
+                    support::replay::<u64, u64, 8>(5, 3, None, &plan)
                 },
                 |mut g| {
-                    g.check_evictions();
+                    g.set_policy_limit(Some(PolicyLimit::new(1).expect("positive benchmark target")))
+                        .expect("benchmark contraction");
                     g
                 },
                 criterion::BatchSize::SmallInput,
@@ -72,26 +97,52 @@ fn bench_lifecycle_eviction(c: &mut Criterion) {
     group.finish();
 }
 
+// Representative contraction after a wide, unbounded observation replay.
+fn bench_lifecycle_policy_contraction_to_249(c: &mut Criterion) {
+    let plan = Plan::<u64, u64>::new().spread(65_536, 6, 5_000);
+    let removed = assert_contraction(support::replay::<u64, u64, 16>(5, 8, None, &plan), 249, false);
+    let mut group = c.benchmark_group("lifecycle/policy_contraction_to_249");
+    group.throughput(Throughput::Elements(u64::from(removed)));
+    group.bench_function("wide_spread_5000", |b| {
+        b.iter_batched(
+            || {
+                let plan = Plan::<u64, u64>::new().spread(65_536, 6, 5_000);
+                support::replay::<u64, u64, 16>(5, 8, None, &plan)
+            },
+            |mut graph| {
+                graph
+                    .set_policy_limit(Some(PolicyLimit::new(249).expect("positive benchmark target")))
+                    .expect("benchmark contraction");
+                graph
+            },
+            criterion::BatchSize::SmallInput,
+        );
+    });
+    group.finish();
+}
+
 // ── bench_lifecycle_decay_evict ─────────────────────────────────
 //
-// Combined decay + eviction pass — typical real-world maintenance
-// pattern on a budgeted graph.
+// Combined decay and removal-only contraction; both operations are timed.
 
 fn bench_lifecycle_decay_evict(c: &mut Criterion) {
-    let mut group = c.benchmark_group("lifecycle/decay_evict");
+    let mut group = c.benchmark_group("lifecycle/decay_then_contraction_to_one");
 
     for &size in &SIZES {
-        group.throughput(Throughput::Elements(size as u64));
+        let plan = Plan::<u64, u64>::new().spread(256, 6, size);
+        let removed = assert_contraction(support::replay::<u64, u64, 8>(5, 3, None, &plan), 1, true);
+        group.throughput(Throughput::Elements(u64::from(removed)));
         group.bench_with_input(BenchmarkId::from_parameter(size), &size, |b, &size| {
             b.iter_batched(
                 || {
                     let plan = Plan::<u64, u64>::new().spread(256, 6, size);
-                    run::<u64, u64, 8>(budget_config(500), &plan)
+                    support::replay::<u64, u64, 8>(5, 3, None, &plan)
                 },
                 |mut g| {
-                    let root = g.g_root();
-                    g.decay(root, 0.95, 0.5);
-                    g.check_evictions();
+                    let root = g.ready().expect("benchmark graph ready").g_root();
+                    g.decay(root, 0.95, 0.5).expect("benchmark decay");
+                    g.set_policy_limit(Some(PolicyLimit::new(1).expect("positive benchmark target")))
+                        .expect("benchmark contraction");
                     g
                 },
                 criterion::BatchSize::SmallInput,
@@ -120,11 +171,15 @@ fn bench_lifecycle_decay_selective(c: &mut Criterion) {
             b.iter_batched(
                 || {
                     let plan = Plan::<u64, u64>::new().spread(256, 6, 5_000);
-                    run::<u64, u64, 8>(default_config(), &plan)
+                    {
+                        let mut owner = support::owner::<u64, u64, 8>(5, 3, None);
+                        owner.extend_observations(plan.observations).expect("benchmark setup");
+                        owner
+                    }
                 },
                 |mut g| {
-                    let root = g.g_root();
-                    g.decay(root, 0.95, q);
+                    let root = g.ready().expect("benchmark graph ready").g_root();
+                    g.decay(root, 0.95, q).expect("benchmark decay");
                     g
                 },
                 criterion::BatchSize::SmallInput,
@@ -150,11 +205,15 @@ fn bench_lifecycle_decay_f64(c: &mut Criterion) {
             b.iter_batched(
                 || {
                     let plan = Plan::<f64, f64>::new().spread(256, 6.0, size);
-                    run::<f64, f64, 52>(f64_default_config(), &plan)
+                    {
+                        let mut owner = support::owner::<f64, f64, 52>(5.0, 3, None);
+                        owner.extend_observations(plan.observations).expect("benchmark setup");
+                        owner
+                    }
                 },
                 |mut g| {
-                    let root = g.g_root();
-                    g.decay(root, 0.95, 0.5);
+                    let root = g.ready().expect("benchmark graph ready").g_root();
+                    g.decay(root, 0.95, 0.5).expect("benchmark decay");
                     g
                 },
                 criterion::BatchSize::SmallInput,
@@ -180,11 +239,15 @@ fn bench_lifecycle_decay_skewed(c: &mut Criterion) {
             b.iter_batched(
                 || {
                     let plan = Plan::<u64, u64>::new().skewed(256, size);
-                    run::<u64, u64, 8>(default_config(), &plan)
+                    {
+                        let mut owner = support::owner::<u64, u64, 8>(5, 3, None);
+                        owner.extend_observations(plan.observations).expect("benchmark setup");
+                        owner
+                    }
                 },
                 |mut g| {
-                    let root = g.g_root();
-                    g.decay(root, 0.95, 0.5);
+                    let root = g.ready().expect("benchmark graph ready").g_root();
+                    g.decay(root, 0.95, 0.5).expect("benchmark decay");
                     g
                 },
                 criterion::BatchSize::SmallInput,
@@ -197,27 +260,61 @@ fn bench_lifecycle_decay_skewed(c: &mut Criterion) {
 
 // ── lifecycle/eviction_skewed ──────────────────────────────────
 //
-// Eviction scan on an asymmetric budgeted tree.
-// The uneven weight distribution may change which nodes are
-// eligible for eviction.
+// Removal-only contraction on an asymmetric tree.
 
 fn bench_lifecycle_eviction_skewed(c: &mut Criterion) {
-    let mut group = c.benchmark_group("lifecycle/eviction_skewed");
+    let mut group = c.benchmark_group("lifecycle/policy_contraction_skewed_to_one");
 
     for &size in &SIZES {
-        group.throughput(Throughput::Elements(size as u64));
+        let plan = Plan::<u64, u64>::new().skewed(256, size);
+        let removed = assert_contraction(support::replay::<u64, u64, 8>(5, 3, None, &plan), 1, false);
+        group.throughput(Throughput::Elements(u64::from(removed)));
         group.bench_with_input(BenchmarkId::from_parameter(size), &size, |b, &size| {
             b.iter_batched(
                 || {
                     let plan = Plan::<u64, u64>::new().skewed(256, size);
-                    run::<u64, u64, 8>(budget_config(500), &plan)
+                    support::replay::<u64, u64, 8>(5, 3, None, &plan)
                 },
                 |mut g| {
-                    g.check_evictions();
+                    g.set_policy_limit(Some(PolicyLimit::new(1).expect("positive benchmark target")))
+                        .expect("benchmark contraction");
                     g
                 },
                 criterion::BatchSize::SmallInput,
             );
+        });
+    }
+
+    group.finish();
+}
+
+// Archive setup and its round-trip oracle stay outside every timed closure.
+fn bench_degraded_archive(c: &mut Criterion) {
+    let mut group = c.benchmark_group("lifecycle/degraded_archive");
+    let limits = CodecLimits::new(1 << 24, 1 << 20, 3, 1 << 24);
+
+    for size in [100, 1_000] {
+        let plan = Plan::<u64, u64>::new().spread(256, 6, size);
+        let mut owner = support::owner::<u64, u64, 8>(5, 3, Some(500));
+        owner.extend_observations(plan.observations).expect("archive benchmark setup");
+        owner
+            .set_policy_limit(Some(PolicyLimit::new(16).expect("positive benchmark target")))
+            .expect("archive benchmark maintenance");
+        assert_eq!(owner.ready_limits().expect("ready archive graph").target, Some(16));
+        let degraded = owner.degrade();
+        let bytes = degraded.encode_bytes(limits).expect("live archive encoding");
+        let imported = DegradedGraph::<u64, u64, 8>::decode_bytes(&bytes, limits).expect("archive decoding");
+        assert_eq!(imported.encode_bytes(limits).expect("imported archive encoding"), bytes);
+
+        group.throughput(Throughput::Bytes(bytes.len() as u64));
+        group.bench_with_input(BenchmarkId::new("live_encode_hard500_target16", size), &size, |b, _| {
+            b.iter_with_large_drop(|| degraded.encode_bytes(limits).expect("live archive encoding"));
+        });
+        group.bench_with_input(BenchmarkId::new("imported_encode_hard500_target16", size), &size, |b, _| {
+            b.iter_with_large_drop(|| imported.encode_bytes(limits).expect("imported archive encoding"));
+        });
+        group.bench_with_input(BenchmarkId::new("decode_hard500_target16", size), &size, |b, _| {
+            b.iter_with_large_drop(|| DegradedGraph::<u64, u64, 8>::decode_bytes(&bytes, limits).expect("archive decoding"));
         });
     }
 
@@ -230,10 +327,12 @@ criterion_group! {
     targets =
     bench_lifecycle_decay,
     bench_lifecycle_eviction,
+    bench_lifecycle_policy_contraction_to_249,
     bench_lifecycle_decay_evict,
     bench_lifecycle_decay_selective,
     bench_lifecycle_decay_f64,
     bench_lifecycle_decay_skewed,
     bench_lifecycle_eviction_skewed,
+    bench_degraded_archive,
 }
 criterion_main!(benches);

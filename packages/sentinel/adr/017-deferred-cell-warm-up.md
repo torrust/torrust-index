@@ -1,6 +1,6 @@
 # ADR-S-017: Deferred Cell Warm-Up · `rec:sentinel:background-priority-warmup-off-ingest-path`
 
-**Status:** Implemented (synchronous fallback + background thread; "No Slot Reservation" superseded by ADR-S-019) **Date:** 2026-03-11 **Revised:** 2026-03-13 **Spec:** §ALGO S-12.9 (work variance and timing considerations) **Relates to:** [ADR-S-007](007-automatic-noise-injection.md) (automatic noise injection), [ADR-S-015](015-cell-creation-performance.md) (cell creation performance), [ADR-S-002](002-feed-forward-invariant.md) (feed-forward invariant), [ADR-S-005](005-deterministic-order-and-thread-safety.md) (deterministic order)
+**Status:** Implemented (synchronous fallback + background thread; "No Slot Reservation" superseded by ADR-S-019) **Date:** 2026-03-11 **Revised:** 2026-12-18 **Spec:** §ALGO S-12.9 (work variance and timing considerations) **Relates to:** [ADR-S-007](007-automatic-noise-injection.md) (automatic noise injection), [ADR-S-015](015-cell-creation-performance.md) (cell creation performance), [ADR-S-002](002-feed-forward-invariant.md) (feed-forward invariant), [ADR-S-005](005-deterministic-order-and-thread-safety.md) (deterministic order)
 
 ## Context · `sec:sentinel:deferredwarmup-context`
 
@@ -8,7 +8,7 @@ The sentinel's `ingest()` call has **variable latency**. Most calls perform only
 
 ## Decision · `sec:sentinel:deferredwarmup-decision`
 
-**With background warming enabled, noise injection is moved off the `ingest()` hot path.** The same staging lifecycle remains in synchronous mode, but `reconcile_analysis_set()` drains it to completion before `ingest()` returns.
+**With background warming enabled, cell-tracker noise injection is moved off the `ingest()` hot path.** The same staging lifecycle remains in synchronous mode, but `reconcile_analysis_set()` drains it to completion before `ingest()` returns.
 
 New cells transition through a three-state lifecycle:
 
@@ -53,30 +53,32 @@ Depth follows, because volume alone does not decide the cases the constraint is 
 
 When `background_warming` is disabled, warm-up runs synchronously within `reconcile_analysis_set()`. This preserves deterministic single-threaded behaviour for testing.
 
-## Work Variance Bound (§ALGO S-12.9) · `sec:sentinel:deferredwarmup-work-variance-bound`
+## Work Variance Components (§ALGO S-12.9) · `sec:sentinel:deferredwarmup-work-variance-bound`
 
-With warm-up deferred to the background worker, the per-call cost of `ingest()` is bounded by:
+**Amended for 2.0.** The expression below describes routing, tracker scoring, selection and cell allocation components, not a bound on a complete `ingest()` call. Observation also performs splitting, repair, current-terminal maintenance and plateau work whose cost depends on graph state; the report's semi-internal count is read once by a physical G-slot scan that the contour and health snapshots share; and a newly activated coordination context is warmed inline. Background warming removes cell-tracker noise injection from the call, but does not make it free of structure-dependent latency (§ALGO S-12.9).
 
-$$O\!\Big(n(d_{\text{geo}} + h_V) \;+\; |\mathcal{A}^*| \cdot w_{\max} \cdot (k + b)^2 \;+\; |\mathcal{E}|\log|\mathcal{E}| \;+\; |\mathcal{I}|\log|\mathcal{I}| \;+\; |\mathcal{I}| \cdot w_{\max}\min(w_{\max},\, r_{\max})\Big)$$
+With cell-tracker warm-up deferred to the background worker, these components have the bound:
 
-on every call. What deferral takes off the call is the noise injection, and only that: it contributes zero cost here because the background worker runs it. Cell creation is not free — the selection that identifies a new cell and the tracker allocated for it both stay in line, and they are the last three terms.
+$$O\negthinspace\Big(n(d_{\text{geo}} + h_V) \mskip 5mu+\mskip 5mu |\mathcal{A}^*| \cdot w_{\max} \cdot (k + b)^2 \mskip 5mu+\mskip 5mu |\mathcal{E}|\log|\mathcal{E}| \mskip 5mu+\mskip 5mu |\mathcal{I}|\log|\mathcal{I}| \mskip 5mu+\mskip 5mu |\mathcal{I}| \cdot w_{\max}\min(w_{\max},\thinspace r_{\max})\Big)$$
 
-Selection is recomputed from the graph on every call, whatever the batch and whether or not the selection changes: the eligible entries $\mathcal{E}$ within the depth cutoff are ranked by importance for the top-$K$ cut (§ALGO S-8.1), then closed under G-tree ancestry into $\mathcal{I}$ (§ALGO S-8.2), which is the $|\mathcal{E}|\log|\mathcal{E}| + |\mathcal{I}|\log|\mathcal{I}|$ pair — independent of $n$, and the same on a call that changes nothing. The entry and exit bookkeeping over the two sets, the staging pass that refreshes cached volumes, and the promotion of cells the worker finished are all $O(|\mathcal{I}|)$ map operations and are absorbed in the second of those terms. §ALGO S-8.1 permits maintaining the competitive targets incrementally instead; this engine ranks them afresh, and the term is what that costs.
+The expression does not bound the full call. Deferral moves cell-tracker noise injection to the background worker; first-use coordination warm-up remains inline. Cell creation is not free — the selection that identifies a new cell and the tracker allocated for it both stay in line, and they are the last three terms.
 
-Tracker allocation is per entering cell: a $w \times \text{cap}$ basis with the latent vectors and second-moment triangle beside it (§ALGO S-4.1), where $\text{cap} = \min(w, r_{\max})$, so $O(w_{\max}\min(w_{\max},\, r_{\max}))$ apiece. The multiplier above is the worst case rather than the ordinary one: a typical call enters no cell and allocates nothing, and only a call that re-selects the whole set enters $|\mathcal{I}| \leq 1 + K\bar{D}$ of them (§ALGO S-8.2). Allocation happens once per entry into $\mathcal{I}$, against the tens to hundreds of noise rounds the depth-tiered schedule then runs for that one cell (ADR-S-015), which is why moving the rounds off the call was worth doing and leaving the allocation on it is not a defect.
+Selection is recomputed from the graph on calls that reach reconciliation, whatever the batch and whether or not the selection changes: the eligible entries $\mathcal{E}$ within the depth cutoff are ranked by importance for the top-$K$ cut (§ALGO S-8.1), then closed under G-tree ancestry into $\mathcal{I}$ (§ALGO S-8.2), which is the $|\mathcal{E}|\log|\mathcal{E}| + |\mathcal{I}|\log|\mathcal{I}|$ pair — independent of $n$, and the same on a call that changes nothing. The entry and exit bookkeeping over the two sets, the staging pass that refreshes cached volumes, and the promotion of cells the worker finished are all $O(|\mathcal{I}|)$ map operations and are absorbed in the second of those terms. §ALGO S-8.1 permits maintaining the competitive targets incrementally instead; this engine ranks them afresh, and the term is what that costs.
 
-Both added groups are bounded by the selector's parameters rather than by traffic, which is what keeps the call predictable; neither is zero. The call-to-call variance from batch size, analysis set size and rank changes slowly relative to call frequency. The allocation term does not vary smoothly at all: it is zero on most calls and a bounded burst on the calls that change the selection.
+Tracker allocation is per entering cell: a $w \times \text{cap}$ basis with the latent vectors and second-moment triangle beside it (§ALGO S-4.1), where $\text{cap} = \min(w, r_{\max})$, so $O(w_{\max}\min(w_{\max},\thinspace r_{\max}))$ apiece. The multiplier above is the worst case rather than the ordinary one: a typical call enters no cell and allocates nothing, and only a call that re-selects the whole set enters $|\mathcal{I}| \leq 1 + K\bar{D}$ of them (§ALGO S-8.2). Allocation happens once per entry into $\mathcal{I}$, against the tens to hundreds of noise rounds the depth-tiered schedule then runs for that one cell (ADR-S-015), which is why moving the rounds off the call was worth doing and leaving the allocation on it is not a defect.
+
+The selection and allocation components depend on selector parameters and graph state; neither is zero. Batch size, analysis-set size and rank can change between calls, and cell allocation occurs on calls that change the selection.
 
 ## Timing Protection Is Out of Scope (§ALGO S-12.9) · `sec:sentinel:deferredwarmup-timing-protection-out-of-scope`
 
-Deferred warm-up makes `ingest()` operationally predictable — bounded work per call with no structural spikes. It does **not** make `ingest()` constant-time. The remaining variance, though small, is observable to a sufficiently precise adversary. Adaptive timing pads and equalization are explicitly out of scope.
+Background warming removes inline cell-tracker noise rounds, but `ingest()` retains structure-dependent work and first-use coordination warm-up. It provides no complete per-call work bound or constant-time guarantee. Its latency variation may be observable to a sufficiently precise adversary. Adaptive timing pads and equalization are explicitly out of scope.
 
 ## Consequences · `sec:sentinel:deferredwarmup-consequences`
 
-- With `background_warming` enabled, `ingest()` has bounded, predictable work per call: noise injection never stalls the hot path, and what cell creation leaves on it — one selection pass, and one tracker allocation per entering cell — is bounded by the selector's parameters rather than by the warm-up schedule. The flag defaults to disabled, and there the bound does not hold — reconciliation drains the staging area in line, warming every newly staged cell to completion before `ingest()` returns, which is the stall this record's context describes. That is the price of the fallback rather than a defect in it: synchronous warm-up buys single-threaded determinism with exactly the latency the background path moves off the call.
+- With `background_warming` enabled, cell-tracker noise rounds leave the `ingest()` path. Selection, tracker creation and staging remain inline, as does first-use coordination warm-up; graph maintenance and the health snapshot also depend on stored state. The flag defaults to disabled, and there the component bound excludes inline cell warm-up — reconciliation drains the staging area in line, warming every newly staged cell to completion before `ingest()` returns, which is the stall this record's context describes. That is the price of the fallback rather than a defect in it: synchronous warm-up buys single-threaded determinism with exactly the latency the background path moves off the call.
 
 - A background thread (or synchronous fallback) is required for warming. The interaction surface is minimal: a staging map with atomic promotion at the top of each `ingest()` call that carries observations. A batch that is empty — on arrival, or left so by the domain decision — returns the empty report of §ALGO S-9.1 before promotion is reached, so a call with nothing to ingest promotes nothing and the pipeline's own progress is unaffected: warm-up advances independently of observation cadence, and only the transition to online waits for the next call that carries observations. Promotion is gated on ingestion rather than on the clock because a newly online cell must take part in the same call's routing, which an empty call has nothing to offer it.
 
 - ADR-S-007 (automatic noise injection) remains correct — injection is still automatic and internal — but the trigger changes from "inject synchronously at creation" to "enqueue for background injection at creation."
 
-- ADR-S-015 (cell creation performance) is complementary. The depth-tiered noise schedule determines how long background warming takes per cell; the hot-path stall concern is resolved by this ADR.
+- ADR-S-015 (cell creation performance) is complementary. The depth-tiered noise schedule determines how long background warming takes per cell; cell-tracker noise rounds move off the ingest path under background warming; other structure-dependent work remains.

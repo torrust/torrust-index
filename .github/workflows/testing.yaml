@@ -119,7 +119,9 @@ jobs:
         name: Lint Documentation
         env:
           RUSTDOCFLAGS: "-D warnings"
-        run: cargo doc --no-deps --bins --examples --workspace --all-features
+        run: |
+          cargo doc --locked --no-deps --bins --examples --workspace --all-features
+          cargo doc --locked --no-deps -p torrust-mudlark -p torrust-sentinel --all-features
 
       - id: clean
         name: Clean Build Directory
@@ -161,6 +163,13 @@ jobs:
       - id: test-docs
         name: Run Documentation Tests
         run: cargo test --doc
+
+      - id: test-docs-packages
+        name: Run Package Documentation Tests
+        run: |
+          cargo test --locked --doc -p torrust-mudlark --all-features
+          cargo test --locked --doc -p torrust-mudlark --no-default-features
+          cargo test --locked --doc -p torrust-sentinel --all-features
 
       - id: test
         name: Run Unit Tests

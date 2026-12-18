@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Torrust project contributors
 
 //! Unit tests for **G-tree spatial routing**, **sum propagation**, and
-//! **depth computation** (§IDEA M-5.2, §IDEA M-8 Step 4).
+//! **depth-derived boundaries** (§IDEA M-5.2, §IDEA M-8 Step 4).
 //!
 //! The routing tests (`route_to_receiver`) exercise the binary descent
 //! that maps an observation coordinate to the correct receiver node —
@@ -15,9 +15,8 @@
 //! `recompute_g_sums_subtree` functions that rebuild sums from `own`
 //! values — including repair of arbitrarily stale sums.
 //!
-//! The depth tests confirm that `gnode_depth_from_interval` returns
-//! the correct tree level for both `u64` and `f64` interval widths,
-//! including sub-unit f64 widths that exercise the signed-cast path.
+//! The boundary tests use stored geometric depth for integer and float
+//! cells, including float finality at the configured unit resolution.
 //!
 //! # Test index
 //!
@@ -42,6 +41,7 @@
 //!
 //! | Test | Focus |
 //! |------|-------|
+//! | [`checked_g_recompute_counts_only_production_adds`] | Required G folds count float stages once; independent checks count none |
 //! | [`recompute_single_node`] | leaf: `sum = own` |
 //! | [`recompute_from_root`] | recompute starting at root itself (no parent walk) |
 //! | [`recompute_with_two_children`] | `root.sum = own + left.sum + right.sum` |
@@ -56,30 +56,30 @@
 //! | [`subtree_recompute_three_levels`] | three-level pre-order traversal produces correct sums |
 //! | [`subtree_recompute_dirty_sums`] | repairs arbitrarily wrong sums (simulates post-decay) |
 //!
-//! ## `gnode_depth_from_interval` — u64
+//! ## Stored depth
 //!
 //! | Test | Focus |
 //! |------|-------|
-//! | [`depth_root_n8`] | full-domain width → depth 0 |
-//! | [`depth_half_n8`] | half-domain width → depth 1 |
-//! | [`depth_quarter_n8`] | quarter-domain width → depth 2 |
-//! | [`depth_leaf_n8`] | unit width → depth *N* |
-//! | [`depth_n32_root`] | N=32 root sanity check |
-//!
-//! ## `gnode_depth_from_interval` — f64
-//!
-//! | Test | Focus |
-//! |------|-------|
-//! | [`depth_f64_root_n4`] | f64 full domain → depth 0 |
-//! | [`depth_f64_half_n4`] | f64 half domain → depth 1 |
-//! | [`depth_f64_quarter_n4`] | f64 quarter domain → depth 2 |
-//! | [`depth_f64_sub_unit_n4`] | sub-unit widths via signed-cast path (depth > *N*) |
+//! | [`stored_depth_derives_integer_bounds`] | exact integer ends and midpoint |
+//! | [`stored_depth_derives_float_bounds`] | exact float ends and finality |
 
 use crate::arena::Arena;
 use crate::gnode::GNode;
-use crate::gtree::{gnode_depth_from_interval, recompute_g_sums, recompute_g_sums_subtree, route_to_receiver};
+use crate::gtree::{recompute_g_sums, recompute_g_sums_subtree, route_to_receiver};
 use crate::handle::GSlotPointer;
 use crate::traits::{Accumulator, Coordinate};
+
+#[test]
+fn checked_g_recompute_counts_only_production_adds() {
+    let mut arena: Arena<GNode<u64, f64>> = Arena::new();
+    let root = GSlotPointer::from_index(arena.alloc(GNode::default()).0);
+    arena.get_mut(root.index()).set_own_value(2.0);
+    let count = crate::rounding_count::Scope::begin();
+    recompute_g_sums(&mut arena, root).unwrap();
+    assert_eq!(arena.get(root.index()).sum_value(), 2.0);
+    let _ = crate::traits::consistency::Tracked::<f64>::zero().checked_add(crate::traits::consistency::Tracked::zero());
+    assert_eq!(count.finish(), Some(2));
+}
 
 // ── Helpers ─────────────────────────────────────────────────
 
@@ -89,15 +89,15 @@ fn propagate_g_sums<C: Coordinate, V: Accumulator>(gnodes: &mut Arena<GNode<C, V
     let mut current = Some(start);
     while let Some(id) = current {
         let g = gnodes.get_mut(id.index());
-        g.sum = V::add(g.sum, delta);
+        g.set_sum_center_for_test(V::add(g.sum_value(), delta));
         current = g.parent;
     }
 }
 
-fn make_terminal(arena: &mut Arena<GNode<u64, u64>>, lo: u64, hi: u64) -> GSlotPointer {
+fn make_terminal(arena: &mut Arena<GNode<u64, u64>>, lo: u64, depth: u32) -> GSlotPointer {
     let g = GNode {
         lo,
-        hi,
+        depth,
         ..GNode::default()
     };
     GSlotPointer::from_index(arena.alloc(g).0)
@@ -125,53 +125,53 @@ fn wire_children(
 #[test]
 fn route_single_node() {
     let mut arena = Arena::new();
-    let root = make_terminal(&mut arena, 0, 8);
+    let root = make_terminal(&mut arena, 0, 0);
     // Any coordinate routes to the root.
-    assert_eq!(route_to_receiver(&arena, root, 0), root);
-    assert_eq!(route_to_receiver(&arena, root, 5), root);
-    assert_eq!(route_to_receiver(&arena, root, 7), root);
+    assert_eq!(route_to_receiver(&arena, root, 0, 3), root);
+    assert_eq!(route_to_receiver(&arena, root, 5, 3), root);
+    assert_eq!(route_to_receiver(&arena, root, 7, 3), root);
 }
 
 #[test]
 fn route_with_children() {
     let mut arena = Arena::new();
-    let root = make_terminal(&mut arena, 0, 8);
-    let left = make_terminal(&mut arena, 0, 4);
-    let right = make_terminal(&mut arena, 4, 8);
+    let root = make_terminal(&mut arena, 0, 0);
+    let left = make_terminal(&mut arena, 0, 1);
+    let right = make_terminal(&mut arena, 4, 1);
     wire_children(&mut arena, root, Some(left), Some(right));
 
-    assert_eq!(route_to_receiver(&arena, root, 0), left);
-    assert_eq!(route_to_receiver(&arena, root, 3), left);
-    assert_eq!(route_to_receiver(&arena, root, 4), right);
-    assert_eq!(route_to_receiver(&arena, root, 7), right);
+    assert_eq!(route_to_receiver(&arena, root, 0, 3), left);
+    assert_eq!(route_to_receiver(&arena, root, 3, 3), left);
+    assert_eq!(route_to_receiver(&arena, root, 4, 3), right);
+    assert_eq!(route_to_receiver(&arena, root, 7, 3), right);
 }
 
 #[test]
 fn route_semi_internal() {
     let mut arena = Arena::new();
-    let root = make_terminal(&mut arena, 0, 8);
-    let left = make_terminal(&mut arena, 0, 4);
+    let root = make_terminal(&mut arena, 0, 0);
+    let left = make_terminal(&mut arena, 0, 1);
     wire_children(&mut arena, root, Some(left), None);
 
     // Left half routes to child.
-    assert_eq!(route_to_receiver(&arena, root, 2), left);
+    assert_eq!(route_to_receiver(&arena, root, 2, 3), left);
     // Right half falls through to root.
-    assert_eq!(route_to_receiver(&arena, root, 6), root);
+    assert_eq!(route_to_receiver(&arena, root, 6, 3), root);
 }
 
 #[test]
 fn route_semi_internal_right_only() {
     let mut arena = Arena::new();
-    let root = make_terminal(&mut arena, 0, 8);
-    let right = make_terminal(&mut arena, 4, 8);
+    let root = make_terminal(&mut arena, 0, 0);
+    let right = make_terminal(&mut arena, 4, 1);
     wire_children(&mut arena, root, None, Some(right));
 
     // Right half routes to child.
-    assert_eq!(route_to_receiver(&arena, root, 4), right);
-    assert_eq!(route_to_receiver(&arena, root, 7), right);
+    assert_eq!(route_to_receiver(&arena, root, 4, 3), right);
+    assert_eq!(route_to_receiver(&arena, root, 7, 3), right);
     // Left half falls through to root.
-    assert_eq!(route_to_receiver(&arena, root, 0), root);
-    assert_eq!(route_to_receiver(&arena, root, 3), root);
+    assert_eq!(route_to_receiver(&arena, root, 0, 3), root);
+    assert_eq!(route_to_receiver(&arena, root, 3, 3), root);
 }
 
 #[test]
@@ -179,21 +179,21 @@ fn route_three_levels() {
     // root [0,8) → left [0,4) → ll [0,2), lr [2,4)
     //             → right [4,8) (terminal)
     let mut arena = Arena::new();
-    let root = make_terminal(&mut arena, 0, 8);
-    let left = make_terminal(&mut arena, 0, 4);
-    let right = make_terminal(&mut arena, 4, 8);
+    let root = make_terminal(&mut arena, 0, 0);
+    let left = make_terminal(&mut arena, 0, 1);
+    let right = make_terminal(&mut arena, 4, 1);
     let ll = make_terminal(&mut arena, 0, 2);
-    let lr = make_terminal(&mut arena, 2, 4);
+    let lr = make_terminal(&mut arena, 2, 2);
 
     wire_children(&mut arena, root, Some(left), Some(right));
     wire_children(&mut arena, left, Some(ll), Some(lr));
 
-    assert_eq!(route_to_receiver(&arena, root, 0), ll);
-    assert_eq!(route_to_receiver(&arena, root, 1), ll);
-    assert_eq!(route_to_receiver(&arena, root, 2), lr);
-    assert_eq!(route_to_receiver(&arena, root, 3), lr);
-    assert_eq!(route_to_receiver(&arena, root, 4), right);
-    assert_eq!(route_to_receiver(&arena, root, 7), right);
+    assert_eq!(route_to_receiver(&arena, root, 0, 3), ll);
+    assert_eq!(route_to_receiver(&arena, root, 1, 3), ll);
+    assert_eq!(route_to_receiver(&arena, root, 2, 3), lr);
+    assert_eq!(route_to_receiver(&arena, root, 3, 3), lr);
+    assert_eq!(route_to_receiver(&arena, root, 4, 3), right);
+    assert_eq!(route_to_receiver(&arena, root, 7, 3), right);
 }
 
 // ── propagate_g_sums (test-only delta propagation) ──────────
@@ -201,40 +201,40 @@ fn route_three_levels() {
 #[test]
 fn propagate_sums_upward() {
     let mut arena = Arena::new();
-    let root = make_terminal(&mut arena, 0, 8);
-    let left = make_terminal(&mut arena, 0, 4);
-    let right = make_terminal(&mut arena, 4, 8);
+    let root = make_terminal(&mut arena, 0, 0);
+    let left = make_terminal(&mut arena, 0, 1);
+    let right = make_terminal(&mut arena, 4, 1);
     wire_children(&mut arena, root, Some(left), Some(right));
 
     // Propagate from left.
     propagate_g_sums(&mut arena, left, 10);
-    assert_eq!(arena.get(left.index()).sum, 10);
-    assert_eq!(arena.get(root.index()).sum, 10);
-    assert_eq!(arena.get(right.index()).sum, 0);
+    assert_eq!(arena.get(left.index()).sum_value(), 10);
+    assert_eq!(arena.get(root.index()).sum_value(), 10);
+    assert_eq!(arena.get(right.index()).sum_value(), 0);
 
     // Propagate from right.
     propagate_g_sums(&mut arena, right, 5);
-    assert_eq!(arena.get(right.index()).sum, 5);
-    assert_eq!(arena.get(root.index()).sum, 15);
+    assert_eq!(arena.get(right.index()).sum_value(), 5);
+    assert_eq!(arena.get(root.index()).sum_value(), 15);
 }
 
 #[test]
 fn propagate_sums_three_levels() {
     let mut arena = Arena::new();
-    let root = make_terminal(&mut arena, 0, 8);
-    let left = make_terminal(&mut arena, 0, 4);
-    let right = make_terminal(&mut arena, 4, 8);
+    let root = make_terminal(&mut arena, 0, 0);
+    let left = make_terminal(&mut arena, 0, 1);
+    let right = make_terminal(&mut arena, 4, 1);
     let ll = make_terminal(&mut arena, 0, 2);
-    let lr = make_terminal(&mut arena, 2, 4);
+    let lr = make_terminal(&mut arena, 2, 2);
     wire_children(&mut arena, root, Some(left), Some(right));
     wire_children(&mut arena, left, Some(ll), Some(lr));
 
     propagate_g_sums(&mut arena, ll, 7);
-    assert_eq!(arena.get(ll.index()).sum, 7);
-    assert_eq!(arena.get(left.index()).sum, 7);
-    assert_eq!(arena.get(root.index()).sum, 7);
-    assert_eq!(arena.get(lr.index()).sum, 0);
-    assert_eq!(arena.get(right.index()).sum, 0);
+    assert_eq!(arena.get(ll.index()).sum_value(), 7);
+    assert_eq!(arena.get(left.index()).sum_value(), 7);
+    assert_eq!(arena.get(root.index()).sum_value(), 7);
+    assert_eq!(arena.get(lr.index()).sum_value(), 0);
+    assert_eq!(arena.get(right.index()).sum_value(), 0);
 }
 
 // ── recompute_g_sums ────────────────────────────────────────
@@ -242,67 +242,67 @@ fn propagate_sums_three_levels() {
 #[test]
 fn recompute_single_node() {
     let mut arena = Arena::new();
-    let root = make_terminal(&mut arena, 0, 8);
-    arena.get_mut(root.index()).own = 42;
-    recompute_g_sums(&mut arena, root);
-    assert_eq!(arena.get(root.index()).sum, 42);
+    let root = make_terminal(&mut arena, 0, 0);
+    arena.get_mut(root.index()).set_own_value(42);
+    recompute_g_sums(&mut arena, root).unwrap();
+    assert_eq!(arena.get(root.index()).sum_value(), 42);
 }
 
 #[test]
 fn recompute_from_root() {
     // Recompute starting at the root itself (no parent walk).
     let mut arena = Arena::new();
-    let root = make_terminal(&mut arena, 0, 8);
-    let left = make_terminal(&mut arena, 0, 4);
-    let right = make_terminal(&mut arena, 4, 8);
+    let root = make_terminal(&mut arena, 0, 0);
+    let left = make_terminal(&mut arena, 0, 1);
+    let right = make_terminal(&mut arena, 4, 1);
     wire_children(&mut arena, root, Some(left), Some(right));
 
-    arena.get_mut(left.index()).own = 10;
-    arena.get_mut(left.index()).sum = 10;
-    arena.get_mut(right.index()).own = 5;
-    arena.get_mut(right.index()).sum = 5;
-    arena.get_mut(root.index()).own = 1;
+    arena.get_mut(left.index()).set_own_value(10);
+    arena.get_mut(left.index()).set_sum_center_for_test(10);
+    arena.get_mut(right.index()).set_own_value(5);
+    arena.get_mut(right.index()).set_sum_center_for_test(5);
+    arena.get_mut(root.index()).set_own_value(1);
 
-    recompute_g_sums(&mut arena, root);
+    recompute_g_sums(&mut arena, root).unwrap();
     // root.sum = own(1) + left.sum(10) + right.sum(5) = 16.
-    assert_eq!(arena.get(root.index()).sum, 16);
+    assert_eq!(arena.get(root.index()).sum_value(), 16);
 }
 
 #[test]
 fn recompute_with_two_children() {
     let mut arena = Arena::new();
-    let root = make_terminal(&mut arena, 0, 8);
-    let left = make_terminal(&mut arena, 0, 4);
-    let right = make_terminal(&mut arena, 4, 8);
+    let root = make_terminal(&mut arena, 0, 0);
+    let left = make_terminal(&mut arena, 0, 1);
+    let right = make_terminal(&mut arena, 4, 1);
     wire_children(&mut arena, root, Some(left), Some(right));
 
     // Set child sums and parent own directly.
-    arena.get_mut(left.index()).own = 10;
-    arena.get_mut(left.index()).sum = 10;
-    arena.get_mut(right.index()).own = 5;
-    arena.get_mut(right.index()).sum = 5;
-    arena.get_mut(root.index()).own = 3;
+    arena.get_mut(left.index()).set_own_value(10);
+    arena.get_mut(left.index()).set_sum_center_for_test(10);
+    arena.get_mut(right.index()).set_own_value(5);
+    arena.get_mut(right.index()).set_sum_center_for_test(5);
+    arena.get_mut(root.index()).set_own_value(3);
 
     // Recompute from left — root.sum = root.own + left.sum + right.sum = 3+10+5.
-    recompute_g_sums(&mut arena, left);
-    assert_eq!(arena.get(left.index()).sum, 10); // leaf: sum = own
-    assert_eq!(arena.get(root.index()).sum, 18);
+    recompute_g_sums(&mut arena, left).unwrap();
+    assert_eq!(arena.get(left.index()).sum_value(), 10); // leaf: sum = own
+    assert_eq!(arena.get(root.index()).sum_value(), 18);
 }
 
 #[test]
 fn recompute_semi_internal() {
     let mut arena = Arena::new();
-    let root = make_terminal(&mut arena, 0, 8);
-    let left = make_terminal(&mut arena, 0, 4);
+    let root = make_terminal(&mut arena, 0, 0);
+    let left = make_terminal(&mut arena, 0, 1);
     wire_children(&mut arena, root, Some(left), None);
 
-    arena.get_mut(left.index()).own = 7;
-    arena.get_mut(left.index()).sum = 7;
-    arena.get_mut(root.index()).own = 2;
+    arena.get_mut(left.index()).set_own_value(7);
+    arena.get_mut(left.index()).set_sum_center_for_test(7);
+    arena.get_mut(root.index()).set_own_value(2);
 
-    recompute_g_sums(&mut arena, left);
+    recompute_g_sums(&mut arena, left).unwrap();
     // root.sum = own(2) + left.sum(7) + right.sum(0) = 9.
-    assert_eq!(arena.get(root.index()).sum, 9);
+    assert_eq!(arena.get(root.index()).sum_value(), 9);
 }
 
 // ── recompute_g_sums_subtree ────────────────────────────────
@@ -310,35 +310,35 @@ fn recompute_semi_internal() {
 #[test]
 fn subtree_recompute_single_node() {
     let mut arena = Arena::new();
-    let root = make_terminal(&mut arena, 0, 8);
-    arena.get_mut(root.index()).own = 99;
-    arena.get_mut(root.index()).sum = 0; // stale
+    let root = make_terminal(&mut arena, 0, 0);
+    arena.get_mut(root.index()).set_own_value(99);
+    arena.get_mut(root.index()).set_sum_center_for_test(0); // stale
 
-    recompute_g_sums_subtree(&mut arena, &[root]);
-    assert_eq!(arena.get(root.index()).sum, 99);
+    recompute_g_sums_subtree(&mut arena, &[root]).unwrap();
+    assert_eq!(arena.get(root.index()).sum_value(), 99);
 }
 
 #[test]
 fn subtree_recompute_three_nodes() {
     // Pre-order: [root, left, right]. Reverse iteration = post-order.
     let mut arena = Arena::new();
-    let root = make_terminal(&mut arena, 0, 8);
-    let left = make_terminal(&mut arena, 0, 4);
-    let right = make_terminal(&mut arena, 4, 8);
+    let root = make_terminal(&mut arena, 0, 0);
+    let left = make_terminal(&mut arena, 0, 1);
+    let right = make_terminal(&mut arena, 4, 1);
     wire_children(&mut arena, root, Some(left), Some(right));
 
-    arena.get_mut(left.index()).own = 10;
-    arena.get_mut(right.index()).own = 5;
-    arena.get_mut(root.index()).own = 3;
+    arena.get_mut(left.index()).set_own_value(10);
+    arena.get_mut(right.index()).set_own_value(5);
+    arena.get_mut(root.index()).set_own_value(3);
     // All sums deliberately wrong.
-    arena.get_mut(left.index()).sum = 0;
-    arena.get_mut(right.index()).sum = 0;
-    arena.get_mut(root.index()).sum = 0;
+    arena.get_mut(left.index()).set_sum_center_for_test(0);
+    arena.get_mut(right.index()).set_sum_center_for_test(0);
+    arena.get_mut(root.index()).set_sum_center_for_test(0);
 
-    recompute_g_sums_subtree(&mut arena, &[root, left, right]);
-    assert_eq!(arena.get(left.index()).sum, 10);
-    assert_eq!(arena.get(right.index()).sum, 5);
-    assert_eq!(arena.get(root.index()).sum, 18); // 3 + 10 + 5
+    recompute_g_sums_subtree(&mut arena, &[root, left, right]).unwrap();
+    assert_eq!(arena.get(left.index()).sum_value(), 10);
+    assert_eq!(arena.get(right.index()).sum_value(), 5);
+    assert_eq!(arena.get(root.index()).sum_value(), 18); // 3 + 10 + 5
 }
 
 #[test]
@@ -346,110 +346,80 @@ fn subtree_recompute_three_levels() {
     // root [0,8) → left [0,4) → ll [0,2), lr [2,4)
     //             → right [4,8)
     let mut arena = Arena::new();
-    let root = make_terminal(&mut arena, 0, 8);
-    let left = make_terminal(&mut arena, 0, 4);
-    let right = make_terminal(&mut arena, 4, 8);
+    let root = make_terminal(&mut arena, 0, 0);
+    let left = make_terminal(&mut arena, 0, 1);
+    let right = make_terminal(&mut arena, 4, 1);
     let ll = make_terminal(&mut arena, 0, 2);
-    let lr = make_terminal(&mut arena, 2, 4);
+    let lr = make_terminal(&mut arena, 2, 2);
     wire_children(&mut arena, root, Some(left), Some(right));
     wire_children(&mut arena, left, Some(ll), Some(lr));
 
-    arena.get_mut(ll.index()).own = 1;
-    arena.get_mut(lr.index()).own = 2;
-    arena.get_mut(left.index()).own = 3;
-    arena.get_mut(right.index()).own = 4;
-    arena.get_mut(root.index()).own = 5;
+    arena.get_mut(ll.index()).set_own_value(1);
+    arena.get_mut(lr.index()).set_own_value(2);
+    arena.get_mut(left.index()).set_own_value(3);
+    arena.get_mut(right.index()).set_own_value(4);
+    arena.get_mut(root.index()).set_own_value(5);
 
     // Pre-order traversal.
     let preorder = [root, left, ll, lr, right];
-    recompute_g_sums_subtree(&mut arena, &preorder);
+    recompute_g_sums_subtree(&mut arena, &preorder).unwrap();
 
-    assert_eq!(arena.get(ll.index()).sum, 1);
-    assert_eq!(arena.get(lr.index()).sum, 2);
-    assert_eq!(arena.get(left.index()).sum, 6); // 3 + 1 + 2
-    assert_eq!(arena.get(right.index()).sum, 4);
-    assert_eq!(arena.get(root.index()).sum, 15); // 5 + 6 + 4
+    assert_eq!(arena.get(ll.index()).sum_value(), 1);
+    assert_eq!(arena.get(lr.index()).sum_value(), 2);
+    assert_eq!(arena.get(left.index()).sum_value(), 6); // 3 + 1 + 2
+    assert_eq!(arena.get(right.index()).sum_value(), 4);
+    assert_eq!(arena.get(root.index()).sum_value(), 15); // 5 + 6 + 4
 }
 
 #[test]
 fn subtree_recompute_dirty_sums() {
     // Verify it fixes arbitrarily wrong sums (simulating post-decay).
     let mut arena = Arena::new();
-    let root = make_terminal(&mut arena, 0, 8);
-    let left = make_terminal(&mut arena, 0, 4);
-    let right = make_terminal(&mut arena, 4, 8);
+    let root = make_terminal(&mut arena, 0, 0);
+    let left = make_terminal(&mut arena, 0, 1);
+    let right = make_terminal(&mut arena, 4, 1);
     wire_children(&mut arena, root, Some(left), Some(right));
 
-    arena.get_mut(left.index()).own = 10;
-    arena.get_mut(left.index()).sum = 999; // wildly wrong
-    arena.get_mut(right.index()).own = 5;
-    arena.get_mut(right.index()).sum = 888; // wildly wrong
-    arena.get_mut(root.index()).own = 1;
-    arena.get_mut(root.index()).sum = 777; // wildly wrong
+    arena.get_mut(left.index()).set_own_value(10);
+    arena.get_mut(left.index()).set_sum_center_for_test(999); // wildly wrong
+    arena.get_mut(right.index()).set_own_value(5);
+    arena.get_mut(right.index()).set_sum_center_for_test(888); // wildly wrong
+    arena.get_mut(root.index()).set_own_value(1);
+    arena.get_mut(root.index()).set_sum_center_for_test(777); // wildly wrong
 
-    recompute_g_sums_subtree(&mut arena, &[root, left, right]);
-    assert_eq!(arena.get(left.index()).sum, 10);
-    assert_eq!(arena.get(right.index()).sum, 5);
-    assert_eq!(arena.get(root.index()).sum, 16); // 1 + 10 + 5
+    recompute_g_sums_subtree(&mut arena, &[root, left, right]).unwrap();
+    assert_eq!(arena.get(left.index()).sum_value(), 10);
+    assert_eq!(arena.get(right.index()).sum_value(), 5);
+    assert_eq!(arena.get(root.index()).sum_value(), 16); // 1 + 10 + 5
 }
 
-// ── gnode_depth_from_interval — u64 ─────────────────────────
+// ── Stored geometric depth and derived boundaries ───────────
 
 #[test]
-fn depth_root_n8() {
-    // N=8, root covers [0, 256) → width=256=2^8 → depth=0.
-    assert_eq!(gnode_depth_from_interval(0u64, 256u64, 8), 0);
-}
-
-#[test]
-fn depth_half_n8() {
-    // [0, 128) → width=128=2^7 → depth=1.
-    assert_eq!(gnode_depth_from_interval(0u64, 128u64, 8), 1);
-    // [128, 256) → same width → depth=1.
-    assert_eq!(gnode_depth_from_interval(128u64, 256u64, 8), 1);
-}
-
-#[test]
-fn depth_quarter_n8() {
-    assert_eq!(gnode_depth_from_interval(0u64, 64u64, 8), 2);
-    assert_eq!(gnode_depth_from_interval(64u64, 128u64, 8), 2);
-    assert_eq!(gnode_depth_from_interval(192u64, 256u64, 8), 2);
+fn stored_depth_derives_integer_bounds() {
+    let root: GNode<u64, u64> = GNode {
+        lo: 0,
+        depth: 0,
+        ..GNode::default()
+    };
+    let right: GNode<u64, u64> = GNode {
+        lo: 128,
+        depth: 1,
+        ..GNode::default()
+    };
+    assert_eq!(root.end(8), crate::Endpoint::Value(256));
+    assert_eq!(right.end(8), crate::Endpoint::Value(256));
+    assert_eq!(right.midpoint(8), 192);
 }
 
 #[test]
-fn depth_leaf_n8() {
-    // Width=1=2^0 → depth=8.
-    assert_eq!(gnode_depth_from_interval(42u64, 43u64, 8), 8);
-}
-
-#[test]
-fn depth_n32_root() {
-    assert_eq!(gnode_depth_from_interval(0u64, 1u64 << 32, 32), 0);
-}
-
-// ── gnode_depth_from_interval — f64 ─────────────────────────
-
-#[test]
-fn depth_f64_root_n4() {
-    // Float: N=4, domain [0, 16) → width=16=2^4 → depth=0.
-    assert_eq!(gnode_depth_from_interval(0.0_f64, 16.0_f64, 4), 0);
-}
-
-#[test]
-fn depth_f64_half_n4() {
-    assert_eq!(gnode_depth_from_interval(0.0_f64, 8.0_f64, 4), 1);
-    assert_eq!(gnode_depth_from_interval(8.0_f64, 16.0_f64, 4), 1);
-}
-
-#[test]
-fn depth_f64_quarter_n4() {
-    assert_eq!(gnode_depth_from_interval(0.0_f64, 4.0_f64, 4), 2);
-}
-
-#[test]
-fn depth_f64_sub_unit_n4() {
-    // width=0.5 → log2=-1 → depth = 4 - (-1) = 5.
-    assert_eq!(gnode_depth_from_interval(2.0_f64, 2.5_f64, 4), 5);
-    // width=0.25 → log2=-2 → depth = 4 - (-2) = 6.
-    assert_eq!(gnode_depth_from_interval(2.0_f64, 2.25_f64, 4), 6);
+fn stored_depth_derives_float_bounds() {
+    let right: GNode<f64, u64> = GNode {
+        lo: 8.0,
+        depth: 1,
+        ..GNode::default()
+    };
+    assert_eq!(right.end(4), crate::Endpoint::Value(16.0));
+    assert_eq!(right.midpoint(4), 12.0);
+    assert_eq!(<f64 as Coordinate>::midpoint(15.0, 4, 4), None);
 }

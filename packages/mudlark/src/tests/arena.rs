@@ -16,6 +16,7 @@
 //! | Test | Focus |
 //! |------|-------|
 //! | [`alloc_and_get`] | basic alloc + read-back |
+//! | [`allocation_refusal_keeps_slot_state`] | typed addressability refusal leaves allocation state intact |
 //! | [`get_mut_updates_value`] | in-place mutation via `get_mut` |
 //!
 //! ## Deallocation & free-list reuse
@@ -24,6 +25,8 @@
 //! |------|-------|
 //! | [`dealloc_and_reuse`] | free-list recycles a single slot |
 //! | [`multiple_alloc_dealloc_cycles`] | 100 slots, free half, realloc into freed indices |
+//! | [`public_generation_exhaustion_retires_slot`] | final public generation is used once and never recycled |
+//! | [`internal_generation_exhaustion_still_wraps`] | internal slots retain reuse after wrap |
 //!
 //! ## Bitset internals
 //!
@@ -56,6 +59,7 @@
 //! | [`double_dealloc_panics_in_debug`] | double-free panics |
 
 use crate::arena::Arena;
+use crate::rebalance::RepairFailure;
 
 // ── Allocation & access ─────────────────────────────────────────
 
@@ -65,6 +69,15 @@ fn alloc_and_get() {
     let (i, _gen) = arena.alloc(42);
     assert_eq!(*arena.get(i), 42);
     assert_eq!(arena.count(), 1);
+}
+
+#[test]
+fn allocation_refusal_keeps_slot_state() {
+    let mut arena = Arena::<u64>::with_public_handles();
+    arena.limit_new_slots_for_test(0);
+    assert_eq!(arena.try_alloc(42), Err(RepairFailure::Allocation("slot index exhausted")));
+    assert_eq!(arena.count(), 0);
+    assert_eq!(arena.slot_len(), 0);
 }
 
 #[test]
@@ -119,6 +132,38 @@ fn multiple_alloc_dealloc_cycles() {
         assert!(idx < 100, "should reuse existing slots");
     }
     assert_eq!(arena.count(), 100);
+}
+
+#[test]
+fn public_generation_exhaustion_retires_slot() {
+    let mut arena = Arena::<u64>::with_public_handles();
+    let (index, _) = arena.alloc(1);
+    arena.set_generation_for_test(index, u32::MAX - 1);
+    assert_eq!(arena.dealloc(index), 1);
+    assert_eq!(arena.generation(index), u32::MAX);
+
+    let (reused, final_generation) = arena.alloc(2);
+    assert_eq!(reused, index);
+    assert_eq!(final_generation, u32::MAX);
+    let mut cloned = arena.clone();
+    assert_eq!(arena.dealloc(index), 2);
+    assert_eq!(arena.generation(index), u32::MAX, "retired generation must not wrap");
+    let (fresh, _) = arena.alloc(3);
+    assert_ne!(fresh, index, "retired public slot returned to the free list");
+    assert!(!arena.is_occupied(index));
+
+    cloned.dealloc(index);
+    assert_ne!(cloned.alloc(4).0, index, "clone lost the retirement mode");
+}
+
+#[test]
+fn internal_generation_exhaustion_still_wraps() {
+    let mut arena = Arena::<u64>::new();
+    let (index, _) = arena.alloc(1);
+    arena.set_generation_for_test(index, u32::MAX);
+    assert_eq!(arena.dealloc(index), 1);
+    assert_eq!(arena.generation(index), 0);
+    assert_eq!(arena.alloc(2), (index, 0));
 }
 
 // ── Bitset internals ────────────────────────────────────────────

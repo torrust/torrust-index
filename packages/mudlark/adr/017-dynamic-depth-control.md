@@ -1,28 +1,30 @@
 # ADR-M-017: Dynamic Depth Control
 
-**Status:** Decided  
-**Date:** 2026-02-25  
-**Updated:** 2026-03-03  
-**Superseded in part by:** [ADR-M-018](018-hard-budget-guarantee.md) (dynamic soft limit trigger)  
-**API:** [§API M-5.2](../docs/api.md#52-gvgraphc-v-n--the-negative)
-(accessors: `depth_evict`, `depth_create`, `depth_buffer`),
-[§API M-5.1](../docs/api.md#51-configv) (`alpha_relax`,
-`bounded_eviction`)  
+**Status:** Decided
+
+**Date:** 2026-02-25
+
+**Prior update:** 2026-03-03
+
+**Updated:** 2026-12-06
+
+**Spec divergence:** Coupled depth gates and relaxation in the earlier sections are retired 1.x history. The fixed creation depth and direct current-target maintenance are implemented in 2.0.
+
+**Superseded in part by:** [ADR-M-018](018-hard-budget-guarantee.md) (derived operating target and creation admission)
+
+**API:** §API M-5.1 (checked creation depth and limits), §API M-5.2 (owner maintenance)
+
 **Surface:** 3 (Emulsion)
 
 ## Context
 
-The index uses two depth gates — `D_create` (maximum V-depth for
-splits) and `D_evict` (minimum V-depth for eviction eligibility).
-The invariant **D-I3** requires `D_create < D_evict`, creating a
-buffer zone where entries live on borrowed time (§IDEA M-7).
+The earlier controller used two depth gates — `D_create` (maximum V-depth for splits) and `D_evict` (minimum V-depth for eviction eligibility). Retired D-I3 required `D_create < D_evict` and created a buffer zone (§IDEA M-7). The selected policy retains independent creation depth but no eviction-depth floor.
 
-Phase 2 treats these as static `Config` values. Phase 3 introduces
-**dynamic depth control** (§IDEA M-7.4): a feedback loop that
+The earlier implementation treated them first as static `Config` values, then used a feedback loop that
 adjusts `D_evict` and `D_create` based on memory pressure
 (`node_count` vs `budget`).
 
-The spec's pseudocode (§IDEA M-7.4):
+The earlier controller's pseudocode:
 
 ```
 function adjust_depth_gates():
@@ -34,7 +36,7 @@ function adjust_depth_gates():
         D_create ← D_evict − buffer
 ```
 
-> **Parameter mapping.** The spec (§IDEA M-7.4) defines _two_ count
+> **Earlier parameter mapping.** The former controller defined _two_ count
 > thresholds: `budget` (soft node-count target) and `H` (hard
 > ceiling, constrained `H > budget`). In the implementation
 > (§API M-5.1), the Config field `budget` corresponds to the spec's
@@ -45,41 +47,24 @@ function adjust_depth_gates():
 > Throughout this ADR, unqualified "budget" in discussion text
 > refers to the Config field (= spec's H) unless otherwise noted.
 
-Seven interrelated parameter and policy choices must be resolved.
+Seven interrelated parameter and policy choices were evaluated below; the selected result is stated after that analysis.
 
-**Important structural property (§IDEA M-13.5).** The spec proves that
-_tree-level_ oscillation (expand → evict → re-expand → evict …) is
-self-dampening regardless of parameter tuning. Each expand-contract
-cycle folds absorbed value into the parent's benchmark via
-absorption (ADR-M-014). After $k$ cycles at depth $D$, re-reaching
-that depth costs $\sim D^2 \theta / 2$ — quadratic in depth. The
-tree "remembers" prior over-expansion and demands progressively
-stronger evidence before re-investing. This means the feedback
-loop's tuning parameters affect **efficiency** (how much wasted
-work occurs) rather than **correctness** (whether the system
-converges). The system always converges; the question is how
-smoothly.
+**Benchmark feedback (§IDEA M-13.5).** Absorption can strengthen a parent’s benchmark and make re-expansion more expensive. That feedback observation does not prove convergence under arbitrary tuning or input. §THEORY M-A.7 proves a separate static-policy fixed point under its full premises. Attenuation alone does not force root contraction (§IDEA M-12.9.4); selected maintenance reaches the root only when its requested target requires it and repair succeeds.
 
-**Spec reference:** §IDEA M-7.4 (dynamic depth control), §IDEA M-7
-(depth gates, D-I1, D-I2, D-I3), §IDEA M-12.7 (bottom-up contraction /
-tides — how gate changes manifest over successive observations),
-§IDEA M-12.9.4 (full contraction to root requires progressive `D_evict`
-tightening), §IDEA M-12.10 (semi-internal chain erosion time depends on
-gate dynamics), §IDEA M-13.5 (benchmark compounding).
+**Spec reference:** §IDEA M-7.2 (creation admission), §IDEA M-7.4 (derived limits and safe publication), §IDEA M-7.5 (maintenance and ceiling), §IDEA M-12.7 (target-directed contraction), §IDEA M-12.9.4 (root-contraction scope), §IDEA M-12.10 (semi-internal chains), §IDEA M-13.5 (benchmark compounding).
 
 **Related ADRs:**
 
-- [ADR-M-013](013-eviction-eligibility.md): eligibility uses `D_evict`
+- [ADR-M-013](013-eviction-eligibility.md): terminal eligibility without an eviction-depth floor
 - [ADR-M-014](014-value-absorption.md): absorption hardens benchmarks
-- [ADR-M-015](015-eviction-scan-design.md): eviction scan is budget-
-  guarded; `adjust_depth_gates` must fire before the scan
-- [ADR-M-018](018-hard-budget-guarantee.md): introduces an internal
-  soft limit to convert the budget into a true hard ceiling
-  (resolves the overshoot gap identified in this ADR's design)
+- [ADR-M-015](015-eviction-scan-design.md): required maintenance restores the derived target
+- [ADR-M-018](018-hard-budget-guarantee.md): creation admission and the derived operating target
 
 ---
 
-## Analysis
+## Earlier coupled-gate analysis
+
+The gate adjustment, thresholds and buffer in the following alternatives describe the previous controller. They do not establish the selected ceiling or operating target. The analysis of immutable configuration and graph-owned mutable state in Q7 remains applicable to runtime inputs.
 
 ### The adjustment is O(1)
 
@@ -200,7 +185,7 @@ want manual control can call `check_evictions()` directly, but the
 gates don't shift. This is consistent with ADR-M-015 (no automatic
 eviction when `budget: None`).
 
-### Decision: Option A
+### Earlier decision: Option A
 
 Adjust depth gates immediately before the eviction check, within
 the `observe()` pipeline. Only when `budget` is `Some`.
@@ -255,7 +240,7 @@ at 125, lower to 7, evict ~12. Step 4: at 113, lower to 6. After
 O(evicted_this_round) work, which is bounded by the budget excess
 amortized over the convergence steps.
 
-### Decision: Option A — ±1 per call
+### Earlier decision: Option A — ±1 per call
 
 ---
 
@@ -342,7 +327,7 @@ both — the high-throughput case gets 25 nodes of headroom before
 the next tightening, and the low-throughput case rarely enters the
 dead zone at all.
 
-### Decision: α_relax = 0.75, configurable
+### Earlier decision: α_relax = 0.75, configurable
 
 Recommended value 0.75. Exposed in `Config` as `alpha_relax: f64`.
 Validated at construction: `0.0 < alpha_relax < 1.0`. Equality with
@@ -392,7 +377,7 @@ for almost all entries (only V-depth ≤ 1 can split, i.e., only the
 V-root's children). This is correct behavior: under extreme memory
 pressure, the tree should stop expanding entirely.
 
-### Decision: Option A — fixed gap from initial Config
+### Earlier decision: Option A — fixed gap from initial Config
 
 `buffer = config.depth_evict − config.depth_create`, computed once,
 stored internally. D_create always equals `D_evict − buffer`.
@@ -407,7 +392,7 @@ stored internally. D_create always equals `D_evict − buffer`.
 | -------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Hard floor** | `D_evict ≥ buffer + 1` | Ensures `D_create = D_evict − buffer ≥ 1`. At `D_create = 0`, no entry could ever split — not even the root's entry. `D_create ≥ 1` guarantees the root can always subdivide once. |
 | **Hard floor** | `D_create ≥ 1`         | (Implied by the above.)                                                                                                                                                            |
-| **Ceiling**    | No hard ceiling        | See below.                                                                                                                                                                         |
+| **Ceiling**    | No fixed depth ceiling | A finite budget still limits admissible convergence headroom.                                                                                                                                               |
 
 > **Strengthening D-I4.** The spec's D-I4 requires `D_evict ≥ 1`.
 > The floor adopted here (`D_evict ≥ buffer + 1`, i.e. `D_create ≥ 1`)
@@ -422,7 +407,7 @@ stored internally. D_create always equals `D_evict − buffer`.
 | ------------------------------------- | -------------------------------- | ------------------------------------------- |
 | **A. Capped at initial Config value** | `D_evict ≤ config.depth_evict`   | Tree never deeper than originally specified |
 | **B. Capped at N**                    | `D_evict ≤ N` (domain bit-width) | Tree can grow to maximum spatial resolution |
-| **C. No ceiling**                     | Unbounded (except u32::MAX)      | Maximum freedom                             |
+| **C. No fixed depth ceiling**         | Budget-feasible (and u32-limited) | Maximum freedom within reserved headroom    |
 
 **Option A** is the most conservative. However, it prevents the
 tree from recovering resolution after a pressure spike. Imagine:
@@ -451,32 +436,37 @@ structural levels; rebalancing also adds levels). V-depth is not
 bounded by N. So `N` is not a meaningful ceiling for V-tree depth
 gates.
 
-**Option C** imposes no ceiling beyond `u32::MAX`. The feedback loop
-naturally limits relaxation: `D_evict` only increases when
-`node_count < α_relax × soft_limit`, and it only increases by 1 per
-observation. The tree can only grow as fast as observations arrive.
-The budget itself is the effective ceiling — once the soft limit is
-exceeded, tightening restores the balance.
+**Option C** imposes no fixed ceiling at the initial configuration or
+coordinate resolution. The feedback loop limits relaxation:
+`D_evict` increases by at most 1 per observation while
+`node_count < α_relax × soft_limit`, and only if the next creation
+depth leaves positive soft-limit headroom under the hard budget.
+The budget itself is the effective ceiling; an inadmissible next
+depth is not entered.
 
-### Decision: No hard ceiling; hard floor at buffer + 1
+### Earlier decision: No fixed depth ceiling; hard floor at buffer + 1
 
 - `D_evict` can relax above the initial `config.depth_evict` if
   budget headroom persists. The initial value is a starting point.
 - The hard floor `D_evict ≥ buffer + 1` guarantees D-I3 and
   `D_create ≥ 1` at all times.
+- A finite hard budget requires `soft_limit ≥ 1` after each relaxation.
+  The next depth is admitted only when its required headroom is below
+  that budget; this bound depends on the budget rather than the initial
+  depth or spatial resolution.
 - In practice, `D_evict` will rarely exceed its initial value by
   more than a few levels, because each relaxation requires ample
   headroom below `α_relax × soft_limit`.
 
 **Interaction with the hard budget guarantee.** Because `D_create`
-is unbounded above, the worst-case convergence overshoot —
-$2(D_c^{\text{live}} - 1)$ splits during gate tightening — is also
-unbounded. [ADR-M-018](018-hard-budget-guarantee.md) resolves this by
+is not capped by its initial value or `N`, the potential convergence
+overshoot — $2(D_c^{\text{live}} - 1)$ splits during gate tightening —
+grows with relaxation. [ADR-M-018](018-hard-budget-guarantee.md) resolves this by
 making the soft limit _dynamic_: it recomputes
 $S = H - \max(M, 2(D_c - 1))$ on every `adjust_depth_gates()` call.
 Deep relaxation lowers $S$ to reserve convergence headroom; the
 tree can still use the deeper resolution but triggers tightening
-earlier. This preserves unbounded relaxation without requiring a
+earlier. This preserves relaxation beyond the initial depth without requiring a
 per-split budget guard.
 
 ---
@@ -560,7 +550,7 @@ impl<V: Accumulator> Config<V> {
 }
 ```
 
-### Decision: Add alpha_relax and bounded_eviction to Config
+### Earlier decision: Add alpha_relax and bounded_eviction to Config
 
 `alpha_relax`: recommended value `0.75`. `bounded_eviction`:
 recommended value `true` (per ADR-M-015). Both are validated at
@@ -613,7 +603,7 @@ owns all mutable state.
 most call sites but contain hidden mutation. This is confusing and
 non-idiomatic Rust.
 
-### Decision: Option B — shadow fields on GvGraph
+### Earlier implementation choice: Option B — shadow fields on GvGraph
 
 Add three fields to `GvGraph`:
 
@@ -660,172 +650,12 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
 
 ---
 
-## The adjust_depth_gates implementation
+## Selected control
 
-Bringing all decisions together:
+Maintenance restores the derived soft limit directly. There is no protected eviction floor, creation–eviction buffer or one-level-per-call convergence lag. Creation depth is an independent policy satisfying D-I1 and retained bounds in §IDEA M-7. Changing it neither proves nor weakens admission or maintenance.
 
-```rust
-/// Adjust D_evict and D_create based on memory pressure.
-///
-/// Called inside `observe()` after `rebalance()` and before
-/// `check_evictions()`. Only fires when `budget` is `Some`.
-///
-/// Recomputes the dynamic soft limit S = H − max(M, 2(D_c − 1))
-/// on every call (ADR-M-018). Tightening / relaxation / dead-zone
-/// decisions use the freshly computed S.
-///
-/// D-I3 is maintained at all times via the fixed buffer.
-fn adjust_depth_gates(&mut self) {
-    let Some(budget) = self.config.budget else { return };
-    let count = self.node_count as usize;
-
-    // Dynamic headroom: max(structural ceiling, convergence bound).
-    // ADR-M-018: ensures S + 2(D_c − 1) ≤ H at every step.
-    let convergence_bound =
-        2 * (self.live_depth_create.saturating_sub(1)) as usize;
-    let required_headroom = self.headroom.max(convergence_bound);
-    let soft_limit = budget - required_headroom;
-    assert!(
-        soft_limit >= 1,
-        "soft_limit must be >= 1 (budget={budget}, \
-         headroom={required_headroom})",
-    );
-    self.soft_limit = Some(soft_limit);
-
-    if count > soft_limit {
-        // Tighten: lower D_evict by 1, floor at buffer + 1.
-        let floor = self.depth_buffer + 1;
-        if self.live_depth_evict > floor {
-            self.live_depth_evict -= 1;
-            self.live_depth_create = self.live_depth_evict - self.depth_buffer;
-        }
-    } else if (count as f64) < soft_limit as f64 * self.config.alpha_relax {
-        // Relax: raise D_evict by 1 (no ceiling).
-        self.live_depth_evict += 1;
-        self.live_depth_create = self.live_depth_evict - self.depth_buffer;
-    }
-}
-```
-
-### Pipeline integration
-
-```rust
-pub fn observe<O: Observation<V>>(&mut self, coord: C, delta: O) {
-    // Steps 1–6: route, accumulate, G-sums, split, rebalance
-    // ...
-
-    // Step 7: Dynamic depth control (§IDEA M-7.4, ADR-M-017)
-    //   — also recomputes the dynamic soft limit (ADR-M-018).
-    self.adjust_depth_gates();
-
-    // Step 8: Budget-guarded eviction (ADR-M-015, ADR-M-018)
-    //   — triggers on soft_limit, not raw budget.
-    if let Some(soft_limit) = self.soft_limit {
-        if self.node_count as usize > soft_limit {
-            if self.config.bounded_eviction {
-                self.check_evictions_bounded(
-                    self.node_count as usize - soft_limit,
-                );
-            } else {
-                self.check_evictions();
-            }
-        }
-    }
-}
-```
-
----
-
-## Decision Summary
-
-| Question               | Decision                                            | Rationale                                                                                                                                 |
-| ---------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| **Q1: Timing**         | Before `check_evictions` (step 7 in pipeline)       | O(1) cost; scan uses fresh thresholds; zero delay                                                                                         |
-| **Q2: Rate**           | ±1 level per call                                   | Geometric convergence via exponentially growing eviction batches per level; avoids over-eviction; trivial to reason about                 |
-| **Q3: α_relax**        | 0.75 (configurable, validated ∈ (0, 1))             | 25% dead zone prevents gate churn and unnecessary scans; tree-level oscillation already prevented by benchmark compounding (§IDEA M-13.5) |
-| **Q4: Buffer**         | Fixed gap from initial Config                       | `buffer = config.depth_evict − config.depth_create`, preserved across all adjustments                                                     |
-| **Q5: Floor/ceiling**  | Floor: `D_evict ≥ buffer + 1`; no ceiling           | Floor ensures D-I3 + `D_create ≥ 1`; no ceiling allows recovery above initial depth                                                       |
-| **Q6: Config surface** | Add `alpha_relax: f64` and `bounded_eviction: bool` | Minimal surface; buffer is derived, not configured                                                                                        |
-| **Q7: Mutability**     | Shadow fields on GvGraph; Config stays immutable    | Clean separation of specification (Config) from runtime state (live gates)                                                                |
-
----
+Runtime explicit-hard and policy inputs determine the effective hard limit and operating target; they do not adjust creation and eviction gates in lockstep. The initial implementation uses a fixed independent creation-depth controller. Adaptive control is future work and does not enter the ceiling proof.
 
 ## Consequences
 
-- **`graph.rs`:** Add `live_depth_evict`, `live_depth_create`,
-  `depth_buffer` shadow fields. Initialize from Config in `new()`.
-  Add `adjust_depth_gates()` method. Add `depth_evict()` and
-  `depth_create()` public accessors. Add `alpha_relax: f64` and
-  `bounded_eviction: bool` to Config. Extend `validate()`.
-
-- **`split.rs`:** Change `graph.config.depth_create` reads to
-  `graph.live_depth_create`. This is a one-line change
-  ([split.rs L83](../src/split.rs#L83)).
-
-- **`observe.rs`:** Add steps 7 and 8 to the `observe()` pipeline.
-
-- **`invariants.rs`:** Add a D-I3 runtime check:
-  `live_depth_create < live_depth_evict`. Verify
-  `live_depth_create = live_depth_evict - depth_buffer`. Verify
-  `live_depth_evict ≥ depth_buffer + 1`.
-
-- **Testing:**
-  - Unit test: `adjust_depth_gates` tightens when over budget.
-  - Unit test: `adjust_depth_gates` relaxes when under α_relax.
-  - Unit test: dead zone — no adjustment when in band.
-  - Unit test: floor — `D_evict` doesn't drop below `buffer + 1`.
-  - Unit test: ceiling — `D_evict` can grow above initial value.
-  - Integration test: 500 observations with budget = 30, verify
-    `node_count` converges and invariants hold throughout.
-
-- **Semi-internal chain erosion (§IDEA M-12.10).** Dynamic `D_evict`
-  tightening is the primary control for eroding semi-internal
-  chains. A chain of depth $k$ requires $k$ tides at best. Under
-  raw accumulation on a hot chain, erosion may stall without
-  further tightening — correct behaviour, as the chain entries
-  are genuinely significant. §IDEA M-12.9.4 proves that full contraction
-  to the root requires either progressive `D_evict` tightening or
-  sustained decay.
-
-- **Precedent:** `Config` is immutable after construction. All
-  mutable behavioral state lives on `GvGraph` itself. Future
-  parameters (e.g., Phase 4 decay rate) should follow this pattern.
-
-- **Additive change to Config:** Adding `alpha_relax` and
-  `bounded_eviction` requires updating every `Config { ... }` literal
-  in tests. `Config` has no `Default` impl — explicit construction
-  is preferred (no hidden defaults for correctness-critical
-  parameters like `split_threshold` and `depth_create`). A builder
-  or default helper could be considered in a future ADR.
-
-- **Overshoot gap: resolved by ADR-M-018.** The ±1 adjustment rate
-  combined with the pipeline ordering (split before eviction) means
-  `node_count` can transiently exceed the soft limit $S$. Two
-  sources of overshoot exist: the structural ceiling
-  ($M = 3^{\text{buffer}+1}$ entries immune to eviction at the
-  floor) and convergence lag ($2(D_c - 1)$ splits during gate
-  tightening). [ADR-M-018](018-hard-budget-guarantee.md) resolves
-  this with a **dynamic** soft limit
-  $S = H - \max(M, 2(D_c^{\text{live}} - 1))$, recomputed on
-  every `adjust_depth_gates()` call. This ensures the headroom
-  always covers whichever overshoot source dominates, making the
-  raw `budget` a true per-call hard ceiling without requiring a
-  split guard.
-
-- **`bounded_eviction` is independent of the soft limit.**
-  `bounded_eviction` (ADR-M-015 Q3) controls the _stopping policy_
-  of an eviction pass — whether to evict all eligible entries or
-  stop once pressure is relieved. The soft limit (ADR-M-018) controls
-  the _trigger threshold_ — at what `node_count` tightening and
-  eviction begin. These are orthogonal concerns:
-  - `bounded_eviction = true` + soft limit: stop evicting when
-    `node_count` drops to `S`.
-  - `bounded_eviction = false` + soft limit: evict all eligible,
-    even if `node_count` goes well below `S`.
-  - No budget (`None`): `bounded_eviction` only affects the public
-    `check_evictions()` call, which is always unbounded.
-
-  The bounded `stop_at` parameter uses the overshoot above the
-  dynamic soft limit (`node_count − S`), not the raw budget. Since
-  $S$ is recomputed on every `adjust_depth_gates()` call (ADR-M-018),
-  the eviction target adapts to the current gate position.
+The target configuration removes `depth_evict`, `alpha_relax` and `bounded_eviction` and the live eviction-gate and buffer state. Budget maintenance, rather than gate adjustment, supplies the operating-level guarantee. A host cannot infer restoration latency, accuracy or bounded churn merely from the hard ceiling. Q7's ownership division remains: configuration supplies immutable inputs while the graph owns mutable runtime state.
