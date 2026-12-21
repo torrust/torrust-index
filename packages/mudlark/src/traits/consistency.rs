@@ -1611,7 +1611,7 @@ pub mod private {
                 }
                 fn observation(_: super::PolicyPermit, evidence: &mut FloatEvidence, stages: Option<u32>, increment: $value) {
                     let increment = ($scalar)(increment);
-                    if stages.is_none() || !increment.is_finite() || increment < 0.0 {
+                    if stages.is_none() || !increment.is_finite() || increment.is_sign_negative() {
                         evidence.plateau_history_ok = false;
                     }
                 }

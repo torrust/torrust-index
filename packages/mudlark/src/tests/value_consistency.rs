@@ -99,6 +99,7 @@
 //! | [`observation_plateaus_dispatch_on_declared_laws`] | Qualified opaque values replace stored parts, including decreases; unspecified, mixed and floating values refold |
 //! | [`checked_removal_does_not_accumulate_against_zero`] | An exact checked removal uses its stored own value only |
 //! | [`checked_float_removal_without_stages_does_not_accumulate_against_zero`] | An unstaged IEEE removal uses its stored own value only |
+//! | [`narrowed_negative_zero_clears_plateau_history`] | A negative narrowed increment clears rounded plateau history |
 //! | [`qualified_observation_replaces_multi_member_basis`] | A qualified replacement avoids scanning its affected multi-member basis and leaves another key alone |
 //! | [`observation_reestablishes_after_custom_finite_transition`] | A multi-cell finite transition scans every V node, retains pending candidates and establishes governance |
 //! | [`floating_observation_refolds_multi_member_basis`] | A rounded plateau center follows its current multi-member basis rather than the old center plus the increment |
@@ -2488,6 +2489,17 @@ fn checked_removal_does_not_accumulate_against_zero() {
         "valid checked removal must complete without zero accumulation"
     );
     assert_eq!(graph.gnodes.get(graph.g_root.index()).sum_value(), 7);
+}
+
+#[test]
+fn narrowed_negative_zero_clears_plateau_history() {
+    let mut graph: GvGraph<u64, f32, 8> = checked_fixture(100.0, 3, None);
+    let least_positive = f64::from(f32::from_bits(1));
+    graph.observe(42, least_positive);
+    assert!(graph.consistency_evidence.plateau_history_ok);
+    graph.observe(42, -least_positive / 2.0);
+    assert_eq!(graph.gnodes.get(graph.g_root.index()).sum_value(), 0.0);
+    assert!(!graph.consistency_evidence.plateau_history_ok);
 }
 
 #[cfg(feature = "dynamic-contour-tracking")]
