@@ -1570,6 +1570,9 @@ rounding and narrowing stage. Under-declaring it can yield a false
 within-bound assessment. Unknown work withdraws the count-history
 certificate for plateau sums; a current-basis refold may independently
 provide a valid radius without restoring that count history.
+For a binary floating target with declared stages, `accumulate` must also
+accept an accumulation from zero for every accepted delta; the graph uses
+it to classify the delta's sign and finiteness.
 
 `observe()` refuses a negative or unordered prospective own value in
 a nonnegative graph before any write, in every build profile. It also

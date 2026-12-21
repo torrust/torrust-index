@@ -97,6 +97,8 @@
 //! | [`bulk_iterator_failures_follow_commit_boundary`] | Iterator and destructor panics depend on whether an inner item committed |
 //! | [`bulk_inner_work_finishes_before_next_item`] | The next iterator request sees completed inner folds and a non-ready outer boundary |
 //! | [`observation_plateaus_dispatch_on_declared_laws`] | Qualified opaque values replace stored parts, including decreases; unspecified, mixed and floating values refold |
+//! | [`checked_removal_does_not_accumulate_against_zero`] | An exact checked removal uses its stored own value only |
+//! | [`checked_float_removal_without_stages_does_not_accumulate_against_zero`] | An unstaged IEEE removal uses its stored own value only |
 //! | [`qualified_observation_replaces_multi_member_basis`] | A qualified replacement avoids scanning its affected multi-member basis and leaves another key alone |
 //! | [`observation_reestablishes_after_custom_finite_transition`] | A multi-cell finite transition scans every V node, retains pending candidates and establishes governance |
 //! | [`floating_observation_refolds_multi_member_basis`] | A rounded plateau center follows its current multi-member basis rather than the old center plus the increment |
@@ -2435,12 +2437,57 @@ struct LowerOpaque(u64);
 #[cfg(feature = "dynamic-contour-tracking")]
 impl Observation<QualifiedOpaque> for LowerOpaque {
     fn accumulate(current: QualifiedOpaque, delta: Self) -> QualifiedOpaque {
-        if current.0 == 0 {
-            QualifiedOpaque(0)
-        } else {
-            QualifiedOpaque(current.0.checked_sub(delta.0).expect("test difference fits"))
-        }
+        QualifiedOpaque(current.0.checked_sub(delta.0).expect("test difference fits"))
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct CheckedRemoval(u64);
+
+impl Observation<u64> for CheckedRemoval {
+    const ROUNDING_STAGES: Option<u32> = Some(1);
+
+    fn accumulate(current: u64, delta: Self) -> u64 {
+        current.checked_sub(delta.0).expect("removal fits the stored value")
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct CheckedFloatRemoval(f64);
+
+impl Observation<f64> for CheckedFloatRemoval {
+    fn accumulate(current: f64, delta: Self) -> f64 {
+        assert!(current >= delta.0, "removal fits the stored value");
+        current - delta.0
+    }
+}
+
+#[test]
+fn checked_float_removal_without_stages_does_not_accumulate_against_zero() {
+    let mut graph: GvGraph<u64, f64, 8> = checked_fixture(100.0, 3, None);
+    graph.observe(42, 10.0f64);
+    let completed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        graph.observe(42, CheckedFloatRemoval(3.0));
+    }));
+    assert!(
+        completed.is_ok(),
+        "unstaged float removal must complete without zero accumulation"
+    );
+    assert_eq!(graph.gnodes.get(graph.g_root.index()).sum_value(), 7.0);
+}
+
+#[test]
+fn checked_removal_does_not_accumulate_against_zero() {
+    let mut graph: GvGraph<u64, u64, 8> = checked_fixture(100, 3, None);
+    graph.observe(42, 10u64);
+    let completed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        graph.observe(42, CheckedRemoval(3));
+    }));
+    assert!(
+        completed.is_ok(),
+        "valid checked removal must complete without zero accumulation"
+    );
+    assert_eq!(graph.gnodes.get(graph.g_root.index()).sum_value(), 7);
 }
 
 #[cfg(feature = "dynamic-contour-tracking")]

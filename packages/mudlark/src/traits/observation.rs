@@ -100,6 +100,9 @@ pub trait Observation<V: Accumulator>: Copy + Debug + Send + Sync {
 
     /// Additive update: `current + delta`, in `Self`'s precision,
     /// stored as `V`.
+    /// For a binary floating target with declared `ROUNDING_STAGES`, the graph
+    /// also evaluates `accumulate(V::zero(), delta)` to classify the delta's
+    /// sign and finiteness; an implementation must be total there for every accepted delta.
     fn accumulate(current: V, delta: Self) -> V;
 }
 

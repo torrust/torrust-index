@@ -1367,6 +1367,7 @@ pub mod private {
         fn record(_: super::PolicyPermit, evidence: &mut Self::Evidence, stages: Option<u64>);
         fn record_production_add(_: super::PolicyPermit) {}
         fn own(_: super::PolicyPermit, evidence: &mut Self::Evidence, value: V);
+        const NEEDS_ZERO_OBSERVATION_INCREMENT: bool = false;
         fn observation(_: super::PolicyPermit, evidence: &mut Self::Evidence, stages: Option<u32>, increment: V);
         fn restore_plateau(_: super::PolicyPermit, evidence: &mut Self::Evidence, all_finite_nonnegative: bool);
         fn begin_mutation(_: super::PolicyPermit, _: &Self::Evidence) -> Option<super::GovernanceGuard> {
@@ -1495,6 +1496,7 @@ pub mod private {
     macro_rules! ieee_policy {
         ($policy:ty, $value:ty, $unit:expr, $eta:expr, $scalar:expr, $bits:expr) => {
             impl SealedPolicy<$value> for $policy {
+                const NEEDS_ZERO_OBSERVATION_INCREMENT: bool = true;
                 type Evidence = FloatEvidence;
                 type Radius = super::FloatRadius;
                 fn physical_radius_bits(_: super::PolicyPermit, radius: Self::Radius) -> Option<u64> {

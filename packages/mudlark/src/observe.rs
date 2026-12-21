@@ -152,7 +152,12 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> MutationScope<'_
                 reason: "prospective total is not representable",
             });
         }
-        let value_v = crate::rounding_count::observation(O::ROUNDING_STAGES, || O::accumulate(V::zero(), delta));
+        let needs_zero_increment = <V::Consistency as SealedPolicy<V>>::NEEDS_ZERO_OBSERVATION_INCREMENT;
+        let value_v = if needs_zero_increment && O::ROUNDING_STAGES.is_some() {
+            crate::rounding_count::observation(O::ROUNDING_STAGES, || O::accumulate(V::zero(), delta))
+        } else {
+            V::zero()
+        };
         Ok(PreparedObservation {
             receiver,
             prospective_own,
