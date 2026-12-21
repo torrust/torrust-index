@@ -60,7 +60,7 @@
 //! - ADR-S-014 — Subspace tracker visibility
 
 use rand::SeedableRng;
-use rand::rngs::SmallRng;
+use rand::rngs::{SmallRng, StdRng};
 
 use super::convergence_common::{as_slices, block_mean_relative_error, cfg_test, find_settled_round, generate_noise};
 use crate::config::SentinelConfig;
@@ -153,7 +153,7 @@ fn baseline_variance_converges_within_bound() {
     let dim = 128;
     let mut tracker = SubspaceTracker::new(dim, &cfg, cfg.cusum_slow_decay);
     let total_rounds = 300;
-    let mut rng = SmallRng::seed_from_u64(42);
+    let mut rng = StdRng::seed_from_u64(42);
 
     let mut traces: Vec<[f64; 4]> = Vec::with_capacity(total_rounds);
     for _ in 0..total_rounds {
@@ -419,7 +419,7 @@ fn z_scores_stay_bounded_at_steady_state() {
     let cfg = cfg_test();
     let dim = 128;
     let mut tracker = SubspaceTracker::new(dim, &cfg, cfg.cusum_slow_decay);
-    let mut rng = SmallRng::seed_from_u64(42);
+    let mut rng = StdRng::seed_from_u64(42);
 
     // Warm up.
     for _ in 0..200 {
