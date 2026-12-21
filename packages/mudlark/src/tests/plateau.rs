@@ -49,7 +49,7 @@
 //!
 //! | Test | Focus |
 //! |------|-------|
-//! | [`plateau_size`] | struct fits within a cache line (≤ 48 bytes) |
+//! | [`plateau_size`] | `Plateau<u64, u64>` follows `u64` alignment |
 //! | [`plateau_copy_semantics`] | `Copy` round-trip preserves all fields |
 //! | [`plateau_debug_clone_partialeq`] | `Debug`, `Clone`, `PartialEq` derive sanity |
 //! | [`plateau_ne_when_fields_differ`] | `PartialEq` detects per-field differences |
@@ -219,7 +219,11 @@ fn plateau_size() {
     // Tagged basis edge: 16, start: 8, tagged end: 16,
     // depth: 4, sum: 8, plus alignment padding.
     let size = size_of::<Plateau<u64, u64>>();
-    assert_eq!(size, 56, "Plateau<u64, u64> layout changed");
+    assert_eq!(
+        size,
+        if std::mem::align_of::<u64>() == 8 { 56 } else { 44 },
+        "Plateau<u64, u64> layout changed"
+    );
 }
 
 #[test]

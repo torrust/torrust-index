@@ -25,7 +25,7 @@ mod support;
 
 #[test]
 fn tagged_layout_measurements() {
-    // These exact sizes record the present 64-bit layout of tagged carriers.
+    // Tagged carrier sizes follow u64 alignment; none holds a pointer-sized field.
     let sizes = [
         std::mem::size_of::<Endpoint<u64>>(),
         std::mem::size_of::<Extent<u64>>(),
@@ -34,7 +34,14 @@ fn tagged_layout_measurements() {
         std::mem::size_of::<Node<u64, u64>>(),
         std::mem::size_of::<Plateau<u64, u64>>(),
     ];
-    assert_eq!(sizes, [16, 16, 40, 40, 64, 56]);
+    assert_eq!(
+        sizes,
+        if std::mem::align_of::<u64>() == 8 {
+            [16, 16, 40, 40, 64, 56]
+        } else {
+            [12, 12, 32, 32, 60, 44]
+        }
+    );
 }
 
 #[test]

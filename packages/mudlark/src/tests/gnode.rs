@@ -20,7 +20,7 @@
 //!
 //! | Test | Focus |
 //! |------|-------|
-//! | [`gnode_size`] | `GNode<u64,u64>` is exactly 48 bytes (no stored state field) |
+//! | [`gnode_size`] | `GNode<u64,u64>` is 48 bytes on 64-bit and no larger on 32-bit |
 //!
 //! ## Default impl
 //!
@@ -80,11 +80,11 @@ use crate::handle::GSlotPointer;
 
 #[test]
 fn gnode_size() {
-    // u64 start and u32 depth with padding occupy 16 bytes
-    // 2×u64 (sum, own) = 16
-    // 4×Option<handle> = 16
-    // Total = 48 — end is derived from depth.
-    assert_eq!(size_of::<GNode<u64, u64>>(), 48);
+    // The scalar alignment determines padding after depth; end is derived.
+    assert_eq!(
+        size_of::<GNode<u64, u64>>(),
+        if std::mem::align_of::<u64>() == 8 { 48 } else { 44 }
+    );
 }
 
 // ── Default impl ────────────────────────────────────────────────

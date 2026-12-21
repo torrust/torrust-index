@@ -53,8 +53,8 @@
 //! | [`decay_validates_whole_buffer_once`] | Uniform and selective attenuation are evaluated once and refused before any write |
 //! | [`exact_evidence_has_no_layout_cost`] | Exact evidence and 64-bit node layouts |
 //! | [`exact_evidence_fits_32_bit_layout`] | Exact evidence and 32-bit node bounds |
-//! | [`node_layout_rows_cover_scalar_representations`] | Node and cache sizes and alignments across coordinate and value representations |
-//! | [`g_node_layout_crosses_coordinate_and_value_carriers`] | Every built-in coordinate and value pairing pins its physical G-node layout |
+//! | [`node_layout_rows_cover_scalar_representations`] | 64-bit node and cache layouts across scalar representations |
+//! | [`g_node_layout_crosses_coordinate_and_value_carriers`] | 64-bit G-node layouts across built-in scalar pairings |
 //! | [`evidence_and_graph_headers_keep_separate_layout_budgets`] | Exact erasure, IEEE radius words and graph-level metadata are distinguished |
 //! | [`physical_arena_capacity_includes_free_and_retired_slots`] | Physical arrays exceed live entries after reuse and retirement |
 //! | [`graph_arena_capacity_covers_live_nodes`] | G/V backing-array requests account for every live node |
@@ -5814,7 +5814,10 @@ fn exact_evidence_has_no_layout_cost() {
 #[test]
 #[cfg(target_pointer_width = "32")]
 fn exact_evidence_fits_32_bit_layout() {
-    assert!(std::mem::size_of::<crate::gnode::GNode<u64, u64>>() <= 48);
+    assert_eq!(
+        std::mem::size_of::<crate::gnode::GNode<u64, u64>>(),
+        if std::mem::align_of::<u64>() == 8 { 48 } else { 44 }
+    );
     assert_eq!(
         std::mem::size_of::<crate::vnode::VNode<u64>>(),
         if std::mem::align_of::<u64>() == 8 { 64 } else { 60 }
@@ -5828,6 +5831,7 @@ fn exact_evidence_fits_32_bit_layout() {
 }
 
 #[test]
+#[cfg(target_pointer_width = "64")]
 fn node_layout_rows_cover_scalar_representations() {
     macro_rules! coordinate_row {
         ($name:literal, $coordinate:ty) => {
@@ -5933,6 +5937,7 @@ fn node_layout_rows_cover_scalar_representations() {
 }
 
 #[test]
+#[cfg(target_pointer_width = "64")]
 fn g_node_layout_crosses_coordinate_and_value_carriers() {
     macro_rules! row {
         ($coordinate:ty) => {

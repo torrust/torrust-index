@@ -5,7 +5,8 @@
 //!
 //! Each G-node covers a dyadic interval `[lo, hi)` and stores both
 //! an accumulated sum (for range queries) and an own value (for the
-//! V-Tree tournament). Target size: 48 bytes for `GNode<u64, u64>`.
+//! V-Tree tournament). `GNode<u64, u64>` is 48 bytes with 8-byte-aligned
+//! `u64`, or 44 bytes with 4-byte-aligned `u64`.
 //!
 //! # Surface boundary (ADR-M-032)
 //!
