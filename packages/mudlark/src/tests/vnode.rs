@@ -17,9 +17,8 @@
 //! critical because every structural mutation in the virtual tree
 //! passes through it.
 //!
-//! The layout test pins `VNode<u64>` at exactly 64 bytes — one cache
-//! line — so that any field additions or padding changes are caught
-//! immediately.
+//! The layout test pins `VNode<u64>` at 64 or 60 bytes by `u64` alignment,
+//! catching field additions and padding changes on either target.
 //!
 //! # Test index
 //!
@@ -105,10 +104,10 @@ impl<V: crate::traits::Accumulator> PackedChildren<V> {
 #[test]
 fn vnode_size() {
     // VNode<u64>: intensity(8) + Option<VSlotPointer>(4) + VKind<u64>(~48 padded)
-    // Exact size: 64 bytes — fits one cache line.
+    // Both supported pointer widths fit within 64 bytes.
     let size = size_of::<VNode<u64>>();
     assert!(size <= 64, "VNode<u64> should fit in one cache line, got {size}");
-    assert_eq!(size, 64, "VNode<u64> expected to be 64 bytes, got {size}");
+    assert_eq!(size, if std::mem::align_of::<u64>() == 8 { 64 } else { 60 });
 }
 
 // ── VNode default & clone ───────────────────────────────────────

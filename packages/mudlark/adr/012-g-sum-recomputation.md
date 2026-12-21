@@ -124,7 +124,8 @@ been moved to a test helper — no production code path calls it
 
 ## Performance Analysis
 
-`GNode<u64, u64>` is 48 bytes — fits within one 64-byte cache line.
+On 64-bit targets, `GNode<u64, u64>` is 48 bytes; on supported 32-bit
+targets it is no larger. Both layouts fit within 64 bytes.
 All fields of a single node are co-located.
 
 ### Per-level memory access comparison

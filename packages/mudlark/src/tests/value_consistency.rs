@@ -51,7 +51,8 @@
 //! | [`observation_commits_own_to_entry`] | Validated own/entry copy coherence |
 //! | [`count_is_monotonic_and_clone_preserves_it`] | Lifetime count and no-op decay |
 //! | [`decay_validates_whole_buffer_once`] | Uniform and selective attenuation are evaluated once and refused before any write |
-//! | [`exact_evidence_has_no_layout_cost`] | Evidence and node layouts |
+//! | [`exact_evidence_has_no_layout_cost`] | Exact evidence and 64-bit node layouts |
+//! | [`exact_evidence_fits_32_bit_layout`] | Exact evidence and 32-bit node bounds |
 //! | [`node_layout_rows_cover_scalar_representations`] | Node and cache sizes and alignments across coordinate and value representations |
 //! | [`g_node_layout_crosses_coordinate_and_value_carriers`] | Every built-in coordinate and value pairing pins its physical G-node layout |
 //! | [`evidence_and_graph_headers_keep_separate_layout_budgets`] | Exact erasure, IEEE radius words and graph-level metadata are distinguished |
@@ -5795,6 +5796,7 @@ fn decay_validates_whole_buffer_once() {
 }
 
 #[test]
+#[cfg(target_pointer_width = "64")]
 fn exact_evidence_has_no_layout_cost() {
     assert_eq!(std::mem::size_of::<crate::gnode::GNode<u64, u64>>(), 48);
     assert_eq!(std::mem::size_of::<crate::vnode::VNode<u64>>(), 64);
@@ -5802,6 +5804,22 @@ fn exact_evidence_has_no_layout_cost() {
     assert_eq!(std::mem::align_of::<crate::gnode::GNode<u64, u64>>(), 8);
     assert_eq!(std::mem::align_of::<crate::vnode::VNode<u64>>(), 8);
     assert_eq!(std::mem::align_of::<crate::vnode::PackedChildren<u64>>(), 8);
+    assert_eq!(std::mem::size_of::<crate::traits::consistency::Erased>(), 0);
+    assert_eq!(
+        std::mem::size_of::<GvGraph<u64, u64, 8>>(),
+        std::mem::size_of::<ExactGraphStorage<u64, u64, ()>>()
+    );
+}
+
+#[test]
+#[cfg(target_pointer_width = "32")]
+fn exact_evidence_fits_32_bit_layout() {
+    assert!(std::mem::size_of::<crate::gnode::GNode<u64, u64>>() <= 48);
+    assert_eq!(
+        std::mem::size_of::<crate::vnode::VNode<u64>>(),
+        if std::mem::align_of::<u64>() == 8 { 64 } else { 60 }
+    );
+    assert!(std::mem::size_of::<crate::vnode::PackedChildren<u64>>() <= 40);
     assert_eq!(std::mem::size_of::<crate::traits::consistency::Erased>(), 0);
     assert_eq!(
         std::mem::size_of::<GvGraph<u64, u64, 8>>(),

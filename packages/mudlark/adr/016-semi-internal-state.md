@@ -359,8 +359,8 @@ g.right.is_some()` (equivalently `g.has_dependents()`). Both
   computation — different edge per state.
 - **No new invariant needed.** Since no state is stored, there is
   nothing to fall out of sync.
-- **Size tests unchanged.** The `gnode_size` test asserts 48 bytes
-  for `GNode<u64, u64>`.
+- **Size tests unchanged.** The `gnode_size` test asserts 48 bytes for
+  `GNode<u64, u64>` on 64-bit targets and an upper bound on 32-bit targets.
 - **Validated by §IDEA M-12.10 (semi-internal chain overhead).** Chapter
   12's analysis of semi-internal chains — sequences of one-child
   G-nodes — relies on the inferred-state predicates defined in §IDEA

@@ -200,9 +200,9 @@ The amortized bound holds for the non-invalidated common case.
 
 ### Memory cost
 
-**Key finding: zero memory overhead with sentinel encoding.**
+**Key finding where `u64` is 8-byte aligned: zero memory overhead with sentinel encoding.**
 
-The `VNode<u64>` layout has a 4-byte padding gap between `parent`
+Where `u64` is 8-byte aligned, the `VNode<u64>` layout has a 4-byte padding gap between `parent`
 (4 bytes, niche-optimized `Option<VSlotPointer>`) and `kind` (48 bytes,
 align 8). The `AtomicU32` cached_depth field fills this gap exactly:
 
@@ -217,7 +217,11 @@ Offset  Field             Size   Notes
 Total                     64     One cache line
 ```
 
-Verified by static assertion: `assert!(size_of::<VNode<u64>>() == 64)`.
+Verified by a static assertion. Where `u64` is 8-byte aligned, including
+supported 64-bit targets and some 32-bit targets, `VNode<u64>` is 64 bytes
+and the cached depth fills padding. On 32-bit x86, where `u64` is 4-byte
+aligned, `VKind<u64>` has 4-byte alignment and `VNode<u64>` is 60 bytes;
+the cached depth adds four bytes. Both layouts fit within 64 bytes.
 
 **Representation choice:**
 

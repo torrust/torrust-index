@@ -7,7 +7,7 @@
 //! V-Entries (G-node membership tokens, always V-Tree leaves) and
 //! V-Structural nodes (pure scaffolding with 2–3 children).
 //!
-//! Target size: 64 bytes for `VNode<u64>` (one cache line).
+//! `VNode<u64>` fits in 64 bytes on supported pointer widths.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -25,10 +25,12 @@ pub const DEPTH_STALE: u32 = u32::MAX;
 /// - For entries: `intensity` = backing G-node's `own` value.
 /// - For structural nodes: `intensity` = sum of children's intensities.
 ///
-/// # Layout (64 bytes for `V = u64`)
+/// # Layout (`V = u64`)
 ///
-/// The `cached_depth` field uses the 4-byte padding gap between `parent`
-/// and `kind`, achieving zero memory overhead. See ADR-M-029.
+/// Where `u64` is 8-byte aligned, this node is 64 bytes and `cached_depth`
+/// fills the padding between `parent` and `kind` at no memory cost. Where
+/// `u64` is 4-byte aligned (32-bit x86), it is 60 bytes and the cache adds
+/// four bytes. See ADR-M-029.
 #[derive(Debug)]
 pub struct VNode<V: Accumulator> {
     /// Intensity (sum for structural, own for entry).
@@ -86,10 +88,9 @@ impl<V: Accumulator> VNode<V> {
     }
 }
 
-// Static assertion: VNode<u64> fits in one cache line (64 bytes).
-// The cached_depth field occupies the 4-byte padding gap between
-// parent (4 bytes) and kind (48 bytes, align 8). See ADR-M-029.
-const _: () = assert!(std::mem::size_of::<VNode<u64>>() == 64);
+// The cache fills padding when u64 has 8-byte alignment; with 4-byte
+// alignment it adds four bytes. Both layouts fit within 64 bytes. See ADR-M-029.
+const _: () = assert!(std::mem::size_of::<VNode<u64>>() == if std::mem::align_of::<u64>() == 8 { 64 } else { 60 });
 
 /// Discriminant for V-node type. See §IDEA M-4.2 and §IDEA M-4.3.
 #[derive(Debug, Clone)]
