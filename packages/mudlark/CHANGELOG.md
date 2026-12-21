@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [2.0.0] - Unreleased
 
+Mudlark supports 32-bit and 64-bit targets. Package suites and doctests passed
+on native x86-64 GNU/Linux and an i686 GNU/Linux container with GNU C Library 2.44,
+in all-feature and featureless selections. Other targets have not been tested.
+Physical node sizes and the addressable slot ceiling depend on
+pointer width and integer alignment.
+
 ### Breaking changes
 
 - Replace public `Config` construction with checked `SplitThreshold<V>`, `CreationDepth`, `NodeBudget` and `PolicyLimit` inputs installed through `GraphOwner::from_checked`. Remove `GvGraph::new`, direct mutable graph mutation, `Extend` and `from_observations`; bulk observations now use one fallible owner operation.

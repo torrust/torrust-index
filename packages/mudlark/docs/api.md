@@ -1,5 +1,11 @@
 # Mudlark — Public API Reference
 
+Mudlark 2.0 supports 32-bit and 64-bit targets. The addressable slot ceiling
+depends on pointer width and node size; use the reported effective ceiling
+rather than a fixed cross-target figure. Package suites and doctests passed
+on native x86-64 GNU/Linux and an i686 GNU/Linux container with GNU C Library 2.44,
+in all-feature and featureless selections. Other targets have not been tested.
+
 **Current 2.0 surface.** `CheckedConfig<C, V, N>` validates the split threshold, creation depth and optional hard and policy inputs. `GraphOwner::from_checked` installs that configuration and owns the ready graph. Observation, decay, ordered bulk insertion, maintenance, hard-limit changes and policy-limit changes mutate through `GraphOwner`; `ready()` grants only an immutable graph borrow. `ready_limits()` and `ready_diagnostics()` report coherent committed values at a ready boundary. `degrade()` consumes the owner and retains storage without ready graph capabilities.
 
 A refusal before the first graph write leaves the owner ready. Once the common scope begins committing, a returned failure or unwind leaves it degraded; no graph read, mutation or recovery operation is available on that state. Bulk insertion has one outer boundary while each item completes its repair and maintenance before the next item is read. An unavailable required G fold returns a typed refusal before the first graph write or an interrupted error afterward; required V and plateau folds can panic with declared payloads and return no result. Earlier committed writes are not rolled back. An on-demand plateau rebuild can also panic with its declared payload without mutating ready storage.

@@ -1,5 +1,11 @@
 # Sentinel — Public API Reference · `spec:sentinel:api-reference`
 
+Sentinel 2.0 supports 32-bit and 64-bit targets. Its addressable graph
+ceiling depends on pointer width and stored node types; construction reports
+the ceiling when a requested budget exceeds it. Package suites and doctests
+passed on native x86-64 GNU/Linux and an i686 GNU/Linux container with GNU C Library
+2.44, in all-feature and featureless selections. Other targets have not been tested.
+
 The definitive specification for the public surface of the `torrust-sentinel` crate. Everything listed here is intentionally public. Everything else is `pub(crate)` or private — implementation detail, subject to change without notice.
 
 Modelled on `packages/mudlark/docs/api.md`.

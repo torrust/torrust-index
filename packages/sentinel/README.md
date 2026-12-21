@@ -1,5 +1,10 @@
 # Spectral Sentinel · `guide:sentinel:overview`
 
+Sentinel 2.0 supports 32-bit and 64-bit targets. Package suites and doctests
+passed on native x86-64 GNU/Linux and an i686 GNU/Linux container with GNU C Library
+2.44, in all-feature and featureless selections. Other targets have not been tested.
+Its graph ceiling depends on pointer width and stored node types.
+
 Hierarchical online subspace anomaly detection for positionally structured observation streams.
 
 Spectral Sentinel combines Mudlark's adaptive spatial index with low-rank statistical trackers. Mudlark ranks spatial entries by observation volume; Spectral Sentinel selects significant V-Tree entries, closes them under G-tree ancestry, and scores incoming batches against learned subspace models for that selected structure. Reports contain measurements only: scores, baselines, drift accumulators, maturity, structural summaries, and health snapshots.

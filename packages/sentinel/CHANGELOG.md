@@ -2,6 +2,12 @@
 
 ## [2.0.0] - Unreleased
 
+Sentinel supports 32-bit and 64-bit targets. Package suites and doctests passed
+on native x86-64 GNU/Linux and an i686 GNU/Linux container with GNU C Library 2.44,
+in all-feature and featureless selections. Other targets have not been tested.
+The addressable graph ceiling depends on pointer width and stored
+node types.
+
 ### Changed
 
 - `SpectralSentinel::new` refuses a `budget` above Mudlark's addressable hard ceiling for the sentinel's coordinate and value types with `ConfigError::BudgetAboveAddressableCeiling { requested, ceiling }`; the installed hard ceiling always equals `config().budget`.

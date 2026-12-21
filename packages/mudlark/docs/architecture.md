@@ -214,7 +214,8 @@ V-node arena. Internal hot paths use these 4-byte handles; the
 
 ### 3.3 GNode — spatial node (ADR-M-002)
 
-48 bytes for `GNode<u64, u64>`. Dyadic range `[lo, hi)`,
+48 bytes for `GNode<u64, u64>` where `u64` is 8-byte aligned, and 44 bytes
+on 32-bit x86. Dyadic range `[lo, hi)`,
 `sum`/`own` values, G-children (`left`, `right`), `parent`,
 and cross-tree V-entry link (`entry`).
 The derived `sum` is stored with its numerical evidence as one internal
@@ -232,7 +233,8 @@ For the stable parent pointer, see `Node::parent`.
 
 ### 3.4 VNode — tournament node (ADR-M-002, ADR-M-029)
 
-64 bytes for `VNode<u64>` (one cache line). Single struct with
+64 bytes for `VNode<u64>` where `u64` is 8-byte aligned, and 60 bytes on
+32-bit x86; both fit within one cache line. Single struct with
 `VKind<V>` enum discriminating Entry from Structural.
 Its intensity stores the scalar center with its evidence. Entry creation
 copies the represented own leaf; structural updates replace the derived pair.

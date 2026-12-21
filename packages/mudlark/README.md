@@ -1,5 +1,11 @@
 # Mudlark
 
+Mudlark 2.0 supports 32-bit and 64-bit targets. Package suites and doctests
+passed on native x86-64 GNU/Linux and an i686 GNU/Linux container with GNU C Library
+2.44, in all-feature and featureless selections. Other targets have not been tested.
+Physical node sizes and the addressable slot ceiling depend on
+pointer width and integer alignment.
+
 > **Current 2.0 surface.** Construct a checked configuration and install it in `GraphOwner`. The owner alone performs observation, decay, bulk insertion and limit changes. A refusal before the first write preserves ready ownership; a failure or unwind after a write retains degraded storage with no graph read or mutation capability. A ready graph is available only through an immutable borrow. Explicit hard limits report any addressability clamp at construction, and an operating policy derives the current maintenance target. Required arithmetic failures are explicit; completed repair precedes ready publication. Deliberate degradation retains storage without restoring a ready graph. Degraded storage can be encoded into a bounded archive and decoded back into degraded ownership for supported built-in scalar types; decoding never restores readiness.
 
 > Named after the Magpie-lark — a small Australian bird whose mated pairs
