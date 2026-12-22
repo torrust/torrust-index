@@ -6,6 +6,7 @@
 //! | Test | Area | Claim |
 //! |------|------|-------|
 //! | [`min_value_u128`] | edge | The bottom of the coordinate domain is an ordinary observation: a value with no bits set is counted and reported like any other, and every structural invariant survives it. Encoding centres each bit rather than taking it raw, so an all-zero value is a well-formed vector and not a degenerate one the geometry has to special-case. |
+//! | [`rounded_ledger_ingest_after_decay`] | edge | A valid floating ledger may refold the same observations in a different order without an ingest panic. |
 //! | [`max_value_u128`] | edge | cites (´claim:edge:the-extremes-of-the-coordinate-domain-are-ordinary-observations´) |
 //! | [`min_and_max_together`] | edge | cites (´claim:edge:the-extremes-of-the-coordinate-domain-are-ordinary-observations´) |
 //! | [`all_nibbles_full_spread`] | edge | Traffic spread evenly over every leading region of the domain, batch after batch, gives the spatial layer no concentration to reward — and the engine keeps its invariants anyway, with the observation count equal to exactly what was fed in. Uniform traffic is the worst case for a selector that ranks by importance, and it produces a boring report rather than an unstable one. |
@@ -54,7 +55,23 @@
 mod common;
 
 use common::{ScenarioBuilder, assert_invariants, cell_values, integration_config, test_config};
-use torrust_sentinel::{Sentinel128, SentinelConfig};
+use torrust_sentinel::{Sentinel128, SentinelConfig, SpectralSentinel};
+
+/// A rounded ledger may refold stored values after decay without changing
+/// the count of observations admitted by ingestion.
+#[test]
+fn rounded_ledger_ingest_after_decay() {
+    let config = SentinelConfig::<f64> {
+        split_threshold: 0.5,
+        ..SentinelConfig::default()
+    };
+    let mut sentinel = SpectralSentinel::<u128, f64, 128>::new(config).unwrap();
+    sentinel.ingest(&[0]);
+    sentinel.ingest(&[0]);
+    sentinel.decay(0.1, 0.0);
+    sentinel.ingest(&[0]);
+    assert_eq!(sentinel.graph().total_sum(), 1.200_000_000_000_000_2);
+}
 
 // ─── Boundary values ────────────────────────────────────────
 

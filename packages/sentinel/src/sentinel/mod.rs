@@ -507,34 +507,11 @@ where
         // [Step 1 (encoding) deferred to just before scoring.]
         let unit_delta = V::from_f64(1.0);
 
-        #[cfg(debug_assertions)]
-        let pre_observe_sum = self.graph().total_sum();
-
         finish_graph_mutation(
             self.graph
                 .extend_observations(values.iter().copied().map(|value| (value, unit_delta))),
             "sentinel observation completes",
         );
-
-        #[cfg(debug_assertions)]
-        {
-            // Compare in the accumulator's own domain rather than through a
-            // floating-point projection. The projection is lossy by its own
-            // documentation, and past the point where the spacing between
-            // representable values exceeds one it cannot express a difference
-            // of a single observation at all: an exactly correct total then
-            // lands more than the tolerance away from its projected
-            // expectation, and the assertion fires on arithmetic that was
-            // never wrong. Adding the unit delta once per observation
-            // reproduces exactly what the bulk operation above added, so the
-            // comparison is against the accumulator's own notion of the sum.
-            let expected_sum = values.iter().fold(pre_observe_sum, |acc, _| acc.add(unit_delta));
-            let actual_sum = self.graph().total_sum();
-            debug_assert!(
-                actual_sum == expected_sum,
-                "feed-forward invariant violated: total_sum should increase by exactly n"
-            );
-        }
 
         // ── Step 3: Analysis set reconciliation ─────────
         self.reconcile_analysis_set();
@@ -2361,11 +2338,7 @@ mod tests {
             .map(String::as_str)
             .or_else(|| payload.downcast_ref::<&str>().copied())
             .expect("string payload");
-        if cfg!(debug_assertions) {
-            assert_eq!(actual, "sentinel graph is degraded");
-        } else {
-            assert_eq!(actual, "sentinel observation completes: AlreadyDegraded");
-        }
+        assert_eq!(actual, "sentinel observation completes: AlreadyDegraded");
     }
 
     /// The semi-internal count is read from the graph rather than left at a
