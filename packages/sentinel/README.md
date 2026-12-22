@@ -199,7 +199,7 @@ assert_eq!(root.analysis_width, 128);
 assert!(root.maturity.total_observations() > 0);
 ```
 
-G-node handles come from the analysis set, reports, inspections, and the underlying `graph()` view. Handles can become stale after later graph restructuring, so guard externally stored handles with a fresh graph lookup before targeted subtree decay.
+G-node handles come from the analysis set, reports, inspections, and the underlying `graph()` view. Handles can become stale after later graph restructuring, and a query on a stale handle panics. Before a targeted subtree decay, check an externally stored handle by scanning `graph().layers()` for it.
 
 ### Enable per-sample payloads · `sec:sentinel:readme-enable-per-sample-payloads`
 

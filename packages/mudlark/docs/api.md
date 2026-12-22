@@ -1193,8 +1193,9 @@ Available always (only requires `V: Accumulator`).
 pub fn gnode_info(&self, id: GNodeId) -> Option<Node<C, V>>;
 ```
 
-Returns a `Node` snapshot of the specified G-node, or `None` if
-the handle is not live (freed by eviction). All fields are captured at
+Returns a `Node` snapshot of the specified G-node, or `None` if its
+slot was never allocated or is retired and the handle has its final generation.
+An evicted handle panics on a generation mismatch (ADR-M-040). All fields are captured at
 call time — the result does not borrow the graph. The `parent` field
 is the node's stable provenance; for mutable child linkage, see
 `gnode_children()`.
@@ -1207,7 +1208,8 @@ pub fn gnode_children(&self, id: GNodeId) -> Option<GNodeChildren>;
 ```
 
 Returns the current child handles of the specified G-node, or `None`
-if the handle is not live. The returned values reflect the graph's
+for a never-allocated slot or its final retired generation. An evicted
+handle panics as in `gnode_info()`. The returned values reflect the graph's
 refinement state at call time and may be invalidated by any subsequent
 mutation.
 
@@ -1219,7 +1221,8 @@ pub fn is_ancestor_of(&self, ancestor: GNodeId, descendant: GNodeId) -> bool;
 
 Whether `ancestor` is a **proper** ancestor of `descendant` in the
 G-Tree (strict interval containment; a node is not its own ancestor).
-Returns `false` if either handle is not live.
+Returns `false` for a never-allocated slot or its final retired generation.
+An evicted handle in either position panics as in `gnode_info()`.
 
 Cost: $O(1)$ — two arena lookups plus interval comparison.
 

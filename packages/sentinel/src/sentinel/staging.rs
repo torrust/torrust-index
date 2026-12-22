@@ -116,7 +116,8 @@ struct InFlightCell {
 ///
 /// Every refresh goes through this one reading, so a cell in flight and a cell
 /// waiting in the warming map cannot come to hold volumes derived differently
-/// — including for a node the graph no longer has, which is nought to both.
+/// — callers discard evicted handles before refreshing, since a stale
+/// generation would panic rather than yield a zero volume.
 fn volume_of<C: Coordinate, V: Inspectable, const N: u32>(graph: &GvGraph<C, V, N>, gnode: GNodeId) -> f64 {
     graph.gnode_info(gnode).map_or(0.0, |info| info.sum.to_f64_approx())
 }

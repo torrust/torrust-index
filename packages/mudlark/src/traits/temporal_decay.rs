@@ -129,6 +129,10 @@ pub trait TemporalDecay {
     /// # Errors
     ///
     /// Returns the owning mutation outcome for validation or required work.
+    ///
+    /// # Panics
+    ///
+    /// For `GraphOwner`, a stale root handle panics before any write (ADR-M-040).
     fn decay(
         &mut self,
         root: crate::handle::GNodeId,

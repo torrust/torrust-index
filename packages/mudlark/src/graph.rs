@@ -1033,7 +1033,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
 
     /// Read-only snapshot of a G-node's spatial extent and accumulation.
     ///
-    /// Returns `None` if `id` does not refer to a live G-node.
+    /// Returns `None` for a never-allocated slot or its final retired generation.
     ///
     /// The returned [`Node`] is a `Copy` snapshot — it does not
     /// borrow the graph. For mutable child linkage (left, right), see
@@ -1042,6 +1042,11 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     /// # Cost
     ///
     /// $O(1)$ — single arena lookup plus depth computation.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the handle's generation differs from its slot's generation,
+    /// as happens after eviction (ADR-M-040).
     ///
     /// # Examples
     ///
@@ -1076,7 +1081,7 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
 
     /// Current child handles of a G-node (left, right).
     ///
-    /// Returns `None` if `id` does not refer to a live G-node.
+    /// Returns `None` for a never-allocated slot or its final retired generation.
     /// Handles are live at snapshot time but may become stale after
     /// `observe()` or `decay()`.
     ///
@@ -1086,6 +1091,11 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     /// # Cost
     ///
     /// $O(1)$ — single arena lookup.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the handle's generation differs from its slot's generation,
+    /// as happens after eviction (ADR-M-040).
     ///
     /// # Examples
     ///
@@ -1132,11 +1142,16 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     /// `ancestor.hi >= descendant.hi` and the intervals are not
     /// equal.
     ///
-    /// Returns `false` if either handle is not live.
+    /// Returns `false` for a never-allocated slot or its final retired generation.
     ///
     /// # Cost
     ///
     /// $O(1)$ — two arena lookups plus interval comparison.
+    ///
+    /// # Panics
+    ///
+    /// Panics if either handle's generation differs from its slot's
+    /// generation, as happens after eviction (ADR-M-040).
     ///
     /// # Examples
     ///

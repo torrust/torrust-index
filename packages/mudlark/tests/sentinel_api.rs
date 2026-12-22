@@ -25,9 +25,9 @@
 //! | [`gnode_info_live_node`] | root info returns correct interval and depth |
 //! | [`gnode_info_root_has_no_parent`] | root's parent is `None` |
 //! | [`gnode_info_children_consistent`] | parent/child back-pointers, interval partitioning, state consistency |
-//! | [`gnode_info_dead_handle`] | evicted handles return `None` |
+//! | [`gnode_info_dead_handle`] | evicted handles panic on generation mismatch |
 //! | [`gnode_info_sum_equals_own_plus_children`] | `sum == own + Σ children.sum` |
-//! | [`gnode_children_dead_handle`] | evicted handles return `None` from `gnode_children` |
+//! | [`gnode_children_dead_handle`] | evicted handles panic in `gnode_children` |
 //! | [`gnode_info_depth_monotonic`] | children have strictly greater depth than parents |
 //! | [`gnode_info_terminal_own_equals_sum`] | terminal nodes satisfy `own == sum` |
 //! | [`dfs_walk_matches_layers_count`] | DFS via `gnode_children` visits same nodes as `layers()` |
@@ -40,7 +40,7 @@
 //! | [`is_ancestor_of_self_is_false`] | proper ancestor excludes self |
 //! | [`is_ancestor_of_sibling_is_false`] | siblings are not ancestors of each other |
 //! | [`is_ancestor_of_parent_child`] | direct parent ↔ child relationship, asymmetric |
-//! | [`is_ancestor_of_stale_handles`] | evicted handles always return `false` |
+//! | [`is_ancestor_of_stale_handles`] | evicted handles panic in ancestry queries |
 //! | [`is_ancestor_of_transitive`] | ancestor relation is transitive along leaf-to-root paths |
 //!
 //! ## Cross-preset

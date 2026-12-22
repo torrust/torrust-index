@@ -806,7 +806,7 @@ These modules implement the internal machinery. Their interfaces may change with
 
 - `SentinelConfig::validate() -> Result<(), ConfigErrors>` — validates all configuration parameters.
 - `SpectralSentinel::new()` propagates validation errors and refuses a budget above the graph's addressable ceiling with `BudgetAboveAddressableCeiling`. `SentinelConfig::validate()` cannot know this type-dependent ceiling.
-- Panics for stale handles (documented per-method).
+- Mudlark graph handle queries panic when an evicted handle's generation differs from its slot; see their per-method documentation.
 - `ConfigErrors` is a `Vec<ConfigError>` carrying all validation failures.
 - `SentinelConfig::warnings() -> Vec<ConfigWarning>` — advisory diagnostics, read once `validate()` has succeeded. A warning refuses nothing: the configuration is valid and the engine will run on it.
 

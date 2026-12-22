@@ -463,7 +463,7 @@ regions).
 
 When decaying an arbitrary subtree root — one obtained from an earlier
 `layers()` walk or stored externally — the handle may have been
-invalidated by a subsequent eviction. Guard with `gnode_info()`:
+invalidated by a subsequent eviction. Scan live layers before using it:
 
 ```rust
 # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
@@ -474,15 +474,14 @@ invalidated by a subsequent eviction. Guard with `gnode_info()`:
 # g.observe(3, 15u64).unwrap();
 # g.observe(6, 8u64).unwrap();
 # let subtree_root = g.ready().unwrap().g_root(); // stand-in for a previously stored handle
-if g.ready().unwrap().gnode_info(subtree_root).is_some() {
+if g.ready().unwrap().layers().any(|(_, node)| node.gnode_id == subtree_root) {
     g.decay(subtree_root, 0.90, 0.0).unwrap();
 }
 ```
 
-`decay()` asserts that its root handle is live — calling it with a stale
-handle will panic. The `gnode_info()` guard is cheap (an arena bounds
-check) and makes the pattern safe in the presence of budget-driven
-evictions.
+`decay()` and `gnode_info()` both panic on an evicted handle, so neither
+can check its liveness. The scan compares handles without resolving them
+and costs time proportional to the number of live nodes.
 
 ## Architecture in brief
 
