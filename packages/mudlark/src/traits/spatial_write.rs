@@ -100,6 +100,11 @@ pub trait SpatialWrite {
     /// # Errors
     ///
     /// Returns the owning mutation outcome for validation or required work.
+    ///
+    /// # Panics
+    ///
+    /// Built-in float observations on unsigned integer storage panic on NaN
+    /// before conversion. Other observation implementations may also panic.
     fn observe<O: Observation<Self::Accum>>(
         &mut self,
         coord: Self::Coord,

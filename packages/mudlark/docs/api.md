@@ -1565,6 +1565,11 @@ pub trait Observation<V: Accumulator>: Copy + Debug + Send + Sync {
 Blanket impl: every `V: Accumulator` is `Observation<V>` (same-type,
 via `Accumulator::add`). Cross-type impls provided for `f32`/`f64` →
 integer types.
+Those built-in cross-type implementations panic on a NaN observation
+before casting it. A negative float delta can lower an unsigned count;
+results outside the unsigned range saturate at zero or the type's maximum.
+Conversion can round counts above
+2^53 for `f64` or 2^24 for `f32`, including when the delta is zero.
 
 The former `represented_float_increment` hook is removed. Plateau maintenance uses actual stored contributions; rounded or otherwise unqualified observations fold the current basis, so an additive-bridge marker no longer authorizes an incremental radius translation.
 

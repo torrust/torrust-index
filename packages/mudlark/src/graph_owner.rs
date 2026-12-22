@@ -437,6 +437,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GraphOwner<C, V,
     /// Iterator or carrier code may panic. A required V or plateau fold can
     /// panic with its declared payload. The owner remains degraded if a first
     /// write has occurred before the unwind.
+    /// Built-in float observations on unsigned integer storage panic on NaN.
     pub fn extend_observations<O: Observation<V>, I: IntoIterator<Item = (C, O)>>(
         &mut self,
         observations: I,
@@ -489,6 +490,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GraphOwner<C, V,
     /// A required V or plateau fold can panic with its declared payload;
     /// carrier or observation arithmetic may also panic. Unwinding returns no
     /// result; retained ownership follows whether the first write had occurred.
+    /// Built-in float observations on unsigned integer storage panic on NaN.
     pub fn observe<O: Observation<V>>(&mut self, coord: C, delta: O) -> Result<(), OwnerMutationError> {
         let mut scope = MutationScope::try_from_owner(self).map_err(|_| OwnerMutationError::AlreadyDegraded)?;
         match scope.try_observe_inner(coord, delta) {

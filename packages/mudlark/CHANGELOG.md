@@ -13,7 +13,10 @@ in all-feature and featureless selections. Other targets have not been tested.
 Physical node sizes and the addressable slot ceiling depend on
 pointer width and integer alignment.
 
+
 ### Breaking changes
+
+- Float observations on unsigned integer accumulators panic on NaN before conversion. A single pre-write refusal leaves the owner ready; after a committed batch prefix, the owner retains degraded storage.
 
 - Replace public `Config` construction with checked `SplitThreshold<V>`, `CreationDepth`, `NodeBudget` and `PolicyLimit` inputs installed through `GraphOwner::from_checked`. Remove `GvGraph::new`, direct mutable graph mutation, `Extend` and `from_observations`; bulk observations now use one fallible owner operation.
 - Remove the depth-gated eviction controller, reserve and soft sweep. The explicit `NodeBudget` is a hard live-node ceiling; a policy target derives an effective ceiling when no explicit input remains. Current-terminal maintenance follows value-tree priority and finishes repair before ready publication. Runtime hard moves validate and publish without eviction; policy contractions remove nodes under the old committed tuple before publishing.

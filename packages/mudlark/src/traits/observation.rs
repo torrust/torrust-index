@@ -103,6 +103,17 @@ pub trait Observation<V: Accumulator>: Copy + Debug + Send + Sync {
     /// For a binary floating target with declared `ROUNDING_STAGES`, the graph
     /// also evaluates `accumulate(V::zero(), delta)` to classify the delta's
     /// sign and finiteness; an implementation must be total there for every accepted delta.
+    /// Built-in float observations on unsigned integer accumulators refuse NaN
+    /// by panic before casting. A negative delta can lower the count; results
+    /// outside the unsigned range saturate at zero or the type's maximum.
+    /// Conversion through `f64` can round
+    /// counts above 2^53, and conversion through `f32` can round counts above
+    /// 2^24, even for a zero delta.
+    ///
+    /// # Panics
+    ///
+    /// Built-in float observations on unsigned integers panic on a NaN delta.
+    /// Custom implementations may have their own declared panic conditions.
     fn accumulate(current: V, delta: Self) -> V;
 }
 
@@ -157,6 +168,7 @@ macro_rules! impl_observation_f64_to_uint {
             #[inline]
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_lossless, clippy::cast_precision_loss)]
             fn accumulate(current: $v, delta: Self) -> $v {
+                assert!(!delta.is_nan(), "NaN observation on an integer accumulator");
                 (current as f64 + delta) as $v
             }
         }
@@ -202,6 +214,7 @@ macro_rules! impl_observation_f32_to_uint {
             #[inline]
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_lossless, clippy::cast_precision_loss)]
             fn accumulate(current: $v, delta: Self) -> $v {
+                assert!(!delta.is_nan(), "NaN observation on an integer accumulator");
                 (current as f32 + delta) as $v
             }
         }
