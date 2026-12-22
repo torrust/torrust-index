@@ -1335,6 +1335,11 @@ impl<C: Coordinate, V: Accumulator + Weighable> Transition<C, V> {
 impl<C: Coordinate, V: Accumulator> Transition<C, V> {
     /// Width of this node's interval: `end - start`.
     ///
+    /// # Panics
+    ///
+    /// Panics if the end lies below the start or, for float coordinates, if a
+    /// boundary is not finite or the end is `AboveMax`.
+    ///
     /// # Examples
     ///
     /// ```
@@ -1414,6 +1419,11 @@ pub struct Terminal<C: Coordinate, V: Accumulator> {
 
 impl<C: Coordinate, V: Accumulator> Terminal<C, V> {
     /// Width of this node's interval: `end - start`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the end lies below the start or, for float coordinates, if a
+    /// boundary is not finite or the end is `AboveMax`.
     ///
     /// # Examples
     ///

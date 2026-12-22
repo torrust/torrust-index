@@ -286,8 +286,10 @@ where
     ///
     /// # Panics
     ///
-    /// Panics only if checked construction unexpectedly has no ready graph,
+    /// Panics if checked construction unexpectedly has no ready graph,
     /// which [`GraphOwner::from_checked`] cannot arrange.
+    /// An SVD strategy comparison enabled by a debug build or DEBUG subscriber
+    /// also panics if the strategies disagree while the root tracker is warmed.
     pub fn new(config: SentinelConfig<V>) -> Result<Self, ConfigErrors> {
         // The root tracker spans the whole coordinate width, so a width the
         // tracker cannot model is refused here rather than left to build a
@@ -940,6 +942,8 @@ where
     /// # Panics
     ///
     /// Panics if the staging area mutex is poisoned.
+    /// An SVD strategy comparison enabled by a debug build or DEBUG subscriber
+    /// also panics if the strategies disagree while the root tracker is warmed.
     pub fn reset(&mut self) {
         // Shut down background thread before clearing state (Step 3.4).
         if let Some(ref wt) = self.warming_thread {

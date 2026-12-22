@@ -2248,6 +2248,8 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// - The plateau map is empty (no observations).
     /// - `lo >= hi`.
     /// - No plateau overlaps `[lo, hi)`.
+    /// - A float `lo` is negative, including negative zero; this method does
+    ///   not clamp a negative start as `get()` and `range_sum()` do.
     ///
     /// Cost: $O(\log P)$ — two lookups in the plateau ordered map.
     ///

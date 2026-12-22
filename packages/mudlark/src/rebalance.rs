@@ -1568,12 +1568,19 @@ fn escalate_after_promote<V: Accumulator>(
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum RepairFailure {
+    /// An input, or a total computed from it, failed the operation's validation.
     Validation { operation: &'static str, reason: &'static str },
+    /// A prospective own value is unordered or, in a nonnegative domain, below zero; it was not stored.
     InvalidOwn,
+    /// A structural repair cannot complete.
     Structural(&'static str),
+    /// Required arithmetic has no represented result.
     Arithmetic(&'static str),
+    /// Nonnegative repair reached its defensive completion bound.
     IncompleteNonnegative,
+    /// Arena storage could not be reserved, or no addressable slot remains.
     Allocation(&'static str),
+    /// The owner already holds degraded storage.
     AlreadyDegraded,
 }
 

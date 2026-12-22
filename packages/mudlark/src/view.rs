@@ -73,6 +73,11 @@ pub struct Span<C: Coordinate, V: Accumulator> {
 impl<C: Coordinate, V: Accumulator> Span<C, V> {
     /// Width of this interval: `end - start`.
     ///
+    /// # Panics
+    ///
+    /// Panics if the end lies below the start or, for float coordinates, if a
+    /// boundary is not finite or the end is `AboveMax`.
+    ///
     /// # Examples
     ///
     /// ```
@@ -181,6 +186,11 @@ impl<C: Coordinate, V: Accumulator> Cell<C, V> {
     }
 
     /// Width of this cell: `end - start`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the end lies below the start or, for float coordinates, if a
+    /// boundary is not finite or the end is `AboveMax`.
     ///
     /// # Examples
     ///
@@ -378,6 +388,11 @@ impl<C: Coordinate, V: Accumulator> Node<C, V> {
     /// current child sums directly, so rounded refinement bits can differ
     /// from this subtraction.
     ///
+    /// # Panics
+    ///
+    /// Panics if the carrier's `sub` panics. Built-in unsigned types do so
+    /// when `own` exceeds `sum`, which a node read from a graph cannot have.
+    ///
     /// # Examples
     ///
     /// ```
@@ -421,6 +436,11 @@ impl<C: Coordinate, V: Accumulator> Node<C, V> {
     }
 
     /// Width of this node's interval: `end - start`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the end lies below the start or, for float coordinates, if a
+    /// boundary is not finite or the end is `AboveMax`.
     ///
     /// # Examples
     ///

@@ -21,16 +21,27 @@ use crate::vnode::VNode;
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConfigError {
+    /// Threshold does not compare strictly above the carrier's zero.
     ThresholdNotPositive,
+    /// The graph resolution `N` exceeds the coordinate type's `BITS`.
     GeometryDepthOutOfRange,
+    /// A hard ceiling cannot hold the root and a split pair.
     HardLimitBelowThree,
+    /// A policy limit must be at least one.
     PolicyLimitBelowOne,
+    /// No hard ceiling fits the addressable slot space.
     NoAddressableHardLimit,
+    /// Explicit hard ceiling exceeds addressable capacity.
     ExplicitLimitOutsideCapacity,
+    /// Policy-derived ceiling exceeds addressable capacity.
     DerivedLimitOutsideCapacity,
+    /// A hard-limit transition lacks its required policy input.
     MissingPolicyForHardMove,
+    /// The policy was required to bind before the transition but did not.
     PolicyNotBindingBefore,
+    /// The policy was required to bind after the transition but did not.
     PolicyNotBindingAfter,
+    /// The limit state is still prospective; only a published state can start a transition.
     UnpublishedLimitState,
 }
 

@@ -229,6 +229,11 @@ impl<C: Coordinate, V: Accumulator> Plateau<C, V> {
     /// A narrow plateau indicates a region where observations have
     /// concentrated, causing the contour to refine locally.
     ///
+    /// # Panics
+    ///
+    /// Panics if the end lies below the start or, for float coordinates, if a
+    /// boundary is not finite or the end is `AboveMax`.
+    ///
     /// # Examples
     ///
     /// ```

@@ -974,8 +974,11 @@ Recursive G-Tree descent with pro-rated `g.own` at partial overlaps.
 For nonnegative values, a partial contribution is capped at `g.own`
 when floating conversion would round it above the stored value.
 Accepts `a..b`, `a..=b`, `..b`, `a..`, `..`. Out-of-domain bounds are
-clamped. Empty ranges return `V::zero()`. NaN bounds panic. A required
-partial-range addition that is unavailable panics in every profile with
+clamped. Empty ranges return `V::zero()`. NaN bounds panic.
+For float coordinates, an included end (`a..=b`, `..=b`) or excluded start
+panics because floats have no successor boundary (ADR-M-020); use `a..b`,
+`a..`, `..b` or `..`.
+A required partial-range addition that is unavailable panics in every profile with
 `range_sum(): unrepresentable query addition`. This is a read failure and
 does not change graph readiness.
 
@@ -1084,7 +1087,7 @@ failure and undefined-result behavior.
 Available when `V: Inspectable`.
 
 ```rust
-pub fn select_plateaus(&self, lo: C, hi: C) -> Option<(BasisEdge<C>, BasisEdge<C>)>;
+pub fn select_plateaus(&self, lo: C, hi: Endpoint<C>) -> Option<(BasisEdge<C>, BasisEdge<C>)>;
 ```
 
 Given arbitrary dyadic coordinates `[lo, hi)`, snaps outward to the
@@ -1092,8 +1095,9 @@ nearest lattice-aligned endpoints that span all overlapping plateaus
 (§CR.12). The returned pair is valid for `contour_range()` and
 `contour_range_energy()`.
 
-Returns `None` if the plateau map is empty, `lo >= hi`, or no plateau
-overlaps `[lo, hi)`.
+Returns `None` if the plateau map is empty, `lo >= hi`, no plateau overlaps
+`[lo, hi)`, or a float `lo` is negative, including negative zero. Unlike
+`get()` and `range_sum()`, this selection does not clamp its start.
 
 Cost: $O(\log P)$ — two `BTreeMap` lookups.
 

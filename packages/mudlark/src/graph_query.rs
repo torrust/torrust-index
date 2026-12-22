@@ -343,6 +343,9 @@ impl<C: Coordinate, V: Accumulator + Proratable, const N: u32> GvGraph<C, V, N> 
     /// # Panics
     ///
     /// Panics if either bound is NaN (float coordinate types).
+    /// For float coordinates, an included end (`a..=b`, `..=b`) or excluded
+    /// start panics because the coordinate type has no successor boundary
+    /// (ADR-M-020). Use `a..b`, `a..`, `..b` or `..`.
     /// Panics with `range_sum(): unrepresentable query addition` if either
     /// performed addition in a partial-range fold is unavailable. This is a
     /// read failure and leaves graph readiness unchanged.
