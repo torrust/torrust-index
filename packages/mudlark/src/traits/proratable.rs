@@ -87,6 +87,8 @@ pub trait Proratable: Accumulator {
     /// Integer impls truncate toward zero, using `u128` intermediates
     /// or quotient and remainder for `u128` nonamplifying ratios. Float
     /// impls use native arithmetic.
+    /// Callers must keep `portion <= total`; larger portions can overflow
+    /// an integer implementation and are outside the proportional-share contract.
     /// Returns `zero()` when `total == 0`.
     #[must_use]
     fn prorate(self, portion: u64, total: u64) -> Self;

@@ -645,7 +645,7 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
         self.layers.iter().map(|l| l.transitions.len() + l.terminals.len()).sum()
     }
 
-    /// Total energy: sum of all terminal intensities plus all
+    /// Checked total energy: sum of all terminal intensities plus all
     /// transition baselines. Equals the G-root sum when extracted
     /// from a consistent, fully-extracted tree. For a depth-limited
     /// extraction (`v_depth_limit.is_some()`), returns only the energy
@@ -664,10 +664,9 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
     /// g.observe(42, 10u64).unwrap();
     /// g.observe(200, 5u64).unwrap();
     /// let pewei = g.ready().unwrap().extract();
-    /// assert_eq!(pewei.total_energy(), 15);
+    /// assert_eq!(pewei.try_total_energy(), Ok(15));
     /// ```
-    /// Fold the image's transition baselines and terminal values with checked
-    /// arithmetic, returning the first unrepresentable addition.
+    /// The fold returns the first unrepresentable addition.
     ///
     /// # Errors
     ///

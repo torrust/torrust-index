@@ -444,6 +444,8 @@ where
     /// Panics if Mudlark refuses or interrupts an observation. After an
     /// interrupted graph mutation, later ingestion also panics because the
     /// graph remains degraded until `reset()` replaces it.
+    /// An SVD strategy comparison enabled by a debug build or DEBUG subscriber
+    /// also panics if the two strategies disagree.
     pub fn ingest(&mut self, values: &[C]) -> BatchReport<C> {
         // ── Arrival stamp (§ALGO S-14.1) ──────────────────
         // The batch arrives whole at this call boundary, so this one
@@ -1047,8 +1049,8 @@ where
     ///
     /// Decay does not trigger analysis set recomputation (the V-Tree
     /// rankings change, but no scoring happens until the next
-    /// `ingest()`). The analysis set is recomputed at the start of
-    /// the next `ingest()` — no eager invalidation needed.
+    /// `ingest()`). The analysis set is recomputed after graph feeding
+    /// in the next `ingest()` — no eager invalidation needed.
     ///
     /// The feed-forward invariant (ADR-S-002) is maintained: decay
     /// modifies *importance* (accumulated observation counts), never

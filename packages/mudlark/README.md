@@ -103,7 +103,7 @@ assert!(matches!(SplitThreshold::new(f64::NAN), Err(ConfigError::ThresholdNotPos
 assert!(SplitThreshold::new(f64::INFINITY).is_ok());
 ```
 
-The split threshold must compare strictly above neutral importance. Zero, negative and unordered thresholds are rejected by `SplitThreshold::new` before graph construction. Positive infinity is accepted and is never crossed by the threshold test. Accumulation and independent structural checks remain enabled. The checked `SplitThreshold<V>` stores the validated carrier value. `GraphOwner::extend_observations` applies an iterator within one outer mutation boundary; it completes repair after each item and publishes ready ownership only after the iterator finishes. An immutable ready graph can be cloned for checkpoint and fork workflows.
+The split threshold must compare strictly above neutral importance. Zero, negative and unordered thresholds are rejected by `SplitThreshold::new` before graph construction. Positive infinity is accepted and is never crossed by the threshold test. Accumulation and independent structural checks remain enabled. The checked `SplitThreshold<V>` stores the validated carrier value. `GraphOwner::extend_observations` applies an iterator within one outer mutation boundary; it completes repair after each item and publishes ready ownership only after the iterator finishes. An immutable ready graph can be cloned as a read-only checkpoint; a fork that keeps changing replays its observations into an independent owner.
 
 ### Feed data — the tree adapts
 
@@ -132,7 +132,6 @@ the signal concentrates, coarse where it doesn't:
      depth 2 ▔▔▔▔▔▔▔▔▔▔▔▔▔   depth 1 ▔▔▔▔▔▔▔▔▔
      fine (hotspot)            coarse (quiet)
 ```
-use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
 
 The third observation balances the contour back to uniform depth 2 — but
 the V-Tree tournament _remembers_ that `[0,4)` proved itself first. It
@@ -185,7 +184,7 @@ as the index grows:
 let cell = g.ready().unwrap().sample(&mut rand::rng()).unwrap();
 ```
 
-> With the default `rand` feature, any `rand_core::RngCore` type works
+> With the default `rand` feature, any `rand_core::Rng` type works
 > directly. Without it, implement `torrust_mudlark::Rng` on your own type.
 
 ### Targeted decay — selective forgetting
@@ -255,8 +254,8 @@ same).
 
 ### Checkpoint and fork
 
-`Clone` produces an independent deep copy. Mutating the fork doesn't
-affect the original — the negative is duplicated, not aliased:
+An independent owner can replay the same observations and then diverge.
+It does not share mutable graph storage with the original:
 
 ```rust
 # use torrust_mudlark::{CheckedConfig, GraphOwner, SplitThreshold, CreationDepth};
@@ -681,7 +680,7 @@ stopping argument.
 | [docs/performance.md](docs/performance.md)   | Benchmark results and performance analysis                                   |
 | [docs/testing.md](docs/testing.md)           | Test suite breakdown and running guide                                       |
 | [docs/theory.md](docs/theory.md)             | Coding-theoretic foundation — the architecture derived from first principles |
-| [adr/](adr/)                                 | 38 architecture decision records                                             |
+| [adr/](adr/)                                 | Architecture decision records                                                |
 | [CHANGELOG.md](CHANGELOG.md)                 | Release history                                                              |
 
 ### Design records
@@ -740,9 +739,6 @@ CARGO_PROFILE_DEV_OPT_LEVEL=3 cargo test -p torrust-mudlark --all-targets --no-d
 cargo clippy -p torrust-mudlark --all-targets --all-features
 cargo doc -p torrust-mudlark --all-features --no-deps
 ```
-
-1315 tests across unit, integration, and doc-test suites (651 unit,
-543 integration, 121 doc-tests).
 
 The library emits structured diagnostics via `tracing` at `DEBUG` and
 `TRACE` levels during rebalancing and eviction. These are silent by

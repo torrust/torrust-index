@@ -33,7 +33,7 @@ use super::Accumulator;
 /// |--------|--------|--------|
 /// | `0.0` | Annihilation | Hard reset — all competitive standing lost |
 /// | `(0, 1)` | Attenuation | Regression — clusters disperse, recency wins |
-/// | `1.0` | Identity | No change |
+/// | `1.0` | Identity | No change, except integers above 2^53 can round through `f64` |
 /// | `> 1.0` | Amplification | Intensification — fine-scale structure reinforced |
 ///
 /// The method is named `attenuate` (matching the most common regime),

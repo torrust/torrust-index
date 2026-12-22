@@ -312,7 +312,7 @@ pub struct SentinelConfig<V: Accumulator> {
     /// For count-based observation (Δ=1 per value), this is the number of
     /// observations a cell must receive before subdividing.
     ///
-    /// Maps to `torrust_mudlark::Config::split_threshold`.
+    /// Maps to Mudlark's checked `SplitThreshold`.
     ///
     /// Must be > 0.
     ///
@@ -324,7 +324,7 @@ pub struct SentinelConfig<V: Accumulator> {
     /// Controls how deep the tree can grow. Deeper cells need more
     /// sustained traffic to compete for analysis slots.
     ///
-    /// Maps to `torrust_mudlark::Config::depth_create`.
+    /// Maps to Mudlark's checked `CreationDepth`.
     ///
     /// Must be ≥ 1.
     ///
@@ -395,6 +395,8 @@ pub struct SentinelConfig<V: Accumulator> {
     ///
     /// In debug builds, **both** algorithms run regardless of this setting
     /// and their outputs are compared as a continuous oracle test.
+    /// A DEBUG subscriber also enables the comparison in release builds;
+    /// a failed comparison panics.
     ///
     /// Default: `Brand`
     pub svd_strategy: crate::SvdStrategy,

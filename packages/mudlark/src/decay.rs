@@ -50,12 +50,13 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
     /// - `q`: selectivity in `[0, 1]`.
     ///   - `0.0` = uniform: all subbands decay at the same rate.
     ///   - `> 0.0` = selective: coarse persists, fine fades faster.
-    ///   - `1.0` = maximum: subtree root undecayed, deepest terminals
-    ///     decay at `attenuation²`.
+    ///   - `1.0` = maximum: subtree root receives a factor of one and
+    ///     deepest terminals decay at `attenuation²`. Integer root values
+    ///     above the exact `f64` range can still round during conversion.
     ///
     /// # Panics
     ///
-    /// - `root` is not live (freed arena slot).
+    /// - `root` is not live (freed arena slot or stale generation).
     /// - `attenuation < 0.0` or `attenuation.is_nan()`.
     /// - `q < 0.0`, `q > 1.0`, or `q.is_nan()`.
     /// - The staged own values produce an unrepresentable whole G total.
@@ -432,7 +433,6 @@ impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> G
 }
 
 impl<C: Coordinate, V: Accumulator + Attenuatable + Inspectable, const N: u32> MutationScope<'_, C, V, N> {
-    #[cfg(test)]
     #[cfg(test)]
     fn decay_inner(&mut self, root: GNodeId, attenuation: f64, q: f64) {
         match self.try_decay_inner(root, attenuation, q) {
