@@ -41,7 +41,7 @@ impl BudgetTrace {
 
     pub(crate) fn emit(self, phase: &'static str, outcome: &'static str, current_count: u32, target: Option<u32>) {
         let target = target.or(self.target);
-        tracing::info!(
+        tracing::debug!(
             phase,
             outcome,
             explicit = ?self.explicit,

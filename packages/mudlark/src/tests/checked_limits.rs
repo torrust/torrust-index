@@ -19,10 +19,12 @@
 //! | [`restoration_refusal_traces_committed_budget`] | a refused restoration emits the same committed budget fields as other admission decisions |
 //! | [`observation_restoration_refusal_emits_budget_event`] | the observation drain reaches the restoration event with committed inputs |
 //! | [`ready_checker_uses_committed_operating_target`] | ready occupancy is checked against the selected target |
+//! | [`limited_observations_emit_no_info_budget_events`] | observations under a limit do not emit budget events at INFO |
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+use tracing_subscriber::Layer;
 use tracing_subscriber::layer::SubscriberExt;
 
 use crate::config::{
@@ -142,6 +144,24 @@ impl<S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'
             self.0.lock().expect("capture lock").push(fields);
         }
     }
+}
+
+#[test]
+fn limited_observations_emit_no_info_budget_events() {
+    super::diagnostic::keep_capture_callsites_interested();
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::registry()
+        .with(BudgetEventCapture(Arc::clone(&captured)).with_filter(tracing_subscriber::filter::LevelFilter::INFO));
+    let mut graph = checked_graph(Some(hard(21)), None);
+    tracing::subscriber::with_default(subscriber, || {
+        for cell in [2, 42, 100, 200] {
+            graph.observe(cell, 2);
+        }
+    });
+    assert!(
+        captured.lock().expect("capture lock").is_empty(),
+        "limited observations emitted INFO budget events"
+    );
 }
 
 #[test]
