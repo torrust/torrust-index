@@ -4,7 +4,7 @@
 **Spec divergence:** Earlier sections preserve implementation and decision context. The selected 2.0 amendment below is implemented; earlier mechanism descriptions are historical.
 
 **Date:** 2026-02-24  
-**Updated:** 2026-12-06
+**Updated:** 2026-12-22
 
 **Relates to:** [ADR-M-010](010-observation-generics.md) (Observation
 generics — cross-type table), [ADR-M-012](012-g-sum-recomputation.md)
@@ -39,7 +39,9 @@ Provided integer `Accumulator` implementations use checked addition and subtract
 ### Narrowing
 
 Provided `Observation` cross-type impls use Rust's `as` cast:
-**truncation.** This is what `as` does in Rust — zero-cost, predictable.
+finite in-range fractional results truncate toward zero, and out-of-range
+results saturate at the destination type's bounds. The selected 2.0
+amendment below states the NaN exception before that cast.
 
 Provided `Accumulator::from_f64` impls likewise use `as`: truncation
 toward zero, saturating at type bounds.
@@ -165,3 +167,5 @@ impl Observation<u16> for Clamped {
 ## Selected 2.0 amendment
 
 Built-in integer and floating operation behavior depends on the operation used at each site; overflow, narrowing and saturation are not interchangeable. Detectable refusal before the first graph write leaves the ready owner usable, whereas interruption after commit begins yields degraded ownership.
+
+For float observations on unsigned integer storage, a NaN delta panics before conversion. Other results saturate at the type's bounds, and conversion can round large stored counts even for a zero delta.

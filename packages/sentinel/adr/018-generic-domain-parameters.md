@@ -7,6 +7,8 @@ unsigned exclusive end. The suffix width remains `N - depth`, and
 trained state keyed by the older geometry must be rebuilt from original
 observations.
 
+**2.0 amendment (2026-12-22):** `AnalysisEntry<C, V>` and `AnalysisSet<C, V>` are exported from the crate root. `WarmingCell<C>` and `StagingArea<C>` carry coordinates but no accumulator type parameter. The propagation table below reflects this public surface and stored representation.
+
 **Status:** Accepted **Date:** 2026-03-13 **Spec:** §ALGO S-2.1 (domain), §ALGO S-1.6 (what sentinel owns), §ALGO S-2.4 (suffix encoding), §ALGO S-13.3 (G-V Graph config) **Supersedes:** [ADR-S-003](003-mudlark-integration.md) Part A (type parameters) **Relates to:** [ADR-S-003](003-mudlark-integration.md) (mudlark integration — Part B on Cargo features is unchanged), [ADR-S-002](002-feed-forward-invariant.md) (feed-forward invariant), mudlark [ADR-M-006](../../mudlark/adr/006-generic-parameters.md) (generic parameters), mudlark [ADR-M-009](../../mudlark/adr/009-trait-decomposition.md) (trait decomposition)
 
 ## Context · `sec:sentinel:domainparams-context`
@@ -114,7 +116,7 @@ The sentinel is a **pass-through** for accumulator values. It:
 1. **Writes** unit deltas into the graph: `graph.observe(coord, delta)`
 2. **Reads** importance back: `total_sum()`, `gnode_info().own`, `gnode_info().sum`
 3. **Compares** importance: sorting by `PartialOrd` in analysis set selection
-4. **Stores** importance in internal types: `AnalysisEntry`, `WarmingCell`
+4. **Stores** importance in `AnalysisEntry`; warming cells do not retain `V`
 5. **Exposes** the graph: `graph() → &GvGraph<C, V, N>` — the host may call any method their `V` supports
 
 The sentinel never performs V-arithmetic itself (no `add`, `sub`, `zero` in sentinel logic). It shuttles V values between mudlark and its own bookkeeping/report types.
@@ -220,7 +222,7 @@ pub struct AnalysisSetSummary {
 
 This keeps `BatchReport<C>` — one generic parameter, not two. The precision loss (`u64` values above $2^{53}$ lose LSBs) is acceptable for diagnostic fields. A host needing exact importance can read `graph().total_sum()` directly, which returns `V`.
 
-**Exception:** `AnalysisEntry` (internal type) retains `V` for importance because the analysis set sorts by exact importance values:
+**Exception:** `AnalysisEntry` retains `V` for importance because the analysis set sorts by exact importance values:
 
 ```rust
 pub struct AnalysisEntry<C, V: Accumulator> {
@@ -231,7 +233,7 @@ pub struct AnalysisEntry<C, V: Accumulator> {
 }
 ```
 
-This type is `pub(crate)` — it does not surface in the public API.
+This type and `AnalysisSet` are exported from the crate root.
 
 ---
 
@@ -250,14 +252,14 @@ This type is `pub(crate)` — it does not surface in the public API.
 | `AnalysisSetSummary` | — | Yes |
 | `HealthReport` | — | Yes |
 | `CellState<C>` | `C` | No (`pub(super)`) |
-| `AnalysisEntry<C, V>` | `C, V` | No (`pub(crate)`) |
-| `AnalysisSet<C, V>` | `C, V` | No (`pub(crate)`) |
-| `WarmingCell<C, V>` | `C, V` | No (`pub(crate)`) |
-| `StagingArea<C, V>` | `C, V` | No (`pub(crate)`) |
+| `AnalysisEntry<C, V>` | `C, V` | Yes |
+| `AnalysisSet<C, V>` | `C, V` | Yes |
+| `WarmingCell<C>` | `C` | No (private module) |
+| `StagingArea<C>` | `C` | No (private module) |
 | `CentredBits` | — | No |
 | `SubspaceTracker` | — | No |
 
-V appears in 5 types (1 public: `SentinelConfig`; 4 internal).
+V appears in 4 listed types, all public: `SpectralSentinel`, `SentinelConfig`, `AnalysisEntry` and `AnalysisSet`.
 
 ---
 

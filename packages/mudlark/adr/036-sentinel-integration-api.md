@@ -4,7 +4,7 @@
 **Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below is implemented: Sentinel holds checked owning mutation and obtains graph queries through an immutable ready borrow.
 
 **Date:** 2026-03-08
-**Updated:** 2026-12-06
+**Updated:** 2026-12-22
 
 **Decided:** 2026-03-08
 **Implemented:** 2026-03-08
@@ -138,7 +138,8 @@ A new method on `GvGraph`:
 impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     /// Read-only snapshot of a G-node's spatial and structural state.
     ///
-    /// Returns `None` if `id` does not refer to a live G-node.
+    /// Returns `None` for a never-allocated slot or its final retired generation;
+    /// an evicted handle panics on a generation mismatch (ADR-M-040 D4).
     ///
     /// The returned [`GNodeInfo`] is a `Copy` snapshot — it does not
     /// borrow the graph. Handles in `left`, `right`, and `parent`
@@ -222,7 +223,8 @@ impl<C: Coordinate, V: Accumulator, const N: u32> GvGraph<C, V, N> {
     /// `ancestor.hi >= descendant.hi` and the intervals are not
     /// equal.
     ///
-    /// Returns `false` if either handle is not live.
+    /// Returns `false` for a never-allocated slot or its final retired generation;
+    /// an evicted handle in either position panics (ADR-M-040 D4).
     ///
     /// # Cost
     ///
@@ -428,13 +430,13 @@ pub use graph::GNodeInfo;
 | `node_carries_gnode_id`                   | `layers()` yields `Node` with correct `gnode_id` matching the G-tree topology          |
 | `node_gnode_id_empty_tree`                | Root-only tree: `layers()` yields one node whose `gnode_id == g_root()`                |
 | `gnode_info_live_node`                    | `gnode_info()` returns `Some` for live nodes with correct fields                       |
-| `gnode_info_dead_handle`                  | `gnode_info()` returns `None` for handles that have been evicted                       |
+| `gnode_info_dead_handle`                  | An evicted handle panics; only a never-allocated slot or final retired generation returns `None` |
 | `gnode_info_root_has_no_parent`           | `gnode_info(g_root()).parent` is `None`                                                |
 | `gnode_info_children_consistent`          | `left`/`right` handles round-trip: `gnode_info(info.left.unwrap()).parent == Some(id)` |
 | `gnode_info_sum_equals_own_plus_children` | `info.sum == info.own + Σ child.sum` for every node                                    |
 | `is_ancestor_of_root_ancestors_all`       | `is_ancestor_of(g_root(), any_other)` is true                                          |
 | `is_ancestor_of_self_is_false`            | `is_ancestor_of(x, x)` is false (proper ancestor)                                      |
-| `is_ancestor_of_stale_handles`            | Both stale-ancestor and stale-descendant return false                                  |
+| `is_ancestor_of_stale_handles`            | Either evicted handle panics; absent final-generation slots return false               |
 | `is_ancestor_of_sibling_is_false`         | Sibling nodes are not ancestors of each other                                          |
 | `is_ancestor_of_parent_child`             | Direct parent→child is true, child→parent is false                                     |
 | `is_ancestor_of_transitive`               | Leaf-to-root path: every higher node is ancestor of every lower node                   |
@@ -540,3 +542,5 @@ than `BTreeSet`, because `GSlotPointer` implements `Hash + Eq` but not
 ## Selected 2.0 amendment
 
 Integration signatures use mutation through a retained `GraphOwner`, immutable ready borrows for queries, and explicit degraded handling. No continuation of the earlier call surface is promised to external consumers.
+
+An evicted handle panics (ADR-M-040 D4). The `None` and `false` results described above remain only for a slot never allocated or a slot's final retired generation.
