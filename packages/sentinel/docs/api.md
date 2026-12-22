@@ -828,7 +828,7 @@ These modules implement the internal machinery. Their interfaces may change with
 | `CusumAllowanceNegative`             | `cusum_allowance_sigmas` must be ≥ 0                                                                                                                             |
 | `ClipSigmasNotPositive`              | `clip_sigmas` must be positive                                                                                                                                   |
 | `ClipPressureDecayOutOfRange`        | `clip_pressure_decay` must be in `(0.0, 1.0)`                                                                                                                    |
-| `SplitThresholdNotPositive`          | `split_threshold` must be positive, judged on its `f64` reading                                                                                                  |
+| `SplitThresholdNotPositive`          | `split_threshold` must compare above zero in its own type; the error carries its diagnostic `f64` reading                                                        |
 | `DCreateZero`                        | `d_create` must be ≥ 1                                                                                                                                           |
 | `BudgetZero`                         | `budget` must be ≥ 1                                                                                                                                             |
 | `BudgetBelowThree`                   | a positive `budget` below three cannot hold the root and a split pair                                                                                           |

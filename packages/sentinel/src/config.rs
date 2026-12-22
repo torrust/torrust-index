@@ -479,7 +479,7 @@ pub enum ConfigError {
     ClipSigmasNotPositive(f64),
     /// `clip_pressure_decay` must be in `(0.0, 1.0)`.
     ClipPressureDecayOutOfRange(f64),
-    /// `split_threshold` must be positive.
+    /// `split_threshold` does not compare above zero in its own type; carries its diagnostic `f64` reading.
     SplitThresholdNotPositive(f64),
     /// `d_create` must be at least 1.
     DCreateZero,
@@ -551,7 +551,10 @@ impl std::fmt::Display for ConfigError {
                 write!(f, "clip_pressure_decay must be in (0.0, 1.0), got {v}")
             }
             Self::SplitThresholdNotPositive(v) => {
-                write!(f, "split_threshold must be > 0, got {v}")
+                write!(
+                    f,
+                    "split_threshold must compare above zero in its own type (f64 reading: {v})"
+                )
             }
             Self::DCreateZero => write!(f, "d_create must be >= 1"),
             Self::BudgetZero => write!(f, "budget must be > 0"),
@@ -789,7 +792,7 @@ impl<V: Inspectable> SentinelConfig<V> {
         }
 
         // ── G-V Graph fields (§ALGO S-13.3) ────────────────────
-        if self.split_threshold.to_f64_approx().is_nan() || self.split_threshold.to_f64_approx() <= 0.0 {
+        if torrust_mudlark::SplitThreshold::new(self.split_threshold).is_err() {
             errors.push(ConfigError::SplitThresholdNotPositive(self.split_threshold.to_f64_approx()));
         }
         if self.d_create < 1 {

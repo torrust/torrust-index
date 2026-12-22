@@ -4,6 +4,8 @@
 
 | Test | Area | Claim |
 |------|------|-------|
+| (`test:integration:unordered-native-threshold-is-refused-without-panic`) | config | A threshold unordered in its own type is refused even when its diagnostic reading is positive. |
+| (`test:integration:positive-native-threshold-is-accepted`) | config | A threshold positive in its own type is accepted even when its diagnostic reading is zero. |
 | (`test:integration:later-item-refusal-retains-degraded-ownership`) | resistance | A later batch refusal retains degraded ownership after a committed prefix, until reset. |
 | (`test:integration:first-item-refusal-preserves-ready-graph`) | resistance | A refusal before the first graph write leaves ready storage intact. |
 | (`test:integration:bulk-feeding-matches-ordered-single-observations`) | resistance | Bulk feeding preserves ordered graph results and per-item budget maintenance. |
