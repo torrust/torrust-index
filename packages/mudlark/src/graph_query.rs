@@ -25,12 +25,17 @@ use crate::traits::{
 impl<C: Coordinate, V: Accumulator + Weighable, const N: u32> GvGraph<C, V, N> {
     // ── Sampling (Phase 4, Step 1 — ADR-M-019) ───────────────────
 
-    /// Sample a contour cell with probability proportional to its
-    /// intensity.
+    /// Sample a contour cell by its cached V-tree intensity.
     ///
     /// Performs a weighted random walk from the V-Tree root to a
-    /// V-Entry, choosing each child with probability proportional to
-    /// its cached intensity (§IDEA M-6.5, ADR-M-019). The returned
+    /// V-Entry, choosing among finite child weights in proportion to
+    /// their cached intensities (§IDEA M-6.5, ADR-M-019). If finite
+    /// child weights overflow their sum at this selection level, the
+    /// choice is scaled to retain their proportions. An infinite cached
+    /// child weight is instead chosen uniformly among infinite children;
+    /// finite siblings are excluded. This includes a subtree whose finite
+    /// intensities overflowed the carrier while its cache was formed.
+    /// The returned
     /// [`Cell`](crate::view::Cell) covers the entry's uncovered
     /// interval — the full range for terminals, the vacated half for
     /// semi-internals.
@@ -906,5 +911,21 @@ mod sampling_tests {
         let children = PackedChildren::new_2((first, f64::MAX), (last, f64::MAX));
         assert_eq!(GvGraph::<u64, f64, 8>::sample_child(&children, &mut FixedRng(0.25)), first);
         assert_eq!(GvGraph::<u64, f64, 8>::sample_child(&children, &mut FixedRng(0.75)), last);
+    }
+
+    #[test]
+    fn nested_finite_overflow_is_sampled_as_infinite() {
+        let overflowed = VSlotPointer::from_index(0);
+        let finite = VSlotPointer::from_index(1);
+        let cached = f64::MAX + f64::MAX;
+        assert!(cached.is_infinite(), "finite subtree sum must overflow its cache");
+        let children = PackedChildren::new_2((overflowed, cached), (finite, f64::MAX));
+        for draw in [0.0, 0.5, 0.999] {
+            assert_eq!(
+                GvGraph::<u64, f64, 8>::sample_child(&children, &mut FixedRng(draw)),
+                overflowed,
+                "an infinite cached child excludes a finite sibling"
+            );
+        }
     }
 }

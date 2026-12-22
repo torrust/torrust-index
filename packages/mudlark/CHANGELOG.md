@@ -107,7 +107,7 @@ pointer width and integer alignment.
 - Validate detached image geometry and refuse older stored geometry; rebuild affected state from observations.
 - Refuse detached image entries under a terminal or with transition energy that cannot be subtracted safely during reconstruction.
 - Pass `(start, depth, resolution)` to `Coordinate::midpoint` and use `Endpoint` and `Extent` for public interval bounds and widths.
-- Reject not-a-number coordinates in `observe` and select infinite-weight children uniformly while preserving proportional sampling when finite weights overflow their sum.
+- Reject not-a-number coordinates in `observe`. Sampling preserves proportions when finite child weights overflow their sum at the level of selection. Infinite cached weights share uniformly, including a subtree whose finite intensities overflowed the carrier; finite siblings at that level are excluded.
 
 #### Added
 
