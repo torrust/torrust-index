@@ -672,7 +672,7 @@ If this fails: the guarantees were only ever properties of a settled system. The
 
 **Section (noise)** · `sec:sentinel:area-noise`
 
-If this fails: a cell cannot say how much of what it knows it invented. The synthetic share gates clip width and decides when warm-up is over, so it has to follow its closed form exactly — a batch of decay computed as one power, never accumulated a sample at a time. It falls only under real data and rises only under injection, without reversal either way, which lets a threshold crossing mean the same thing whenever it happens. The injected traffic must be shaped and centred like the real encoding, or a model is warmed on something it will never be asked to judge.
+If this fails: a cell cannot say how much of what it knows it invented. The synthetic share gates clip width and decides when warm-up is over, so it follows the model's recurrence: one multiplication by the forgetting factor per real batch, however many samples the batch holds. It falls only under real data and rises only under injection, without reversal either way, which lets a threshold crossing mean the same thing whenever it happens. The injected traffic must be shaped and centred like the real encoding, or a model is warmed on something it will never be asked to judge.
 
 **Section (pressure)** · `sec:sentinel:area-pressure`
 
@@ -688,7 +688,7 @@ If this fails: an attacker who can address any part of the domain decides what t
 
 **Section (routing)** · `sec:sentinel:area-routing`
 
-If this fails: the selector reads something other than where the traffic is. Every value adds exactly one unit wherever it lands — importance is a count of arrivals, not a weight a caller can set — so the graph total and the sentinel's own counter stay one quantity read from two layers, with synthetic warming kept out of both. An empty batch is not an event: quiet time neither adds evidence nor moves the partition. Resolution is bought with observations, and the node budget is what keeps refining everywhere at once from being unbounded.
+If this fails: the selector reads something other than where the traffic is. Every value adds exactly one unit wherever it lands — importance is a count of arrivals, not a weight a caller can set — so until the host decays the graph, its total and the sentinel's own counter are one quantity read from two layers, with synthetic warming kept out of both. An empty batch is not an event: quiet time neither adds evidence nor moves the partition. Resolution is bought with observations, and the node budget is what keeps refining everywhere at once from being unbounded.
 
 **Section (schedule)** · `sec:sentinel:area-schedule`
 
@@ -754,4 +754,4 @@ cargo doc -p torrust-sentinel --all-features --no-deps
 
 The README is included from [src/lib.rs](src/lib.rs) under `#[cfg(doctest)]`, so Rust code blocks here compile and run as part of `cargo test --doc`.
 
-Structured diagnostics use `tracing`. They are silent by default; attach a subscriber when you need debug or trace-level detail from tracker and SVD internals.
+Structured diagnostics use `tracing`. They are silent by default; attach a subscriber when you need debug or trace-level detail from tracker and SVD internals. At DEBUG the sentinel also runs both SVD strategies and rebuilds the graph's reference state, which costs time and panics if the strategies disagree.

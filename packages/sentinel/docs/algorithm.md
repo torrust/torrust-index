@@ -372,7 +372,7 @@ The following properties of the G-V Graph are assumed throughout this specificat
 
 1. **Complete tiling.** The contour always tiles the full domain $[0, 2^N)$ with no gaps. Every coordinate has exactly one receiving cell.
 
-2. **Summation invariant.** Every node's sum equals its own accumulation plus its children's sums. Total energy is conserved across all structural operations.
+2. **Summation invariant.** Every node's sum equals its own accumulation plus its children's sums. Total energy is conserved across structural operations when $V$ adds exactly, as `u64` does. Floating values are summed again and can change in their last digits.
 
 3. **Single-entry accounting.** Each observation updates exactly one node's importance — the receiver's. No double-counting.
 
@@ -2159,7 +2159,7 @@ For a terminal node, the intensity $I$ is the finest-resolution measurement the 
 
 #### 14.14.2 Progressive Reconstruction · `sec:sentinel:algorithm-wavelet-portrait-progressive-reconstruction`
 
-The PEWEI supports truncation at any layer depth while preserving exact total energy across the domain. A host that reads only the first $k$ layers obtains a correctly normalised coarse spatial summary; each additional layer refines the summary by exposing the next significant spatial details.
+The PEWEI supports truncation at any layer depth while preserving total energy across the domain, exactly so for integer $V$. A host that reads only the first $k$ layers obtains a correctly normalised coarse spatial summary; each additional layer refines the summary by exposing the next significant spatial details.
 
 Reconstruction is additive across scales. For every phase transition visible at depth $\leq k$ whose children are not visible, the host uses the transition's total $S$ as a lump estimate for $[l, r)$. For every transition whose children are visible, the host contributes the transition's baseline $B$ as uniform background under the finer child regions, then adds the child contributions recursively. The parent baseline is not replaced by the children; it persists beneath them.
 

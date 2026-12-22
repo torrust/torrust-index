@@ -4,7 +4,7 @@
 **Spec divergence:** Earlier sections preserve implementation and decision context. The selected amendment below is implemented: completed decay includes required repair and committed-target maintenance before ready publication.
 
 **Date:** 2026-02-26  
-**Updated:** 2026-12-06
+**Updated:** 2026-12-22
 
 **Phase:** 4 (Output)  
 **Relates to:** [ADR-M-010](010-observation-generics.md) (Observation
@@ -149,7 +149,7 @@ Use cases for subtree-targeted decay:
 Per-subband SNR (§PEWEI M-6), where $N_k$ is the frozen
 benchmark at depth $k$:
 
-At $q = 0$: $\text{SNR}'_d = \frac{\text{att} \cdot I_d}{\text{att} \cdot N_k} = \text{SNR}_d$. Invariant. Stale measurements never lose confidence.
+At $q = 0$: $\text{SNR}'_d = \frac{\text{att} \cdot I_d}{\text{att} \cdot N_k} = \text{SNR}_d$. Invariant in exact arithmetic. Unsigned storage truncates each value, so small counts can change the ratio.
 
 At $q > 0$: $\text{SNR}'_d = \frac{\text{att}^{1+q'} \cdot I_d}{\text{att}^{1-q'} \cdot N_k} = \text{att}^{2q'} \cdot \text{SNR}_d < \text{SNR}_d$ (where $q'$ depends on the relative depths). The SNR _decreases_ over time for stale measurements. Terminals that aren't refreshed gradually drop below their noise floor — the tree suppresses stale fine-scale coefficients. This is a **temporally adaptive Wiener filter** driven by the Q parameter.
 

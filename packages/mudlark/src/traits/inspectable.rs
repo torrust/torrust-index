@@ -100,7 +100,8 @@ pub trait Inspectable: Accumulator {
     /// May be lossy (e.g. `u128` values > 2^53 lose precision).
     fn to_f64_approx(self) -> f64;
 
-    /// Construct a value from an `f64` (inverse of [`to_f64_approx`](Self::to_f64_approx)).
+    /// Construct a value from an `f64`. This undoes [`to_f64_approx`](Self::to_f64_approx)
+    /// only where that projection was exact; built-in integer types truncate and saturate.
     ///
     /// Used by test harnesses and diagnostic code that needs to
     /// synthesize accumulator values from floating-point quantities.

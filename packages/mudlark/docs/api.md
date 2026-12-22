@@ -441,6 +441,7 @@ total; an unavailable fold refuses validation. Other carriers receive no
 exact-total certificate. Validation does not certify arithmetic history.
 A serde round trip preserves
 the scalar fields but cannot recreate the graph's private certificate.
+JSON can change the last digit of a float and cannot carry a nonfinite value.
 Hosts storing positional payloads dispatch on an outer format version
 before decoding `Pewei`; `geometry_version = 2` is required within the
 new payload. There is no exact graph continuation image API.

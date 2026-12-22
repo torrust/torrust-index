@@ -610,6 +610,7 @@ Default: `Geometric { root: 450, decay: 0.5, min: 50 }`.
 ### §5.3 `SpectralSentinel<C, V, N>` — Main Orchestrator · `sec:sentinel:api-spectral-sentinel`
 
 The main orchestrator. Generic over coordinate `C`, accumulator `V`, domain width `N`.
+Ingest adds one unit to the graph for each retained observation; when a stored float value reaches 2^24 for `f32` or 2^53 for `f64`, adding one no longer changes that value, so use an integer accumulator if arrival counts must remain exact beyond those thresholds.
 
 ```rust
 pub struct SpectralSentinel<C, V, const N: u32>
@@ -866,7 +867,7 @@ Advisory diagnostics are described here, beside the errors, rather than among th
 
 ### §7.4 Serde · `sec:sentinel:api-serde`
 
-All Surface 1 report types carry conditional serde derives. Config types (`SentinelConfig`, `NoiseSchedule`) likewise. Round-trip stability is maintained.
+All Surface 1 report types carry conditional serde derives. Config types (`SentinelConfig`, `NoiseSchedule`) likewise. Every field survives a round trip, but a text format can change the last digit of a float: JSON can return a value one unit in the last place away.
 
 Serde bounds:
 - `BatchReport<C>`, `CellReport<C>`, etc.: `C: Serialize + DeserializeOwned`

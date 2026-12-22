@@ -378,7 +378,8 @@ and handle refusal, or call `GvGraph::try_reconstruct` while the graph
 still owns the private bound snapshot. An in-bound negative is clamped
 silently; a beyond-bound one is refused. Signed residuals are kept as
 computed. A serde round trip preserves image geometry and scalar fields,
-not the graph's numerical evidence.
+not the graph's numerical evidence. JSON can change the last digit of a
+float and cannot carry a nonfinite value.
 
 ### Budget-constrained operation
 

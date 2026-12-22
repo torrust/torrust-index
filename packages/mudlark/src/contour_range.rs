@@ -183,7 +183,9 @@ pub struct ContourRange<C: Coordinate, V: Accumulator, E = ()> {
     /// `.sum` values leak energy outside the range.
     pub energy: V,
 
-    /// Exact energy (§CR.13): `range_sum(start..end)`.
+    /// Energy of the requested interval (§CR.13): `range_sum(start..end)`.
+    /// The field name refers to the interval, not the arithmetic: integer
+    /// boundary shares are truncated.
     ///
     /// Pro-rates G-nodes at the boundary under the uniform-within-
     /// cell assumption.  **Not generally ordered** relative to
@@ -252,7 +254,9 @@ pub struct ContourRange<C: Coordinate, V: Accumulator, E = ()> {
 pub struct ContourRangeEnergy<V: Accumulator, E = ()> {
     /// Contour range energy (§CR.6): `Σ basis[i].sum`.
     pub energy: V,
-    /// Exact energy (§CR.13): `range_sum(start..end)`.
+    /// Energy of the requested interval (§CR.13): `range_sum(start..end)`.
+    /// The field name refers to the interval, not the arithmetic: integer
+    /// boundary shares are truncated.
     pub exact_energy: V,
     /// Sum of embedded plateau energies, or `()` when no provider was supplied.
     pub plateau_energy: E,

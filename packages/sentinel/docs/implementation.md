@@ -342,7 +342,7 @@ Configurable via `SentinelConfig::svd_strategy` ([ADR-S-016](../adr/016-brand-in
 | `Naive`           | Dense thin SVD of $M \in \mathbb{R}^{w \times (k+b)}$                                          | $O(w \cdot (k+b)^2)$         | Simple, numerically stable baseline |
 | `Brand` (default) | Incremental SVD (Brand 2006) — projects onto current basis, SVDs a $(k+b) \times (k+b)$ kernel | $O(w \cdot (k+b) + (k+b)^3)$ | ~2–3× faster; default               |
 
-In **debug builds**, both algorithms run regardless of the setting and their outputs are compared — a continuous oracle test.
+In debug builds, or with a DEBUG subscriber, both algorithms run regardless of the setting and their outputs are compared — a continuous oracle test.
 
 ---
 
