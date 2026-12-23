@@ -1,7 +1,11 @@
 # ADR-M-028: Span-Native Tracing for Recursive Tree Operations
 
 **Status:** Decided (Implemented)  
+**Spec divergence:** Earlier sections preserve the older recursive trace context. Budget events now carry the committed tuple, effective ceiling and source, live count, target and outcome for split admission refusal, maintenance entry and exit, setter outcomes, and restoration admission refusal.
+
 **Date:** 2026-03-02 (updated 2026-03-07)  
+**Updated:** 2026-12-06
+
 **Phase:** 6 (Hardening)  
 **Spec:** §IDEA M-8 (observation flow), §IDEA M-10 (contour refinement),
 §IDEA M-11 (rebalancing), §IDEA M-12 (contour simplification),
@@ -280,14 +284,13 @@ Hard correctness checks that must panic remain compile-time gated:
 - `evict.rs`: `is_evictable` precondition, G-root guard
 - `gtree.rs`: Zero-width interval check
 - `plateau.rs`: Basis insertion duplicate check
-- `rebalance.rs`: Safety-net panic (exceeded max iterations)
 - `vnode.rs`: `PackedChildren` bounds check
 
 ### DC-028-4: Level discipline — ✅ Implemented
 
 | Level   | Semantics                                                         | Example                                                    |
 | ------- | ----------------------------------------------------------------- | ---------------------------------------------------------- |
-| `ERROR` | Bug detected at runtime (should never fire)                       | Missed violation, safety-net exceeded                      |
+| `ERROR` | Repair failure or invariant breach detected at runtime            | Missed violation, unfinished nonnegative repair            |
 | `WARN`  | Unexpected but recoverable state                                  | Node still violated after resolve, P-I2 spot-check failure |
 | `DEBUG` | Tree operations at algorithm level                                | Contract, promote, split, evict, decay                     |
 | `TRACE` | Queue bookkeeping, guard skips, audit passes, plateau basis walks | Skip destroyed node, plateau key scan                      |
@@ -505,3 +508,7 @@ functions (`consolidate_basis_up`), thin wrappers
 - §IDEA M-11 — rebalance algorithm
 - §IDEA M-12 — contour simplification (eviction pipeline)
 - §IDEA M-14 — temporal semantics (decay)
+
+## Selected 2.0 amendment
+
+Budget tracing reports committed inputs, effective limits and source, current node count, maintenance target and outcome. Degraded persistence invokes no graph callbacks or governance checks.

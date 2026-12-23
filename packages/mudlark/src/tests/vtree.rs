@@ -155,7 +155,10 @@ fn vtree_insert<C: Coordinate, V: Accumulator>(
     v_root: Option<VSlotPointer>,
 ) -> (VSlotPointer, Option<VSlotPointer>) {
     let entry = VNode {
-        intensity: V::zero(),
+        intensity: crate::traits::consistency::Tracked::stored_for_test(
+            V::zero(),
+            crate::traits::consistency::leaf_radius(V::zero()),
+        ),
         parent: None,
         cached_depth: AtomicU32::new(DEPTH_STALE),
         kind: VKind::Entry {
@@ -177,12 +180,15 @@ fn vtree_insert<C: Coordinate, V: Accumulator>(
 
     // Case 2: V-root is a single entry.
     if matches!(root_node.kind, VKind::Entry { .. }) && root_node.parent.is_none() {
-        let root_int = root_node.intensity;
+        let root_int = root_node.intensity_value();
         let root_terminal = entry_is_exposed(root_node);
         let new_terminal = true;
 
         let structural = VNode {
-            intensity: root_int,
+            intensity: crate::traits::consistency::Tracked::stored_for_test(
+                root_int,
+                crate::traits::consistency::unavailable_radius::<V>(),
+            ),
             parent: None,
             cached_depth: AtomicU32::new(0),
             kind: VKind::Structural {
@@ -201,7 +207,7 @@ fn vtree_insert<C: Coordinate, V: Accumulator>(
     // Case 3: general — descend to lightest entry, buddy-insert.
     let buddy_id = descend_to_lightest(vnodes, root_id);
     let buddy = vnodes.get(buddy_id.index());
-    let buddy_int = buddy.intensity;
+    let buddy_int = buddy.intensity_value();
     let buddy_depth = buddy.cached_depth.load(Ordering::Relaxed);
     let buddy_parent = buddy.parent.expect("buddy should have a parent in Case 3");
 
@@ -213,7 +219,10 @@ fn vtree_insert<C: Coordinate, V: Accumulator>(
     };
 
     let s = VNode {
-        intensity: buddy_int,
+        intensity: crate::traits::consistency::Tracked::stored_for_test(
+            buddy_int,
+            crate::traits::consistency::unavailable_radius::<V>(),
+        ),
         parent: Some(buddy_parent),
         cached_depth: AtomicU32::new(s_depth),
         kind: VKind::Structural {
@@ -242,7 +251,7 @@ fn vtree_insert<C: Coordinate, V: Accumulator>(
 fn make_gnode(gnodes: &mut Arena<GNode<u64, u64>>) -> GSlotPointer {
     let g = GNode {
         lo: 0,
-        hi: 8,
+        depth: 0,
         ..GNode::default()
     };
     GSlotPointer::from_index(gnodes.alloc(g).0)
@@ -529,15 +538,15 @@ fn propagate_sums_updates_ancestors() {
     let (_, e1) = ids[0];
 
     // Root intensity should be 0 (both entries have zero intensity).
-    assert_eq!(vnodes.get(root_id.index()).intensity, 0);
+    assert_eq!(vnodes.get(root_id.index()).intensity_value(), 0);
 
     // Set e1's intensity and propagate.
-    vnodes.get_mut(e1.index()).intensity = 42;
+    vnodes.get_mut(e1.index()).set_intensity_center_for_test(42);
     // Update the parent's cached child intensity first.
     update_parent_cached_intensity(&mut vnodes, e1, 42);
     propagate_v_sums(&mut vnodes, e1);
 
-    assert_eq!(vnodes.get(root_id.index()).intensity, 42);
+    assert_eq!(vnodes.get(root_id.index()).intensity_value(), 42);
 }
 
 #[test]
@@ -553,13 +562,13 @@ fn propagate_sums_deep_tree() {
     // Set varied intensities on all entries.
     for (i, (_, e_id)) in ids.iter().enumerate() {
         let val = (i as u64 + 1) * 10; // 10, 20, 30, 40
-        vnodes.get_mut(e_id.index()).intensity = val;
+        vnodes.get_mut(e_id.index()).set_intensity_center_for_test(val);
         update_parent_cached_intensity(&mut vnodes, *e_id, val);
         propagate_v_sums(&mut vnodes, *e_id);
     }
 
     // Root intensity should equal the sum of all entry intensities.
-    assert_eq!(vnodes.get(root_id.index()).intensity, 100);
+    assert_eq!(vnodes.get(root_id.index()).intensity_value(), 100);
 }
 
 // ── propagate_evictable_flags (§IDEA M-9.3) ────────────────────
@@ -651,21 +660,26 @@ fn update_parent_cached_intensity_syncs_parent() {
     let (ids, root) = insert_n(&mut vnodes, &mut gnodes, 2);
 
     let root_id = root.unwrap();
-    let (_, e1) = ids[0];
+    let (g1, e1) = ids[0];
 
     // Before: parent's cached intensity for e1 should be 0.
     if let VKind::Structural { children, .. } = &vnodes.get(root_id.index()).kind {
         let idx = children.find_index(e1).unwrap();
-        assert_eq!(children.intensities[idx], 0);
+        assert_eq!(children.intensity_value(idx), 0);
     }
 
+    // The own slot and its entry change before the parent copies the pair.
+    gnodes.get_mut(g1.index()).set_own_value(77);
+    vnodes
+        .get_mut(e1.index())
+        .set_intensity_pair(gnodes.get(g1.index()).own_pair());
     // Update the cached intensity.
     update_parent_cached_intensity(&mut vnodes, e1, 77);
 
     // After: parent's cached intensity should reflect the new value.
     if let VKind::Structural { children, .. } = &vnodes.get(root_id.index()).kind {
         let idx = children.find_index(e1).unwrap();
-        assert_eq!(children.intensities[idx], 77);
+        assert_eq!(children.intensity_value(idx), 77);
     }
 }
 
@@ -678,6 +692,8 @@ fn update_parent_cached_intensity_noop_at_root() {
 
     let (e, _) = vtree_insert(&mut vnodes, &mut gnodes, g, None);
 
+    gnodes.get_mut(g.index()).set_own_value(999);
+    vnodes.get_mut(e.index()).set_intensity_pair(gnodes.get(g.index()).own_pair());
     // e is the root (no parent) — should be a no-op.
     update_parent_cached_intensity(&mut vnodes, e, 999);
     // No panic, no structural change.
@@ -696,16 +712,16 @@ fn recompute_structural_intensity_sums_children() {
     let root_id = root.unwrap();
 
     // Set child intensities and update the parent's cached copies.
-    vnodes.get_mut(ids[0].1.index()).intensity = 15;
-    vnodes.get_mut(ids[1].1.index()).intensity = 25;
+    vnodes.get_mut(ids[0].1.index()).set_intensity_center_for_test(15);
+    vnodes.get_mut(ids[1].1.index()).set_intensity_center_for_test(25);
     update_parent_cached_intensity(&mut vnodes, ids[0].1, 15);
     update_parent_cached_intensity(&mut vnodes, ids[1].1, 25);
 
     // Root intensity is still 0 (stale).
-    assert_eq!(vnodes.get(root_id.index()).intensity, 0);
+    assert_eq!(vnodes.get(root_id.index()).intensity_value(), 0);
 
     recompute_structural_intensity(&mut vnodes, root_id);
-    assert_eq!(vnodes.get(root_id.index()).intensity, 40);
+    assert_eq!(vnodes.get(root_id.index()).intensity_value(), 40);
 }
 
 // ── replace_child_in_parent ─────────────────────────────────────
@@ -722,7 +738,10 @@ fn replace_child_updates_parent() {
 
     // Create a new entry to replace e1.
     let new_entry = VNode {
-        intensity: 99,
+        intensity: crate::traits::consistency::Tracked::stored_for_test(
+            99,
+            crate::traits::consistency::unavailable_radius::<u64>(),
+        ),
         parent: Some(root_id),
         cached_depth: AtomicU32::new(1),
         kind: VKind::Entry {
@@ -762,16 +781,16 @@ fn recompute_all_fixes_stale_sums() {
     let root_id = root.unwrap();
 
     // Set entry intensities directly (simulating stale sums).
-    vnodes.get_mut(ids[0].1.index()).intensity = 10;
-    vnodes.get_mut(ids[1].1.index()).intensity = 20;
+    vnodes.get_mut(ids[0].1.index()).set_intensity_center_for_test(10);
+    vnodes.get_mut(ids[1].1.index()).set_intensity_center_for_test(20);
 
     // Root intensity is stale (still 0 from insertion).
-    assert_eq!(vnodes.get(root_id.index()).intensity, 0);
+    assert_eq!(vnodes.get(root_id.index()).intensity_value(), 0);
 
     recompute_all_v_intensities(&mut vnodes, root_id);
 
     // Root should now reflect the sum of its children.
-    assert_eq!(vnodes.get(root_id.index()).intensity, 30);
+    assert_eq!(vnodes.get(root_id.index()).intensity_value(), 30);
 }
 
 // ── Round-trip insert/remove ────────────────────────────────────

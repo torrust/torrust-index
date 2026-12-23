@@ -12,7 +12,7 @@ use super::Accumulator;
 /// Bridge between observation input and storage.  A `GvGraph` with
 /// `V = u16` can accept observations in `f64`, performing the math
 /// at float precision and truncating back to `u16` for storage.  In
-/// [`GvGraph::observe`](crate::GvGraph::observe), the `delta`
+/// [`GraphOwner::observe`](crate::GraphOwner::observe), the `delta`
 /// parameter is `O: Observation<V>` — the compiler selects the
 /// correct accumulation rule based on the concrete types.
 ///
@@ -68,27 +68,21 @@ use super::Accumulator;
 /// ```
 ///
 /// In context — `Observation` is the delta type for
-/// [`GvGraph::observe`](crate::GvGraph::observe):
+/// [`GraphOwner::observe`](crate::GraphOwner::observe):
 ///
 /// ```
-/// # use torrust_mudlark::{Config, GvGraph};
-/// # let cfg = Config {
-/// #     split_threshold: 5u64,
-/// #     depth_create: 3,
-/// #     depth_evict: 6,
-/// #     budget: None,
-/// #     alpha_relax: 0.75,
-/// #     bounded_eviction: true,
-/// # };
-/// let mut g = GvGraph::<u64, u64, 8>::new(cfg);
+/// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+/// # use torrust_mudlark::{CheckedConfig, GvGraph};
+/// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+/// let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
 ///
 /// // Same-type observation (u64 → u64, blanket impl).
-/// g.observe(42, 10u64);
-/// assert_eq!(g.total_sum(), 10);
+/// g.observe(42, 10u64).unwrap();
+/// assert_eq!(g.ready().unwrap().total_sum(), 10);
 ///
 /// // Cross-type observation (f64 → u64).
-/// g.observe(100, 5.0f64);
-/// assert_eq!(g.total_sum(), 15);
+/// g.observe(100, 5.0f64).unwrap();
+/// assert_eq!(g.ready().unwrap().total_sum(), 15);
 /// ```
 ///
 /// # References
@@ -97,8 +91,29 @@ use super::Accumulator;
 ///
 /// [ADR-M-032]: https://github.com/torrust/torrust-index/blob/develop/packages/mudlark/adr/032-three-surface-model.md
 pub trait Observation<V: Accumulator>: Copy + Debug + Send + Sync {
+    /// Upper bound on additive rounding stages, including conversions.
+    ///
+    /// A custom implementation must count every stage and represent addition
+    /// of its supplied mathematical delta without a hidden transformation.
+    /// Under-declaring stages can falsely report a value within the bound.
+    const ROUNDING_STAGES: Option<u32> = None;
+
     /// Additive update: `current + delta`, in `Self`'s precision,
     /// stored as `V`.
+    /// For a binary floating target with declared `ROUNDING_STAGES`, the graph
+    /// also evaluates `accumulate(V::zero(), delta)` to classify the delta's
+    /// sign and finiteness; an implementation must be total there for every accepted delta.
+    /// Built-in float observations on unsigned integer accumulators refuse NaN
+    /// by panic before casting. A negative delta can lower the count; results
+    /// outside the unsigned range saturate at zero or the type's maximum.
+    /// Conversion through `f64` can round
+    /// counts above 2^53, and conversion through `f32` can round counts above
+    /// 2^24, even for a zero delta.
+    ///
+    /// # Panics
+    ///
+    /// Built-in float observations on unsigned integers panic on a NaN delta.
+    /// Custom implementations may have their own declared panic conditions.
     fn accumulate(current: V, delta: Self) -> V;
 }
 
@@ -138,6 +153,7 @@ pub trait ScalableObservation<V: Accumulator>: Observation<V> {
 /// [`Attenuatable::attenuate`](super::Attenuatable::attenuate)
 /// directly (ADR-M-024).
 impl<V: Accumulator> Observation<V> for V {
+    const ROUNDING_STAGES: Option<u32> = Some(1);
     #[inline]
     fn accumulate(current: V, delta: Self) -> V {
         V::add(current, delta)
@@ -152,6 +168,7 @@ macro_rules! impl_observation_f64_to_uint {
             #[inline]
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_lossless, clippy::cast_precision_loss)]
             fn accumulate(current: $v, delta: Self) -> $v {
+                assert!(!delta.is_nan(), "NaN observation on an integer accumulator");
                 (current as f64 + delta) as $v
             }
         }
@@ -170,6 +187,7 @@ impl_observation_f64_to_uint!(u8, u16, u32, u64, u128);
 
 /// `f64` as observation on `f32` (narrowing).
 impl Observation<f32> for f64 {
+    const ROUNDING_STAGES: Option<u32> = Some(2);
     #[inline]
     #[allow(clippy::cast_possible_truncation)]
     fn accumulate(current: f32, delta: Self) -> f32 {
@@ -196,6 +214,7 @@ macro_rules! impl_observation_f32_to_uint {
             #[inline]
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_lossless, clippy::cast_precision_loss)]
             fn accumulate(current: $v, delta: Self) -> $v {
+                assert!(!delta.is_nan(), "NaN observation on an integer accumulator");
                 (current as f32 + delta) as $v
             }
         }

@@ -1,7 +1,11 @@
 # ADR-M-025: Public API Surface
 
 **Status:** Decided (Implemented)  
+**Spec divergence:** Earlier sections preserve implementation and decision context. Checked construction and public owning mutation are implemented; immutable ready borrows replace direct public graph mutation. The earlier graph mutation surface remains historical context.
+
 **Date:** 2026-02-26  
+**Updated:** 2026-12-06
+
 **Phase:** 5  
 **Relates to:** [ADR-M-008](008-span-type.md) (view types),
 [ADR-M-009](009-trait-decomposition.md) (trait decomposition),
@@ -404,3 +408,7 @@ moderate phase — comparable to a single Phase 4 step.
 - The §§API M-5.2–5.5 core operations surface is complete.
   All 10 items from the "What Phase 5 added" table are
   implemented. The full public surface is documented in api.md.
+
+## Selected 2.0 amendment
+
+The selected public surface uses checked limits, effective-ceiling/source readout, a ready owner and an explicitly degraded owner. Mutations consume or retain ownership through typed outcomes; ready-only reads cannot be called on degraded state. `degrade` consumes ready ownership. No recovery-on-reuse accessor remains.

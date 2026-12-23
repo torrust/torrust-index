@@ -108,8 +108,9 @@
 use torrust_mudlark::invariants::assert_invariants;
 #[cfg(debug_assertions)]
 use torrust_mudlark::testing::TestLcgRng;
-use torrust_mudlark::testing::worked_example_config;
-use torrust_mudlark::{Config, GNodeId, GState, GvGraph};
+use torrust_mudlark::{GNodeId, GState, GraphOwner, GvGraph};
+
+mod support;
 
 // ── Configuration ───────────────────────────────────────────────
 //
@@ -120,22 +121,14 @@ use torrust_mudlark::{Config, GNodeId, GState, GvGraph};
 // These parameters come from §IDEA M-16.1:
 //   - θ = 5:  a cell must accumulate importance > 5 to split
 //   - D_create = 3:  only V-entries at depth ≤ 3 may split
-//   - D_evict = 6:   unprotected entries past depth 6 are evicted
-//   - No budget:     the tree grows freely
+//   - No budget:     the tree grows without a committed ceiling
 //
-// The depth gates define three zones (§IDEA M-7.3):
-//   [0, D_create]:        creation zone — splits permitted
-//   (D_create, D_evict]:  buffer zone — borrowed time, can promote out
-//   (D_evict, ∞):         eviction zone — unprotected tips removed
+// D_create limits refinement. With no hard or policy limit, this example
+// has no current-target maintenance; there is no eviction-depth gate.
 
-const README_CONFIG: Config<u64> = Config {
-    split_threshold: 5,
-    depth_create: 3,
-    depth_evict: 6,
-    budget: None,
-    alpha_relax: 0.75,
-    bounded_eviction: true,
-};
+fn readme_config() -> torrust_mudlark::CheckedConfig<u64, u64, 3> {
+    support::checked_config::<u64, u64, 3>(5, 3, None)
+}
 
 // ── Helpers ─────────────────────────────────────────────────────
 
@@ -198,19 +191,26 @@ fn print_contour_debug(label: &str, g: &GvGraph<u64, u64, 3>) {
 /// used by `extract()` to produce the PEWEI.
 fn vtree_snapshot(g: &GvGraph<u64, u64, 3>) -> Vec<(usize, u64, u64, u64, GState)> {
     g.layers()
-        .map(|(layer, node)| (layer, node.start, node.end, node.own, node.state))
+        .map(|(layer, node)| (layer, node.start, node.end.value().unwrap(), node.own, node.state))
         .collect()
 }
 
 /// Layer positions only — for shape comparison ignoring value changes.
 fn layer_positions(g: &GvGraph<u64, u64, 3>) -> Vec<(usize, u64, u64)> {
-    g.layers().map(|(layer, node)| (layer, node.start, node.end)).collect()
+    g.layers()
+        .map(|(layer, node)| (layer, node.start, node.end.value().unwrap()))
+        .collect()
 }
 
 /// Find the V-Tree layer index of a specific G-node by its interval.
 fn entry_layer(g: &GvGraph<u64, u64, 3>, start: u64, end: u64) -> Option<usize> {
-    g.layers()
-        .find_map(|(l, n)| if n.start == start && n.end == end { Some(l) } else { None })
+    g.layers().find_map(|(l, n)| {
+        if n.start == start && n.end == torrust_mudlark::Endpoint::Value(end) {
+            Some(l)
+        } else {
+            None
+        }
+    })
 }
 
 /// Find the `GNodeId` handle for a G-node by its interval.
@@ -220,7 +220,7 @@ fn entry_layer(g: &GvGraph<u64, u64, 3>, start: u64, end: u64) -> Option<usize> 
 fn find_gnode_id(g: &GvGraph<u64, u64, 3>, start: u64, end: u64) -> GNodeId {
     g.layers()
         .find_map(|(_, n)| {
-            if n.start == start && n.end == end {
+            if n.start == start && n.end == torrust_mudlark::Endpoint::Value(end) {
                 Some(n.gnode_id)
             } else {
                 None
@@ -259,7 +259,7 @@ fn step_0_fresh(g: &GvGraph<u64, u64, 3>) {
     let plateaus = g.plateaus();
     assert_eq!(plateaus.len(), 1, "fresh graph has exactly one plateau");
     let p = plateaus.values().next().unwrap();
-    assert_eq!((p.start, p.end, p.depth), (0, 8, 0));
+    assert_eq!((p.start, p.end, p.depth), (0, torrust_mudlark::Endpoint::Value(8), 0));
 
     println!();
     println!("Initial state:");
@@ -300,11 +300,11 @@ fn step_0_fresh(g: &GvGraph<u64, u64, 3>) {
 /// In coding terms (§THEORY M-1.3), we replaced one codeword of
 /// length 0 with two codewords of length 1.  Kraft is preserved:
 /// `-2^0 + 2·2^{-1} = 0`.
-fn step_1_first_observation(g: &mut GvGraph<u64, u64, 3>) {
+fn step_1_first_observation(g: &mut GraphOwner<u64, u64, 3>) {
     heading("Step 1: observe(3, 10) — Bootstrap Split");
     println!("  (§IDEA M-16.3.2, §IDEA M-10.3 — Bootstrap Split)");
 
-    g.observe(3, 10u64);
+    g.observe(3, 10u64).expect("pedagogy observation");
 
     println!();
     println!("What happened:");
@@ -317,12 +317,12 @@ fn step_1_first_observation(g: &mut GvGraph<u64, u64, 3>) {
     println!("     Children start at importance ν = 0.");
 
     // Both children at depth 1 → single merged plateau.
-    let plateaus = g.plateaus();
+    let plateaus = support::ready(g).plateaus();
     assert_eq!(plateaus.len(), 1, "uniform depth → single plateau");
     let p = plateaus.values().next().unwrap();
-    assert_eq!((p.start, p.end, p.depth), (0, 8, 1));
+    assert_eq!((p.start, p.end, p.depth), (0, torrust_mudlark::Endpoint::Value(8), 1));
 
-    print_contour_debug("after bootstrap split", g);
+    print_contour_debug("after bootstrap split", support::ready(g));
 
     println!("     ┌──────────────────────────────────────────┐");
     println!("     │  ┌──────────────────┐┌──────────────────┐│");
@@ -337,7 +337,7 @@ fn step_1_first_observation(g: &mut GvGraph<u64, u64, 3>) {
     println!("  The frozen root benchmark creates the competitive bar");
     println!("  that children must exceed to earn promotion (§IDEA M-13.1).");
 
-    assert_invariants(g);
+    assert_invariants(support::ready(g));
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -368,11 +368,11 @@ fn step_1_first_observation(g: &mut GvGraph<u64, u64, 3>) {
 /// (where the hotspot is) and depth 1 on the right (still coarse).
 /// The code allocated its precision budget toward the observed mass —
 /// the rate-distortion dual of source coding (§THEORY M-1.2).
-fn step_2_asymmetric_contour(g: &mut GvGraph<u64, u64, 3>) {
+fn step_2_asymmetric_contour(g: &mut GraphOwner<u64, u64, 3>) {
     heading("Step 2: observe(3, 15) — Catalytic Split + Promotion");
     println!("  (§IDEA M-16.3.3, §IDEA M-10.2, §IDEA M-11.5)");
 
-    g.observe(3, 15u64);
+    g.observe(3, 15u64).expect("pedagogy observation");
 
     println!();
     println!("What happened:");
@@ -385,11 +385,11 @@ fn step_2_asymmetric_contour(g: &mut GvGraph<u64, u64, 3>) {
     println!("  4. Violation: L(15) > uncle root(10)");
     println!("     → skip_promote: L rises from depth 2 to depth 1  (§IDEA M-11.5)");
 
-    step_2_contour(g);
-    step_2_vtree(g);
-    step_2_point_queries(g);
+    step_2_contour(support::ready(g));
+    step_2_vtree(support::ready(g));
+    step_2_point_queries(support::ready(g));
 
-    assert_invariants(g);
+    assert_invariants(support::ready(g));
 }
 
 /// The contour after step 2 shows the architecture's core property:
@@ -408,9 +408,15 @@ fn step_2_contour(g: &GvGraph<u64, u64, 3>) {
     let ps: Vec<_> = plateaus.values().collect();
 
     // Left half: depth 2 (two subdivisions from the root).
-    assert_eq!((ps[0].start, ps[0].end, ps[0].depth), (0, 4, 2));
+    assert_eq!(
+        (ps[0].start, ps[0].end, ps[0].depth),
+        (0, torrust_mudlark::Endpoint::Value(4), 2)
+    );
     // Right half: depth 1 (one subdivision — still coarse).
-    assert_eq!((ps[1].start, ps[1].end, ps[1].depth), (4, 8, 1));
+    assert_eq!(
+        (ps[1].start, ps[1].end, ps[1].depth),
+        (4, torrust_mudlark::Endpoint::Value(8), 1)
+    );
 
     print_contour_debug("asymmetric contour", g);
 
@@ -503,11 +509,19 @@ fn step_2_point_queries(g: &GvGraph<u64, u64, 3>) {
     subheading("Point queries through the adaptive partition");
 
     let cell = g.get(3);
-    assert_eq!((cell.start, cell.end), (2, 4), "x=3 routes to [2,4)");
+    assert_eq!(
+        (cell.start, cell.end),
+        (2, torrust_mudlark::Endpoint::Value(4)),
+        "x=3 routes to [2,4)"
+    );
     assert_eq!(cell.depth, 2, "depth 2 — refined region");
 
     let cell_quiet = g.get(6);
-    assert_eq!((cell_quiet.start, cell_quiet.end), (4, 8), "x=6 routes to [4,8)");
+    assert_eq!(
+        (cell_quiet.start, cell_quiet.end),
+        (4, torrust_mudlark::Endpoint::Value(8)),
+        "x=6 routes to [4,8)"
+    );
     assert_eq!(cell_quiet.depth, 1, "depth 1 — coarse region, not yet refined");
 
     println!(
@@ -541,11 +555,11 @@ fn step_2_point_queries(g: &GvGraph<u64, u64, 3>) {
 /// (§IDEA M-1.5.3): three siblings of comparable importance coexist
 /// indefinitely.  The tournament restructures only when a node
 /// *dramatically* outgrows its entire neighbourhood.
-fn step_3_right_half_splits(g: &mut GvGraph<u64, u64, 3>) {
+fn step_3_right_half_splits(g: &mut GraphOwner<u64, u64, 3>) {
     heading("Step 3: observe(6, 8) — The Uncle Shield");
     println!("  (§IDEA M-16.3.4, §IDEA M-6.3 — Uncle Constraint Semantics)");
 
-    g.observe(6, 8u64);
+    g.observe(6, 8u64).expect("pedagogy observation");
 
     println!();
     println!("What happened:");
@@ -558,10 +572,10 @@ fn step_3_right_half_splits(g: &mut GvGraph<u64, u64, 3>) {
     println!("     The uncle shield absorbed the injection (§IDEA M-1.5.3).");
     println!("     No rebalancing needed.");
 
-    step_3_uniform_contour(g);
-    step_3_vtree_memory(g);
+    step_3_uniform_contour(support::ready(g));
+    step_3_vtree_memory(support::ready(g));
 
-    assert_invariants(g);
+    assert_invariants(support::ready(g));
 }
 
 /// After observation at both halves, the contour recovers to uniform
@@ -575,7 +589,7 @@ fn step_3_uniform_contour(g: &GvGraph<u64, u64, 3>) {
     let plateaus = g.plateaus();
     assert_eq!(plateaus.len(), 1, "uniform depth → single plateau");
     let p = plateaus.values().next().unwrap();
-    assert_eq!((p.start, p.end, p.depth), (0, 8, 2));
+    assert_eq!((p.start, p.end, p.depth), (0, torrust_mudlark::Endpoint::Value(8), 2));
 
     print_contour_debug("uniform recovery", g);
 
@@ -726,27 +740,27 @@ fn step_4_first_pewei(g: &GvGraph<u64, u64, 3>) {
 /// This demonstrates the two-gate system (§IDEA M-7): a cell must
 /// satisfy both a *local* intensity threshold (θ) AND a *global*
 /// competitive rank (`D_create`) to earn refinement.
-fn step_5_new_observations(g: &mut GvGraph<u64, u64, 3>) {
+fn step_5_new_observations(g: &mut GraphOwner<u64, u64, 3>) {
     heading("Step 5: New Observations — Competitive Landscape Shift");
     println!("  (§IDEA M-8 — Observation Flow, §IDEA M-7 — Depth Gates)");
 
-    let nodes_before = g.node_count();
+    let nodes_before = support::ready(g).node_count();
 
-    g.observe(5, 20u64);
+    g.observe(5, 20u64).expect("pedagogy observation");
     println!("observe(5, 20):");
     println!("  Routes to [4,6) → own rises to 20.");
     println!("  20 > θ=5 and shallow enough → catalytic split → [4,5) + [5,6).");
     println!("  Violation: [4,6)(20) outgrows uncle R(8) → skip-promote.");
 
-    g.observe(1, 6u64);
+    g.observe(1, 6u64).expect("pedagogy observation");
     println!("observe(1, 6):");
     println!("  Routes to [0,2) → own rises to 6.");
     println!("  6 > θ=5 but depth_V > D_create=3 after the promotion reshaped");
     println!("  the V-Tree.  The LOCAL gate passes; the GLOBAL gate blocks.");
     println!("  No split — evidence is locally sufficient but globally insufficient.");
 
-    let nodes_after = g.node_count();
-    assert_eq!(g.total_sum(), 59, "total = 10 + 15 + 8 + 20 + 6 = 59");
+    let nodes_after = support::ready(g).node_count();
+    assert_eq!(support::ready(g).total_sum(), 59, "total = 10 + 15 + 8 + 20 + 6 = 59");
     assert!(
         nodes_after > nodes_before,
         "new G-nodes created: {nodes_before} → {nodes_after}",
@@ -756,11 +770,11 @@ fn step_5_new_observations(g: &mut GvGraph<u64, u64, 3>) {
     println!("Energy conservation (§IDEA M-1.6.4 — Single-Entry Accounting):");
     println!(
         "  G-root sum = {}.  All observations accounted for exactly once.",
-        g.total_sum()
+        support::ready(g).total_sum()
     );
     println!("  G-nodes: {nodes_before} → {nodes_after}.  ✓");
 
-    assert_invariants(g);
+    assert_invariants(support::ready(g));
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -849,7 +863,7 @@ fn step_7_sample(g: &GvGraph<u64, u64, 3>) {
 
     for _ in 0..trials {
         let cell = g.sample(&mut rng).expect("graph has positive total intensity");
-        if cell.start == 4 && cell.end == 6 {
+        if cell.start == 4 && cell.end == torrust_mudlark::Endpoint::Value(6) {
             rl_count += 1;
         }
         if cell.start < 4 {
@@ -914,18 +928,18 @@ fn step_7_sample(g: &GvGraph<u64, u64, 3>) {
 ///   att ∈ (0,1):  attenuation — exponential forgetting
 ///   att = 1:      identity — raw accumulation (the default)
 ///   att > 1:      amplification — selective boosting
-fn step_8_subtree_decay(g: &mut GvGraph<u64, u64, 3>) {
+fn step_8_subtree_decay(g: &mut GraphOwner<u64, u64, 3>) {
     heading("Step 8: Subtree Decay — Reshaping the Tournament");
     println!("  (§IDEA M-14.3, §THEORY M-7, §API M-5.2)");
 
-    let sum_before = g.total_sum();
-    let positions_before = layer_positions(g);
+    let sum_before = support::ready(g).total_sum();
+    let positions_before = layer_positions(support::ready(g));
 
-    let rl_layer_before = entry_layer(g, 4, 6).expect("[4,6) must be present");
-    let l_layer_before = entry_layer(g, 0, 4).expect("[0,4) must be present");
+    let rl_layer_before = entry_layer(support::ready(g), 4, 6).expect("[4,6) must be present");
+    let l_layer_before = entry_layer(support::ready(g), 0, 4).expect("[0,4) must be present");
 
     subheading("V-Tree BEFORE decay");
-    let snap_before = vtree_snapshot(g);
+    let snap_before = vtree_snapshot(support::ready(g));
     for (layer, start, end, own, state) in &snap_before {
         println!("  Layer {layer}: [{start},{end})  own={own:>3}  {state:?}");
     }
@@ -942,24 +956,24 @@ fn step_8_subtree_decay(g: &mut GvGraph<u64, u64, 3>) {
     // This weakens L as an uncle.  Right-side entries that were
     // shielded by L's importance may now exceed their weakened
     // uncle, triggering V-I3 violations and rebalancing.
-    let left_root = find_gnode_id(g, 0, 4);
+    let left_root = find_gnode_id(support::ready(g), 0, 4);
     println!();
     println!("Decaying [0,4) subtree: attenuation=0.1, q=0.0 (uniform)");
     println!("  L.own: 15 → floor(15 × 0.1) = 1");
     println!("  LL.own: 6 → floor(6 × 0.1) = 0");
 
-    g.decay(left_root, 0.1, 0.0);
+    g.decay(left_root, 0.1, 0.0).expect("pedagogy decay");
 
     // ── Examine the result ──
 
-    let sum_after = g.total_sum();
-    let positions_after = layer_positions(g);
+    let sum_after = support::ready(g).total_sum();
+    let positions_after = layer_positions(support::ready(g));
 
-    let rl_layer_after = entry_layer(g, 4, 6).expect("[4,6) must survive decay");
-    let l_layer_after = entry_layer(g, 0, 4).expect("[0,4) must survive decay");
+    let rl_layer_after = entry_layer(support::ready(g), 4, 6).expect("[4,6) must survive decay");
+    let l_layer_after = entry_layer(support::ready(g), 0, 4).expect("[0,4) must survive decay");
 
     subheading("V-Tree AFTER decay");
-    let snap_after = vtree_snapshot(g);
+    let snap_after = vtree_snapshot(support::ready(g));
     for (layer, start, end, own, state) in &snap_after {
         println!("  Layer {layer}: [{start},{end})  own={own:>3}  {state:?}");
     }
@@ -989,7 +1003,7 @@ fn step_8_subtree_decay(g: &mut GvGraph<u64, u64, 3>) {
     // 4. L [0,4) may have moved deeper — its competitive weight dropped.
     println!("  L  [0,4) layer: {l_layer_before} → {l_layer_after}  (weakened by decay)");
 
-    print_contour_debug("after subtree decay", g);
+    print_contour_debug("after subtree decay", support::ready(g));
 
     println!("  Key insight (§THEORY M-7.3):");
     println!("  Decay modified VALUES, not STRUCTURE.  Every G-node, contour cell,");
@@ -997,7 +1011,7 @@ fn step_8_subtree_decay(g: &mut GvGraph<u64, u64, 3>) {
     println!("  Only the energy map changed — and the tournament adapted to match.");
     println!("  ✓");
 
-    assert_invariants(g);
+    assert_invariants(support::ready(g));
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -1063,8 +1077,14 @@ fn step_9_final_pewei(g: &GvGraph<u64, u64, 3>) {
         .iter()
         .find(|l| !l.transitions.is_empty() || !l.terminals.is_empty())
         .expect("PEWEI must have at least one non-empty layer");
-    let rl_in_top = first_layer.transitions.iter().any(|t| t.start == 4 && t.end == 6)
-        || first_layer.terminals.iter().any(|t| t.start == 4 && t.end == 6);
+    let rl_in_top = first_layer
+        .transitions
+        .iter()
+        .any(|t| t.start == 4 && t.end == torrust_mudlark::Endpoint::Value(6))
+        || first_layer
+            .terminals
+            .iter()
+            .any(|t| t.start == 4 && t.end == torrust_mudlark::Endpoint::Value(6));
     assert!(rl_in_top, "RL [4,6) should dominate the shallowest entry layer");
 
     // Total energy conservation (§PEWEI M-12.1).
@@ -1102,26 +1122,19 @@ fn main() {
         return;
     }
 
-    // Guard: README config and unit-test harness must agree.
-    assert_eq!(
-        README_CONFIG,
-        worked_example_config(),
-        "README config drifted from worked_example_config() — update one or the other",
-    );
+    let mut g = GraphOwner::from_checked(readme_config());
 
-    let mut g = GvGraph::<u64, u64, 3>::new(README_CONFIG);
-
-    step_0_fresh(&g);
+    step_0_fresh(support::ready(&g));
     step_1_first_observation(&mut g);
     step_2_asymmetric_contour(&mut g);
     step_3_right_half_splits(&mut g);
-    step_4_first_pewei(&g);
+    step_4_first_pewei(support::ready(&g));
     step_5_new_observations(&mut g);
-    step_6_contour_after_obs(&g);
+    step_6_contour_after_obs(support::ready(&g));
     #[cfg(debug_assertions)]
-    step_7_sample(&g);
+    step_7_sample(support::ready(&g));
     step_8_subtree_decay(&mut g);
-    step_9_final_pewei(&g);
+    step_9_final_pewei(support::ready(&g));
 
     heading("All Claims Verified");
     println!();

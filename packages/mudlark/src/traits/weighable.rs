@@ -19,7 +19,7 @@ use super::Accumulator;
 /// [`Inspectable::to_f64_approx`](super::Inspectable::to_f64_approx)
 /// — `weight()` is a *correctness-critical* projection used for
 /// probability computation, while `to_f64_approx` is a *diagnostic*
-/// projection used for display and debug assertions.
+/// projection used for display.
 ///
 /// # Analogy
 ///
@@ -33,14 +33,21 @@ use super::Accumulator;
 ///
 /// # Contract
 ///
-/// The returned value must be non-negative (P1 guarantees this for
-/// the Standard configuration).
+/// For values admitted by the carrier's declared graph domain, `weight()`
+/// must return a nonnegative, non-NaN proportional weight. This is neither
+/// a signed diagnostic conversion nor an absolute-value projection.
+/// Calling it on a value outside that domain supplies no sampling guarantee.
+/// A carrier whose declared domain admits negative values (`ValueDomain::Signed`)
+/// should not implement `Weighable`: a nonnegative weight that adds like the
+/// values it projects would vanish on every value whose negation is admitted.
 ///
 /// # Implementations
 ///
-/// All built-in types (`u8`–`u128`, `f32`, `f64`) implement
-/// `Weighable`.  Integers project to `f64` via `as` cast (lossless
-/// up to $2^{53}$); floats are identity.
+/// Built-in unsigned integers and the primitive `f32` and `f64` carriers
+/// implement `Weighable`. Their floating-point contract applies to admitted
+/// nonnegative graph values; negative values and NaNs are outside that domain.
+/// `SignedF32` and `SignedF64` do not implement this capability. Integers
+/// project via `as` (lossless up to $2^{53}$); floats use identity.
 ///
 /// # Examples
 ///
@@ -59,18 +66,12 @@ use super::Accumulator;
 /// `GvGraph`:
 ///
 /// ```
-/// # use torrust_mudlark::{Config, GvGraph, Rng};
-/// # let cfg = Config {
-/// #     split_threshold: 5u64,
-/// #     depth_create: 3,
-/// #     depth_evict: 6,
-/// #     budget: None,
-/// #     alpha_relax: 0.75,
-/// #     bounded_eviction: true,
-/// # };
-/// # let mut g = GvGraph::<u64, u64, 8>::new(cfg);
-/// g.observe(42, 10u64);
-/// g.observe(200, 5u64);
+/// # use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
+/// # use torrust_mudlark::{CheckedConfig, GvGraph, Rng};
+/// # let cfg = CheckedConfig::<u64, u64, 8>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
+/// # let mut g = GraphOwner::<u64, u64, 8>::from_checked(cfg);
+/// g.observe(42, 10u64).unwrap();
+/// g.observe(200, 5u64).unwrap();
 ///
 /// # struct SimpleRng(u64);
 /// # impl Rng for SimpleRng {
@@ -80,8 +81,33 @@ use super::Accumulator;
 /// #     }
 /// # }
 /// let mut rng = SimpleRng(12345);
-/// let cell = g.sample(&mut rng).unwrap();
+/// let cell = g.ready().unwrap().sample(&mut rng).unwrap();
 /// assert!(cell.intensity > 0);
+/// ```
+///
+/// Signed carriers have neither sampling entrance:
+///
+/// ```compile_fail,E0599
+/// use torrust_mudlark::{GvGraph, Rng, SignedF32};
+/// struct ZeroRng;
+/// impl Rng for ZeroRng { fn next_f64(&mut self) -> f64 { 0.0 } }
+/// fn draw(g: &GvGraph<u64, SignedF32, 8>) { let _ = g.sample(&mut ZeroRng); }
+/// ```
+/// ```compile_fail,E0599
+/// use torrust_mudlark::{GvGraph, Rng, SignedF64};
+/// struct ZeroRng;
+/// impl Rng for ZeroRng { fn next_f64(&mut self) -> f64 { 0.0 } }
+/// fn draw(g: &GvGraph<u64, SignedF64, 8>) { let _ = g.sample(&mut ZeroRng); }
+/// ```
+/// ```compile_fail,E0277
+/// use torrust_mudlark::{GvGraph, SignedF32, WeightedSampler};
+/// fn needs_sampler<S: WeightedSampler>() {}
+/// needs_sampler::<GvGraph<u64, SignedF32, 8>>();
+/// ```
+/// ```compile_fail,E0277
+/// use torrust_mudlark::{GvGraph, SignedF64, WeightedSampler};
+/// fn needs_sampler<S: WeightedSampler>() {}
+/// needs_sampler::<GvGraph<u64, SignedF64, 8>>();
 /// ```
 ///
 /// # References
@@ -92,8 +118,7 @@ use super::Accumulator;
 pub trait Weighable: Accumulator {
     /// Project to `f64` for use as a proportional weight.
     ///
-    /// The returned value must be non-negative (P1 guarantees this
-    /// for the Standard configuration).
+    /// For an admitted graph value, the result must be nonnegative and non-NaN.
     fn weight(self) -> f64;
 }
 

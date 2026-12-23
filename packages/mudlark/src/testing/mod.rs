@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Torrust project contributors
 
-//! Test infrastructure: fluent builder, config presets, plan runner.
+//! Test infrastructure: observation plans and checked diagnostic replay.
 //!
 //! This module is **public** so that both crate tests (`src/tests/`)
 //! and integration tests (`tests/`) can share the same helpers.

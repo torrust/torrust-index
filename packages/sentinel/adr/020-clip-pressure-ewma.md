@@ -21,7 +21,7 @@ This works well during warm-up (where $\eta$ is large and organic clipping would
 A new per-axis state $\bar{\rho}_t$ tracks the fraction of clipped samples via an EWMA with decay $\lambda_\rho$ (default 0.95, half-life ≈ 14 batches).  The effective-clip formula is now unified:
 
 $$
-p = \max(\eta,\; \bar{\rho}), \qquad
+p = \max(\eta,\mskip 5mu \bar{\rho}), \qquad
 n_\sigma^{\text{eff}} = n_\sigma \cdot \left(1 + \frac{p}{1 - p + \varepsilon}\right)
 $$
 

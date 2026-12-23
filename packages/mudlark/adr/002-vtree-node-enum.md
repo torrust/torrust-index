@@ -47,10 +47,10 @@ pattern-matching ergonomics, arena design, and traversal code.
 **Option 2 — Single `VNode<V>` struct with `VKind<V>` enum.**
 
 ```rust
-struct VNode<V> {                  // 64 bytes for V = u64 — one cache line
+struct VNode<V> {                  // 64 bytes for V = u64 on 64-bit targets
     intensity: V,                  //  8 bytes: sum for structural, own for entry
     parent: Option<VSlotPointer>,       //  4 bytes
-    cached_depth: AtomicU32,       //  4 bytes: padding gap (ADR-M-029)
+    cached_depth: AtomicU32,       //  4 bytes: 64-bit padding gap (ADR-M-029)
     kind: VKind<V>,                // 48 bytes
 }
 
@@ -68,8 +68,10 @@ enum VKind<V> {
 ```
 
 > **`cached_depth`:** Added by [ADR-M-029](029-opportunistic-depth-caching.md).
-> Uses the 4-byte padding gap between `parent` (4 bytes, align 4) and
-> `kind` (48 bytes, align 8) — zero memory overhead. `AtomicU32` for
+> Where `u64` is 8-byte aligned, uses the 4-byte padding gap between `parent` (4 bytes,
+> align 4) and `kind` (48 bytes, align 8) — zero memory overhead there.
+> On 32-bit x86, where `u64` is 4-byte aligned, the node is 60 bytes and the cache consumes four bytes.
+> `AtomicU32` provides
 > thread-safe lazy-invalidation caching; `DEPTH_STALE` (`u32::MAX`) marks
 > stale entries.
 

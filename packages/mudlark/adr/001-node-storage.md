@@ -2,6 +2,8 @@
 
 **Status:** Decided  
 **Date:** 2026-02-24  
+**Updated:** 2026-12-06
+
 **Relates to:** [ADR-M-002](002-vtree-node-enum.md) (V-Tree node
 representation — determines the two-arena topology),
 [ADR-M-029](029-opportunistic-depth-caching.md) (adds `cached_depth`
@@ -89,14 +91,17 @@ The bitset provides an O(1) `is_occupied(index)` check that returns
 whether a slot currently holds a live object. This implements the
 `slot_occupied` liveness guard described in §IDEA M-4.4: stale
 handles may persist in work queues — the rebalance loop (§IDEA M-11.8) and
-the eviction scan (§IDEA M-12.6, Phase 2 re-verification) both check
+the current-code eviction scan and selected maintenance selection (§IDEA M-12.6) both check
 `is_occupied` before accessing a queued node. With bitset-tracked
 allocation, this is a single word-read + bit-test — no generation
 counter comparison needed.
 
 ### Two-arena topology
 
-The decision produces two arena instances in `GvGraph`:
+The decision produces two arena instances in `GvGraph`. The table's exact
+sizes describe the layout where `u64` is 8-byte aligned. On 32-bit x86,
+where it is 4-byte aligned, `VNode<u64>` is 60 bytes and `GNode<u64, u64>`
+is 44 bytes. Both are within 64 bytes on either alignment.
 
 | Arena                        | Stored type   | Node size               | Spec types covered                                                                                        |
 | ---------------------------- | ------------- | ----------------------- | --------------------------------------------------------------------------------------------------------- |
@@ -107,8 +112,8 @@ Both types fit in a single 64-byte cache line.
 
 ## Consequences
 
-- Cache-line-sized nodes: `GNode<u64, u64>` (48 bytes) and
-  `VNode<u64>` (64 bytes) each fit in one 64-byte cache line.
+- On 64-bit targets, `GNode<u64, u64>` is 48 bytes and `VNode<u64>` is
+  64 bytes. Both supported pointer widths keep these nodes within 64 bytes.
 - No external crate dependency (slotmap, thunderdome, etc.).
 - Stale handle bugs caught in debug builds via `debug_assert`.
 - Free list prevents `None`-hole fragmentation from expand/contract

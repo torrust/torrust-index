@@ -1,5 +1,10 @@
 # Spectral Sentinel · `guide:sentinel:overview`
 
+Sentinel 2.0 supports 32-bit and 64-bit targets. Package suites and doctests
+passed on native x86-64 GNU/Linux and an i686 GNU/Linux container with GNU C Library
+2.44, in all-feature and featureless selections. Other targets have not been tested.
+Its graph ceiling depends on pointer width and stored node types.
+
 Hierarchical online subspace anomaly detection for positionally structured observation streams.
 
 Spectral Sentinel combines Mudlark's adaptive spatial index with low-rank statistical trackers. Mudlark ranks spatial entries by observation volume; Spectral Sentinel selects significant V-Tree entries, closes them under G-tree ancestry, and scores incoming batches against learned subspace models for that selected structure. Reports contain measurements only: scores, baselines, drift accumulators, maturity, structural summaries, and health snapshots.
@@ -36,14 +41,14 @@ Or add it manually to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-torrust-sentinel = "1.0"
+torrust-sentinel = "2"
 ```
 
 The base build has no default feature flags. The `serde` feature is opt-in and enables serialisation for configuration, SVD strategy, and report snapshot types:
 
 ```toml
 [dependencies]
-torrust-sentinel = { version = "1.0", features = ["serde"] }
+torrust-sentinel = { version = "2", features = ["serde"] }
 ```
 
 ## Quick start · `sec:sentinel:readme-quick-start`
@@ -53,6 +58,14 @@ torrust-sentinel = { version = "1.0", features = ["serde"] }
 ### Create the sentinel · `sec:sentinel:readme-create-the-sentinel`
 
 `Sentinel128` is the convenience alias for `SpectralSentinel<u128, u64, 128>`: a full 128-bit coordinate domain with `u64` volume counters. New trackers are automatically warmed with synthetic noise before real observations are scored.
+
+At this full width, Mudlark and Sentinel share exact depth-derived
+cell seams. Published interval ends are tagged and exclusive:
+`Endpoint::AboveMax` includes `u128::MAX` in the rightmost cell without
+turning `MAX` into an end sentinel. A host upgrading trained cell state
+or stored reports from the earlier geometry must rebuild them from
+original observations or start a new epoch; old regional totals cannot
+recover which side of a moved seam received each value.
 
 ```rust
 use torrust_sentinel::{NoiseSchedule, Sentinel128, SentinelConfig};
@@ -120,7 +133,7 @@ Each cell report carries the same four raw scoring axes. Higher values mean grea
 for cell in report.cell_reports.iter().chain(report.ancestor_reports.iter()) {
     let scores = &cell.scores;
     println!(
-        "depth {} [{:#034x}, {:#034x}) novelty z={:.2} displacement z={:.2}",
+        "depth {} [{:#034x}, {:?}) novelty z={:.2} displacement z={:.2}",
         cell.depth,
         cell.start,
         cell.end,
@@ -186,7 +199,7 @@ assert_eq!(root.analysis_width, 128);
 assert!(root.maturity.total_observations() > 0);
 ```
 
-G-node handles come from the analysis set, reports, inspections, and the underlying `graph()` view. Handles can become stale after later graph restructuring, so guard externally stored handles with a fresh graph lookup before targeted subtree decay.
+G-node handles come from the analysis set, reports, inspections, and the underlying `graph()` view. Handles can become stale after later graph restructuring, and a query on a stale handle panics. Before a targeted subtree decay, check an externally stored handle by scanning `graph().layers()` for it.
 
 ### Enable per-sample payloads · `sec:sentinel:readme-enable-per-sample-payloads`
 
@@ -331,7 +344,6 @@ let config = SentinelConfig::<u64> {
     analysis_depth_cutoff: 6,     // V-Tree eligibility cutoff
     split_threshold: 100,         // G-V Graph split sensitivity
     d_create: 3,                  // max V-depth for new splits
-    d_evict: 6,                   // min V-depth for eviction
     budget: 100_000,              // hard live G-node ceiling
     noise_schedule: NoiseSchedule::default(),
     noise_batch_size: 16,
@@ -354,8 +366,8 @@ Key tuning knobs:
 | `max_rank` | Model expressiveness ceiling. Higher values can model richer suffix structure at greater memory and SVD cost. |
 | `energy_threshold` | Variance target for automatic rank adaptation. Higher values tend to grow rank. |
 | `split_threshold` | Spatial split sensitivity. Lower values refine the G-V Graph faster. |
-| `d_create` / `d_evict` | Mudlark depth gates. They control tree growth, eviction eligibility, and budget behaviour. |
-| `budget` | Hard ceiling on live G-nodes in the spatial substrate. |
+| `d_create` | Maximum V-tree depth for new spatial splits; terminal removal has no depth floor. |
+| `budget` | Hard ceiling on live G-nodes in the spatial substrate. The default 100,000 yields a maintenance target of 49,999. Construction refuses a request above the graph's addressable ceiling for its coordinate and value types. |
 | `noise_schedule` | Depth-tiered warm-up schedule: geometric by default, or explicit per-depth counts. |
 | `background_warming` | Moves new-cell warm-up off the `ingest()` hot path at the cost of delayed participation. |
 | `svd_strategy` | `Brand` incremental SVD by default, with `Naive` available as a dense baseline. |
@@ -377,7 +389,7 @@ Every newly created tracker is warmed with synthetic noise before it receives re
 | `Geometric { root, decay, min }` | `rounds(depth) = max(min, root × decay^depth)`. This is the default schedule. |
 | `Explicit(Vec<u32>)` | Per-depth round counts. The last entry repeats for deeper cells; an empty vector disables noise. |
 
-Synchronous warm-up (`background_warming: false`) is deterministic and used heavily by tests. Background warm-up (`true`) is intended for production paths where cell creation should not introduce a latency spike.
+Synchronous warm-up (`background_warming: false`) is deterministic and used heavily by tests. Background warm-up (`true`) moves cell-tracker warm-up off `ingest()` for production paths; selection, creation, staging and first-use coordination warm-up still run on the call.
 
 ## Architecture in brief · `sec:sentinel:readme-architecture-in-brief`
 
@@ -530,9 +542,9 @@ Spectral Sentinel uses the same three-surface visibility model as Mudlark. Publi
 
 `analysis_k` bounds the competitive targets. Their current investment set includes every intermediate ancestor and the permanent root: for selected depths `d_i`, its cell-tracker count is at most `1 + sum(d_i)`, hence at most `1 + analysis_k * (N - 2)` for supported engines (`N >= 2`, eligible suffix width at least two). Shared paths reduce this count; a reduced Steiner-tree bound does not count the retained chain nodes. This covers selected online and warming cells, with coordination trackers and any evicted model still held by the warming worker accounted for separately (§ALGO S-8.2).
 
-The Mudlark `budget` field is the hard ceiling on live spatial nodes. `split_threshold`, `d_create`, and `d_evict` determine how quickly the spatial substrate refines and how it contracts under pressure.
+The Mudlark `budget` field is the hard ceiling on live spatial nodes. Its operating target is `(budget - 1) / 2`, so the default hard ceiling of 100,000 yields a target of 49,999. `split_threshold` and `d_create` control refinement; current-terminal maintenance contracts the graph under pressure without a depth gate. The reserve permits restoration outside maintenance; `budget` is not an operating-size setting. An operational graph refusal or interruption panics at Sentinel’s infallible ingestion and decay boundary; after interruption, `graph()`, `health()` and later `ingest`, `decay` and `decay_subtree` calls keep panicking until `reset()` replaces the degraded owner.
 
-Warm-up work is usually the largest cold-start cost. Use `background_warming: true` when avoiding `ingest()` latency spikes matters more than immediate participation by brand-new cells.
+Warm-up work is usually the largest cold-start cost. Use `background_warming: true` to move cell-tracker noise warm-up off `ingest()` when that matters more than immediate participation by brand-new cells; selection, creation, staging and first-use coordination warm-up still run on the call.
 
 Criterion benchmarks live in [benches/sentinel.rs](benches/sentinel.rs):
 
@@ -546,7 +558,7 @@ cargo bench -p torrust-sentinel
 - **One-dimensional domain.** Spectral Sentinel expects one-dimensional coordinates. Multi-dimensional data needs an external encoding, such as a space-filling curve composition.
 - **Measurements only.** Spectral Sentinel has no policy thresholds, threat levels, labels, or actions. Hosts must interpret reports in context.
 - **Single-writer mutation.** Mutating methods take `&mut self`; concurrent writers need external synchronisation.
-- **Warm-up tradeoff.** Synchronous warm-up is deterministic but can add latency when cells are created. Background warm-up avoids that spike but delays scoring for new cells.
+- **Warm-up tradeoff.** Synchronous warm-up is deterministic but can add latency when cells are created. Background warm-up removes inline cell-tracker warm-up but retains selection, creation, staging and first-use coordination warm-up; new cells score after warming.
 - **Timing equalisation out of scope.** Deferred warm-up is implemented; timing-protection padding and equalisation from §ALGO S-12.9 are outside this crate.
 
 ## Documentation · `sec:sentinel:readme-documentation`
@@ -660,7 +672,7 @@ If this fails: the guarantees were only ever properties of a settled system. The
 
 **Section (noise)** · `sec:sentinel:area-noise`
 
-If this fails: a cell cannot say how much of what it knows it invented. The synthetic share gates clip width and decides when warm-up is over, so it has to follow its closed form exactly — a batch of decay computed as one power, never accumulated a sample at a time. It falls only under real data and rises only under injection, without reversal either way, which lets a threshold crossing mean the same thing whenever it happens. The injected traffic must be shaped and centred like the real encoding, or a model is warmed on something it will never be asked to judge.
+If this fails: a cell cannot say how much of what it knows it invented. The synthetic share gates clip width and decides when warm-up is over, so it follows the model's recurrence: one multiplication by the forgetting factor per real batch, however many samples the batch holds. It falls only under real data and rises only under injection, without reversal either way, which lets a threshold crossing mean the same thing whenever it happens. The injected traffic must be shaped and centred like the real encoding, or a model is warmed on something it will never be asked to judge.
 
 **Section (pressure)** · `sec:sentinel:area-pressure`
 
@@ -676,7 +688,7 @@ If this fails: an attacker who can address any part of the domain decides what t
 
 **Section (routing)** · `sec:sentinel:area-routing`
 
-If this fails: the selector reads something other than where the traffic is. Every value adds exactly one unit wherever it lands — importance is a count of arrivals, not a weight a caller can set — so the graph total and the sentinel's own counter stay one quantity read from two layers, with synthetic warming kept out of both. An empty batch is not an event: quiet time neither adds evidence nor moves the partition. Resolution is bought with observations, and the node budget is what keeps refining everywhere at once from being unbounded.
+If this fails: the selector reads something other than where the traffic is. Every value adds exactly one unit wherever it lands — importance is a count of arrivals, not a weight a caller can set — so until the host decays the graph, its total and the sentinel's own counter are one quantity read from two layers, with synthetic warming kept out of both. An empty batch is not an event: quiet time neither adds evidence nor moves the partition. Resolution is bought with observations, and the node budget is what keeps refining everywhere at once from being unbounded.
 
 **Section (schedule)** · `sec:sentinel:area-schedule`
 
@@ -742,4 +754,4 @@ cargo doc -p torrust-sentinel --all-features --no-deps
 
 The README is included from [src/lib.rs](src/lib.rs) under `#[cfg(doctest)]`, so Rust code blocks here compile and run as part of `cargo test --doc`.
 
-Structured diagnostics use `tracing`. They are silent by default; attach a subscriber when you need debug or trace-level detail from tracker and SVD internals.
+Structured diagnostics use `tracing`. They are silent by default; attach a subscriber when you need debug or trace-level detail from tracker and SVD internals. At DEBUG the sentinel also runs both SVD strategies and rebuilds the graph's reference state, which costs time and panics if the strategies disagree.

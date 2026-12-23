@@ -186,6 +186,7 @@ rngs
 Roboto
 rogressive
 rolloff
+roundoff
 rustdoc
 RUSTDOCFLAGS
 RUSTFLAGS
@@ -198,6 +199,7 @@ seps
 serde
 setgroups
 sgxj
+significand
 singlepart
 slotmap
 solarisation

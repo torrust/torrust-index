@@ -98,7 +98,6 @@ pub(super) fn cfg_test() -> SentinelConfig<u64> {
         clip_pressure_decay: 0.95,
         split_threshold: 100,
         d_create: 3,
-        d_evict: 6,
         budget: 100_000,
         noise_schedule: crate::config::NoiseSchedule::Explicit(vec![5]),
         noise_batch_size: 4,
@@ -132,7 +131,7 @@ pub(super) fn cfg_production() -> SentinelConfig<u64> {
 // ════════════════════════════════════════════════════════════
 
 /// Generate a batch of random ±0.5 noise vectors.
-pub(super) fn generate_noise(dim: usize, batch_size: usize, rng: &mut SmallRng) -> Vec<Vec<f64>> {
+pub(super) fn generate_noise(dim: usize, batch_size: usize, rng: &mut impl RngExt) -> Vec<Vec<f64>> {
     (0..batch_size)
         .map(|_| (0..dim).map(|_| if rng.random_bool(0.5) { 0.5 } else { -0.5 }).collect())
         .collect()

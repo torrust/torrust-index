@@ -3,8 +3,8 @@
 
 //! Background warming thread (S1 async, §ALGO S-11.6).
 //!
-//! Runs the deferred cell warm-up loop on a dedicated thread, decoupling
-//! noise injection latency from the `ingest()` hot path.
+//! Runs the deferred cell warm-up loop on a dedicated thread, moving
+//! cell-tracker noise injection off the `ingest()` path.
 //!
 //! # Design
 //!

@@ -1,9 +1,20 @@
 # ADR-M-009: Trait Decomposition
 
+**2.0 qualification:** ADR-M-042 replaces endpoint and width operations
+on `Coordinate` with depth-derived tagged geometry. ADR-M-043 removes
+diagnostic `to_f64_approx` projection as a justification for numerical
+identity checks: sealed policies compare native exact values or assess
+IEEE evidence. `Inspectable` remains for diagnostics and value synthesis.
+
 **Status:** Decided (trait surface revised — see Addendum 2;
+**Spec divergence:** Earlier sections preserve implementation and decision context. `Accumulator` declares sealed addition and difference laws, and `ExactRealisedAddition` and `ExactDifference` are derived-only refinements; `NonnegativeOrder` and `BoundedShare` remain direct implementations. Existing graph operations acquire no required property bound. Observation plateaus select checked replacement from both exact laws with a fresh-fold fallback. Query-local overlap-provider traits and provider-enabled contour calls are available under ADR-M-046 without new required `Accumulator` associations.
+
 accumulator sub-traits added — see Addendum 3)  
 **Date:** 2026-02-24  
-**Updated:** 2026-03-04  
+**Prior update:** 2026-03-04
+
+**Updated:** 2026-12-06
+
 **Relates to:** [ADR-M-010](010-observation-generics.md) (observation
 generics), [ADR-M-019](019-sampling-semantics.md) (sampling semantics),
 [ADR-M-025](025-public-api-surface.md) (public API surface),
@@ -426,6 +437,11 @@ pub trait Weighable: Accumulator {
 /// Spatial pro-rating: fractional subdivision for range queries.
 pub trait Proratable: Accumulator {
     fn prorate(self, portion: u64, total: u64) -> Self;
+    fn checked_partition_half(self) -> Option<(Self, Self)> {
+        let left = self.prorate(1, 2);
+        let right = self.checked_sub(left)?;
+        Some((left, right))
+    }
     fn scale_by(self, ratio: f64) -> Self;
 }
 
@@ -435,13 +451,35 @@ pub trait Inspectable: Accumulator {
 }
 ```
 
+Checked half-partition returns the spatial left and right contributions
+used when reconstruction expands a cell. Its provided implementation takes
+the existing half-share and obtains the complementary right contribution by
+checked subtraction. Built-in unsigned implementations return `floor(b/2)`
+and `b-floor(b/2)`. Floating implementations retain two independently
+represented copies of their existing rounded half, including for infinity;
+signed floating wrappers delegate to them. An overriding implementation
+returns the geometric left part first. A returned exact pair realises
+`left + right = self`, with both parts nonnegative in a nonnegative domain;
+a rounded carrier documents its subdivision. A custom rounded carrier whose
+infinite inputs need the earlier rounded behavior overrides the provided
+method rather than relying on a checked complement.
+
+`None` reports that the chosen subdivision cannot supply its required
+represented parts. It does not prove that no alternative mathematical
+partition exists. No search for another partition or arithmetic ordering is
+required. The operation adds no optional-property requirement and does not
+infer arithmetic from consistency policy. Exact integer conservation has
+RC-I1's premises; rounded subdivision does not promise exact scalar
+conservation. Existing operation contracts govern custom implementations,
+and this operation does not catch arbitrary user arithmetic panics.
+
 ### Trait-to-capability mapping
 
 | Sub-trait      | Required by                            | Gated behind                                          |
 | -------------- | -------------------------------------- | ----------------------------------------------------- |
 | `Attenuatable` | `decay()`                              | `TemporalDecay` capability trait                      |
 | `Weighable`    | `sample()`, PEWEI extraction           | `WeightedSampler` capability trait, `extract()`       |
-| `Proratable`   | `range_sum()`                          | `range_sum()` impl block                              |
+| `Proratable`   | `range_sum()`, reconstruction        | `range_sum()` impl block, `Pewei::reconstruct()`       |
 | `Inspectable`  | invariant checking, diagnostic display | `#[cfg(debug_assertions)]` paths, `invariants` module |
 
 ### Trait hierarchy
@@ -468,8 +506,9 @@ types (`u8`–`u128`, `f32`, `f64`):
 - `Attenuatable`: `Self::from_f64(self.to_f64() * factor)` (using
   the type's own conversion, identical to today's decay path).
 - `Weighable`: `self as f64` (direct cast).
-- `Proratable`: `prorate` via `u128` intermediate for integers,
-  native arithmetic for floats. `scale_by` via f64 round-trip.
+- `Proratable`: `prorate` via `u128` intermediates for narrower integers
+  and quotient/remainder for nonamplifying `u128` ratios, native
+  arithmetic for floats. `scale_by` via f64 round-trip.
 - `Inspectable`: `self as f64` (same as `Weighable` for built-ins,
   but semantically distinct — one is for correctness, the other
   for humans).
@@ -519,3 +558,9 @@ computation is structural. This remains a required method on
 - **Compile-time capability gating.** If `V` doesn't impl
   `Attenuatable`, calling `decay()` is a compile error — not a
   runtime surprise.
+
+## Selected 2.0 amendment
+
+Named arithmetic properties refine existing operations. Merely declaring a property does not change an existing operation contract; consumers request and rely on the property explicitly.
+
+Addition and difference laws are required associations on `Accumulator`. Their library-owned choices let a custom carrier decline either assertion with `Unspecified`; an exact-addition declaration does not require represented difference. `ExactRealisedAddition` and `ExactDifference` are blanket-derived from their respective associations, so an implementation cannot claim them independently. `NonnegativeOrder` and `BoundedShare` retain direct implementations. These declarations do not add a property bound to existing graph operations; observation plateaus dispatch on both declarations and refold current bases when replacement is unavailable.

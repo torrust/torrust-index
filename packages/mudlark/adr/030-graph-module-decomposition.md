@@ -1,7 +1,11 @@
 # ADR-M-030: Graph Module Decomposition
 
 **Status:** Complete  
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected 2.0 amendment below is implemented; earlier mechanism descriptions are historical.
+
 **Date:** 2026-03-02 (updated 2026-03-04)  
+**Updated:** 2026-12-06
+
 **Phase:** 6 (Hardening)  
 **Relates to:** [ADR-M-025](025-public-api-surface.md) (public API surface),
 [ADR-M-026](026-point-query-and-plateau-semantics.md) (plateau semantics),
@@ -401,8 +405,7 @@ Used by:
 **Decision:** Move to `gtree.rs` and re-export from `graph.rs` for
 backward compatibility.
 
-**Status:** Not yet implemented — still defined in `graph.rs` at
-L97.
+**Status:** Not yet implemented — still defined in `graph.rs`.
 
 ### Q2: Should tests/ use a shared helper module? (DC-030-2)
 
@@ -448,3 +451,7 @@ L462.
 - ADR-M-031: Sorted placement / normalize elimination
 - ADR-M-032: Three-surface visibility model
 - Rust by Example: [Splitting modules](https://doc.rust-lang.org/rust-by-example/mod/split.html)
+
+## Selected 2.0 amendment
+
+The existing budget owner handles hard and policy limits. Existing graph and arena owners enumerate physical records for degraded persistence; no parallel graph walker is introduced.

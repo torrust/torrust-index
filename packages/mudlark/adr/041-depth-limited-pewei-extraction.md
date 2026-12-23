@@ -1,7 +1,11 @@
 # ADR-M-041: Depth-Limited PEWEI Extraction
 
 **Status:** Decided — implemented  
+**Spec divergence:** Earlier sections preserve implementation and decision context. Depth-limited extraction is a ready graph read through immutable owner access; an interrupted owner has no extraction capability.
+
 **Date:** 2026-04-07  
+**Updated:** 2026-12-06
+
 **Phase:** 4 (Output)  
 **Relates to:** [ADR-M-021](021-pewei-output-representation.md) (PEWEI output),
 [ADR-M-023](023-pewei-reconstruction.md) (reconstruction),
@@ -338,3 +342,7 @@ never worse than the full BFS.
 - **Metadata enables progressive protocols.** A consumer receiving a
   serialised `Pewei` with `v_depth_limit: Some(3)` knows deeper
   layers exist and can request them.
+
+## Selected 2.0 amendment
+
+Geometry and full/truncated extraction equivalence remain. Both reconstruction paths use the conserving integer partition. Extraction reads an immutable graph borrowed from a ready owner; degraded ownership grants no graph read.

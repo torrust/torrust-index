@@ -59,9 +59,9 @@
 
 use torrust_mudlark::GvGraph;
 use torrust_mudlark::invariants::assert_invariants;
-use torrust_mudlark::testing::{
-    default_config, f64_no_split_config, no_split_config, plan_range_tree, range_tree_config, run, run_checked,
-};
+use torrust_mudlark::testing::{plan_range_tree, range_tree_config, run, run_checked};
+
+mod support;
 
 // ── Helpers ─────────────────────────────────────────────────────
 
@@ -72,16 +72,17 @@ fn build_range_tree() -> GvGraph<u64, u64, 8> {
 
 /// Build a single-root u64 graph with one observation.
 fn build_single_root(coord: u64, delta: u64) -> GvGraph<u64, u64, 8> {
-    let mut g: GvGraph<u64, u64, 8> = GvGraph::new(no_split_config());
-    g.observe(coord, delta);
-    g
+    let mut owner = support::checked_owner::<u64, u64, 8>(100, 3, None);
+    owner.observe(coord, delta).expect("observation succeeds");
+    support::ready(&owner).clone()
 }
 
 // ── Empty / zero trees ──────────────────────────────────────────
 
 #[test]
 fn range_sum_zero_tree() {
-    let g: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
+    let owner = support::checked_owner::<u64, u64, 8>(5, 3, None);
+    let g = support::ready(&owner);
     assert_eq!(g.range_sum(..), 0);
     assert_eq!(g.range_sum(0u64..128u64), 0);
     assert_eq!(g.range_sum(0u64..=255u64), 0);
@@ -210,8 +211,9 @@ fn range_sum_multi_node_invariants() {
 #[test]
 fn range_sum_f64_prorate() {
     // Float coordinate: N=4, domain [0, 16).
-    let mut g: GvGraph<f64, f64, 4> = GvGraph::new(f64_no_split_config());
-    g.observe(5.0_f64, 16.0_f64); // single root, own=16
+    let mut owner = support::checked_owner::<f64, f64, 4>(100.0, 3, None);
+    owner.observe(5.0_f64, 16.0_f64).expect("observation succeeds");
+    let g = support::ready(&owner);
     // Full domain → 16.0.
     assert!((g.range_sum(..) - 16.0).abs() < f64::EPSILON);
     // Half → 8.0.
@@ -222,16 +224,18 @@ fn range_sum_f64_prorate() {
 
 #[test]
 fn range_sum_f64_unbounded() {
-    let mut g: GvGraph<f64, f64, 8> = GvGraph::new(f64_no_split_config());
-    g.observe(100.0, 20.0);
+    let mut owner = support::checked_owner::<f64, f64, 8>(100.0, 3, None);
+    owner.observe(100.0, 20.0).expect("observation succeeds");
+    let g = support::ready(&owner);
     assert!((g.range_sum(..) - 20.0).abs() < f64::EPSILON);
 }
 
 #[test]
 fn range_sum_f64_range_from() {
     // N=8, domain [0, 256). 128.. → [128, 256) → half.
-    let mut g: GvGraph<f64, f64, 8> = GvGraph::new(f64_no_split_config());
-    g.observe(100.0, 10.0);
+    let mut owner = support::checked_owner::<f64, f64, 8>(100.0, 3, None);
+    owner.observe(100.0, 10.0).expect("observation succeeds");
+    let g = support::ready(&owner);
     assert!((g.range_sum(128.0_f64..) - 5.0).abs() < f64::EPSILON);
 }
 
@@ -240,8 +244,9 @@ fn range_sum_f64_range_from() {
 fn range_sum_f64_range_inclusive_panics() {
     // f64 coordinates do not support `RangeInclusive` because
     // `next_value()` is not defined for floats.
-    let mut g: GvGraph<f64, f64, 8> = GvGraph::new(f64_no_split_config());
-    g.observe(100.0, 256.0);
+    let mut owner = support::checked_owner::<f64, f64, 8>(100.0, 3, None);
+    owner.observe(100.0, 256.0).expect("observation succeeds");
+    let g = support::ready(&owner);
     let _unused = g.range_sum(0.0..=127.0);
 }
 
@@ -250,13 +255,15 @@ fn range_sum_f64_range_inclusive_panics() {
 #[test]
 #[should_panic(expected = "NaN")]
 fn range_sum_nan_start_panics() {
-    let g: GvGraph<f64, u64, 8> = GvGraph::new(default_config());
+    let owner = support::checked_owner::<f64, u64, 8>(5, 3, None);
+    let g = support::ready(&owner);
     let _unused = g.range_sum(f64::NAN..10.0);
 }
 
 #[test]
 #[should_panic(expected = "NaN")]
 fn range_sum_nan_end_panics() {
-    let g: GvGraph<f64, u64, 8> = GvGraph::new(default_config());
+    let owner = support::checked_owner::<f64, u64, 8>(5, 3, None);
+    let g = support::ready(&owner);
     let _unused = g.range_sum(0.0..f64::NAN);
 }

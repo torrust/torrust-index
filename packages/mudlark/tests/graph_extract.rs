@@ -23,7 +23,7 @@
 //! | Test | Focus |
 //! |------|-------|
 //! | [`extract_domain_bounds_n8`] | domain `[0, 256)` for `N=8` |
-//! | [`extract_domain_bounds_n64`] | domain `[0, u64::MAX)` for `N=64` |
+//! | [`extract_domain_bounds_n64`] | domain `[0, 2^64)` for `N=64` |
 //! | [`extract_f64_coordinates`] | domain `[0, 16)` for `f64, N=4` |
 //!
 //! ## Field correctness
@@ -64,8 +64,10 @@
 //! | [`extract_node_count_matches_graph`] | `Pewei::node_count()` equals `GvGraph::node_count()` |
 
 use torrust_mudlark::invariants::assert_invariants;
-use torrust_mudlark::testing::{Plan, default_config, f64_default_config, plan_range_tree, range_tree_config, run, run_checked};
-use torrust_mudlark::{Accumulator, Config, GvGraph};
+use torrust_mudlark::testing::{Plan, default_config, plan_range_tree, range_tree_config, run, run_checked};
+use torrust_mudlark::{Accumulator, GvGraph};
+
+mod support;
 
 /// Build a small range-tree via the shared preset.
 fn build_range_tree() -> GvGraph<u64, u64, 8> {
@@ -76,10 +78,10 @@ fn build_range_tree() -> GvGraph<u64, u64, 8> {
 
 #[test]
 fn extract_empty_tree_single_terminal_layer() {
-    let g: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
-    let p = g.extract();
+    let g = support::checked_owner::<u64, u64, 8>(5, 3, None);
+    let p = support::ready(&g).extract();
     assert_eq!(p.domain_start, 0);
-    assert_eq!(p.domain_end, 256);
+    assert_eq!(p.domain_end, torrust_mudlark::Endpoint::Value(256));
     assert_eq!(p.layer_count(), 1);
     assert_eq!(p.node_count(), 1);
     // Single terminal at root.
@@ -87,7 +89,7 @@ fn extract_empty_tree_single_terminal_layer() {
     assert_eq!(p.layers[0].terminals.len(), 1);
     let t = &p.layers[0].terminals[0];
     assert_eq!(t.start, 0);
-    assert_eq!(t.end, 256);
+    assert_eq!(t.end, torrust_mudlark::Endpoint::Value(256));
     assert_eq!(t.intensity, 0);
     assert_eq!(t.depth, 0);
     assert_eq!(t.v_depth, 0);
@@ -96,13 +98,9 @@ fn extract_empty_tree_single_terminal_layer() {
 #[test]
 fn extract_single_root_with_intensity() {
     // High threshold prevents splitting; single root accumulates.
-    let cfg = Config {
-        split_threshold: 100,
-        ..default_config()
-    };
-    let mut g: GvGraph<u64, u64, 8> = GvGraph::new(cfg);
-    g.observe(100u64, 42u64);
-    let p = g.extract();
+    let mut g = support::checked_owner::<u64, u64, 8>(100, 3, None);
+    g.observe(100u64, 42u64).expect("observation succeeds");
+    let p = support::ready(&g).extract();
     assert_eq!(p.layer_count(), 1);
     assert_eq!(p.node_count(), 1);
     assert_eq!(p.layers[0].terminals.len(), 1);
@@ -116,31 +114,31 @@ fn extract_single_root_with_intensity() {
 
 #[test]
 fn extract_domain_bounds_n8() {
-    let g: GvGraph<u64, u64, 8> = GvGraph::new(default_config());
-    let p = g.extract();
+    let g = support::checked_owner::<u64, u64, 8>(5, 3, None);
+    let p = support::ready(&g).extract();
     assert_eq!(p.domain_start, 0);
-    assert_eq!(p.domain_end, 256); // 2^8
+    assert_eq!(p.domain_end, torrust_mudlark::Endpoint::Value(256)); // 2^8
 }
 
 #[test]
 fn extract_domain_bounds_n64() {
-    let g: GvGraph<u64, u64, 64> = GvGraph::new(default_config());
-    let p = g.extract();
+    let g = support::checked_owner::<u64, u64, 64>(5, 3, None);
+    let p = support::ready(&g).extract();
     assert_eq!(p.domain_start, 0);
-    assert_eq!(p.domain_end, u64::MAX); // domain_max(64)
+    assert_eq!(p.domain_end, torrust_mudlark::Endpoint::AboveMax); // full-width exclusive end
 }
 
 #[test]
 fn extract_f64_coordinates() {
-    let mut g: GvGraph<f64, f64, 4> = GvGraph::new(f64_default_config());
-    g.observe(2.0_f64, 10.0_f64);
-    g.observe(12.0_f64, 5.0_f64);
+    let mut g = support::checked_owner::<f64, f64, 4>(5.0, 3, None);
+    g.observe(2.0_f64, 10.0_f64).expect("observation succeeds");
+    g.observe(12.0_f64, 5.0_f64).expect("observation succeeds");
 
-    let p = g.extract();
+    let p = support::ready(&g).extract();
     assert!(p.layer_count() >= 1);
     assert!(p.node_count() >= 1);
     assert!((p.domain_start - 0.0).abs() < f64::EPSILON);
-    assert!((p.domain_end - 16.0).abs() < f64::EPSILON); // 2^4
+    assert!((p.domain_end.value().unwrap() - 16.0).abs() < f64::EPSILON); // 2^4
 }
 
 // ── Field correctness ───────────────────────────────────────────
@@ -154,7 +152,7 @@ fn extract_transitions_have_correct_fields() {
         for tr in &layer.transitions {
             assert_eq!(tr.refinement, Accumulator::sub(tr.total, tr.baseline));
             assert!(tr.total >= tr.baseline);
-            assert!(tr.start < tr.end);
+            assert!(torrust_mudlark::Endpoint::Value(tr.start) < tr.end);
         }
     }
 }
@@ -168,7 +166,7 @@ fn extract_terminals_have_correct_fields() {
         #[allow(clippy::cast_possible_truncation)]
         let expected_v_depth = layer_idx as u32;
         for term in &layer.terminals {
-            assert!(term.start < term.end);
+            assert!(torrust_mudlark::Endpoint::Value(term.start) < term.end);
             assert_eq!(term.v_depth, expected_v_depth);
         }
     }
@@ -274,9 +272,13 @@ fn extract_reconstruct_partitions_domain() {
 
     // Spans must tile [0, 256) with no gaps and no overlaps.
     assert_eq!(spans.first().unwrap().start, 0u64);
-    assert_eq!(spans.last().unwrap().end, 256u64);
+    assert_eq!(spans.last().unwrap().end, torrust_mudlark::Endpoint::Value(256u64));
     for w in spans.windows(2) {
-        assert_eq!(w[0].end, w[1].start, "gap or overlap between spans");
+        assert_eq!(
+            w[0].end,
+            torrust_mudlark::Endpoint::Value(w[1].start),
+            "gap or overlap between spans"
+        );
     }
 }
 
@@ -287,12 +289,7 @@ fn extract_reconstruct_energy_conserved() {
     let spans = p.reconstruct(p.layer_count().saturating_sub(1));
 
     let span_sum: u64 = spans.iter().map(|s| s.intensity).sum();
-    // Integer prorate truncation may lose at most N units.
-    assert!(
-        p.total_energy().abs_diff(span_sum) <= 8,
-        "reconstruction energy {span_sum} differs from total_energy {} by more than N=8",
-        p.total_energy()
-    );
+    assert_eq!(span_sum, p.total_energy());
 }
 
 // ── Invariant preservation ──────────────────────────────────────
@@ -327,11 +324,11 @@ fn extract_multi_observation_tree() {
     // All nodes have valid regions.
     for layer in &p.layers {
         for tr in &layer.transitions {
-            assert!(tr.start < tr.end);
+            assert!(torrust_mudlark::Endpoint::Value(tr.start) < tr.end);
             assert!(tr.total >= tr.baseline);
         }
         for term in &layer.terminals {
-            assert!(term.start < term.end);
+            assert!(torrust_mudlark::Endpoint::Value(term.start) < term.end);
         }
     }
 }
@@ -339,17 +336,13 @@ fn extract_multi_observation_tree() {
 #[test]
 fn extract_node_count_matches_graph() {
     // Verify across different tree shapes.
-    let configs_and_plans: Vec<(Config<u64>, Plan<u64, u64>)> = vec![
-        // Empty tree.
-        (default_config(), Plan::new()),
-        // Range tree preset.
-        (range_tree_config(), plan_range_tree()),
-        // Spread observations.
-        (range_tree_config(), Plan::new().spread(256, 6u64, 30)),
+    let graphs = [
+        run::<u64, u64, 8>(default_config(), &Plan::new()),
+        run::<u64, u64, 8>(range_tree_config(), &plan_range_tree()),
+        run::<u64, u64, 8>(range_tree_config(), &Plan::new().spread(256, 6u64, 30)),
     ];
 
-    for (cfg, plan) in &configs_and_plans {
-        let g = run::<u64, u64, 8>(cfg.clone(), plan);
+    for g in &graphs {
         let p = g.extract();
         assert_eq!(
             p.node_count(),

@@ -20,7 +20,7 @@
 //!
 //! | Test | Focus |
 //! |------|-------|
-//! | [`gnode_size`] | `GNode<u64,u64>` is exactly 48 bytes (no stored state field) |
+//! | [`gnode_size`] | `GNode<u64,u64>` is 48 bytes on 64-bit and no larger on 32-bit |
 //!
 //! ## Default impl
 //!
@@ -63,7 +63,7 @@
 //! | [`uncovered_range_semi_left`] | left present → right half `[mid, hi)` |
 //! | [`uncovered_range_semi_right`] | right present → left half `[lo, mid)` |
 //! | [`uncovered_range_internal`] | both children → `None` |
-//! | [`uncovered_range_minimal_interval`] | `hi - lo = 1` edge case |
+//! | [`uncovered_range_minimal_interval`] | final unit cell has no midpoint |
 //!
 //! ## `GState` traits
 //!
@@ -80,11 +80,11 @@ use crate::handle::GSlotPointer;
 
 #[test]
 fn gnode_size() {
-    // 2×u64 (lo, hi) = 16
-    // 2×u64 (sum, own) = 16
-    // 4×Option<handle> = 16
-    // Total = 48 — no stored state field (ADR-M-016).
-    assert_eq!(size_of::<GNode<u64, u64>>(), 48);
+    // The scalar alignment determines padding after depth; end is derived.
+    assert_eq!(
+        size_of::<GNode<u64, u64>>(),
+        if std::mem::align_of::<u64>() == 8 { 48 } else { 44 }
+    );
 }
 
 // ── Default impl ────────────────────────────────────────────────
@@ -93,9 +93,9 @@ fn gnode_size() {
 fn default_fields_are_zeroed() {
     let g: GNode<u64, u64> = GNode::default();
     assert_eq!(g.lo, 0);
-    assert_eq!(g.hi, 0);
-    assert_eq!(g.sum, 0);
-    assert_eq!(g.own, 0);
+    assert_eq!(g.depth, 0);
+    assert_eq!(g.sum_value(), 0);
+    assert_eq!(g.own_value(), 0);
     assert!(g.left.is_none());
     assert!(g.right.is_none());
     assert!(g.parent.is_none());
@@ -220,10 +220,10 @@ fn is_semi_internal_internal() {
 fn uncovered_range_terminal() {
     let g: GNode<u64, u64> = GNode {
         lo: 0,
-        hi: 8,
+        depth: 0,
         ..GNode::default()
     };
-    assert_eq!(g.uncovered_range(), Some((0, 8)));
+    assert_eq!(g.uncovered_range(3), Some((0, crate::Endpoint::Value(8))));
 }
 
 #[test]
@@ -231,11 +231,11 @@ fn uncovered_range_semi_left() {
     // Left present → uncovered is right half (mid, hi).
     let g: GNode<u64, u64> = GNode {
         lo: 0,
-        hi: 8,
+        depth: 0,
         left: Some(GSlotPointer::from_index(0)),
         ..GNode::default()
     };
-    assert_eq!(g.uncovered_range(), Some((4, 8)));
+    assert_eq!(g.uncovered_range(3), Some((4, crate::Endpoint::Value(8))));
 }
 
 #[test]
@@ -243,45 +243,37 @@ fn uncovered_range_semi_right() {
     // Right present → uncovered is left half (lo, mid).
     let g: GNode<u64, u64> = GNode {
         lo: 0,
-        hi: 8,
+        depth: 0,
         right: Some(GSlotPointer::from_index(0)),
         ..GNode::default()
     };
-    assert_eq!(g.uncovered_range(), Some((0, 4)));
+    assert_eq!(g.uncovered_range(3), Some((0, crate::Endpoint::Value(4))));
 }
 
 #[test]
 fn uncovered_range_internal() {
     let g: GNode<u64, u64> = GNode {
         lo: 0,
-        hi: 8,
+        depth: 0,
         left: Some(GSlotPointer::from_index(0)),
         right: Some(GSlotPointer::from_index(1)),
         ..GNode::default()
     };
-    assert_eq!(g.uncovered_range(), None);
+    assert_eq!(g.uncovered_range(3), None);
 }
 
-/// Smallest dyadic interval: `hi - lo = 1`. Midpoint equals `lo`,
-/// so the "left half" is empty `[0,0)` and "right half" is `[0,1)`.
+/// A final unit cell has no midpoint and cannot have a child.
 #[test]
 fn uncovered_range_minimal_interval() {
     let g: GNode<u64, u64> = GNode {
         lo: 0,
-        hi: 1,
+        depth: 0,
         ..GNode::default()
     };
     // Terminal — full range returned.
-    assert_eq!(g.uncovered_range(), Some((0, 1)));
+    assert_eq!(g.uncovered_range(0), Some((0, crate::Endpoint::Value(1))));
 
-    // Semi-internal (left present) — right half is [mid=0, hi=1).
-    let semi: GNode<u64, u64> = GNode {
-        lo: 0,
-        hi: 1,
-        left: Some(GSlotPointer::from_index(0)),
-        ..GNode::default()
-    };
-    assert_eq!(semi.uncovered_range(), Some((0, 1)));
+    assert_eq!(<u64 as crate::Coordinate>::midpoint(0, 0, 0), None);
 }
 
 // ── GState traits ───────────────────────────────────────────────

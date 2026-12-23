@@ -353,7 +353,6 @@ fn step2_eviction_during_reconcile_no_panic() {
     let cfg = SentinelConfig::<u64> {
         split_threshold: 5,
         budget: 50,
-        d_evict: 4,
         ..fast_split_config()
     };
     let mut s = Sentinel128::new(cfg).unwrap();
@@ -681,7 +680,6 @@ fn step3_eviction_during_background_warming_no_panic() {
     let cfg = SentinelConfig::<u64> {
         split_threshold: 5,
         budget: 50,
-        d_evict: 4,
         background_warming: true,
         ..fast_split_config()
     };

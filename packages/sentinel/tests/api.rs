@@ -6,6 +6,8 @@
 //! | Test | Area | Claim |
 //! |------|------|-------|
 //! | [`new_validates_config`] | engine | A configuration that could not produce a working model is rejected at construction rather than carried into the run: a rank budget of zero leaves the subspace tracker nothing to hold, and the constructor returns an error instead of a sentinel. Validation happens once, so every later method may assume its parameters are coherent. |
+//! | [`oversized_budget_is_refused_without_a_hidden_clamp`] | engine | A requested hard ceiling above graph addressability is refused with its requested value and ceiling. |
+//! | [`addressable_budget_boundary_is_exact`] | engine | The largest addressable hard ceiling is accepted, and the next value is refused. |
 //! | [`new_with_default_config_succeeds`] | engine | The configuration the crate ships as its default passes its own validation, so a host that supplies nothing of its own starts from a usable engine rather than from an error. Only validation is exercised here: the default noise schedule warms the root through many rounds, and paying for that construction adds nothing the rest of the suite does not already pay for. |
 //! | [`new_starts_with_root_cell`] | engine | A newly constructed sentinel holds exactly one tracker — the root — and has observed nothing. Cells below the root are created only when traffic justifies them, so construction commits to the single model that is structurally obligatory and to no other investment. |
 //! | [`empty_ingest_returns_empty_report`] | edge | A batch with no values in it is answered with a report that names no cells and no cross-cell contexts, and the observation counter does not move. The health section is still filled in — the root tracker is alive whether or not anything arrived — so an idle interval reads as an engine with nothing to say rather than as a gap in the record. |
@@ -53,7 +55,8 @@
 mod common;
 
 use common::{assert_invariants, cell_values, seeded_sentinel, test_config};
-use torrust_sentinel::{CentredBitSource, CentredBits, Sentinel128, SentinelConfig};
+use torrust_mudlark::AddressableCapacity;
+use torrust_sentinel::{CentredBitSource, CentredBits, ConfigError, Sentinel128, SentinelConfig, SpectralSentinel};
 
 // ═══════════════════════════════════════════════════════════
 //  Construction
@@ -74,6 +77,49 @@ fn new_validates_config() {
         ..test_config()
     };
     assert!(Sentinel128::new(bad).is_err());
+}
+
+/// A requested ceiling that the graph cannot address is refused instead of
+/// being silently lowered while the configuration still reports the request.
+///
+/// ´claim:engine:a-budget-the-graph-cannot-address-is-refused-rather-than-silently-lowered´
+/// ´test:integration:oversized-budget-is-refused-without-a-hidden-clamp´
+#[test]
+fn oversized_budget_is_refused_without_a_hidden_clamp() {
+    let mut config = test_config();
+    config.budget = usize::MAX;
+    assert!(config.validate().is_ok(), "type-specific ceiling belongs to construction");
+    let ceiling = AddressableCapacity::for_graph::<u64, u64>().maximum_ceiling();
+    let Err(errors) = SpectralSentinel::<u64, u64, 8>::new(config) else {
+        panic!("oversized budget must be refused");
+    };
+    assert!(errors.0.contains(&ConfigError::BudgetAboveAddressableCeiling {
+        requested: usize::MAX,
+        ceiling,
+    }));
+}
+
+/// The graph's own addressability bound is inclusive, with no hidden clamp.
+///
+/// ´claim:engine:the-addressable-budget-ceiling-is-inclusive´
+/// ´test:integration:addressable-budget-boundary-is-exact´
+#[test]
+fn addressable_budget_boundary_is_exact() {
+    let ceiling = AddressableCapacity::for_graph::<u64, u64>().maximum_ceiling();
+    #[cfg(target_pointer_width = "64")]
+    assert_eq!(ceiling, 2_147_483_646);
+    let mut config = test_config();
+    config.budget = ceiling as usize;
+    let sentinel = SpectralSentinel::<u64, u64, 8>::new(config.clone()).expect("maximum is accepted");
+    assert_eq!(sentinel.config().budget, ceiling as usize);
+    config.budget += 1;
+    let Err(errors) = SpectralSentinel::<u64, u64, 8>::new(config) else {
+        panic!("one above maximum is refused");
+    };
+    assert!(errors.0.contains(&ConfigError::BudgetAboveAddressableCeiling {
+        requested: ceiling as usize + 1,
+        ceiling,
+    }));
 }
 
 /// The configuration the crate ships as its default passes its own
