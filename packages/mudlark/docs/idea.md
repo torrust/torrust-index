@@ -2076,19 +2076,15 @@ checks are needed: entries are removed from the V-Tree before their backing
 G-nodes are destroyed, and only unprotected G-nodes — which have no
 dependents — are ever evicted. The V-Tree is always structurally clean.
 
-The expected sampling cost is:
+For a finite V-tree satisfying V-I2 and V-I3 with coherent exact nonnegative additive entry masses of positive total, sampling entries by those same masses has expected traversal depth:
 
-$$E[\text{cost}] = \sum_{i} w_i \cdot \text{depth}_V(v_i)$$
+$$E[\text{cost}]=\sum_i w_i\cdot\text{depth}_V(v_i)$$
 
-where $w_i = v_i.\text{int}\thinspace/\thinspace I_{\text{total}}$ is the weight fraction
-of entry $v_i$. Since V-I3 pushes high-importance entries to shallow depth,
-the expected cost scales with the **entropy of the importance distribution**,
-not with $\log L$. The depth bound (§18.1) yields:
+where $w_i=v_i.\text{int}/I_{\text{total}}$ is the mass fraction of entry $v_i$. The sharp mean-depth theorem (§18.2) yields:
 
-$$E[\text{cost}] \mskip 5mu\leq\mskip 5mu \frac{H}{\log_2 \phi} + 1 \mskip 5mu\approx\mskip 5mu 1.44\thinspace H + 1$$
+$$E[\text{cost}]\leq1+\frac{5H}{3\log_2 3}$$
 
-where $H = \sum_i w_i \log_2(1/w_i)$ is the Shannon entropy (proof in
-§18.2). For concentrated distributions — a few dominant hotspots — sampling
+where $H=\sum_{i:w_i>0}w_i\log_2(1/w_i)$ is the Shannon entropy. This bounds traversed edges under exact mass sampling; rounded sampling requires its own error account. For concentrated distributions — a few dominant hotspots — sampling
 approaches $O(1)$.
 
 A V-Tree sample returns a G-node at whatever scale the system has found
@@ -4574,7 +4570,7 @@ The two rankings answer dual questions about the same underlying signal:
 
 **Together:** the V-Tree governs and the G-Tree accounts. The V-Tree says where attention is flowing _now_ (under decay) or where it flowed _most intensely at each scale_ (under raw accumulation). The G-Tree says where attention has flowed _in total_. One is the rate. The other is the accumulated quantity. The derivative and the integral of the same underlying signal.
 
-**Two concrete projections** make these dual questions queryable. The G-Tree projects to the plateau ordered map (§5.6.7): a spatially-ordered step function of thatched energy — the graph's learned shape. The V-Tree projects to the PEWEI (Progressive Entropic-Wavelet Exposure Image, §§PEWEI M-1–13 below): a significance-ordered layer sequence — the graph's learned ranking. Neither subsumes the other; they are orthogonal views of the same dual-tree state.
+**Two concrete projections** make these dual questions queryable. The G-Tree projects to the plateau ordered map (§5.6.7): a spatially-ordered step function of thatched energy — the graph's learned shape. The V-Tree projects to the PEWEI (Progressive Entropic-Wavelet Exposure Image, §§PEWEI M-1–13 below): a significance-ordered layer sequence — the graph's learned ranking. They order the same dual-tree state differently: a complete image containing every G-region and own value determines the plateau map, while an incomplete prefix need not.
 
 ---
 
@@ -5799,11 +5795,11 @@ $$E[d]\leq1+\frac{5H}{3\log_2 3}.$$
 
 Averaging the pointwise Fibonacci inequality also gives $E[d]\leq1+H/\log_2\phi$, but that mean bound is not sharp. These statements concern governed trees and exact mass sampling; dynamic reachability and native rounded sampling need separate arguments.
 
-**Proof sketch.** Normalize total mass to one. At each positive internal node let m be mass, h child entropy, and p the largest child share. Put $c=3\log_2(3)/5$. Then $\sum m=E[d]$ and $\sum mh=H$. A positive deficit $m(c-h)$ requires $p>5/8$, since $h\geq1$ for $p\leq1/2$ and $h\geq h_2(p)\geq h_2(5/8)>c$ for $1/2<p\leq5/8$. Here $h_2$ is binary entropy, and the final inequality is equivalent to $2^{120}>5^{25}3^{39}$.
+**Proof sketch.** Normalize total mass to one. At each positive internal node let m be mass, h child entropy, and p the largest child share. Put $c=3\log_2(3)/5$. Then $\sum m=E[d]$ and $\sum mh=H$. A positive deficit $m(c-h)$ requires $p>5/8$, since $h\geq1$ for $p\leq1/2$ and $h\geq h_2(p)\geq h_2(5/8)>c$ for $1/2\lt p\leq5/8$. Here $h_2$ is binary entropy, and the final inequality is equivalent to $2^{120}>5^{25}\cdot3^{39}$.
 
-If the heaviest child is a leaf, $h\geq1-p$ gives deficit at most mpc. Otherwise expand that child, of entropy $h'$. V-I3 bounds every expanded component by $r=1-p$ and gives $p\leq3/4$. Filling components to this cap minimizes entropy, giving $(r,r,2p-1)$ for $5/8\leq p\leq2/3$, and $(r,r,r,3p-2)$ for $2/3\leq p\leq3/4$. Their entropy minus $c(1+p)$ is concave on each interval. At $5/8$ the entropy is $h_2(5/8)+(5/8)h_2(3/5)>c(1+p)$, since $h_2(3/5)>h_2(5/8)>c$; at $2/3$ it is $\log_2 3=c(1+p)$; at $3/4$ it is $2>c(1+p)$. Hence the deficit is at most the child's surplus $mp(h'-c)$. Each surplus has only one parent and cannot itself be a deficit; leaf charges total at most c. Summing yields $cE[d]-H\leq c$. $\square$
+If the heaviest child is a leaf, $h\geq1-p$ gives deficit at most $mpc$. Otherwise expand that child, of entropy $h'$. V-I3 bounds every expanded component by $r=1-p$ and gives $p\leq3/4$. Filling components to this cap minimizes entropy, giving $(r,r,2p-1)$ for $5/8\leq p\leq2/3$, and $(r,r,r,3p-2)$ for $2/3\leq p\leq3/4$. Their entropy minus $c(1+p)$ is concave on each interval. At $5/8$ the entropy is $h_2(5/8)+(5/8)h_2(3/5)>c(1+p)$, since $h_2(3/5)>h_2(5/8)>c$; at $2/3$ it is $\log_2 3=c(1+p)$; at $3/4$ it is $2>c(1+p)$. Hence the deficit is at most the child's surplus $mp(h'-c)$. Each surplus has only one parent and cannot itself be a deficit; leaf charges total at most c. Summing yields $cE[d]-H\leq c$. $\square$
 
-The V-Tree is a **probability routing structure**. Exact child-mass ratios telescope to the sampling probabilities above. The theorem measures expected edges, not random-number generation, arithmetic or repair work. An individual edge need not yield any fixed minimum information.
+The V-Tree is a **probability routing structure**. At each node, a child is chosen with probability proportional to its intensity. Its fixed child-index paths form a prefix-free code, but sampling selects a path probabilistically rather than decoding coordinate bits. Exact child-mass ratios telescope to the sampling probabilities above. The theorem measures expected edges, not random-number generation, arithmetic or repair work. An individual edge need not yield any fixed minimum information.
 
 ### 18.3 Distinct Pointwise and Mean Tightness
 

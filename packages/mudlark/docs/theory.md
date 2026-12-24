@@ -304,9 +304,9 @@ This is a theorem about governed trees; reachability under the update algorithm 
 
 **Proof sketch.** Normalize total mass to one. At each positive-mass internal node let m be its mass, h the entropy of its child fractions and p their maximum. Counting visits and expanding log probabilities along paths give $\sum m=E[d]$ and $\sum mh=H$. Put $c=3\log_2(3)/5$; it suffices to show $\sum m(c-h)\leq c$.
 
-A positive deficit $m(c-h)$ requires $p>5/8$: if $p\leq1/2$, then $h\geq1$; otherwise grouping the other children gives $h\geq h_2(p)$, where $h_2$ is binary entropy, and $h_2(5/8)>c$. The last comparison is equivalent to $2^{120}>5^{25}3^{39}$. If the heaviest child is a leaf, $h\geq1-p$ and $c<1$ imply $m(c-h)\leq mpc$; charge the deficit to that leaf.
+A positive deficit $m(c-h)$ requires $p>5/8$. No child share exceeds p, so $h\geq\log_2(1/p)\geq1-p$, and $h\geq1>c$ when $p\leq1/2$; here $c\lt1$ because $3^3\lt2^5$. For $1/2\lt p\leq5/8$, grouping the other children gives $h\geq h_2(p)\geq h_2(5/8)>c$, since binary entropy $h_2$ decreases on $[1/2,1]$. The last comparison is equivalent to $2^{120}>5^{25}\cdot3^{39}$. If the heaviest child is a leaf, $c-h\leq c-(1-p)\leq pc$; charge at most $mpc$ to that leaf.
 
-If the heaviest child is internal, let its entropy be $h'$ and put $r=1-p$. Expand that child once. Each resulting component is at most r: its children are bounded by their uncles through V-I3, and the other original children have total r. Thus $p\leq3r$, and the expanded entropy is $h+ph'$. Moving mass toward a component already larger, until it reaches r or the smaller empties, cannot increase entropy. The minimizing vectors under this cap, with zeros omitted, are
+If the heaviest child is internal, let its entropy be $h'$ and put $r=1-p$. Expand that child once. Each resulting component is at most r: its children are bounded by their uncles through V-I3, and the other original children have total r. Thus $p\leq3r$, so $p\leq3/4$, and the expanded entropy is $h+ph'$. Keeping only the cap can only lower the minimum. Moving mass toward a component already larger, until it reaches r or the smaller empties, cannot increase entropy. The minimizing vectors under this cap, with zeros omitted, are
 
 $$\begin{array}{c|c}5/8\leq p\leq2/3&(r,r,2p-1)\cr 2/3\leq p\leq3/4&(r,r,r,3p-2).\end{array}$$
 
@@ -318,7 +318,7 @@ Every charged internal child has a surplus and a unique parent, so no surplus is
 
 $$E[d]\leq1+\frac53\mathrm{OPT}.$$
 
-The family in §4.4 proves the leading multiplier sharp for static governed trees with any fixed additive constant. This is not a necessary cost of locality or a bound on complete update work. Local repair primitives do not by themselves bound their number in an update; §A.8 supplies the applicable stopping and cost premises.
+The family in §4.4 proves the leading multiplier sharp for static governed trees with any fixed additive constant. This is not a necessary cost of locality or a bound on complete update work. The V-Tree's locality — each repair primitive changes topology at $O(1)$ nodes in a bounded neighbourhood — is what makes the structure practical. Local repair primitives do not by themselves bound their number in an update; §A.8 supplies the applicable stopping and cost premises.
 
 ### 4.4 Pointwise and Mean Tightness
 
@@ -328,7 +328,7 @@ The family in §4.4 proves the leading multiplier sharp for static governed tree
 
 $$H=k\log_2 3,\qquad E[d]=1+\frac{5k}{3}=1+\frac{5H}{3\log_2 3}.$$
 
-This attains the mean bound for every nonnegative integer k. Omitting the zero padding gives an all-positive family with the same leading coefficient; a balanced ternary tree has OPT=k for that family. Thus no smaller leading multiplier than $5/3$ can hold with a fixed additive constant. These are static witnesses, not a proof of reachability by the update rules.
+This attains the mean bound for every nonnegative integer k. With all entry masses positive, the inequality is strict: every leaf charge is then strict since $p\lt1$ and $c\lt1$, and without leaf charges the net deficit is nonpositive. Nevertheless $(1,\varepsilon)$ as $\varepsilon\downarrow0$ shows that one remains the best uniform additive constant. Omitting the zero padding gives an all-positive family with the same leading coefficient; a balanced ternary tree has OPT=k for that family. Thus no smaller leading multiplier than $5/3$ can hold with a fixed additive constant. These are static witnesses, not a proof of reachability by the update rules.
 
 The Fibonacci coefficient is sharp for an individual entry, not for the mean. A finite geometric tail does not make every Fibonacci inequality an equality; a bounded-entropy limiting chain cannot establish a sharp mean coefficient as entropy grows.
 
@@ -962,7 +962,7 @@ At any moment, the G-V Graph's state encodes:
 
 ### 14.2 What the Code Produces
 
-**Three orthogonal projections** of this state:
+**Three projections** of this state:
 
 **The plateau map** (G-Tree projection): a spatially-ordered step function. Each plateau reports its receiver depth, basis elements, and total energy; a semi-internal receiver's virtual contour leaf is one level deeper. This is the code's learned shape — where it invested precision. Basis energy need not locate all earlier ancestral mass in those physical regions (§10.3).
 
@@ -970,7 +970,7 @@ At any moment, the G-V Graph's state encodes:
 
 **Proportional sampling** (V-Tree operation): sampling the coherent exact nonnegative additive masses of §4.1, a random walk reaches entry i with probability $w_i$ and expected depth at most $1+5H/(3\log_2 3)$. This is the code's stochastic interface — attention allocation proportional to significance; rounded probabilities need their own error account.
 
-The views expose different interfaces: the plateau map is spatially ordered, PEWEI is ordered by V-depth, and sampling is probabilistic. A complete image containing every G-region and own value determines the G-tree by containment and therefore its plateau map; an incomplete V-layer prefix need not do so.
+The views expose different interfaces: the plateau map is spatially ordered, PEWEI is ordered by V-depth, and sampling is probabilistic. A complete image containing every G-region and own value determines the G-tree by containment and therefore its plateau map; an incomplete V-layer prefix need not do so. Three views of the same code.
 
 ### 14.3 What Makes It Universal
 
