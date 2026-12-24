@@ -31,9 +31,10 @@ resolution than others.
 
 If your distribution is static and known in advance, a pre-built segment
 tree will be simpler. For uniform distributions with no hotspots, a flat
-array suffices. For multi-dimensional data, see the composition
-architecture in [docs/theory.md](docs/theory.md). The V-Tree's advantage
-is online adaptation without reconfiguration.
+array suffices. The library is one-dimensional; a fixed-coordinate adapter
+for product domains is possible but is not built. See the restricted
+support and box-query theory in [docs/theory.md](docs/theory.md#chapter-10-supported-contributions-and-sharp-enclosures).
+The V-Tree's advantage is online adaptation without reconfiguration.
 
 ## Stability
 
@@ -648,8 +649,9 @@ stopping argument.
 
 ## Limitations
 
-- **1D only** — multi-dimensional domains require the Z-curve composition
-  described in [docs/theory.md](docs/theory.md); it is not built in.
+- **1D only** — a fixed-coordinate product-domain adapter is possible but
+  not built. Its sound enclosures require the scope and support semantics
+  in [docs/theory.md](docs/theory.md#chapter-11-product-domains-fixed-maps-and-dependence).
 - **Float resolution.** `f32` admits at most 24 geometric levels and
   `f64` at most 53. Choose `N` for the required address resolution and
   routing cost; the 2.0 graph stops at unit cells.

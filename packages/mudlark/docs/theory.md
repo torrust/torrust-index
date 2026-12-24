@@ -26,7 +26,7 @@ Define the **depth** of each cell as $d_i = N - k_i$ (the number of bisections f
 
 $$\sum_{i} 2^{-d_i} = \sum_{i} \frac{r_i - l_i}{2^N} = \frac{1}{2^N}\sum_{i}(r_i - l_i) = \frac{2^N}{2^N} = 1$$
 
-This is the **Kraft equality**. Not an inequality — an equality. The partition is complete (no unused codewords) and prefix-free (no cell is a prefix of another, because they tile disjointly). Every complete dyadic partition satisfies this identity. Every set of depths $\lbrace d_i\rbrace$ satisfying Kraft with equality corresponds to a unique complete dyadic partition.
+This is the **Kraft equality**. Not an inequality — an equality. The partition is complete (no unused codewords) and prefix-free (no cell is a prefix of another, because they tile disjointly). Every complete dyadic partition satisfies this identity. A finite multiset of nonnegative integer depths satisfying Kraft with equality admits a complete dyadic partition when no depth exceeds N, not necessarily a unique one: depths $(1,2,2)$ allow either half of the domain to be the unsplit half. Spatially ordered lengths carry more information than their multiset.
 
 **This is the foundational identity of the entire architecture.** A binary tree's leaf set, viewed as an adaptive partition of the domain, is isomorphic to a complete prefix-free binary code. The leaf depths are the codeword lengths. The partition is the code. The code is the partition. This is not an analogy.
 
@@ -36,16 +36,16 @@ In source coding (compression), codewords are assigned to symbols: frequent symb
 
 The G-Tree operates in the **dual direction**: it is a **description code**. Deep cells (long codewords) are assigned to regions of high intensity. Shallow cells (short codewords) cover regions of low intensity. The code allocates precision **toward** distributional mass.
 
-This is the rate-distortion dual of source coding. Source coding minimises the description length of a message drawn from a distribution. The description code minimises the spatial distortion of a distribution given a precision budget. Both are governed by the same mathematics — the Kraft equality, the entropy bound, the trade-off between fidelity and cost — but with the direction reversed.
+This suggests a rate-distortion question, not an established duality theorem. Source coding minimises the description length of a message drawn from a distribution. A spatial partition's approximation quality requires a specified distortion, query family and resource model (§10.4). Kraft constrains the partition but does not prove that the allocation policy minimizes spatial error.
 
 |                        | Source Coding               | Description Coding (G-Tree)      |
 | ---------------------- | --------------------------- | -------------------------------- |
 | **Depth assignment**   | Short for frequent          | Deep for intense                 |
 | **Direction**          | Away from mass              | Toward mass                      |
-| **Objective**          | Minimise description length | Minimise spatial distortion      |
+| **Objective**          | Minimise description length | Allocate spatial precision; distortion objective open      |
 | **Constraint**         | Kraft equality              | Kraft equality                   |
-| **Optimal allocation** | $d_i = \log_2(1/p_i)$       | $d_i \propto$ local significance |
-| **Overhead**           | Relative to entropy         | Relative to entropy              |
+| **Optimal allocation** | $d_i = \log_2(1/p_i)$       | No spatial optimum proved |
+| **Overhead**           | Relative to entropy         | Requires a specified spatial objective |
 
 ### 1.3 The Code Is Dynamic
 
@@ -95,15 +95,15 @@ Routing, contours, plateaus and midpoints are the operational mechanics of maint
 
 ### 2.1 The Problem
 
-Given a finite precision budget (bounded number of codewords, equivalently bounded number of G-nodes), how should codeword lengths be assigned to regions of the domain?
+Given a finite precision budget (bounded number of codewords or bounded number of G-nodes, with different charges), how should codeword lengths be assigned to regions of the domain?
 
 More precisely: observations arrive as pairs $(x, \Delta)$ — a coordinate and a weight. The code must continuously allocate its precision budget to track the evolving distribution of observations. Regions receiving heavy observation should have fine codewords (deep cells). Regions receiving light observation should have coarse codewords (shallow cells). The allocation must adapt as the distribution changes.
 
-This is a **rate-distortion allocation problem**. The "rate" is the precision budget (codeword count). The "distortion" is the spatial error introduced by representing a continuous distribution with a finite codebook. The optimal trade-off is governed by the distribution's entropy.
+This motivates a **rate-distortion allocation problem** once distortion and resources are defined. For a codeword-count budget, the "rate" is the precision budget and the "distortion" is the spatial error of the finite codebook. A codeword count and a full G-node count are related but different charges. Entropy of governance weights controls sampling depth (§4.3), not the optimal spatial error. Sound support enclosures and the separate accuracy question are stated in §§10–11.
 
 ### 2.2 Why the Problem Is Hard
 
-A static allocation is easy: given a known distribution $p(x)$, assign $d_i \approx \log_2(1/p_i)$ and you achieve near-optimal rate-distortion. But:
+Even a known distribution does not determine an optimal spatial partition without an objective. The source-coding prescription $d_i\approx\log_2(1/p_i)$ concerns symbol lengths, not a proved spatial error bound. Online allocation adds further difficulties:
 
 1. **The distribution is unknown.** Observations arrive one at a time. The true distribution is never fully revealed.
 2. **The distribution is non-stationary.** Regions that were hot become cold. New hotspots emerge. The code must adapt.
@@ -122,7 +122,7 @@ The code (the G-Tree) maintains the partition and accounts for accumulated mass.
 | How much mass each codeword region has accumulated | G-Tree | Sum propagation (G-I1)                  |
 | Which codewords should be lengthened (refined)     | V-Tree | Competitive ranking → shallow position  |
 | Which codewords should be shortened (evicted)      | V-Tree | Competitive ranking → deep position     |
-| How efficiently the policy adapts                  | V-Tree | Fibonacci depth bound ($1.44 \times H$) |
+| How efficiently the policy adapts                  | V-Tree | Expected sampling depth $\leq H/\log_2\varphi+1$ under §4.3 |
 
 This separation is natural from the coding perspective: a code is a mathematical structure; the allocation policy is a separate decision process. Conflating the two — as most tree-based data structures do — limits the policy to structural properties of the code (balance factors, node counts) rather than distributional properties of the data (importance, entropy).
 
@@ -146,7 +146,7 @@ The V-Tree ranks codeword entries by an opaque **importance** measure. The ranki
 
 2. **Codeword shortening (eviction):** Only entries with low rank (deep V-Tree position) and no structural dependents may be removed. This ensures precision is deallocated from globally insignificant codewords.
 
-The policy never sees coordinates, intervals, or spatial structure. It sees only importance values through an opaque algebraic interface. This opacity is what enables self-composition (Part III): the policy works identically regardless of what the coordinates represent.
+The policy never sees coordinates, intervals, or spatial structure. It sees only importance values through an opaque algebraic interface. This opacity is what enables coordinate substitution (Chapter 12): the policy works identically regardless of what the coordinates represent.
 
 ### 3.2 The Algebraic Interface
 
@@ -284,11 +284,11 @@ $\blacksquare$
 
 ### 4.2 The Coding-Theoretic Meaning
 
-The Fibonacci depth bound is an entropy bound in disguise. Every step down the V-Tree gains at least $\log_2 \varphi \approx 0.694$ bits of information about which codeword entry will be reached. The bound says:
+The Fibonacci depth bound is an entropy bound in disguise. It controls the accumulated path length in terms of self-information. It is not a lower bound on the information gained at every individual edge. Under §4.1's premises:
 
 $$\text{depth to reach entry } i \leq \frac{\log_2(1/w_i)}{\log_2 \varphi} + O(1) = \frac{\text{self-information of } i}{\log_2 \varphi} + O(1)$$
 
-The self-information $\log_2(1/w_i)$ is the minimum number of bits needed to specify entry $i$ from the distribution $\lbrace w_i\rbrace$. The Fibonacci bound says the V-Tree requires at most $1/\log_2\varphi \approx 1.44$ times this minimum. **The V-Tree is a near-optimal probability routing structure.**
+Self-information is the ideal information content of an outcome, not a separately attainable integer code length for every entry. The bound is $d_i\leq\log_2(1/w_i)/\log_2\varphi+1$; it retains an additive one. The multiplicative comparison also depends on the branching degree used to measure cost (§4.3). **The V-Tree is a probability routing structure.**
 
 ### 4.3 Expected Sampling Cost
 
@@ -301,16 +301,16 @@ where $H = \sum_i w_i \log_2(1/w_i)$ is the Shannon entropy. $\square$
 **Comparison to optimal:**
 
 - **Information-theoretic lower bound:** $H / \log_2 3 \approx 0.63\thinspace H$ (maximum $\log_2 3$ bits per step at a 3-node)
-- **V-Tree upper bound:** $1.44\thinspace H + 1$
-- **Gap:** $\log_\varphi 3 \approx 2.28$
+- **V-Tree upper bound:** $H/\log_2\varphi+1$
+- **Affine comparison:** $E[\text{cost}]\leq(\log_\varphi 3)\thinspace \mathrm{OPT}+1$, where OPT is optimal expected depth among decision trees of degree at most three.
 
-The 2.28× gap is the cost of maintaining the ranking through purely local operations (the uncle constraint). A globally optimal structure would achieve the lower bound but would require non-local restructuring on every update. The V-Tree's locality — every violation is resolved by touching $O(1)$ nodes in a bounded neighbourhood — is what makes the structure practical.
+The coefficient $\log_\varphi3\approx2.28$ compares an upper bound to an entropy lower bound. It is not a proved necessary cost of locality, and the lower bound need not be attained by a finite optimal tree. The V-Tree's locality — each repair primitive touches $O(1)$ nodes in a bounded neighbourhood — is what makes the structure practical. Local repair primitives do not by themselves bound the number of primitives in an update; §A.8 supplies the applicable stopping and cost premises.
 
 ### 4.4 Tightness
 
 The bound is tight. A Fibonacci chain construction achieves it: set $w_i \propto \varphi^{-i}$ along a degenerate 2-node chain. Every entry sits at maximum permitted depth. The uncle constraint is satisfied with equality at every level: $I_{k-2} = I_{k-1} + I_k$ exactly.
 
-The leading coefficient $1/\log_2\varphi$ is not an artefact of the proof. It is the genuine per-step information yield of the Fibonacci recurrence.
+The leading coefficient $1/\log_2\varphi$ is not an artefact of the proof. It is the asymptotic conversion factor between depth and self-information in that recurrence.
 
 ### 4.5 The AVL Parallel
 
@@ -325,7 +325,7 @@ The Fibonacci recurrence appears in both AVL trees and V-Trees:
 | **Bound**      | $h \leq \log_\varphi n + O(1)$          | $d \leq \log_\varphi(1/w_i) + O(1)$     |
 | **Overhead**   | $1/\log_2\varphi \approx 1.44$          | $1/\log_2\varphi \approx 1.44$          |
 
-Both sacrifice the same 44% overhead for the same reason: the local constraint's extremal case follows the Fibonacci sequence, and $\log_2\varphi \approx 0.694$ is the per-step entropy of that sequence.
+Both have the same leading coefficient for the same reason: the local constraint's extremal case follows the Fibonacci sequence. This numerical parallel is not an identical approximation ratio: AVL height and expected V-depth have different objectives and lower bounds.
 
 The difference: AVL bounds height by node count (a structural quantity). The V-Tree bounds depth by weight fraction (a distributional quantity). The V-Tree's bound is sensitive to the distribution — concentrated distributions give shallow depth, uniform distributions give logarithmic depth, heavy-tailed distributions give constant expected depth. AVL's bound is always $\Theta(\log n)$ regardless of the distribution.
 
@@ -334,7 +334,7 @@ The difference: AVL bounds height by node count (a structural quantity). The V-T
 | Distribution regime   | $H$         | Expected sampling cost | Balanced tree    |
 | --------------------- | ----------- | ---------------------- | ---------------- |
 | $k$ hotspots          | $O(\log k)$ | $O(\log k)$            | $\Theta(\log L)$ |
-| Uniform               | $\log_2 L$  | $\leq 1.44 \log_2 L$   | $\log_2 L$       |
+| Uniform               | $\log_2 L$  | $\leq \log_2 L/\log_2\varphi+1$   | $\log_2 L$       |
 | Zipf ($\alpha > 1$)   | $O(1)$      | $O(1)$                 | $\Theta(\log L)$ |
 | Geometric ($\beta^i$) | $O(1)$      | $O(1)$                 | $\Theta(\log L)$ |
 
@@ -581,7 +581,7 @@ The V-Tree's competitive ranking determines the layer ordering. The G-Tree's spa
 | ---------------------- | --------------- | -------------------------------------------------- |
 | Region $[l, r)$        | G-node interval | The symbol this codeword describes                 |
 | Baseline $B$           | $g.\text{own}$  | Pre-refinement measurement (the frozen benchmark)  |
-| Total $S$              | $g.\text{sum}$  | Total mass in this region including all refinement |
+| Total $S$              | $g.\text{sum}$  | Stored subtree ledger total; ancestral mass is separate |
 | Refinement $R = S - B$ | Derived         | Mass attributed to confirmed sub-scale structure   |
 | Ratio $R/B$            | Derived         | Refinement relative to baseline                    |
 
@@ -650,7 +650,7 @@ The parallel is richer than exact: a G-Tree node carries three independent quant
 | Code structure                   | Kraft equality (contour partition)         |
 | Codeword lengths                 | G-Tree depths                              |
 | Decomposition coefficients       | $g.\text{own}$ at each scale               |
-| Significance ordering            | V-Tree layer assignment ($\leq 1.44H + 1$) |
+| Significance ordering            | V-Tree ordering; expected sampling depth $\leq H/\log_2\varphi+1$ under §4.3 |
 | Progressive truncation           | Breadth-first V-Tree walk                  |
 | Zerotree / insignificant subtree | Evicted code region (contracted, absorbed) |
 | Per-coefficient calibration      | Frozen baseline at split time              |
@@ -703,13 +703,123 @@ A stored own part contributes to a plateau sum only when that plateau's basis co
 
 ---
 
-# Part III: Self-Composition
+## Chapter 10. Supported Contributions and Sharp Enclosures
 
-## Chapter 10. Why the Code Composes
+### 10.1 The information retained
 
-### 10.1 The Key Observation
+Fix a finite nonempty domain $\Omega$. An arbitrary-order stream $(x_t,w_t)$, $x_t\in\Omega$, $w_t\in\mathbb Z_{\ge0}$, defines $\rho_n=\sum_{t\le n}w_t\delta_{x_t}$ and $W_n=\rho_n(\Omega)$. Arithmetic is exact; only a successfully accepted prefix is represented. Out-of-domain points, overflow and interrupted updates do not establish this premise. This scope is narrower than the library's value and temporal interfaces.
 
-The code (G-Tree) maintains a dynamic Kraft-tight partition of $[0, 2^N)$, allocating precision toward observed mass, governed by a competitive tournament within $1.44\times$ of entropy-optimal.
+**Definition (support summary).** A finite indexed family $\mathcal S$ of pairs $(S_v,c_v)$, with $\varnothing\ne S_v\subseteq\Omega$ and $c_v\in\mathbb Z_{\ge0}$, defines
+$$\mathcal F(\mathcal S)=\lbrace\sum_v\rho_v:\rho_v\ge0,\thinspace \rho_v(\Omega)=c_v,\thinspace \mathop{\mathrm{supp}}(\rho_v)\subseteq S_v\rbrace.$$
+Measures are integer-valued. Soundness means $\rho_n\in\mathcal F(\mathcal S)$; for a real-valued question q about the measure, sharp endpoints are $\min_{\mathcal F}q,\max_{\mathcal F}q$. Additional trace, indivisibility or marginal constraints are not implicit. Extrema need not realize every intervening real value.
+
+### 10.2 Accounting and transitions
+
+**Proposition (own-ledger interpretation).** Starting empty, fed only by the stream of §10.1 and never temporally filtered, a graph whose count ledger satisfies Nonnegative Order and Exact Realised Addition (§5.4) represents a sound summary: $c_v$ is every G-node's own ledger value, not its importance; $S_v$ is its full geometric cell, not merely its current receiving half.
+*Sketch.* Observation adds a point measure at a containing receiver. Split and legacy restoration create zero-own children. V rearrangement leaves supports unchanged. Terminal eviction adds its contribution to the containing parent. Induct; include internal own values and exclude reconstructed initial history. G-I1 then gives $W=\sum_vc_v=\mathrm{root.sum}$.
+
+**Proposition (information order).** Adjoining zero contributions leaves $\mathcal F$ unchanged; replacing contributions by their summed mass on a containing support enlarges $\mathcal F$. Thus zero refinement changes no sharp answer, and absorption cannot tighten it.
+*Sketch.* Keep each old latent measure, or sum the absorbed measures. Conversely, shrinking a positive old support without additional evidence is not universally sound: put its mass at an excluded point. A known incoming point or retained subregion evidence is a different premise.
+
+### 10.3 Sharp subset answers and transfer
+
+**Theorem (subset bounds).** For every $E\subseteq\Omega$,
+$$b^-(E)=\sum_{S_v\subseteq E}c_v,\qquad b^+(E)=\sum_{S_v\cap E\ne\varnothing}c_v,\qquad b^-(E)\le\rho_n(E)\le b^+(E).$$
+Both endpoints are sharp. *Sketch.* Each crossing contribution can be placed wholly in $S_v\setminus E$ or $S_v\cap E$; choices are independent across contributions. Hence $b^+-b^-$ is precisely the crossing mass, and exactness means no positive support crosses E.
+
+**Theorem (transfer of totals).** Given only totals of a partition $\mathcal P$, $\rho(E)$ is a function of those totals for every finite nonnegative measure iff E is a union of cells of $\mathcal P$.
+*Sketch.* Sum whole cells for sufficiency. For necessity, move a unit point mass across E inside one old cell. The target need not be a member of any covering partition. Coarsening permits addition; refinement supplies no inverse.
+
+### 10.4 Information and accuracy
+
+**Corollary (early-mass floor).** A root contribution c makes every nonempty proper subset's width at least c. More generally
+$b^+(\lbrace x\rbrace)-b^-(\lbrace x\rbrace)=\sum_{v:x\in S_v,\thinspace S_v\ne\lbrace x\rbrace}c_v.$
+Zero refinement leaves this floor unchanged. Exact subset answers require singleton positive supports; one total on $\Omega$ already gives sharp $[0,W]$ answers to every nonempty proper subset.
+
+**Necessary accuracy condition.** Width at most $\varepsilon W$ for all subsets requires the displayed singleton sum to be at most $\varepsilon W$ everywhere. It is not sufficient: two consecutive pair supports of mass $W/2$ on four ordered atoms give singleton widths $W/2$, but the middle pair has width W.
+
+**Information bound.** With K atoms, known integer total W and a fixed b-bit complete state, exact subset answers require $b\ge\lceil\log_2\binom{W+K-1}{K-1}\rceil$.
+*Sketch.* Stars and bars counts histograms; singleton queries distinguish them. Numbering histograms attains the information bound without an efficiency claim. This is a bit bound, not a node bound with unbounded integers.
+
+### 10.5 Changes of population
+
+Exact uniform scaling by $\lambda\ge0$ scales every latent measure and count enclosure; between arrivals it defines $\rho_n=\lambda_n\rho_{n-1}+w_n\delta_{x_n}$. Real-mass feasible sets scale with it. Fixed-unit integer extrema, selective age weighting, rounding and deletion need separate premises: subtracting at today's leaf is unjustified when the old mass remains at an ancestor. No signed-ledger or reconstructed-density guarantee follows from the preceding proofs.
+
+---
+
+# Part III: Product Domains and Coordinate Substitution
+
+## Chapter 11. Product Domains, Fixed Maps and Dependence
+
+### 11.1 The problem and the map
+
+Let $\Omega=\prod_{i=1}^d[0,2^{\ell_i})$, with integer atoms and $\ell_i\ge0$. Use the exact nonnegative accepted history of §10.1. A box is $E=\prod_i A_i$, each $A_i$ an interval. Fixed embeddings admit other finite ordered domains; padding has zero mass. Coordinate calibration and query endpoints are part of the problem, not learned ordinal labels.
+
+**Problem Q1 (sound answers).** Return the sharp support-only count enclosure for any box, and identify its population and mapping.
+
+**Proposition (fixed maps).** For fixed $f:\Omega\to\mathcal K$, encoded history is $f_\ast\rho_n=\sum_{t\le n}w_t\delta_{f(x_t)}$. An encoded support I pulls back to $f^{-1}(I)$; omit empty preimages carrying zero mass. The accepted point contributions prove soundness on $\Omega$. Injectivity preserves atomic identity, not resolution lost by aggregation.
+*Sketch.* Partition accepted point contributions by their receivers and pull their supports back. For time-dependent $f_t$, the stored measure is instead $\sum_tw_t\delta_{f_t(x_t)}$, generally different from $f_{n\ast}\rho_n$; a single old point at which the maps differ is a witness.
+
+### 11.2 Morton prefixes and the product lattice
+
+**Theorem (interleave).** A fixed schedule using each coordinate bit once, most significant first within each axis, gives a bijection of width $N=\sum_i \ell_i$. A prefix fixes $a_i$ leading bits on axis i; its inverse image is one dyadic product cell of depths $(a_1,\ldots,a_d)$. Consequently §10 applies to full G-node supports under this map.
+*Sketch.* Distinct bit positions give the inverse bijection; prefix constraints factor by axis. Reading G supports costs $O(dG)$ interval comparisons per box, excluding decoding and arithmetic. N bounds coordinate routing, not tournament repair.
+
+**Proposition (rigidity).** For two $\ell$-bit axes, x first, a g-bit prefix has depths $(\lceil g/2\rceil,\lfloor g/2\rfloor)$. A dyadic product at depths $(a,b)$ has the exact minimum prefix cover size
+$$m(a,b)=\begin{cases}2^{a-b-1},&a>b,\cr 2^{b-a},&a\le b.\end{cases}$$
+*Sketch.* The last prescribed bit is at position $2a-1$ or $2b$. Enumerate the free bits preceding it; no shorter contained prefix can leave that prescribed bit free. Thus for $\ell\ge1$ a full row requires $2^\ell$ cells and a full column $2^{\ell-1}$; for $\ell=0$ both require one.
+
+**Construction (product cells).** Independent axis refinements range over the coordinatewise depth lattice; midpoint subdivision along any chosen axis preserves a product partition. §10 still applies, but a tree choosing its axis separately at each cell is a different store from one fixed-interleave G-tree. Its complete leaf partition satisfies $\sum_{\text{leaves}}2^{-\sum_i a_i}=1$. Arbitrary fixed cuts preserve the support proof, not this volume formula.
+
+**Counterexample (alignment).** In a domain with $\ell\ge5$, $[7,23)$ has maximal dyadic pieces of widths $(1,8,4,2,1)$, so its square requires at least 25 dyadic products, whereas an aligned side-16 square is one. A contained dyadic projection cannot cross a maximal-piece boundary. Independent depths remove an aspect-ratio restriction, not all position dependence.
+
+**Counterexample (constant Hilbert covers).** In two dimensions, a standard recursive Hilbert prefix cell is a dyadic square or half-square: consecutive subquadrants share an edge, so their paired union is a half-square. The interval $[1,2^\ell-1)$ has $2\ell-2$ maximal dyadic pieces for $\ell\ge2$; its square therefore needs at least $(2\ell-2)^2$ cells by the same projection argument. Convexity alone gives no constant exact-cover bound.
+
+### 11.3 Dependence between two groups of axes
+
+Split the axes into two nonempty groups, $\Omega=\mathcal X\times\mathcal Y$. For group boxes A,B and $W>0$, define
+$$\Gamma(A,B)=\frac{\rho(A\times B)}W-\frac{\rho(A\times\mathcal Y)\rho(\mathcal X\times B)}{W^2}.$$
+This is empirical excess share over the product baseline. For marginal share $\alpha$, $|\Gamma|\le\alpha(1-\alpha)\le1/4$: use joint share at most the smaller marginal and then complement the other event. Magnitude favours sizeable regions.
+
+**Proposition (simple enclosure).** Let $j^\pm,m_{\mathcal X}^\pm,m_{\mathcal Y}^\pm$ be §10.3's endpoints for the joint box and its two strips. Then
+$$\frac{j^-}W-\frac{m_{\mathcal X}^+m_{\mathcal Y}^+}{W^2}\le\Gamma\le\frac{j^+}W-\frac{m_{\mathcal X}^-m_{\mathcal Y}^-}{W^2}.$$
+Nonnegativity proves the inequalities. Joint attainment of the relevant extrema suffices for equality; it is not necessary when a product factor vanishes. Usually the enclosure is not sharp because its components share constraints.
+
+**Theorem (sharp product-support enclosure).** Suppose $S_v=S_v^{\mathcal X}\times S_v^{\mathcal Y}$. Index the quadrants $AB,A B^c,A^c B,A^c B^c$ by $11,10,01,00$; let $z_{ij}$ be their masses. Then $\Gamma=(z_{11}z_{00}-z_{10}z_{01})/W^2$. A support reaches one singleton, one adjacent pair, or all four; denote their contribution totals by $c_{ij}$, $e_{11,10},e_{11,01},e_{10,00},e_{01,00}$ and $\omega$, respectively. Put
+$$\begin{aligned}u_{11}&=c_{11}+e_{11,10}+e_{11,01},\cr u_{00}&=c_{00}+e_{10,00}+e_{01,00},\cr u_{10}&=c_{10}+e_{11,10}+e_{10,00},\cr u_{01}&=c_{01}+e_{11,01}+e_{01,00}.\end{aligned}$$
+For integer masses set $\mathcal B(u,v,\omega)=\max_{z\in\lbrace0,\ldots,\omega\rbrace}(u+z)(v+\omega-z)$: it is $u(v+\omega)$ if $u>v+\omega$, $(u+\omega)v$ if $v>u+\omega$, and $\lfloor(u+v+\omega)^2/4\rfloor$ otherwise. The sharp endpoints are
+$$\Gamma^-=\frac{c_{11}c_{00}-\mathcal B(u_{10},u_{01},\omega)}{W^2},\qquad \Gamma^+=\frac{\mathcal B(u_{11},u_{00},\omega)-c_{10}c_{01}}{W^2}.$$
+*Sketch.* Moving mass from quadrant 10 to 11 or 00 increases the numerator by respectively $\delta(z_{00}+z_{01})$ or $\delta(z_{11}+z_{01})$; likewise for 01. A maximum therefore sends all movable mass to the 11/00 diagonal, then balances the free $\omega$; interchange diagonals for the minimum. Each allocation is attained at available atoms, independently per contribution. Real masses remove the floor. Extra constraints can tighten these support-only answers; different queries need not attain endpoints together.
+
+**Counterexample (marginals and popularity).** The integer tables $(1,1;1,1)$ and $(2,0;0,2)$ have equal marginals and singleton dependence 0 and $1/4$. The independent table $(81,9;9,1)$ has its largest cell 81 but dependence zero. Marginals do not identify joint dependence; ranking mass is not ranking departure from independence.
+
+**Counterexample (count versus dependence).** Three product supports in quadrant 11, quadrant 10 and the adjacent pair 01/00, with masses $W/8,W/8,3W/4$ and $8\mid W$, give an exact target count $W/8$ but sharp dependence interval $[-3/32,3/32]$. The missing information is in the marginal strip, even when the target is itself a retained cell.
+
+### 11.4 Several views and changing questions
+
+**Proposition (common population).** If fixed-map views give feasible sets $\mathcal F_j$ containing the same $\rho_n$, then $\rho_n\in\bigcap_j\mathcal F_j$. Intersecting sound intervals for one question is also sound, possibly weaker than optimizing over the intersection. Adding view totals duplicates mass; differing populations or weight schedules invalidate the premise. Deterministic-view agreement supplies no independent statistical replicate.
+
+**Counterexample (ordinal identity).** For a plateau of zero-based rank k among P ordered plateaus, $0\le k<P$, its raw pair $(k,P-1-k)$ distinguishes counts, not boundary sets: a split-grown contour of depths $(2,2,3,3,3,3)$ becomes $(2,3,3,3,3,3,3)$ by splitting its second cell. In normalized domain coordinates the two-plateau boundary moves from $1/2$ to $1/4$, while first-quarter and upper-half points keep their pairs. Even a changed address can reach the same root receiver; address displacement is not freezing.
+
+**Counterexample (changing the question).** Take $A=B=[7,23)$, $E=F=[0,32)$ and masses two at $(8,8),(40,40)$, six at $(1,40),(40,1)$. Both joint counts are two out of 16, but $\Gamma(A,B)=7/64$ and $\Gamma(E,F)=-1/8$. Replacing a box by a convenient enclosing cell can reverse the effect.
+
+### 11.5 Open accuracy and discovery problems
+
+Sound enclosures alone promise neither useful spatial accuracy nor discovery completeness. The value tournament's entropy bound does not supply these guarantees. The empirical dependence score also carries no causal or statistical-confidence interpretation without an additional model.
+
+**Q2.** For a declared stream class, query family and memory/work bound, characterize achievable $(b^+-b^-)/W\le\varepsilon$ while accepting the whole stream. §10.4 is a necessary local condition, not a sufficient box bound. Specify bits or bounded records; unbounded integers are not a memory model.
+
+**Q3.** For a finite query family and $\tau>0$, returning only boxes with an entire dependence interval outside $[-\tau,\tau]$ is sound. With declared memory/work limits and $\varepsilon>0$, completeness for all $|\Gamma|\ge\tau+\varepsilon$ is a separate open problem. Without those limits, exact atomic counts and enumeration of the finite query family suffice. Own-cell questions, nuisance mass, output limits and overlapping regions require explicit definitions.
+
+**Directions.** Product partitions, bounding-box supports, free cuts, several fixed bit schedules and extra joint constraints retain the support logic but have different storage and update costs. Old mass cannot be subdivided without evidence; ordering, budget allocation, deletion, rounding and statistical selection need separate results.
+
+---
+
+## Chapter 12. Structural Scope of Coordinate Substitution
+
+### 12.1 The Key Observation
+
+The code (G-Tree) maintains a dynamic complete dyadic partition of $[0,2^N)$. Its competitive tournament supplies the depth and expected sampling bounds of §§4.1–4.3 under their stated premises.
 
 **Nothing in this description mentions spatial coordinates.**
 
@@ -718,16 +828,16 @@ The code accepts integers in $[0, 2^N)$ as observation coordinates. It routes ob
 The code works identically on:
 
 - Physical spatial coordinates ($x$ ∈ $[0, 2^N)$)
-- Ordinal positions in a learned vocabulary ($\text{ord}(x) \in [0, p)$)
-- Z-interleaved rank–co-rank pairs ($\zeta(\hat{k}, \hat{j}) \in [0, 2^{N_z})$)
-- Hilbert curve images ($\eta(x, y) \in [0, 2^{N_H})$)
+- Ordinal positions in a current plateau vocabulary
+- Bit-interleaved coordinate encodings
+- Hilbert curve images at a fixed finite resolution
 - Any deterministic mapping to integers in the domain
 
-The Kraft equality holds for any partition of any integer range. The Fibonacci bound holds for any tournament satisfying V-I3. The eviction convergence holds for any code with the three shields. **Every theorem in this document holds under arbitrary coordinate substitution.**
+Kraft equality requires the complete dyadic prefix partition. The Fibonacci theorem requires V-I2, V-I3, P1, P5 and its exact weight interpretation. The alternative static-policy convergence theorem (§A.7) additionally requires its finite coherent governed state, static complete candidate sweep, no external updates, ghost inertness and successful complete drains; it is not the supported maintenance operation (§A.11). **Changing the meaning of admitted integers leaves graph theorems intact under all their original premises.** Physical historical meaning is a separate fixed-map claim (§11.1).
 
 Composition feeds derived coordinates into the same code. The structural argument depends on their admitted order and partition laws, not on what the coordinates represent.
 
-### 10.2 From Spatial Index to Universal Code
+### 12.2 From Spatial Index to Universal Code
 
 The reframing:
 
@@ -741,117 +851,7 @@ The reframing:
 | Plateau: contiguous same-depth region  | Codeword run: consecutive symbols at same precision |
 | **Derived coordinates are special**    | **All coordinates are the same**                    |
 
-The last row is the difference. Under the spatial framing, feeding non-spatial data into a spatial index requires justification. Under the coding framing, it's the default.
-
----
-
-## Chapter 11. Factored Composition via Tensor-Product Z-Curves
-
-### 11.1 The Problem
-
-Given observations in a 2D domain $\Omega = [0, 2^{N_x}) \times [0, 2^{N_y})$, learn both the marginal structure (what spatial features exist along each axis independently) and the joint structure (which pairs of features interact significantly).
-
-### 11.2 The Architecture
-
-Three independent 1D codes:
-
-$$\mathcal{G}_x \text{ over } [0, 2^{N_x}), \qquad \mathcal{G}_y \text{ over } [0, 2^{N_y}), \qquad \mathcal{G}_z \text{ over } [0, 2^{N_z})$$
-
-The first two learn per-axis feature vocabularies. The third discovers significant feature interactions.
-
-### 11.3 Double-Referenced Ordinals
-
-For an element at position $k$ in a vocabulary of size $p$, define the **rank–co-rank pair**:
-
-$$\hat{k} = (k, \mskip 5mu p - 1 - k)$$
-
-The pair lies on the anti-diagonal $k + (p - 1 - k) = p - 1$. When the vocabulary changes:
-
-| Mutation      | Positions $< m$              | Positions $> m$              |
-| ------------- | ---------------------------- | ---------------------------- |
-| Insert at $m$ | Rank unchanged, co-rank $+1$ | Rank $+1$, co-rank unchanged |
-| Delete at $m$ | Rank unchanged, co-rank $-1$ | Rank $-1$, co-rank unchanged |
-
-**Total cascade property:** Every vocabulary change of size 1 shifts every surviving element's double ordinal by $\pm 1$ in exactly one component. No element is unchanged. This is the key innovation: under single ordinals, positions below the mutation point are unaffected — creating mixed-version references. The rank–co-rank encoding guarantees that all references are invalidated simultaneously.
-
-### 11.4 The Z-Interleave
-
-Define the joint coordinate by 4-fold bit interleaving:
-
-$$\zeta(\hat{k}, \hat{j}) = \bigoplus_{b \geq 0} \left(k_b \cdot 2^{4b+3} + (p_x - 1 - k)_b \cdot 2^{4b+2} + j_b \cdot 2^{4b+1} + (p_y - 1 - j)_b \cdot 2^{4b}\right)$$
-
-The 4-fold interleave preserves Z-locality: a $\pm 1$ change in any component flips a low-order bit in that component's lane, producing bounded displacement in Z-space.
-
-### 11.5 The Observation Protocol
-
-On observation $(x, y, \Delta)$:
-
-$$\mathcal{G}_x.\text{observe}(x, \Delta) \to k = \text{ord}_x(x), \quad p_x = |P_x|$$
-$$\mathcal{G}_y.\text{observe}(y, \Delta) \to j = \text{ord}_y(y), \quad p_y = |P_y|$$
-$$\mathcal{G}_z.\text{observe}\negthinspace\left(\zeta\bigl((k, p_x{-}1{-}k),\mskip 5mu(j, p_y{-}1{-}j)\bigr), \Delta\right)$$
-
-Each tree is a standard unmodified code. Only the routing (coordinate computation) is novel.
-
-### 11.6 Vocabulary Change as Benchmark Transfer
-
-When $\mathcal{G}_x$ refines or contracts a plateau, $p_x$ changes by $\pm 1$. By the total cascade property, **every** double ordinal shifts. Every Z-address in $\mathcal{G}_z$ moves. Entries at pre-mutation addresses cease receiving observations — their importances freeze as competitive benchmarks. Fresh entries accumulate at corrected addresses from ground importance $\nu$.
-
-**This is the catalytic split mechanism operating across codes.** The marginals' structural decisions become the joint code's admission criteria through ordinal instability alone. No explicit inter-code communication exists. The competitive mechanism is the transfer channel.
-
-The instability is the point. It forces all joint entries to re-validate against the current vocabulary state. The V-Tree tournament resolves which re-validated pairings are genuinely significant (they outgrow their benchmarks through fresh observation) and which were artefacts of the old vocabulary (they never accumulate enough to promote). Self-prioritised healing: the most actively observed pairings heal first.
-
-### 11.7 Properties
-
-Every property of the base code holds for the joint code — because the joint code is a base code:
-
-| Property              | Guarantee                                                       |
-| --- | --- |
-| Kraft equality        | $\sum 2^{-d_i} = 1$ over joint codewords                        |
-| Fibonacci depth bound | $d_i \leq \log_\varphi(1/w_i) + 1$ for joint entries            |
-| Sampling cost         | $\leq 1.44\thinspace H_z + 1$ expected                                   |
-| Eviction accounting | Finite event bound under §A.7; height estimates conditional; actual drain costs follow §§A.8.3–A.8.6 |
-| Energy conservation   | $\mathcal{G}_z.\text{root.sum}$ conserved through all mutations |
-| Vocabulary coherence  | Total cascade → all live entries reference current vocabulary   |
-| Benchmark locality    | $\pm 1$ displacement → Z-adjacent stale/fresh pairs             |
-| Sparsity | $\lvert G_z\rvert\leq\min(n_{\text{obs}},p_x\cdot p_y)$ |
-
----
-
-## Chapter 12. Multi-View Composition
-
-### 12.1 Complementary Views
-
-The factored construction uses axis-aligned marginal codes ($\mathcal{G}_x$, $\mathcal{G}_y$). A Hilbert curve code $\mathcal{G}_H$ provides a complementary view:
-
-| Structure in 2D             | $\mathcal{G}_z$ (axis-aligned) cost | $\mathcal{G}_H$ (Hilbert) cost            |
-| --------------------------- | ----------------------------------- | ----------------------------------------- | --- | ------------------------------- |
-| Axis-aligned rectangle      | $O(1)$                              | $O(\text{perimeter} / \text{resolution})$ |
-| Rank-1 separable $f(x)g(y)$ | $O(\text{rank})$                    | $O(\text{support area})$                  |
-| Diagonal line               | $O(p \cdot                          | \sin 2\alpha                              | )$  | $O(1)$ up to quadrant crossings |
-| Compact convex region       | $O(p_x + p_y)$                      | $O(1)$                                    |
-
-The two views have complementary representation costs. Structures that are simple in one view may be complex in the other, and vice versa.
-
-### 12.2 The Five-Code Architecture
-
-$$\boxed{(x,y,\Delta)} \xrightarrow{\text{marginals + Hilbert}} \underbrace{\mathcal{G}_x \otimes \mathcal{G}_y}_{\text{axis features}} \mskip 5mu\Big\Vert\mskip 5mu \underbrace{\mathcal{G}_H}_{\text{spatial features}} \xrightarrow{\zeta(\text{r-cr})} \underbrace{\mathcal{G}_z}_{\text{interactions}} \mskip 5mu\Big\Vert\mskip 5mu \mathcal{G}_H \xrightarrow{\zeta(\text{r-cr})} \underbrace{\mathcal{G}_\mu}_{\text{cross-view}}$$
-
-Five independent 1D codes in two layers:
-
-**Layer 1:** Three independent views of $\Omega$:
-
-- $\mathcal{G}_x$: marginal $x$-structure
-- $\mathcal{G}_y$: marginal $y$-structure
-- $\mathcal{G}_H$: 2D spatial proximity structure (via Hilbert curve)
-
-**Layer 2:** Two interaction-discovery codes:
-
-- $\mathcal{G}_z$: significant axis-aligned feature interactions (from $\mathcal{G}_x \otimes \mathcal{G}_y$)
-- $\mathcal{G}_\mu$: cross-view correspondences (from $\mathcal{G}_z \otimes \mathcal{G}_H$)
-
-The meta-code $\mathcal{G}_\mu$ discovers which axis-aligned feature interactions correspond to which contiguous spatial structures. It provides connectivity (multiple $\mathcal{G}_z$-cells mapping to the same $\mathcal{G}_H$-cluster are fragments of one feature), decomposition (each spatial cluster is annotated with its axis-aligned interactions), and consistency (significance agreement across views increases confidence).
-
-Each observation triggers five independent code updates. No code communicates with any other except through the shared observation's derived coordinates. The architecture is embarrassingly parallel at the per-observation level.
+The last row is the difference. Under the spatial framing, feeding non-spatial data into a spatial index requires justification. Under the coding framing, it's the default. This concerns operation, not physical identity. Changing an encoding may change the meaning of pooled history without changing any graph operation. For semi-internal contour codewords use the receiving half; the full historical support used in Chapter 10 is a different object.
 
 ---
 
@@ -859,38 +859,38 @@ Each observation triggers five independent code updates. No code communicates wi
 
 ---
 
-## Chapter 13. The Architecture as Rate-Distortion Optimiser
+## Chapter 13. Allocation Objectives and Structural Guarantees
 
 ### 13.1 The Optimisation Objective
 
-The G-V Graph continuously solves:
+A possible spatial objective is:
 
 $$\min_{\mathcal{C}} D(\mathcal{C}, \mu) \quad \text{subject to} \quad |\mathcal{C}| \leq \text{budget}$$
 
-where $\mathcal{C}$ is the codebook (contour), $\mu$ is the observed distribution, $D$ measures the spatial distortion of representing $\mu$ with codebook $\mathcal{C}$, and the budget is the node count ceiling.
+where $\mathcal{C}$ is the codebook (contour), $\mu$ is the observed distribution, $D$ measures the spatial distortion of representing $\mu$ with codebook $\mathcal{C}$, and the budget bounds the codeword count. The distortion must be specified. A contour-size constraint is not the full G-node charge; that resource model must also be chosen.
 
-The solution is approximate and dynamic:
+The implemented mechanisms provide different, narrower guarantees:
 
-- The V-Tree governs which codewords earn precision (code lengthening) and which lose it (eviction), producing a locally optimal allocation at each step.
-- The Fibonacci bound guarantees the allocation is within $1.44\times$ of entropy-optimal for sampling.
+- The V-Tree governs which codewords earn precision (code lengthening) and which lose it (eviction).
+- The Fibonacci bound gives expected sampling depth at most $H/\log_2\varphi+1$ under §4.3.
 - Admission at each creation provides the hard ceiling (§A.11); successful maintenance restores the derived soft operating level.
-- Temporal modulation controls the time constant of the optimisation — how quickly the code forgets old evidence and adapts to new.
+- Temporal modulation changes importance and therefore future allocation. Its interpretation as event-age weighting needs the qualifications of §10.5.
 
 ### 13.2 The Separation Principle
 
 The architecture cleanly separates three concerns:
 
-**The code** (G-Tree): maintains the Kraft-tight partition, accounts for mass, propagates sums. Purely structural. Correct for any partition of any integer range.
+**The code** (G-Tree): maintains the Kraft-tight partition, accounts for mass, propagates sums. Purely structural. Its guarantee is for the complete dyadic partition and the specified mutation rules, not arbitrary interval partitions.
 
 **The policy** (V-Tree): ranks codewords by competitive importance, governs allocation and deallocation. Correct for any importance values satisfying the value space axioms.
 
 **The temporal filter** (user-supplied): modulates the importance landscape over time. Correct for any filter satisfying the temporal contract.
 
-These three concerns are mutually independent:
+These interfaces separate concerns subject to their contracts:
 
-- The code works with any policy. (Different value spaces produce different allocation strategies; all result in valid codes.)
+- The code works with any policy obeying the geometric mutation and admission rules. (Different value spaces produce different allocation strategies; all result in valid codes under their stated premises.)
 - The policy works with any code content. (The V-Tree never inspects coordinates, intervals, or ledger values.)
-- The filter works with any code/policy state. (The filter modifies accumulators and lets the policy adapt.)
+- The filter works with any code/policy state admitted by its value/temporal contract and completes the required governance repair. (The filter modifies accumulators and lets the policy adapt.)
 
 ### 13.3 The Golden Ratio's Role
 
@@ -899,13 +899,13 @@ The golden ratio $\varphi$ appears in the architecture's **efficiency**, not its
 | Where $\varphi$ appears                                           | What it measures                           |
 | ----------------------------------------------------------------- | ------------------------------------------ |
 | Fibonacci depth bound ($\log_\varphi(1/w_i)$)                     | Maximum depth per unit of self-information |
-| Expected sampling cost ($1.44H + 1$)                              | Policy overhead per unit of entropy        |
-| Maximum information per step ($\log_2\varphi \approx 0.694$ bits) | Per-step routing efficiency                |
+| Expected sampling depth ($H/\log_2\varphi+1$)                              | Policy overhead per unit of entropy        |
+| Fibonacci asymptotic rate ($\log_2\varphi \approx 0.694$) | Depth/self-information conversion                |
 | Extremal configuration                                            | Fibonacci chain (degenerate 2-node path)   |
 
 $\varphi$ lives in the policy — in how quickly the tournament identifies where the code's precision budget should next be spent. It does not appear in the code's structure (the Kraft equality holds regardless of $\varphi$) or in the code's content (the mass accumulated is independent of $\varphi$).
 
-The Fibonacci recurrence $I_{k-2} \geq I_{k-1} + I_k$ is the tightest configuration the max-uncle constraint permits. The ratio of consecutive Fibonacci numbers converges to $\varphi$. Therefore $\log_2\varphi$ is the per-step entropy of the constraint's extremal case. Any local constraint with minimum branching factor 2 and the "no child beats all uncles" property produces the same recurrence and the same constant.
+The Fibonacci recurrence $I_{k-2} \geq I_{k-1} + I_k$ is the tightest configuration the max-uncle constraint permits. The ratio of consecutive Fibonacci numbers converges to $\varphi$. This gives the asymptotic conversion factor in §4.1 under that theorem's branching and value assumptions, not a universal bound per individual step or for arbitrary local constraints.
 
 ### 13.4 Cost Summary
 
@@ -932,9 +932,9 @@ At any moment, the G-V Graph's state encodes:
 
 1. **The current codebook** (contour): a Kraft-tight partition reflecting the code's current judgment about where precision should be allocated.
 
-2. **The mass distribution** (G-node sums): how much observed mass each codeword region contains, at every scale from codeword to root.
+2. **The stored mass account** (G-node sums): each subtree folds its own ledgers. Early ancestor own mass can lie physically inside a descendant's region without appearing in that descendant's sum. Chapter 10 gives the support-based historical enclosure.
 
-3. **The significance ranking** (V-Tree structure): which codewords are most important, maintained within $1.44\times$ of entropy-optimal.
+3. **The significance ranking** (V-Tree structure): competitive importance governed by the uncle constraint; the exact nonnegative instance has expected sampling depth at most $H/\log_2\varphi+1$ (§4.3).
 
 4. **The refinement history** (frozen benchmarks): at every scale where the code decided to allocate more precision, the pre-refinement measurement is preserved as a datum.
 
@@ -944,13 +944,13 @@ At any moment, the G-V Graph's state encodes:
 
 **Three orthogonal projections** of this state:
 
-**The plateau map** (G-Tree projection): a spatially-ordered step function. Each plateau reports its depth (precision level), basis elements, and total energy. This is the code's learned shape — where it invested precision and how much mass it found.
+**The plateau map** (G-Tree projection): a spatially-ordered step function. Each plateau reports its depth (precision level), basis elements, and total energy. This is the code's learned shape — where it invested precision. Basis energy need not locate all earlier ancestral mass in those physical regions (§10.3).
 
-**The PEWEI** (V-Tree projection): a significance-ordered layer sequence. Each layer contains the next-most-significant codewords with their baselines, totals, and refinements. This is the code's learned ranking — which structures are most important and at what scale.
+**The PEWEI** (V-Tree projection): an approximately significance-ordered layer sequence. Each layer contains approximately the next-most-significant codewords with their baselines, totals, and refinements. This is the code's learned ranking — which structures are most important and at what scale.
 
-**Proportional sampling** (V-Tree operation): under the exact nonnegative standard premises, a random walk that reaches codeword $i$ with probability $w_i$ in expected cost $\leq 1.44H + 1$. This is the code's stochastic interface — attention allocation proportional to significance; rounded probabilities need their own error account.
+**Proportional sampling** (V-Tree operation): under the exact nonnegative standard premises, a random walk that reaches codeword $i$ with probability $w_i$ in expected cost $\leq H/\log_2\varphi+1$. This is the code's stochastic interface — attention allocation proportional to significance; rounded probabilities need their own error account.
 
-Neither projection subsumes the others. The plateau map is spatial but not significance-ordered. The PEWEI is significance-ordered but not spatial. Sampling is probabilistic. Three views of the same code.
+Neither projection subsumes the others. The plateau map is spatial but not significance-ordered. The PEWEI is approximately significance-ordered but not spatial. Sampling is probabilistic. Three views of the same code.
 
 ### 14.3 What Makes It Universal
 
@@ -960,20 +960,20 @@ Therefore:
 
 - A single 1D code over physical coordinates is a spatial index.
 - A single 1D code over Hilbert-transformed 2D coordinates is a 2D spatial index.
-- A single 1D code over Z-interleaved rank–co-rank ordinals is a joint interaction discoverer.
-- Multiple 1D codes composed through derived coordinates form a multi-view analyser.
+- A fixed coordinate map can carry full-node supports to a product domain and give sound box enclosures in the restricted scope of Chapters 10–11.
+- Multiple 1D codes composed through derived coordinates form a multi-view analyser. Physical-history answers require fixed maps and a common population; such views can combine sound constraints (§11.4).
 
-In every case, the structural code maintains Kraft equality and the PEWEI is extractable. The $1.44\times$ ranking and represented-energy conservation statements hold under their exact nonnegative and conserving-partition premises; rounded IEEE results retain their numerical qualifications. Repair stopping has the premises of §A.8, and budget maintenance has the separate premises of §A.11. Changing coordinate semantics alone does not remove those premises.
+In every case, the structural code maintains Kraft equality and the PEWEI is extractable. Expected sampling depth obeys §4.3 under its exact premises, and represented energy obeys the ledger accounting laws; rounded IEEE results retain their numerical qualifications. Repair stopping has the premises of §A.8, and budget maintenance has the separate premises of §A.11. Changing coordinate semantics alone does not remove those premises.
 
 ### 14.4 The Fundamental Identity
 
-A binary partition over a dyadic domain is a prefix-free code. A dynamic binary partition governed by a competitive tournament is a dynamic code whose exact nonnegative standard instance has near-optimal significance ordering. Kraft equality is structural; the Fibonacci efficiency bound needs that instance's ordering premises. The three shields describe its stability mechanism. The PEWEI is the readout format. Self-composition is coordinate substitution.
+A binary partition over a dyadic domain is a prefix-free code. The codewords are the leaves' branch paths; coordinate-bit interpretations additionally require dyadic cuts. A dynamic binary partition governed by a competitive tournament is a dynamic code. Its exact nonnegative standard instance has the depth and sampling bounds of Chapter 4. Kraft equality is structural; the Fibonacci efficiency bound needs that instance's ordering premises. The three shields describe its stability mechanism. The PEWEI is the readout format. Self-composition is coordinate substitution.
 
-Every component of the architecture is a consequence of taking the Kraft identity seriously — not as a theorem about codes, but as the definition of what the data structure IS.
+Kraft describes the geometric partition. Accounting, governance, support semantics and accuracy are separate statements with separate premises.
 
 $$\boxed{\sum_{i} 2^{-d_i} = 1}$$
 
-The code is the partition. The partition is the code. Everything else follows.
+The code is the partition. The partition is the code.
 
 ---
 
@@ -1437,18 +1437,9 @@ Actual IEEE decay rounds each represented leaf separately, so fresh exact leaf k
 
 ---
 
-## A.16 Total Cascade of Double Ordinals
+## A.16 Address Changes Do Not Freeze Receivers
 
-**Theorem.** Every vocabulary change of size 1 shifts every surviving element's rank–co-rank pair by $\pm 1$ in exactly one component.
-
-**Sketch.** Insert at position $m$ in vocabulary of size $p$. Element at position $k$:
-
-- $k < m$: rank unchanged, co-rank $= (p-1-k) \to (p-k)$, change $(0, +1)$.
-- $k \geq m$: rank $= k \to k+1$, co-rank $= (p-1-k) \to (p-1-k)$, change $(+1, 0)$.
-
-Deletion symmetric with $-1$. Every element shifts in exactly one component. No element unchanged. Anti-diagonal shifts from $p-1$ to $p$ (insert) or $p-2$ (delete), consistent with vocabulary size change.
-
-**Consequence:** All Z-addresses in the joint code shift, forcing universal freeze-and-recompete — no mixed-vocabulary references. $\square$
+For a plateau of zero-based rank k among P ordered plateaus, $0\le k<P$, the pair $(k,P-1-k)$ determines P. Different counts therefore have disjoint pair sets, but a returning count restores the same set. A changed pair can still reach the same materialized root cell; unchanged pairs can refer to moved plateau boundaries (§11.4). Neither arithmetic fact implies historical revalidation or frozen entries.
 
 ---
 
@@ -1588,8 +1579,8 @@ These invariants hold throughout the system's lifecycle:
 | **Kraft Equality**             | $\sum_{\text{contour}} 2^{-d_i} = 1$                           | Structural: dyadic partition completeness |
 | **Energy Conservation**        | Root sum = the total of stored changes                                 | G-I1: summation invariant                 |
 | **Tournament Ordering**        | $c.\text{int} \leq \max\lbrace u.\text{int}\rbrace$ at all non-root nodes | V-I3: max-uncle constraint                |
-| **Depth Bound**                | $d_i \leq \log_\varphi(1/w_i) + 1$ (when P1 + P5)              | Fibonacci recurrence from V-I3            |
-| **Sampling Bound**             | $E[\text{cost}] \leq 1.44H + 1$ (when P1 + P5)                 | Corollary of depth bound                  |
+| **Depth Bound**                | $d_i \leq \log_\varphi(1/w_i) + 1$ (under §4.1's exact branching and value premises)              | Fibonacci recurrence from V-I3            |
+| **Sampling Bound**             | $E[\text{cost}]\leq H/\log_2\varphi+1$ (under §4.1's exact branching and value premises)                 | Corollary of depth bound                  |
 | **Budget Ceiling** | $\lvert G\rvert\leq\mu\leq H$ for an admissible measure | Creation admission (§A.11) |
 | **Bounded Parts** | Each designated fold is bounded by one carrier's represented total under §A.17's premises | Disjoint expansions and initial-segment representation |
 | **Repair stopping** | Finite drains under the exact or selected finite nonnegative rounded premises; no universal height-based work bound | §§A.8–A.8.6 |
@@ -1597,8 +1588,8 @@ These invariants hold throughout the system's lifecycle:
 
 The Kraft equality is structural for any complete dyadic partition. The accounting, governance, depth, sampling, ceiling, bounded-part and stopping rows each hold under their stated premises; creation admission supplies the ceiling. The final row describes coordinate substitution in the model.
 
-Together they constitute the complete information-theoretic content of the architecture: a dynamic prefix-free code with near-optimal governance, conserved energy, bounded resources and repair stopping under the stated premises.
+Together they describe a dynamic prefix-free code with entropy-bounded sampling, conserved energy, bounded resources and repair stopping under the stated premises. Chapters 10–11 add support-based physical enclosures in a restricted exact nonnegative scope.
 
 ---
 
-_The code is the partition. The partition is the code. $\varphi$ lives in how efficiently the policy learns where to spend the code's precision budget. Everything else follows._
+_The code is the partition. The partition is the code. $\varphi$ lives in how efficiently the policy learns where to spend the code's precision budget._
