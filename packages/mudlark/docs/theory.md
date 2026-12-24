@@ -715,7 +715,7 @@ Measures are integer-valued. Soundness means $\rho_n\in\mathcal F(\mathcal S)$; 
 
 ### 10.2 Accounting and transitions
 
-**Proposition (own-ledger interpretation).** Starting empty, fed only by the stream of §10.1 and never temporally filtered, a graph whose count ledger satisfies Nonnegative Order and Exact Realised Addition (§5.4) represents a sound summary: $c_v$ is every G-node's own ledger value, not its importance; $S_v$ is its full geometric cell, not merely its current receiving half.
+**Proposition (own-ledger interpretation).** Starting empty, fed only by the stream of §10.1 and never temporally filtered, a graph whose count ledger satisfies Nonnegative Order and Exact Realised Addition (§5.4), and whose receiver update adds exactly the incoming weight $w_t$ to that ledger, represents a sound summary: $c_v$ is every G-node's own ledger value, not its importance; $S_v$ is its full geometric cell, not merely its current receiving half.
 *Sketch.* Observation adds a point measure at a containing receiver. Split and legacy restoration create zero-own children. V rearrangement leaves supports unchanged. Terminal eviction adds its contribution to the containing parent. Induct; include internal own values and exclude reconstructed initial history. G-I1 then gives $W=\sum_vc_v=\mathrm{root.sum}$.
 
 **Proposition (information order).** Adjoining zero contributions leaves $\mathcal F$ unchanged; replacing contributions by their summed mass on a containing support enlarges $\mathcal F$. Thus zero refinement changes no sharp answer, and absorption cannot tighten it.
@@ -734,7 +734,7 @@ Both endpoints are sharp. *Sketch.* Each crossing contribution can be placed who
 
 **Corollary (early-mass floor).** A root contribution c makes every nonempty proper subset's width at least c. More generally
 $b^+(\lbrace x\rbrace)-b^-(\lbrace x\rbrace)=\sum_{v:x\in S_v,\thinspace S_v\ne\lbrace x\rbrace}c_v.$
-Zero refinement leaves this floor unchanged. Exact subset answers require singleton positive supports; one total on $\Omega$ already gives sharp $[0,W]$ answers to every nonempty proper subset.
+Zero refinement leaves this floor unchanged. Exact answers for every subset require singleton positive supports; one total on $\Omega$ already gives sharp $[0,W]$ answers to every nonempty proper subset.
 
 **Necessary accuracy condition.** Width at most $\varepsilon W$ for all subsets requires the displayed singleton sum to be at most $\varepsilon W$ everywhere. It is not sufficient: two consecutive pair supports of mass $W/2$ on four ordered atoms give singleton widths $W/2$, but the middle pair has width W.
 
@@ -765,9 +765,9 @@ Let $\Omega=\prod_{i=1}^d[0,2^{\ell_i})$, with integer atoms and $\ell_i\ge0$. U
 **Theorem (interleave).** A fixed schedule using each coordinate bit once, most significant first within each axis, gives a bijection of width $N=\sum_i \ell_i$. A prefix fixes $a_i$ leading bits on axis i; its inverse image is one dyadic product cell of depths $(a_1,\ldots,a_d)$. Consequently §10 applies to full G-node supports under this map.
 *Sketch.* Distinct bit positions give the inverse bijection; prefix constraints factor by axis. Reading G supports costs $O(dG)$ interval comparisons per box, excluding decoding and arithmetic. N bounds coordinate routing, not tournament repair.
 
-**Proposition (rigidity).** For two $\ell$-bit axes, x first, a g-bit prefix has depths $(\lceil g/2\rceil,\lfloor g/2\rfloor)$. A dyadic product at depths $(a,b)$ has the exact minimum prefix cover size
+**Proposition (rigidity).** For two $\ell$-bit axes, with strict alternation starting with x, a g-bit prefix has depths $(\lceil g/2\rceil,\lfloor g/2\rfloor)$. A dyadic product at depths $(a,b)$ has the exact minimum prefix cover size
 $$m(a,b)=\begin{cases}2^{a-b-1},&a>b,\cr 2^{b-a},&a\le b.\end{cases}$$
-*Sketch.* The last prescribed bit is at position $2a-1$ or $2b$. Enumerate the free bits preceding it; no shorter contained prefix can leave that prescribed bit free. Thus for $\ell\ge1$ a full row requires $2^\ell$ cells and a full column $2^{\ell-1}$; for $\ell=0$ both require one.
+*Sketch.* The last prescribed bit is at position $2a-1$ or $2b$. Enumerate the free bits preceding it; no shorter contained prefix can leave that prescribed bit free. For an arbitrary fixed schedule preserving bit order within each axis, the same argument gives $2^{r-a-b}$, where r is the last position of a prescribed bit, or zero when none is prescribed. Thus under strict alternation, for $\ell\ge1$ a full row requires $2^\ell$ cells and a full column $2^{\ell-1}$; for $\ell=0$ both require one.
 
 **Construction (product cells).** Independent axis refinements range over the coordinatewise depth lattice; midpoint subdivision along any chosen axis preserves a product partition. §10 still applies, but a tree choosing its axis separately at each cell is a different store from one fixed-interleave G-tree. Its complete leaf partition satisfies $\sum_{\text{leaves}}2^{-\sum_i a_i}=1$. Arbitrary fixed cuts preserve the support proof, not this volume formula.
 
@@ -848,10 +848,10 @@ The reframing:
 | Refinement subdivides a spatial region | The code lengthens a codeword (adds precision)      |
 | Eviction coarsens spatial resolution   | The code shortens a codeword (removes precision)    |
 | The contour is a spatial step function | The codebook is the current set of codewords        |
-| Plateau: contiguous same-depth region  | Codeword run: consecutive symbols at same precision |
+| Plateau: contiguous same-receiver-depth region | A run of receiving cells; codeword lengths can differ |
 | **Derived coordinates are special**    | **All coordinates are the same**                    |
 
-The last row is the difference. Under the spatial framing, feeding non-spatial data into a spatial index requires justification. Under the coding framing, it's the default. This concerns operation, not physical identity. Changing an encoding may change the meaning of pooled history without changing any graph operation. For semi-internal contour codewords use the receiving half; the full historical support used in Chapter 10 is a different object.
+The last row is the difference. Under the spatial framing, feeding non-spatial data into a spatial index requires justification. Under the coding framing, it's the default. This concerns operation, not physical identity. Changing an encoding may change the meaning of pooled history without changing any graph operation. A terminal receiver at geometric depth r has contour word length r; a semi-internal receiver has word length r+1, the virtual leaf for its missing half. Plateau depth is receiver depth, so equal plateau depth need not mean equal cell width. These contour words differ from the full historical supports of Chapter 10.
 
 ---
 
@@ -944,13 +944,13 @@ At any moment, the G-V Graph's state encodes:
 
 **Three orthogonal projections** of this state:
 
-**The plateau map** (G-Tree projection): a spatially-ordered step function. Each plateau reports its depth (precision level), basis elements, and total energy. This is the code's learned shape — where it invested precision. Basis energy need not locate all earlier ancestral mass in those physical regions (§10.3).
+**The plateau map** (G-Tree projection): a spatially-ordered step function. Each plateau reports its receiver depth, basis elements, and total energy; a semi-internal receiver's virtual contour leaf is one level deeper. This is the code's learned shape — where it invested precision. Basis energy need not locate all earlier ancestral mass in those physical regions (§10.3).
 
-**The PEWEI** (V-Tree projection): an approximately significance-ordered layer sequence. Each layer contains approximately the next-most-significant codewords with their baselines, totals, and refinements. This is the code's learned ranking — which structures are most important and at what scale.
+**The PEWEI** (V-Tree projection): a sequence of V-depth layers with baselines, totals, and refinements. It exposes the code's competitive ordering; neither exact weight order nor a quantitative rank-approximation guarantee follows from the depth or mean-sampling bound.
 
 **Proportional sampling** (V-Tree operation): under the exact nonnegative standard premises, a random walk that reaches codeword $i$ with probability $w_i$ in expected cost $\leq H/\log_2\varphi+1$. This is the code's stochastic interface — attention allocation proportional to significance; rounded probabilities need their own error account.
 
-Neither projection subsumes the others. The plateau map is spatial but not significance-ordered. The PEWEI is approximately significance-ordered but not spatial. Sampling is probabilistic. Three views of the same code.
+The views expose different interfaces: the plateau map is spatially ordered, PEWEI is ordered by V-depth, and sampling is probabilistic. A complete image containing every G-region and own value determines the G-tree by containment and therefore its plateau map; an incomplete V-layer prefix need not do so.
 
 ### 14.3 What Makes It Universal
 
@@ -967,7 +967,7 @@ In every case, the structural code maintains Kraft equality and the PEWEI is ext
 
 ### 14.4 The Fundamental Identity
 
-A binary partition over a dyadic domain is a prefix-free code. The codewords are the leaves' branch paths; coordinate-bit interpretations additionally require dyadic cuts. A dynamic binary partition governed by a competitive tournament is a dynamic code. Its exact nonnegative standard instance has the depth and sampling bounds of Chapter 4. Kraft equality is structural; the Fibonacci efficiency bound needs that instance's ordering premises. The three shields describe its stability mechanism. The PEWEI is the readout format. Self-composition is coordinate substitution.
+A binary partition over a dyadic domain is a prefix-free code. The codewords are the completed contour's leaf paths, including a virtual leaf for each missing half of a semi-internal; coordinate-bit interpretations additionally require dyadic cuts. A dynamic binary partition governed by a competitive tournament is a dynamic code. Its exact nonnegative standard instance has the depth and sampling bounds of Chapter 4. Kraft equality is structural; the Fibonacci efficiency bound needs that instance's ordering premises. The three shields describe its stability mechanism. The PEWEI is the readout format. Self-composition is coordinate substitution.
 
 Kraft describes the geometric partition. Accounting, governance, support semantics and accuracy are separate statements with separate premises.
 

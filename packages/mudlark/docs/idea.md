@@ -12,7 +12,7 @@ This chapter introduces the architecture at a conceptual level. It presents the 
 
 ## 1.1 Conceptual Summary
 
-The G-V Graph adaptively allocates spatial precision. The geometric tree maintains a dynamic base-2 description code — a Kraft equality $\sum 2^{-d_i} = 1$ over the spatial domain, allocating precision toward observed structure, not away from it. A rate-distortion formulation additionally needs a specified distortion and resource model. The value tree governs this allocation through competitive ranking: the max-uncle constraint (§1.5.3) implies at least Fibonacci-rate decay along root-to-leaf paths, giving expected sampling depth at most $H/\log_2\varphi+1$ under the exact nonnegative premises of §18.2, where H is the entropy of the sampling weights. The Fibonacci recurrence (§18.1) proves the bound tight (§18.3). The G-Tree is the code. The V-Tree is the policy that shapes it. $\varphi$ lives in the policy's efficiency — in how quickly the system identifies where the code's precision budget should next be spent — not in the code's structure.
+The G-V Graph adaptively allocates spatial precision. The geometric tree maintains a dynamic base-2 description code — a Kraft equality $\sum 2^{-d_i} = 1$ over the spatial domain, where $d_i$ is contour word length: a terminal's receiver depth, or one more for a semi-internal's missing-half virtual leaf — allocating precision toward observed structure, not away from it. A rate-distortion formulation additionally needs a specified distortion and resource model. The value tree governs this allocation through competitive ranking: the max-uncle constraint (§1.5.3) implies at least Fibonacci-rate decay along root-to-leaf paths, giving expected sampling depth at most $H/\log_2\varphi+1$ under the exact nonnegative premises of §18.2, where H is the entropy of the sampling weights. The Fibonacci recurrence (§18.1) proves the bound tight (§18.3). The G-Tree is the code. The V-Tree is the policy that shapes it. $\varphi$ lives in the policy's efficiency — in how quickly the system identifies where the code's precision budget should next be spent — not in the code's structure.
 
 ---
 
@@ -5905,8 +5905,7 @@ The G-V Graph's coding-theoretic content separates cleanly across the two
 trees.
 
 **The G-Tree is a spatial code.** Its bottom contour satisfies a base-2
-Kraft equality $\sum 2^{-d_i} = 1$ unconditionally — a structural
-consequence of partitioning $[0, 2^N)$ into dyadic cells. The code
+Kraft equality $\sum 2^{-d_i} = 1$ for the completed contour — a structural consequence of partitioning $[0,2^N)$ into dyadic receiving cells. Here $d_i$ is terminal receiver depth or semi-internal receiver depth plus one for the virtual missing-half leaf; it is not uniformly plateau depth. The code
 allocates precision toward distributional mass: deep cells (long codes)
 where intensity is high, shallow cells (short codes) where it is low. This
 motivates a rate-distortion question once the error objective is specified.
@@ -7238,7 +7237,7 @@ Under the exact nonnegative standard model, the V-Tree depth bound (§IDEA M-18)
 
 $$E[\text{sampling depth}]\leq\frac{H}{\log_2\varphi}+1.$$
 
-where $H$ is the Shannon entropy of the importance distribution. The coefficient $1/\log_2\varphi\approx1.44$ concerns expected sampling depth under those premises, not exact significance ordering or rounded scalar probabilities. Two entries at the same V-Tree depth may have different importances, and an entry at depth $k+1$ may outweigh one at depth $k$ without being in violation (its uncle is still heavier). The layer ordering is approximately significance-ordered in that exact model.
+where $H$ is the Shannon entropy of the importance distribution. The coefficient $1/\log_2\varphi\approx1.44$ concerns expected sampling depth under those premises, not exact significance ordering or rounded scalar probabilities. Two entries at the same V-Tree depth may have different importances, and an entry at depth $k+1$ may outweigh one at depth $k$ without being in violation (its uncle is still heavier). The layer ordering is V-depth order; no quantitative rank-approximation guarantee follows.
 
 ---
 
@@ -7248,14 +7247,9 @@ A PEWEI supports reconstruction at any truncation depth, but reconstruction is n
 
 - **The domain is covered when the root entry is visible.** The algorithm carries baselines and transition totals through the spatial partition. Integer pro-rating truncates one share, while RC-I1 assigns the exact complementary remainder to the other, conserving represented nonnegative integer mass for valid images with representable totals. IEEE operations round, so emitted floating scalar totals need not equal the represented root center bit for bit. A detached image's geometry check cannot certify a negative rounded residual. In typical trees the G-root's entry sits at V-depth 1, so $\text{max\char95 layer} \geq 1$ gives root coverage.
 
-- **Each layer adds approximately the next-most-significant detail.** The V-Tree's competitive ordering ensures that shallow layers carry high-importance entries. Adding layer $k+1$ refines the estimate by resolving structure within regions that were previously represented by a parent's lump total. The approximation qualifier reflects the V-Tree's competitive, not exact, significance ordering.
+- **Each layer exposes another V-depth.** Its entries need not be the next largest by weight. A layer can make additional spatial detail available when the required ancestor context is present; the sampling theorem supplies no rank or reconstruction-error guarantee.
 
-- **The exact Standard model has a depth bound.** Under its nonnegative
-  associative premises, the first $k$ layers favour high-importance
-  structures with the $1/\log_2\varphi$ competitive-depth overhead.
-  Signed values lack that premise, and IEEE rounded scalar sampling
-  probabilities are not covered by the exact theorem. No unique best
-  $k$-term approximation is claimed.
+- **The exact additive model has a depth bound.** Under §18.1's premises, each positive entry obeys its pointwise weight/depth inequality. This does not order all entries by weight or prove a best k-term approximation. The mean bound of §18.2 additionally samples those same masses; native rounded probabilities need their own error account.
 
 ```
 Truncate at layer 0:
@@ -7384,7 +7378,7 @@ The G-V Graph distributes coding-theoretic content across both trees. The G-Tree
 
 $$\sum_{\text{cells}} 2^{-d_i} = 1$$
 
-This base-2 Kraft equality holds unconditionally — a structural consequence of the contour being a complete partition. Every contour mutation (refinement, restoration, eviction) preserves it. The G-Tree is a valid, complete prefix code over the domain at all times.
+Here $d_i$ is contour word length: receiver depth for a terminal, and receiver depth plus one for a semi-internal's virtual missing-half leaf. Plateau depth remains receiver depth. This base-2 Kraft equality is a structural consequence of the completed contour being a complete partition. Every contour mutation (refinement, restoration, eviction) preserves it. The G-Tree is a valid, complete prefix code over the domain at all times.
 
 **Spatial allocation differs from source coding.** Source coding assigns short codewords to frequent symbols — compression. The G-Tree does the inverse: high-intensity regions receive deep cells (long codes, fine spatial resolution), while low-intensity regions receive shallow cells (short codes, coarse resolution). Precision is allocated _toward_ distributional mass, not away from it. The G-Tree is a description code — it represents a distribution, not compresses a message. This framing is conceptual; this document does not formalise a rate-distortion objective or prove optimality in that sense.
 
@@ -7393,7 +7387,7 @@ This base-2 Kraft equality holds unconditionally — a structural consequence of
 | Coding-theoretic concept     | G-V Graph mechanism                                   | Owner   |
 | ---------------------------- | ----------------------------------------------------- | ------- |
 | Code structure               | Base-2 Kraft equality (contour partition)             | G-Tree  |
-| Code length                  | G-Tree depth $d_i$ (spatial precision per cell)       | G-Tree  |
+| Code length                  | Completed contour leaf depth $d_i$; not uniformly receiver depth | G-Tree |
 | Allocation direction         | Precision toward mass                | G-Tree  |
 | Decomposition coefficients   | $g.\text{own}$ at each scale and location             | G-nodes |
 | Significance ordering        | V-Tree depth (competitive rank)                       | V-Tree  |
@@ -7402,7 +7396,7 @@ This base-2 Kraft equality holds unconditionally — a structural consequence of
 | Progressive readout          | Breadth-first V-Tree walk                             | V-Tree  |
 | Dynamic codebook maintenance | Competitive rebalancing (local operations)            | V-Tree  |
 
-The progressive readout of the PEWEI is a traversal of the V-Tree's approximate significance ordering — high-importance coefficients first. The V-Tree determines which coefficients exist, where they approximately rank, and in what order they are emitted, while the G-Tree ensures the underlying spatial code is always complete and always valid. The golden ratio governs how efficiently the significance map adapts to changing data — the cost of maintaining the ranking, not the structure of the code it ranks.
+The progressive readout traverses V-depth layers. The exact additive depth and mean bounds constrain sampling paths, not the weight rank of every emitted entry, truncation quality, or complete update work. The G-tree's completed contour supplies the spatial code.
 
 ---
 
@@ -7413,7 +7407,7 @@ The PEWEI admits a conceptual mapping to the embedded wavelet coding paradigm. T
 | Embedded coding concept                       | PEWEI parallel                                   | Structural difference                                                                                                                                                           |
 | --------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Coefficient tree (parent-child across scales) | G-Tree (dyadic containment)                      | Same structure.                                                                                                                                                                 |
-| Significance ordering across coefficients     | V-Tree depth (competitive ranking)               | Approximate ordering, not exact; the entropy bound concerns sampling, not an ordering approximation ratio.                                                                                                                          |
+| Significance ordering across coefficients     | V-Tree depth (competitive ranking)               | V-depth order, with no quantitative rank-approximation guarantee; the entropy bound concerns sampling.                                                                                                                          |
 | Significant coefficient (exceeds threshold)   | Terminal node or promoted phase transition       | G-V threshold is competitive (uncle constraint), not a fixed magnitude test.                                                                                                    |
 | Zerotree (no significant descendants)         | Evicted subtree — contracted, absorbed by parent | G-V decision uses V-Tree depth + structural immunity, not magnitude thresholding.                                                                                               |
 | Significance threshold per pass               | Frozen benchmark $B$ at each phase transition    | **Major difference.** SPIHT uses a single global threshold halved each pass. G-V benchmarks are per-node, per-scale, and spatially adaptive. The G-V system is strictly richer. |
@@ -7691,7 +7685,7 @@ The phase transition nodes provide spatially-varying, scale-varying pre-refineme
 
 ### 12.3 Competitive Ordering and Sampling Depth
 
-Under the exact nonnegative standard model, expected sampling depth is at most $H/\log_2\varphi+1$. The first $k$ layers of the PEWEI approximately capture high-energy structures for $k$ levels of description. This describes competitive ordering; the sampling bound alone supplies no truncation-quality ratio. Entries at the same V-depth may have different importances, so no single-entry exact significance ordering follows. Signed values and rounded IEEE decisions do not inherit the exact bound without their additional premises (§IDEA M-18.3).
+Under the exact nonnegative standard model, expected sampling depth is at most $H/\log_2\varphi+1$. The first k layers expose a V-depth prefix, with no quantitative rank or truncation-quality guarantee. Entries at the same V-depth may have different importances, so no single-entry exact significance ordering follows. Signed values and rounded IEEE decisions do not inherit the exact bound without their additional premises (§IDEA M-18.3).
 
 ### 12.4 Adaptive Basis
 
@@ -7719,7 +7713,7 @@ All five components are read from existing fields. The extraction cost is one tr
 
 ## Chapter 13. The Name
 
-**Progressive.** Truncation at a valid depth yields a domain-covering reconstruction. Emitted totals retain the pro-rating and numerical limits in §10.4. Each layer adds approximately the next-most-significant detail. The exact Standard configuration has the stated depth and sampling bounds; signed and rounded governance use their respective qualified contracts.
+**Progressive.** Truncation at a valid depth yields a domain-covering reconstruction. Emitted totals retain the pro-rating and numerical limits in §10.4. Each layer exposes another V-depth, not necessarily the next-largest entries. The exact Standard configuration has the stated depth and sampling bounds; signed and rounded governance use their respective qualified contracts.
 
 **Entropic.** Under the exact Standard premises, competitive ordering
 satisfies the $\varphi$-bounded depth inequality. V-Tree depth is the
