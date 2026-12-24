@@ -13,9 +13,9 @@ pointer width and integer alignment.
 
 An adaptive spatial index that reallocates resolution toward observed
 significance, backed by two interlocking trees — one spatial, one
-significance-ordered. For coherent exact nonnegative additive weights in a
-V-tree satisfying the uncle constraint, sampling entries by those same
-weights takes at most $5H/(3\log_2 3)+O(1)$ expected node visits, where $H$ is
+significance-ordered. For coherent exact nonnegative additive weights of
+positive total in a V-tree satisfying the uncle constraint, sampling entries
+by those same weights takes at most $5H/(3\log_2 3)+O(1)$ expected node visits, where $H$ is
 Shannon entropy. The structure also supports adaptive resolution and
 temporal decay. Formally: a Dual-Tree Value-Stratified
 Index (φ-Bounded Geometric-Value Graph, or `GvGraph`).
@@ -166,8 +166,8 @@ assert_eq!(pewei.total_energy(), g.ready().unwrap().total_sum());
 ```
 
 **Proportional sampling** draws from the V-Tree tournament. For coherent
-exact nonnegative additive weights under the V-tree uncle constraint,
-sampling entries by those same weights takes at most 5H/(3 log₂ 3) + O(1)
+exact nonnegative additive weights of positive total under the V-tree uncle
+constraint, sampling entries by those same weights takes at most 5H/(3 log₂ 3) + O(1)
 expected node visits, where H is their Shannon entropy. Rounded weight
 conversion needs its own error account. A balanced segment tree always pays Θ(log n) per sample
 regardless of how concentrated the weights are. Under those premises,
@@ -502,8 +502,8 @@ deeper.
 
 **The two trees protect each other.** The V-Tree decides what earns
 spatial resolution; the G-Tree's routing controls which entries receive
-observations. For coherent exact nonnegative additive weights under the
-V-tree uncle constraint, sampling entries by those same weights takes at most
+observations. For coherent exact nonnegative additive weights of positive
+total under the V-tree uncle constraint, sampling entries by those same weights takes at most
 $5H/(3\log_2 3)+O(1)$ expected node visits, where $H$ is Shannon entropy.
 
 `GvGraph` is `Send + Sync`. Reads can proceed concurrently; writes take
