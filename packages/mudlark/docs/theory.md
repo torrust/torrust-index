@@ -122,7 +122,7 @@ The code (the G-Tree) maintains the partition and accounts for accumulated mass.
 | How much mass each codeword region has accumulated | G-Tree | Sum propagation (G-I1)                  |
 | Which codewords should be lengthened (refined)     | V-Tree | Competitive ranking → shallow position  |
 | Which codewords should be shortened (evicted)      | V-Tree | Competitive ranking → deep position     |
-| How efficiently the policy adapts                  | V-Tree | Expected sampling depth $\leq H/\log_2\varphi+1$ under §4.3 |
+| How efficiently the policy adapts                  | V-Tree | Expected depth $\leq1+5H/(3\log_2 3)$ when sampling the coherent additive masses of §4.3 |
 
 This separation is natural from the coding perspective: a code is a mathematical structure; the allocation policy is a separate decision process. Conflating the two — as most tree-based data structures do — limits the policy to structural properties of the code (balance factors, node counts) rather than distributional properties of the data (importance, entropy).
 
@@ -260,11 +260,11 @@ Dispatch first contracts a three-child parent, rechecks the target, then chooses
 
 ### 4.1 The Fibonacci Depth Theorem
 
-**Theorem.** In any V-Tree satisfying V-I3 (max-uncle) and V-I2 (branching factor 2 or 3), with P1 (bounded below) and P5 (associativity), an entry with weight fraction $w_i = v_i.\text{int} / I_{\text{total}}$ has depth:
+**Theorem.** Let a finite V-tree satisfy V-I2 (each internal node has two or three children) and V-I3 (max-uncle), with exact nonnegative additive entry masses and coherent subtree sums of those same masses. Let the total $I_{\text{total}}$ be positive. Every positive-mass entry with fraction $w_i=v_i.\text{int}/I_{\text{total}}$ has depth:
 
 $$d_i \leq \log_\varphi\negthinspace\left(\frac{1}{w_i}\right) + 1$$
 
-where $\varphi = \frac{1+\sqrt{5}}{2}$.
+where $\varphi = \frac{1+\sqrt{5}}{2}$. A single root entry has depth zero. Zero-mass entries have no finite pointwise logarithmic bound here; the all-zero case needs a separate sampling policy. P1 and P5 alone do not supply the additive-mass premise.
 
 **Proof.** Consider a path from root to entry $v$ at depth $d$: $v_0, v_1, \ldots, v_d = v$. Write $I_k = v_k.\text{int}$.
 
@@ -272,7 +272,7 @@ where $\varphi = \frac{1+\sqrt{5}}{2}$.
 
 $$I_{k-2} = I_{k-1} + \sum_{\text{siblings}} u.\text{int} \geq I_{k-1} + I_k$$
 
-This uses P1 (non-negative importance, so additional siblings cannot decrease the sum) and P5 (associativity, so the telescoping is valid). The recurrence $I_{k-2} \geq I_{k-1} + I_k$ runs **backward from the leaf** — it is the Fibonacci recurrence with initial conditions $I_d = v.\text{int}$ and $I_{d-1} \geq v.\text{int}$.
+This uses exact additive subtree sums and nonnegative masses, so additional siblings cannot decrease the sum. The recurrence $I_{k-2} \geq I_{k-1} + I_k$ runs **backward from the leaf** — it is the Fibonacci recurrence with initial conditions $I_d = v.\text{int}$ and $I_{d-1} \geq v.\text{int}$.
 
 **Unwinding.** By induction, $I_{d-j} \geq F_{j+1} \cdot I_d$, where $F_n$ is the $n$-th Fibonacci number. At the root: $I_0 = I_{\text{total}}$, so:
 
@@ -292,25 +292,45 @@ Self-information is the ideal information content of an outcome, not a separatel
 
 ### 4.3 Expected Sampling Cost
 
-**Corollary.** Proportional sampling — choosing entry $i$ with probability $w_i$ — has expected cost:
+Sampling in this section selects each entry i with probability $w_i$ from §4.1. Exact child-mass ratios telescope to that distribution. Let $H=\sum_{i:w_i>0}w_i\log_2(1/w_i)$ be its entropy in bits. Cost means edges traversed, excluding random-number generation, arithmetic and update work. Native rounded probabilities require their own error account.
 
-$$E[\text{cost}] = \sum_i w_i \cdot d_i \leq \sum_i w_i \cdot \left(\frac{\log_2(1/w_i)}{\log_2\varphi} + 1\right) = \frac{H}{\log_2\varphi} + 1 \approx 1.44\thinspace H + 1$$
+Averaging the pointwise Fibonacci bound first gives the valid but nonsharp estimate $E[d]\leq 1+H/\log_2\varphi$. The mean admits a stronger bound.
 
-where $H = \sum_i w_i \log_2(1/w_i)$ is the Shannon entropy. $\square$
+**Theorem (sharp mean depth).** For every finite V-tree satisfying V-I2 and V-I3 with coherent exact nonnegative additive masses of positive total, sampled in proportion to those same masses,
 
-**Comparison to optimal:**
+$$E[d]\leq 1+\frac{5H}{3\log_2 3}.$$
 
-- **Information-theoretic lower bound:** $H / \log_2 3 \approx 0.63\thinspace H$ (maximum $\log_2 3$ bits per step at a 3-node)
-- **V-Tree upper bound:** $H/\log_2\varphi+1$
-- **Affine comparison:** $E[\text{cost}]\leq(\log_\varphi 3)\thinspace \mathrm{OPT}+1$, where OPT is optimal expected depth among decision trees of degree at most three.
+This is a theorem about governed trees; reachability under the update algorithm is a separate question.
 
-The coefficient $\log_\varphi3\approx2.28$ compares an upper bound to an entropy lower bound. It is not a proved necessary cost of locality, and the lower bound need not be attained by a finite optimal tree. The V-Tree's locality — each repair primitive touches $O(1)$ nodes in a bounded neighbourhood — is what makes the structure practical. Local repair primitives do not by themselves bound the number of primitives in an update; §A.8 supplies the applicable stopping and cost premises.
+**Proof sketch.** Normalize total mass to one. At each positive-mass internal node let m be its mass, h the entropy of its child fractions and p their maximum. Counting visits and expanding log probabilities along paths give $\sum m=E[d]$ and $\sum mh=H$. Put $c=3\log_2(3)/5$; it suffices to show $\sum m(c-h)\leq c$.
 
-### 4.4 Tightness
+A positive deficit $m(c-h)$ requires $p>5/8$: if $p\leq1/2$, then $h\geq1$; otherwise grouping the other children gives $h\geq h_2(p)$, where $h_2$ is binary entropy, and $h_2(5/8)>c$. The last comparison is equivalent to $2^{120}>5^{25}3^{39}$. If the heaviest child is a leaf, $h\geq1-p$ and $c<1$ imply $m(c-h)\leq mpc$; charge the deficit to that leaf.
 
-The bound is tight. A Fibonacci chain construction achieves it: set $w_i \propto \varphi^{-i}$ along a degenerate 2-node chain. Every entry sits at maximum permitted depth. The uncle constraint is satisfied with equality at every level: $I_{k-2} = I_{k-1} + I_k$ exactly.
+If the heaviest child is internal, let its entropy be $h'$ and put $r=1-p$. Expand that child once. Each resulting component is at most r: its children are bounded by their uncles through V-I3, and the other original children have total r. Thus $p\leq3r$, and the expanded entropy is $h+ph'$. Moving mass toward a component already larger, until it reaches r or the smaller empties, cannot increase entropy. The minimizing vectors under this cap, with zeros omitted, are
 
-The leading coefficient $1/\log_2\varphi$ is not an artefact of the proof. It is the asymptotic conversion factor between depth and self-information in that recurrence.
+$$\begin{array}{c|c}5/8\leq p\leq2/3&(r,r,2p-1)\cr 2/3\leq p\leq3/4&(r,r,r,3p-2).\end{array}$$
+
+On either interval their entropy minus $c(1+p)$ is concave, so endpoint checks suffice. At $5/8$ it is positive because the entropy is $h_2(5/8)+(5/8)h_2(3/5)>c(1+p)$, using $h_2(3/5)>h_2(5/8)>c$; at $2/3$ it is zero since $\log_2 3=c(5/3)$; at $3/4$ it is positive since $2>7c/4$. Consequently $m(c-h)\leq mp(h'-c)$: charge the deficit to the internal child's surplus.
+
+Every charged internal child has a surplus and a unique parent, so no surplus is charged twice or passed through another deficit. Leaf charges total at most c. Summing proves $cE[d]-H\leq c$. Zero-mass branches contribute nothing. $\square$
+
+**Comparison to optimal.** Let OPT be the least mean depth among decision trees with at most three children per internal node for the same entry distribution. Each decision contributes at most $\log_2 3$ bits of conditional mean information, so $H\leq(\log_2 3)\mathrm{OPT}$. Therefore
+
+$$E[d]\leq1+\frac53\mathrm{OPT}.$$
+
+The family in §4.4 proves the leading multiplier sharp for static governed trees with any fixed additive constant. This is not a necessary cost of locality or a bound on complete update work. Local repair primitives do not by themselves bound their number in an update; §A.8 supplies the applicable stopping and cost premises.
+
+### 4.4 Pointwise and Mean Tightness
+
+**Individual depth.** Let $T_0$ be a marked leaf of mass one and $T_1=(1,0)$. For $d\geq2$, place $T_{d-1}$ and a single leaf of mass equal to the total of $T_{d-2}$ under a new root. Inductively the new uncle covers the heaviest child of $T_{d-1}$, so governance holds. The marked leaf has depth d and total mass is $F_{d+1}$. Starting instead with $T_1=(1,1)$ gives an all-positive family with total $F_{d+2}$. These families prove the sharp leading coefficient $1/\log_2\varphi$ for individual depth versus self-information. The additive one is necessary already for $(1,0)$, or as the limit of $(1,\varepsilon)$ with $\varepsilon>0$.
+
+**Mean depth.** Start with one positive leaf and replace every positive leaf of mass a by $((a/3,a/3),a/3)$ in each round. Each output has a sibling at least as heavy, so later expansions keep their new children shielded; all old subtree masses stay fixed. After k rounds there are $3^k$ equal positive leaves, with $H=k\log_2 3$ and $E[d]=5k/3$. Finally pair each positive leaf with a zero leaf. The same shielding argument preserves governance and adds one to every sampled depth:
+
+$$H=k\log_2 3,\qquad E[d]=1+\frac{5k}{3}=1+\frac{5H}{3\log_2 3}.$$
+
+This attains the mean bound for every nonnegative integer k. Omitting the zero padding gives an all-positive family with the same leading coefficient; a balanced ternary tree has OPT=k for that family. Thus no smaller leading multiplier than $5/3$ can hold with a fixed additive constant. These are static witnesses, not a proof of reachability by the update rules.
+
+The Fibonacci coefficient is sharp for an individual entry, not for the mean. A finite geometric tail does not make every Fibonacci inequality an equality; a bounded-entropy limiting chain cannot establish a sharp mean coefficient as entropy grows.
 
 ### 4.5 The AVL Parallel
 
@@ -323,9 +343,9 @@ The Fibonacci recurrence appears in both AVL trees and V-Trees:
 | **Recurrence** | $N_h \geq N_{h-1} + N_{h-2} + 1$        | $I_{k-2} \geq I_{k-1} + I_k$            |
 | **Growth**     | Minimum nodes grow as $\varphi^h$       | Minimum importance grows as $\varphi^d$ |
 | **Bound**      | $h \leq \log_\varphi n + O(1)$          | $d \leq \log_\varphi(1/w_i) + O(1)$     |
-| **Overhead**   | $1/\log_2\varphi \approx 1.44$          | $1/\log_2\varphi \approx 1.44$          |
+| **Pointwise coefficient** | $1/\log_2\varphi \approx 1.44$          | $1/\log_2\varphi \approx 1.44$          |
 
-Both have the same leading coefficient for the same reason: the local constraint's extremal case follows the Fibonacci sequence. This numerical parallel is not an identical approximation ratio: AVL height and expected V-depth have different objectives and lower bounds.
+The pointwise bounds have the same leading coefficient because their extremal recurrences are Fibonacci: AVL height versus node count, and individual V-entry depth versus inverse mass fraction. This does not identify their approximation ratios or the mean V-depth coefficient, which is $5/(3\log_2 3)$ (§4.3).
 
 The difference: AVL bounds height by node count (a structural quantity). The V-Tree bounds depth by weight fraction (a distributional quantity). The V-Tree's bound is sensitive to the distribution — concentrated distributions give shallow depth, uniform distributions give logarithmic depth, heavy-tailed distributions give constant expected depth. AVL's bound is always $\Theta(\log n)$ regardless of the distribution.
 
@@ -650,7 +670,7 @@ The parallel is richer than exact: a G-Tree node carries three independent quant
 | Code structure                   | Kraft equality (contour partition)         |
 | Codeword lengths                 | G-Tree depths                              |
 | Decomposition coefficients       | $g.\text{own}$ at each scale               |
-| Significance ordering            | V-Tree ordering; expected sampling depth $\leq H/\log_2\varphi+1$ under §4.3 |
+| Significance ordering            | V-depth order, not a rank guarantee; mean depth $\leq1+5H/(3\log_2 3)$ under §4.3 |
 | Progressive truncation           | Breadth-first V-Tree walk                  |
 | Zerotree / insignificant subtree | Evicted code region (contracted, absorbed) |
 | Per-coefficient calibration      | Frozen baseline at split time              |
@@ -833,7 +853,7 @@ The code works identically on:
 - Hilbert curve images at a fixed finite resolution
 - Any deterministic mapping to integers in the domain
 
-Kraft equality requires the complete dyadic prefix partition. The Fibonacci theorem requires V-I2, V-I3, P1, P5 and its exact weight interpretation. The alternative static-policy convergence theorem (§A.7) additionally requires its finite coherent governed state, static complete candidate sweep, no external updates, ghost inertness and successful complete drains; it is not the supported maintenance operation (§A.11). **Changing the meaning of admitted integers leaves graph theorems intact under all their original premises.** Physical historical meaning is a separate fixed-map claim (§11.1).
+Kraft equality requires the complete dyadic prefix partition. The Fibonacci theorem requires V-I2, V-I3 and coherent exact nonnegative additive masses of positive total; the mean theorem additionally samples those same masses (§§4.1–4.3). The alternative static-policy convergence theorem (§A.7) additionally requires its finite coherent governed state, static complete candidate sweep, no external updates, ghost inertness and successful complete drains; it is not the supported maintenance operation (§A.11). **Changing the meaning of admitted integers leaves graph theorems intact under all their original premises.** Physical historical meaning is a separate fixed-map claim (§11.1).
 
 Composition feeds derived coordinates into the same code. The structural argument depends on their admitted order and partition laws, not on what the coordinates represent.
 
@@ -872,7 +892,7 @@ where $\mathcal{C}$ is the codebook (contour), $\mu$ is the observed distributio
 The implemented mechanisms provide different, narrower guarantees:
 
 - The V-Tree governs which codewords earn precision (code lengthening) and which lose it (eviction).
-- The Fibonacci bound gives expected sampling depth at most $H/\log_2\varphi+1$ under §4.3.
+- Sampling the coherent exact nonnegative additive masses gives expected depth at most $1+5H/(3\log_2 3)$ (§4.3); the Fibonacci bound is pointwise.
 - Admission at each creation provides the hard ceiling (§A.11); successful maintenance restores the derived soft operating level.
 - Temporal modulation changes importance and therefore future allocation. Its interpretation as event-age weighting needs the qualifications of §10.5.
 
@@ -899,7 +919,7 @@ The golden ratio $\varphi$ appears in the architecture's **efficiency**, not its
 | Where $\varphi$ appears                                           | What it measures                           |
 | ----------------------------------------------------------------- | ------------------------------------------ |
 | Fibonacci depth bound ($\log_\varphi(1/w_i)$)                     | Maximum depth per unit of self-information |
-| Expected sampling depth ($H/\log_2\varphi+1$)                              | Policy overhead per unit of entropy        |
+| Averaged pointwise bound ($H/\log_2\varphi+1$) | A loose mean bound; the sharp coefficient is $5/(3\log_2 3)$ (§4.3) |
 | Fibonacci asymptotic rate ($\log_2\varphi \approx 0.694$) | Depth/self-information conversion                |
 | Extremal configuration                                            | Fibonacci chain (degenerate 2-node path)   |
 
@@ -934,7 +954,7 @@ At any moment, the G-V Graph's state encodes:
 
 2. **The stored mass account** (G-node sums): each subtree folds its own ledgers. Early ancestor own mass can lie physically inside a descendant's region without appearing in that descendant's sum. Chapter 10 gives the support-based historical enclosure.
 
-3. **The significance ranking** (V-Tree structure): competitive importance governed by the uncle constraint; the exact nonnegative instance has expected sampling depth at most $H/\log_2\varphi+1$ (§4.3).
+3. **The significance ranking** (V-Tree structure): competitive importance governed by the uncle constraint; sampling the coherent exact nonnegative additive masses gives mean depth at most $1+5H/(3\log_2 3)$ (§4.3), without a rank-approximation guarantee.
 
 4. **The refinement history** (frozen benchmarks): at every scale where the code decided to allocate more precision, the pre-refinement measurement is preserved as a datum.
 
@@ -948,7 +968,7 @@ At any moment, the G-V Graph's state encodes:
 
 **The PEWEI** (V-Tree projection): a sequence of V-depth layers with baselines, totals, and refinements. It exposes the code's competitive ordering; neither exact weight order nor a quantitative rank-approximation guarantee follows from the depth or mean-sampling bound.
 
-**Proportional sampling** (V-Tree operation): under the exact nonnegative standard premises, a random walk that reaches codeword $i$ with probability $w_i$ in expected cost $\leq H/\log_2\varphi+1$. This is the code's stochastic interface — attention allocation proportional to significance; rounded probabilities need their own error account.
+**Proportional sampling** (V-Tree operation): sampling the coherent exact nonnegative additive masses of §4.1, a random walk reaches entry i with probability $w_i$ and expected depth at most $1+5H/(3\log_2 3)$. This is the code's stochastic interface — attention allocation proportional to significance; rounded probabilities need their own error account.
 
 The views expose different interfaces: the plateau map is spatially ordered, PEWEI is ordered by V-depth, and sampling is probabilistic. A complete image containing every G-region and own value determines the G-tree by containment and therefore its plateau map; an incomplete V-layer prefix need not do so.
 
@@ -963,11 +983,11 @@ Therefore:
 - A fixed coordinate map can carry full-node supports to a product domain and give sound box enclosures in the restricted scope of Chapters 10–11.
 - Multiple 1D codes composed through derived coordinates form a multi-view analyser. Physical-history answers require fixed maps and a common population; such views can combine sound constraints (§11.4).
 
-In every case, the structural code maintains Kraft equality and the PEWEI is extractable. Expected sampling depth obeys §4.3 under its exact premises, and represented energy obeys the ledger accounting laws; rounded IEEE results retain their numerical qualifications. Repair stopping has the premises of §A.8, and budget maintenance has the separate premises of §A.11. Changing coordinate semantics alone does not remove those premises.
+In every case, the structural code maintains Kraft equality and the PEWEI is extractable. Expected sampling depth obeys §4.3 when the coherent exact nonnegative additive masses are also the sampling masses, and represented energy obeys the ledger accounting laws; rounded IEEE results retain their numerical qualifications. Repair stopping has the premises of §A.8, and budget maintenance has the separate premises of §A.11. Changing coordinate semantics alone does not remove those premises.
 
 ### 14.4 The Fundamental Identity
 
-A binary partition over a dyadic domain is a prefix-free code. The codewords are the completed contour's leaf paths, including a virtual leaf for each missing half of a semi-internal; coordinate-bit interpretations additionally require dyadic cuts. A dynamic binary partition governed by a competitive tournament is a dynamic code. Its exact nonnegative standard instance has the depth and sampling bounds of Chapter 4. Kraft equality is structural; the Fibonacci efficiency bound needs that instance's ordering premises. The three shields describe its stability mechanism. The PEWEI is the readout format. Self-composition is coordinate substitution.
+A binary partition over a dyadic domain is a prefix-free code. The codewords are the completed contour's leaf paths, including a virtual leaf for each missing half of a semi-internal; coordinate-bit interpretations additionally require dyadic cuts. A dynamic binary partition governed by a competitive tournament is a dynamic code. Its coherent exact nonnegative additive instance has Chapter 4's pointwise depth bound and, when sampled by those same masses, its mean bound. Kraft equality is structural; the Fibonacci efficiency bound needs that instance's ordering premises. The three shields describe its stability mechanism. The PEWEI is the readout format. Self-composition is coordinate substitution.
 
 Kraft describes the geometric partition. Accounting, governance, support semantics and accuracy are separate statements with separate premises.
 
@@ -991,9 +1011,9 @@ The code is the partition. The partition is the code.
 
 ## A.2 Fibonacci Depth Bound
 
-**Theorem.** Under V-I3, V-I2, P1, P5: entry $i$ with weight $w_i$ has depth $d_i \leq \log_\varphi(1/w_i) + 1$.
+**Theorem.** Under §4.1's finite-tree, coherent exact nonnegative additive-mass premises and positive total, a positive entry with mass fraction $w_i$ has depth $d_i\leq\log_\varphi(1/w_i)+1$. The root-entry case has depth zero.
 
-**Sketch.** On the root-to-leaf path $v_0, \ldots, v_d$, write $I_k = v_k.\text{int}$. For $k \geq 2$: $v_{k-2}$ has $\geq 2$ children (V-I2), so $v_{k-1}$ has a sibling $u$ with $u.\text{int} \geq I_k$ (by V-I3). Non-negative importance (P1) ensures additional siblings don't decrease the sum. Hence $I_{k-2} \geq I_{k-1} + I_k$ — the Fibonacci recurrence backward from the leaf.
+**Sketch.** On the root-to-leaf path $v_0, \ldots, v_d$, write $I_k = v_k.\text{int}$. For $k \geq 2$: $v_{k-2}$ has $\geq 2$ children (V-I2), so $v_{k-1}$ has a sibling $u$ with $u.\text{int} \geq I_k$ (by V-I3). Exact nonnegative additive masses ensure additional siblings do not decrease the sum. Hence $I_{k-2} \geq I_{k-1} + I_k$ — the Fibonacci recurrence backward from the leaf.
 
 Normalise: $\alpha_j = I_{d-j}/I_d$, with $\alpha_0 = 1$, $\alpha_1 \geq 1$. Induction gives $\alpha_j \geq F_{j+1}$. At the root: $1/w_i = \alpha_d \geq F_{d+1} \geq \varphi^{d-1}$. Invert: $d \leq \log_\varphi(1/w_i) + 1$. $\square$
 
@@ -1001,17 +1021,17 @@ Normalise: $\alpha_j = I_{d-j}/I_d$, with $\alpha_0 = 1$, $\alpha_1 \geq 1$. Ind
 
 ## A.3 Expected Sampling Cost
 
-**Corollary.** $E[\text{cost}] \leq H/\log_2\varphi + 1 \approx 1.44H + 1$.
+**Corollary.** Under A.2's premises, sampling those same masses gives the loose bound $E[d]\leq H/\log_2\varphi+1$. The sharp bound is $E[d]\leq1+5H/(3\log_2 3)$ (§4.3).
 
 **Sketch.** Apply A.2 per entry: $d_i \leq \log_2(1/w_i)/\log_2\varphi + 1$. Weight by $w_i$ and sum: $\sum w_i d_i \leq H/\log_2\varphi + 1$. $\square$
 
 ---
 
-## A.4 Tightness of the Leading Coefficient
+## A.4 Distinct Pointwise and Mean Coefficients
 
-**Theorem.** The coefficient $1/\log_2\varphi$ is achieved by a Fibonacci chain.
+**Theorem.** Under §§4.1–4.3's premises, the sharp leading coefficient for individual depth versus self-information is $1/\log_2\varphi$; the sharp mean-depth inequality is $E[d]\leq1+5H/(3\log_2 3)$.
 
-**Sketch.** Construct a 2-node chain with entry importances $I_k = C\varphi^{-k}$. Each uncle constraint is satisfied: $I_{k+2} = C\varphi^{-(k+2)} \leq C\varphi^{-k} = I_k$ since $\varphi > 1$. The Fibonacci recurrence holds with equality throughout: structural aggregates telescope via $1 + \varphi^{-1} = \varphi$. Weight fractions $w_k \propto \varphi^{-k}$ give $E[\text{cost}] = H/\log_2\varphi$ asymptotically. $\square$
+**Sketch.** The recursive comb in §4.4 has marked-leaf depth d and total $F_{d+1}$, establishing pointwise asymptotic sharpness. Replacing each positive leaf by $((a/3,a/3),a/3)$ for k rounds gives equal positive masses, entropy $k\log_2 3$ and mean $5k/3$; zero padding adds one without entropy. This attains the mean upper bound proved by deficit/surplus accounting in §4.3. Static extremality makes no assertion about update reachability. $\square$
 
 ---
 
@@ -1580,7 +1600,7 @@ These invariants hold throughout the system's lifecycle:
 | **Energy Conservation**        | Root sum = the total of stored changes                                 | G-I1: summation invariant                 |
 | **Tournament Ordering**        | $c.\text{int} \leq \max\lbrace u.\text{int}\rbrace$ at all non-root nodes | V-I3: max-uncle constraint                |
 | **Depth Bound**                | $d_i \leq \log_\varphi(1/w_i) + 1$ (under §4.1's exact branching and value premises)              | Fibonacci recurrence from V-I3            |
-| **Sampling Bound**             | $E[\text{cost}]\leq H/\log_2\varphi+1$ (under §4.1's exact branching and value premises)                 | Corollary of depth bound                  |
+| **Sampling Bound** | $E[d]\leq1+5H/(3\log_2 3)$ for sampling the coherent additive masses of §4.3 | Deficit/surplus accounting |
 | **Budget Ceiling** | $\lvert G\rvert\leq\mu\leq H$ for an admissible measure | Creation admission (§A.11) |
 | **Bounded Parts** | Each designated fold is bounded by one carrier's represented total under §A.17's premises | Disjoint expansions and initial-segment representation |
 | **Repair stopping** | Finite drains under the exact or selected finite nonnegative rounded premises; no universal height-based work bound | §§A.8–A.8.6 |
