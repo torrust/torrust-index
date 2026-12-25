@@ -13,10 +13,11 @@ pointer width and integer alignment.
 
 An adaptive spatial index that reallocates resolution toward observed
 significance, backed by two interlocking trees — one spatial, one
-significance-ordered. Under exact nonnegative proportional weights and the V-tree uncle constraint,
-they support proportional sampling within $H/\log_2\varphi + O(1)$ expected
-visits, where $H$ is Shannon entropy, as well as adaptive
-resolution and temporal decay. Formally: a Dual-Tree Value-Stratified
+significance-ordered. For coherent exact nonnegative additive weights of
+positive total in a V-tree satisfying the uncle constraint, sampling entries
+by those same weights takes at most $5H/(3\log_2 3)+O(1)$ expected node visits, where $H$ is
+Shannon entropy. The structure also supports adaptive resolution and
+temporal decay. Formally: a Dual-Tree Value-Stratified
 Index (φ-Bounded Geometric-Value Graph, or `GvGraph`).
 
 See [Architecture in brief](#architecture-in-brief) below for the
@@ -31,9 +32,10 @@ resolution than others.
 
 If your distribution is static and known in advance, a pre-built segment
 tree will be simpler. For uniform distributions with no hotspots, a flat
-array suffices. For multi-dimensional data, see the composition
-architecture in [docs/theory.md](docs/theory.md). The V-Tree's advantage
-is online adaptation without reconfiguration.
+array suffices. The library is one-dimensional; a fixed-coordinate adapter
+for product domains is possible but is not built. See the restricted
+support and box-query theory in [docs/theory.md](docs/theory.md#chapter-10-supported-contributions-and-sharp-enclosures).
+The V-Tree's advantage is online adaptation without reconfiguration.
 
 ## Stability
 
@@ -163,11 +165,11 @@ let pewei = g.ready().unwrap().extract();
 assert_eq!(pewei.total_energy(), g.ready().unwrap().total_sum());
 ```
 
-**Proportional sampling** draws from the V-Tree tournament. Under exact
-nonnegative proportional weights and the V-tree uncle constraint, its
-expected node visits are at most H/log₂φ + O(1), where H is the Shannon
-entropy of the weight distribution. Rounded weight conversion needs its
-own error account. A balanced segment tree always pays Θ(log n) per sample
+**Proportional sampling** draws from the V-Tree tournament. For coherent
+exact nonnegative additive weights of positive total under the V-tree uncle
+constraint, sampling entries by those same weights takes at most 5H/(3 log₂ 3) + O(1)
+expected node visits, where H is their Shannon entropy. Rounded weight
+conversion needs its own error account. A balanced segment tree always pays Θ(log n) per sample
 regardless of how concentrated the weights are. Under those premises,
 the V-Tree's cost tracks entropy rather than tree size — so for concentrated distributions
 (Zipf with exponent above one, geometric, a handful of hotspots) sampling is 𝒪(1). Under
@@ -500,9 +502,9 @@ deeper.
 
 **The two trees protect each other.** The V-Tree decides what earns
 spatial resolution; the G-Tree's routing controls which entries receive
-observations. Under exact nonnegative proportional weights and the V-tree
-uncle constraint, expected sampling visits are at most $H/\log_2\varphi + O(1)$,
-where $H$ is Shannon entropy.
+observations. For coherent exact nonnegative additive weights of positive
+total under the V-tree uncle constraint, sampling entries by those same weights takes at most
+$5H/(3\log_2 3)+O(1)$ expected node visits, where $H$ is Shannon entropy.
 
 `GvGraph` is `Send + Sync`. Reads can proceed concurrently; writes take
 `&mut self` and require external synchronisation (e.g. `RwLock`).
@@ -648,8 +650,9 @@ stopping argument.
 
 ## Limitations
 
-- **1D only** — multi-dimensional domains require the Z-curve composition
-  described in [docs/theory.md](docs/theory.md); it is not built in.
+- **1D only** — a fixed-coordinate product-domain adapter is possible but
+  not built. Its sound enclosures require the scope and support semantics
+  in [docs/theory.md](docs/theory.md#chapter-11-product-domains-fixed-maps-and-dependence).
 - **Float resolution.** `f32` admits at most 24 geometric levels and
   `f64` at most 53. Choose `N` for the required address resolution and
   routing cost; the 2.0 graph stops at unit cells.

@@ -12,7 +12,7 @@ This chapter introduces the architecture at a conceptual level. It presents the 
 
 ## 1.1 Conceptual Summary
 
-The G-V Graph continuously solves a rate-distortion allocation problem. The geometric tree maintains a dynamic base-2 description code — a Kraft equality $\sum 2^{-d_i} = 1$ over the spatial domain, allocating precision toward observed structure, not away from it: the dual of source coding. The value tree governs this allocation through competitive ranking: the max-uncle constraint (§1.5.3) implies at least Fibonacci-rate decay along root-to-leaf paths, bounding the governance overhead at $1/\log_2\varphi \approx 1.44$ times Shannon entropy. The Fibonacci recurrence (§18.1) proves the bound tight (§18.3). The G-Tree is the code. The V-Tree is the policy that shapes it. $\varphi$ lives in the policy's efficiency — in how quickly the system identifies where the code's precision budget should next be spent — not in the code's structure.
+The G-V Graph adaptively allocates spatial precision. The geometric tree maintains a dynamic base-2 description code — a Kraft equality $\sum 2^{-d_i} = 1$ over the spatial domain, where $d_i$ is contour word length: a terminal's receiver depth, or one more for a semi-internal's missing-half virtual leaf — allocating precision toward observed structure, not away from it. A rate-distortion formulation additionally needs a specified distortion and resource model. The value tree governs this allocation through competitive ranking: the max-uncle constraint (§1.5.3), for coherent exact nonnegative additive masses of positive total, gives the pointwise Fibonacci depth bound (§18.1). Sampling those same masses has sharp mean depth at most $1+5H/(3\log_2 3)$ (§18.2), where H is their entropy. The pointwise and mean coefficients have different extremal families (§18.3). The G-Tree is the code. The V-Tree is the policy that shapes it. $\varphi$ lives in the policy's efficiency — in how quickly the system identifies where the code's precision budget should next be spent — not in the code's structure.
 
 ---
 
@@ -489,7 +489,7 @@ _Proof._
 
 **Corollary (Uniqueness of the Standard Configuration).** Under ordinary addition on a connected subset of $\mathbb{R}$, the unique value space satisfying P0–P5 is $(\mathbb{R}_{\geq 0},\mskip 5mu +,\mskip 5mu 0,\mskip 5mu \leq)$. The distinguished element $\nu = 0$ is simultaneously the least element, the additive identity, and the unique idempotent of $+$.
 
-**Corollary (Practical Reduction).** Under ordinary addition, the five properties reduce to a binary question: _is the value space $(\mathbb{R}_{\geq 0},\mskip 5mu +,\mskip 5mu 0,\mskip 5mu \leq)$ or not?\_ If yes, all features are available. If no, the user has either a non-zero ground (losing P3–P4 features), an above-minimum ground (losing P2 features), no minimum at all (losing P1 features), or some combination thereof.
+**Corollary (Practical Reduction).** Under ordinary addition, the five properties reduce to a binary question: _is the value space $(\mathbb{R}_{\geq 0},\mskip 5mu +,\mskip 5mu 0,\mskip 5mu \leq)$ or not?_ If yes, all features are available. If no, the user has either a non-zero ground (losing P3–P4 features), an above-minimum ground (losing P2 features), no minimum at all (losing P1 features), or some combination thereof.
 
 **Corollary (Zero-Centrality).** Under ordinary addition, the ground element $\nu$ must equal $0$ for P3 or P4 to hold — regardless of the carrier. Given P1 (carrier $= [m, \infty)$), $\nu = 0$ additionally forces $m = 0$ (by well-typing $\nu \in I$) and thereby implies P2. No value of $\nu$ other than $0$ admits P3 or P4.
 
@@ -784,8 +784,7 @@ containing dyadic interval $[0, 2^{\lceil\log_2(b - a)\rceil})$ and
 translating coordinates at the interface boundary. The unused portion of
 the domain remains structurally valid but receives no observations.
 
-This specification describes the one-dimensional case. Multi-dimensional
-domains are out of scope.
+This specification describes the one-dimensional case. It does not specify a multi-dimensional interface.
 
 The system begins with a single G-node covering the entire domain. It grows
 only where the V-Tree authorizes spatial refinement.
@@ -2077,19 +2076,15 @@ checks are needed: entries are removed from the V-Tree before their backing
 G-nodes are destroyed, and only unprotected G-nodes — which have no
 dependents — are ever evicted. The V-Tree is always structurally clean.
 
-The expected sampling cost is:
+For a finite V-tree satisfying V-I2 and V-I3 with coherent exact nonnegative additive entry masses of positive total, sampling entries by those same masses has expected traversal depth:
 
-$$E[\text{cost}] = \sum_{i} w_i \cdot \text{depth}_V(v_i)$$
+$$E[\text{cost}]=\sum_i w_i\cdot\text{depth}_V(v_i)$$
 
-where $w_i = v_i.\text{int}\thinspace/\thinspace I_{\text{total}}$ is the weight fraction
-of entry $v_i$. Since V-I3 pushes high-importance entries to shallow depth,
-the expected cost scales with the **entropy of the importance distribution**,
-not with $\log L$. The depth bound (§18.1) yields:
+where $w_i=v_i.\text{int}/I_{\text{total}}$ is the mass fraction of entry $v_i$. The sharp mean-depth theorem (§18.2) yields:
 
-$$E[\text{cost}] \mskip 5mu\leq\mskip 5mu \frac{H}{\log_2 \phi} + 1 \mskip 5mu\approx\mskip 5mu 1.44\thinspace H + 1$$
+$$E[\text{cost}]\leq1+\frac{5H}{3\log_2 3}$$
 
-where $H = \sum_i w_i \log_2(1/w_i)$ is the Shannon entropy (proof in
-§18.2). For concentrated distributions — a few dominant hotspots — sampling
+where $H=\sum_{i:w_i>0}w_i\log_2(1/w_i)$ is the Shannon entropy. This bounds traversed edges under exact mass sampling; rounded sampling requires its own error account. For concentrated distributions — a few dominant hotspots — sampling
 approaches $O(1)$.
 
 A V-Tree sample returns a G-node at whatever scale the system has found
@@ -3470,7 +3465,7 @@ identity), $\text{child\char95 s.int} = \nu$ and $\text{root\char95 s.int} = I$.
   $g.\text{entry}(I)$. Since $\nu \preceq a$ for all $a \in I$:
   $\nu \leq I$. $\checkmark$
   When P2 fails: violations are caught by the
-  `push_side_effect_violations(V\_root)` call in §10.1 after
+  `push_side_effect_violations(V_root)` call in §10.1 after
   `bootstrap_split` returns.
 - **V-I5:** New entries are V-leaves. New structural nodes are
   V-internal. $\checkmark$
@@ -4103,7 +4098,7 @@ function push_contraction_child_violations(p, skip):
 
 #### 11.11.2 Observation-Triggered Side Effects
 
-The selected dependency walk checks the changed entry-to-root path and the children of each path node's off-path siblings with `may_need_repair`, in either direction and every value regime. It runs after propagation from coherent child caches. The path-only historical sketch below does not cover changed-uncle dependencies; ADR-M-003 records the current producer catalogue.
+The selected dependency walk checks the changed entry-to-root path and the children of each path node's off-path siblings with `may_need_repair`, in either direction and every value regime. It runs after propagation from coherent child caches. The path-only historical sketch below does not cover changed-uncle dependencies (§11.12).
 
 `propagate_v_sums` (Step 3b of §8.3.3) increases the importance of every structural ancestor of the observed entry. Each increased ancestor might now exceed its own uncle at the grandparent level. Step 3c of §8.3.3 checks for this by walking from the entry to the V-root:
 
@@ -4182,7 +4177,7 @@ The $O(1)$ bound for rebalancing-triggered side effects counts as follows. After
 
 ### 11.12 Violation Sources
 
-Source 11 names changed-uncle dependencies across the numbered producers. ADR-M-003's primitive catalogue is the selected reduction of the general old/new adjacency envelope: new and reparented nodes, changed child groups, changed or refolded keys and evidence, and their off-path nephews are examined before the next coherent comparison. Evidence-only refolds follow ADR-M-044 separately. The historical table below describes the earlier dedicated push sites; its path-only and direction claims do not replace the selected catalogue.
+Source 11 names changed-uncle dependencies across the numbered producers. The selected primitive catalogue reduces the general old/new adjacency envelope: new and reparented nodes, changed child groups, changed or refolded keys and evidence, and their off-path nephews are examined before the next coherent comparison. Evidence-only refolds are handled separately under the numerical consistency policy (§2.9.1). The historical table below describes the earlier dedicated push sites; its path-only and direction claims do not replace the selected catalogue.
 
 The **root cause** of all violations is observation: an importance increase propagating upward through the V-Tree. But the _sites_ where violations manifest are varied, because `propagate_v_sums` increases every structural ancestor, and structural changes redistribute uncle relationships.
 
@@ -4199,7 +4194,7 @@ The **root cause** of all violations is observation: an importance increase prop
 | 8   | 3→2 transition: remaining siblings' children                  | Remaining children lose removed entry as uncle                             | `push_remaining_sibling_violations` (§11.11.3)                                                                                |
 | 9   | 2-node collapse: cousins' children                            | Cousins' children see weaker replacement uncle                             | `push_cousin_violations` (§11.11.3)                                                                                           |
 | 10  | g-contraction + promotion: intermediate-level grandchildren   | Promotion disperses uncle aggregate below the intermediate structural node | `push_side_effect_violations(merged_g)` in §11.9 and §11.10                                                                   |
-| 11  | Changed-uncle dependencies                                    | A changed uncle key, identity or context can expose a surviving candidate | Primitive-specific child groups, reparented nodes and changed-key nephews in ADR-M-003                                        |
+| 11  | Changed-uncle dependencies                                    | A changed uncle key, identity or context can expose a surviving candidate | Primitive-specific child groups, reparented nodes and changed-key nephews                                                      |
 
 Catalytic splits (§10.4) create **no violations** when P2 + P3 hold ($\nu \preceq a$ for all $a$ and $\nu \oplus \nu = \nu$) — adding a minimum-importance newcomer cannot weaken any node's shield. Under non-standard configurations, the post-split checks in §10.1 catch and enqueue any violations for Step 6's `rebalance()`.
 
@@ -4575,7 +4570,7 @@ The two rankings answer dual questions about the same underlying signal:
 
 **Together:** the V-Tree governs and the G-Tree accounts. The V-Tree says where attention is flowing _now_ (under decay) or where it flowed _most intensely at each scale_ (under raw accumulation). The G-Tree says where attention has flowed _in total_. One is the rate. The other is the accumulated quantity. The derivative and the integral of the same underlying signal.
 
-**Two concrete projections** make these dual questions queryable. The G-Tree projects to the plateau ordered map (§5.6.7): a spatially-ordered step function of thatched energy — the graph's learned shape. The V-Tree projects to the PEWEI (Progressive Entropic-Wavelet Exposure Image, §§PEWEI M-1–13 below): a significance-ordered layer sequence — the graph's learned ranking. Neither subsumes the other; they are orthogonal views of the same dual-tree state.
+**Two concrete projections** make these dual questions queryable. The G-Tree projects to the plateau ordered map (§5.6.7): a spatially-ordered step function of thatched energy — the graph's learned shape. The V-Tree projects to the PEWEI (Progressive Entropic-Wavelet Exposure Image, §§PEWEI M-1–13 below): a significance-ordered layer sequence — the graph's learned ranking. They order the same dual-tree state differently: a complete image containing every G-region and own value determines the plateau map, while an incomplete prefix need not.
 
 ---
 
@@ -5739,13 +5734,7 @@ These statements hold for the sequential execution model (§17.3).
 
 ### 18.1 The Main Theorem: Fibonacci Depth Bound
 
-> _Precondition._ This proof requires P1 (bounded below) — that is, the
-> carrier $I$ has a known bottom element $\bot$ and all importance values
-> satisfy $v.\text{int} \geq \bot$. The standard and absolute
-> configurations satisfy this (P0–P5 hold, hence P1 holds); the signed
-> configuration ($I = \mathbb{R}$) does not satisfy P1 — the Fibonacci
-> bound does not apply in that configuration. P5 (associativity) is also
-> required for the inductive step.
+> _Precondition._ The V-tree is finite and satisfies V-I2 and V-I3 with coherent exact nonnegative additive entry masses and positive total. The pointwise bound concerns positive entries; zero entries have no finite logarithmic bound here, and a single root entry has depth zero. P1 and P5 alone are insufficient. Mean sampling bounds additionally require sampling these same masses.
 
 **Theorem.** In any V-Tree satisfying V-I3 and V-I2, an entry $v_i$ with
 weight fraction $w_i = v_i.\text{int}\thinspace/\thinspace I_{\text{total}}$ has depth
@@ -5767,7 +5756,7 @@ $v_{k-1}$ has at least one sibling $u$ under $v_{k-2}$:
 
 $$I_{k-2} \mskip 5mu=\mskip 5mu I_{k-1} \mskip 5mu+\mskip 5mu \sum_{\text{siblings}} u.\text{int} \mskip 5mu\geq\mskip 5mu I_{k-1} + I_k$$
 
-The inequality uses the fact that additional siblings (in a 3-node) contribute non-negative importance. Under ordinary addition on $[0, \infty)$, P1 forces $m \geq 0$, so all importance values are $\geq 0$ and adding them cannot decrease the sum. This monotonicity step is specific to the additive case — it does not follow from P1 alone in the general algebraic framework.
+The inequality uses coherent additive sums and nonnegative masses, so additional siblings cannot decrease the sum. This step does not follow from P1 alone in the general algebraic framework.
 
 This gives $I_{k-2} \geq I_{k-1} + I_k$ for all $k \geq 2$ — **the
 Fibonacci recurrence** running backward from the leaf.
@@ -5796,46 +5785,31 @@ $$\boxed{\mskip 5mu d_i \mskip 5mu\leq\mskip 5mu \log_\phi\negthinspace\left(\fr
 
 $\blacksquare$
 
-> _Remark (sharper constant)._ The bound $F_n \geq \phi^{n-2}$ is tight
-> at $n = 2$ but loose for large $n$, where $F_n \sim \phi^n/\sqrt{5}$.
-> Using Binet's formula, the Fibonacci chain construction (§18.3) achieves
-> $d \approx \log_\phi(1/w_i) + \log_\phi\sqrt{5} - 1 \approx
-> \log_\phi(1/w_i) + 0.67$, showing the additive constant could be
-> tightened from $1$ to $\approx 0.67$. The leading coefficient is
-> unaffected. Throughout this section, $c = 1$ is used — it follows from
-> elementary induction with no appeal to Binet.
+> _Remark (asymptotic offset)._ Binet's formula gives offset $\log_\phi\sqrt5-1$ along the zero-bearing Fibonacci comb, asymptotically about 0.67. It cannot replace the universal additive one: $(1,0)$ has entropy zero and sampled depth one; $(1,\varepsilon)$ approaches the same obstruction with positive masses.
 
 ### 18.2 Expected Sampling Cost
 
-**Corollary.**
+**Theorem.** Under §18.1's premises, sample entry i with probability $w_i$ equal to its mass fraction, and let $H=\sum_{i:w_i>0}w_i\log_2(1/w_i)$. Expected traversal depth satisfies the sharp inequality
 
-$$E[\text{sampling}] \mskip 5mu=\mskip 5mu \sum_i w_i\thinspace d_i \mskip 5mu\leq\mskip 5mu \frac{H}{\log_2 \phi} \mskip 5mu+\mskip 5mu 1$$
+$$E[d]\leq1+\frac{5H}{3\log_2 3}.$$
 
-where $H = \sum_i w_i \log_2(1/w_i)$ is the Shannon entropy of the
-intensity distribution and $1/\log_2\phi \approx 1.4404$.
+Averaging the pointwise Fibonacci inequality also gives $E[d]\leq1+H/\log_2\phi$, but that mean bound is not sharp. These statements concern governed trees and exact mass sampling; dynamic reachability and native rounded sampling need separate arguments.
 
-**Proof.** Apply the depth bound entry-by-entry:
+**Proof sketch.** Normalize total mass to one. At each positive internal node let m be mass, h child entropy, and p the largest child share. Put $c=3\log_2(3)/5$. Then $\sum m=E[d]$ and $\sum mh=H$. A positive deficit $m(c-h)$ requires $p>5/8$, since $h\geq1$ for $p\leq1/2$ and $h\geq h_2(p)\geq h_2(5/8)>c$ for $1/2\lt p\leq5/8$. Here $h_2$ is binary entropy, and the final inequality is equivalent to $2^{120}>5^{25}\cdot3^{39}$.
 
-$$\sum_i w_i\thinspace d_i \mskip 5mu\leq\mskip 5mu \sum_i w_i\negthinspace\left(\frac{\log_2(1/w_i)}{\log_2\phi} + 1\right) \mskip 5mu=\mskip 5mu \frac{H}{\log_2\phi} + 1$$
+If the heaviest child is a leaf, $h\geq1-p$ gives deficit at most $mpc$. Otherwise expand that child, of entropy $h'$. V-I3 bounds every expanded component by $r=1-p$ and gives $p\leq3/4$. Filling components to this cap minimizes entropy, giving $(r,r,2p-1)$ for $5/8\leq p\leq2/3$, and $(r,r,r,3p-2)$ for $2/3\leq p\leq3/4$. Their entropy minus $c(1+p)$ is concave on each interval. At $5/8$ the entropy is $h_2(5/8)+(5/8)h_2(3/5)>c(1+p)$, since $h_2(3/5)>h_2(5/8)>c$; at $2/3$ it is $\log_2 3=c(1+p)$; at $3/4$ it is $2>c(1+p)$. Hence the deficit is at most the child's surplus $mp(h'-c)$. Each surplus has only one parent and cannot itself be a deficit; leaf charges total at most c. Summing yields $cE[d]-H\leq c$. $\square$
 
-$\square$
+The V-Tree is a **probability routing structure**. At each node, a child is chosen with probability proportional to its intensity. Its fixed child-index paths form a prefix-free code, but sampling selects a path probabilistically rather than decoding coordinate bits. Exact child-mass ratios telescope to the sampling probabilities above. The theorem measures expected edges, not random-number generation, arithmetic or repair work. An individual edge need not yield any fixed minimum information.
 
-The V-Tree is a **probability routing structure**, not a prefix code. At
-each node, a child is chosen with probability proportional to its intensity.
-There is no deterministic codeword for any entry. The expected traversal
-cost scales with entropy because the uncle constraint ensures each
-probabilistic step gains at least $\log_2\phi \approx 0.694$ bits of
-information about which entry will be reached. The bound measures routing
-efficiency, not code length.
+### 18.3 Distinct Pointwise and Mean Tightness
 
-### 18.3 Tightness: The Leading Coefficient Is Exact
+For individual depth, start with marked unit leaf $T_0$ and $T_1=(1,0)$. At depth $d\geq2$, place $T_{d-1}$ beside a leaf whose mass is the total of $T_{d-2}$ under a new root. Each new uncle covers the old root's heaviest child. The marked leaf has depth d and total mass is $F_{d+1}$, proving the sharp pointwise leading coefficient $1/\log_2\phi$. Starting with $(1,1)$ instead gives positive masses and total $F_{d+2}$. The finite geometric-chain argument does not give equality at every level.
 
-The coefficient $1/\log_2\phi \approx 1.4404$ is achieved by a Fibonacci
-chain construction: set $w_i \propto \phi^{-i}$ along a degenerate 2-node
-chain. This chain satisfies all V-Tree invariants and every entry sits at
-maximum permitted depth for its weight fraction. The uncle constraint is
-satisfied with equality at every level: each node's intensity equals its
-sole uncle's, and $I_{k-2} = I_{k-1} + I_k$ exactly.
+For mean depth, replace every positive leaf of mass a by $((a/3,a/3),a/3)$ in each of k rounds. Old subtree masses are unchanged and each output has a sibling at least as heavy, preserving governance under later expansions. There are $3^k$ equal positive leaves with entropy $k\log_2 3$ and mean depth $5k/3$. Pairing each with a zero preserves governance and adds one to every sampled depth:
+
+$$H=k\log_2 3,\qquad E[d]=1+\frac{5k}{3}=1+\frac{5H}{3\log_2 3}.$$
+
+Thus the mean bound is attained for every nonnegative integer k. Without zero padding, the positive family still proves its leading coefficient sharp. The Fibonacci coefficient is sharp for an individual entry, not for the mean. These are static witnesses; no reachability claim under the update algorithm is made.
 
 ### 18.4 The AVL Parallel
 
@@ -5846,11 +5820,9 @@ sole uncle's, and $I_{k-2} = I_{k-1} + I_k$ exactly.
 | **Produces recurrence** | $N_h \geq N_{h-1} + N_{h-2} + 1$                      | $I_{k-2} \geq I_{k-1} + I_k$                      |
 | **Growth rate**         | $\phi^h$                                              | $\phi^d$                                          |
 | **Bound**               | Height $\leq \log_\phi n + O(1)$                      | Depth $\leq \log_\phi(1/w_i) + O(1)$              |
-| **Overhead**            | $1/\log_2\phi \approx 1.44$                           | $1/\log_2\phi \approx 1.44$                       |
+| **Pointwise coefficient** | $1/\log_2\phi \approx 1.44$                           | $1/\log_2\phi \approx 1.44$                       |
 
-Both sacrifice $\approx 44\char37$ overhead for the same reason: the local
-constraint's tightest extremal configuration follows Fibonacci, and
-$\log_2\phi \approx 0.694$ is the Fibonacci sequence's per-step entropy.
+The pointwise bounds share the Fibonacci coefficient: AVL height versus node count, and individual V-entry depth versus inverse mass fraction. This does not equate their approximation ratios or their mean costs. The sharp mean V-depth coefficient is $5/(3\log_2 3)$ (§18.2).
 
 The parallel is structural, not superficial: both are local constraints
 whose extremal analysis produces the same recurrence, yielding the same
@@ -5865,22 +5837,18 @@ The V-Tree is a probability routing structure. Each step selects a child
 with probability proportional to intensity. The efficiency question is:
 how many steps are needed to identify the target entry?
 
-**Lower bound.** Maximum information per step: $\log_2 3 \approx 1.585$
-bits (at a 3-node, choosing among 3 children). To identify an entry from a
+**Lower bound.** Conditional mean information per step is at most $\log_2 3\approx1.585$ bits, since there are at most three children. To identify an entry from a
 distribution with entropy $H$:
 
 $$E[\text{sampling}] \mskip 5mu\geq\mskip 5mu \frac{H}{\log_2 3} \mskip 5mu\approx\mskip 5mu 0.631\thinspace H$$
 
-**Upper bound** (§18.2): $E[\text{sampling}] \leq 1.44\thinspace H + 1$.
+**Upper bound** (§18.2): $E[d]\leq1+5H/(3\log_2 3)$.
 
-**Gap.**
+**Affine comparison.** Let OPT be the least expected depth among decision trees with at most three children per node for these sampling weights. Its entropy lower bound and §18.2 give
 
-$$\frac{\text{V-Tree worst case}}{\text{information-theoretic lower bound}} \mskip 5mu=\mskip 5mu \frac{1/\log_2\phi}{1/\log_2 3} \mskip 5mu=\mskip 5mu \frac{\log_2 3}{\log_2 \phi} \mskip 5mu=\mskip 5mu \log_\phi 3 \mskip 5mu\approx\mskip 5mu 2.28$$
+$$E[d]\leq1+\frac53\mathrm{OPT}.$$
 
-The gap is the cost of maintaining the ranking with purely local operations
-(the uncle constraint), versus a globally optimised structure (which
-would require non-local restructuring on every update). The 2.28 factor
-is the price of locality.
+The unpadded family of §18.3 has OPT=k via a balanced ternary tree and mean V-depth $5k/3$, so no smaller leading multiplier works with a fixed additive constant over all governed trees. This is not a necessary price of locality or a dynamic update bound. The additive one remains.
 
 **Comparison with known proportional sampling schemes:**
 
@@ -5889,17 +5857,16 @@ is the price of locality.
 | Balanced segment tree         | $\Theta(\log L)$ always | $O(\log L)$           | Yes      |
 | Static optimal tree (Huffman) | $\leq H + 1$            | $O(L)$ rebuild        | No       |
 | Adaptive rank tree (Vitter)   | $\leq H + 1$ amortised  | $O(L)$ worst case     | Yes      |
-| **V-Tree (uncle constraint)** | $\leq 1.44\thinspace H + 1$     | $O(\log_\phi(1/w_i))$ | **Yes**  |
+| **V-Tree (uncle constraint)** | $\leq1+5H/(3\log_2 3)$     | Actual repair work; see §18.8 | **Yes**  |
 
-The V-Tree trades a 44% overhead on expected sampling cost for $O(\log_\phi(1/w_i))$ updates — polylogarithmic in the inverse weight fraction.
-Under concentrated distributions, both sampling and update are $O(1)$.
+Under §18.2's coherent exact nonnegative additive-mass premises, sampling those same masses is entropy-sensitive. The sampling theorem does not bound complete update work; the depth-weighted update estimate needs the additional cost premise of §18.8.
 
 ### 18.6 Regime-Dependent Behaviour
 
 | Regime                      | $H$         | $E[\text{sampling}]$ | Balanced tree    |
 | --------------------------- | ----------- | -------------------- | ---------------- |
 | Concentrated ($k$ hotspots) | $O(\log k)$ | $O(\log k)$          | $\Theta(\log L)$ |
-| Uniform                     | $\log_2 L$  | $\leq 1.44\log_2 L$  | $\log_2 L$       |
+| Uniform                     | $\log_2 L$  | $\leq \log_2 L/\log_2\phi+1$  | $\log_2 L$       |
 | Zipf ($\alpha > 1$)         | $O(1)$      | $O(1)$               | $\Theta(\log L)$ |
 | Geometric ($\beta^i$)       | $O(1)$      | $O(1)$               | $\Theta(\log L)$ |
 
@@ -5909,28 +5876,26 @@ The G-V Graph's coding-theoretic content separates cleanly across the two
 trees.
 
 **The G-Tree is a spatial code.** Its bottom contour satisfies a base-2
-Kraft equality $\sum 2^{-d_i} = 1$ unconditionally — a structural
-consequence of partitioning $[0, 2^N)$ into dyadic cells. The code
+Kraft equality $\sum 2^{-d_i} = 1$ for the completed contour — a structural consequence of partitioning $[0,2^N)$ into dyadic receiving cells. Here $d_i$ is terminal receiver depth or semi-internal receiver depth plus one for the virtual missing-half leaf; it is not uniformly plateau depth. The code
 allocates precision toward distributional mass: deep cells (long codes)
 where intensity is high, shallow cells (short codes) where it is low. This
-is the rate-distortion dual of source coding.
+motivates a rate-distortion question once the error objective is specified.
 
 **The V-Tree is the allocation policy.** It determines where the G-Tree
-spends its precision budget, achieving entropy-sensitive governance at
-$1.44\times$ overhead. The golden ratio lives here — in the efficiency
-of the policy, not the structure of the code.
+spends its precision budget; under §18.2's premises its expected sampling
+depth is at most $1+5H/(3\log_2 3)$ when sampling the coherent additive masses. The golden ratio describes the pointwise depth bound, not the sharp mean coefficient or the structure of the code.
 
-| Phase      | Structure      | Overhead     | Purpose                    | Coding role       |
+| Phase      | Structure      | Cost scope     | Purpose                    | Coding role       |
 | ---------- | -------------- | ------------ | -------------------------- | ----------------- |
-| Attention  | V-Tree walk    | $1.44\times$ | Scale and region selection | Allocation policy |
-| Resolution | G-Tree descent | $1.0\times$  | Cell-level refinement      | Description code  |
+| Attention  | V-Tree walk    | Expected depth $\leq1+5H/(3\log_2 3)$ when sampling the masses of §18.2 | Scale and region selection | Allocation policy |
+| Resolution | G-Tree descent | At most the geometric depth limit | Cell-level refinement      | Description code  |
 
 Spatial cost depends on $N$. Policy cost depends on $H$. These are
 independent quantities.
 
 ### 18.8 Amortised Rebalancing Under Proportional Traffic
 
-A depth-weighted estimate would require an independent bound of O(d_i) on the complete repair work attributable to an observation at entry i. Under that additional assumption and the applicable depth/entropy premises, summing with observation probabilities w_i gives O(H/log_2(phi)), which is constant only when H is bounded. The repair stopping theorem does not establish that per-observation cost premise, and the open contraction hypothesis (C) does not supply it either. This remains a conditional estimate, not an amortised guarantee.
+A depth-weighted estimate would require an independent bound of $O(1+d_i)$ on the complete repair work attributable to an observation at entry i. Under that additional assumption and §18.2's premises, if observation probabilities equal those same coherent mass fractions $w_i$, summing gives $O(1+H)$, which is constant only when H is bounded. The repair stopping theorem does not establish that per-observation cost premise, and the open contraction hypothesis (C) does not supply it either. This remains a conditional estimate, not an amortised guarantee.
 
 ### 18.9 Cost Summary
 
@@ -7238,11 +7203,11 @@ Final layers:
 
 Early layers may be empty — containing only structural scaffolding whose entry-children appear at the next depth. This is normal. The first non-empty layer in a typical tree is layer 1.
 
-Under the exact nonnegative standard model, the V-Tree depth bound (§IDEA M-18) gives an information-theoretic sampling estimate:
+Under §IDEA M-18.2's coherent exact nonnegative additive-mass premises, sampling those same masses gives:
 
-$$E[\text{cost to reach entry } i] \leq \frac{H}{\log_2 \varphi} + O(1) \approx 1.44\thinspace H + O(1)$$
+$$E[d]\leq1+\frac{5H}{3\log_2 3}.$$
 
-where $H$ is the Shannon entropy of the importance distribution. The factor 1.44 applies to expected sampling cost under those premises, not exact significance ordering or rounded scalar probabilities. Two entries at the same V-Tree depth may have different importances, and an entry at depth $k+1$ may outweigh one at depth $k$ without being in violation (its uncle is still heavier). The layer ordering is approximately significance-ordered in that exact model.
+where $H$ is the Shannon entropy of the importance distribution. This is a mean-depth bound, not a significance-ordering or rounded-probability guarantee. Two entries at the same V-Tree depth may have different importances, and an entry at depth $k+1$ may outweigh one at depth $k$ without being in violation (its uncle is still heavier). The layer ordering is V-depth order; no quantitative rank-approximation guarantee follows.
 
 ---
 
@@ -7252,14 +7217,9 @@ A PEWEI supports reconstruction at any truncation depth, but reconstruction is n
 
 - **The domain is covered when the root entry is visible.** The algorithm carries baselines and transition totals through the spatial partition. Integer pro-rating truncates one share, while RC-I1 assigns the exact complementary remainder to the other, conserving represented nonnegative integer mass for valid images with representable totals. IEEE operations round, so emitted floating scalar totals need not equal the represented root center bit for bit. A detached image's geometry check cannot certify a negative rounded residual. In typical trees the G-root's entry sits at V-depth 1, so $\text{max\char95 layer} \geq 1$ gives root coverage.
 
-- **Each layer adds approximately the next-most-significant detail.** The V-Tree's competitive ordering ensures that shallow layers carry high-importance entries. Adding layer $k+1$ refines the estimate by resolving structure within regions that were previously represented by a parent's lump total. The approximation qualifier reflects the V-Tree's near-optimal (not exact) significance ordering.
+- **Each layer exposes another V-depth.** Its entries need not be the next largest by weight. A layer can make additional spatial detail available when the required ancestor context is present; the sampling theorem supplies no rank or reconstruction-error guarantee.
 
-- **The exact Standard model has a depth bound.** Under its nonnegative
-  associative premises, the first $k$ layers favour high-importance
-  structures with the $1/\log_2\varphi$ competitive-depth overhead.
-  Signed values lack that premise, and IEEE rounded scalar sampling
-  probabilities are not covered by the exact theorem. No unique best
-  $k$-term approximation is claimed.
+- **The exact additive model has a depth bound.** Under §IDEA M-18.1's premises, each positive entry obeys its pointwise weight/depth inequality. This does not order all entries by weight or prove a best k-term approximation. The mean bound of §IDEA M-18.2 additionally samples those same masses; native rounded probabilities need their own error account.
 
 ```
 Truncate at layer 0:
@@ -7388,25 +7348,25 @@ The G-V Graph distributes coding-theoretic content across both trees. The G-Tree
 
 $$\sum_{\text{cells}} 2^{-d_i} = 1$$
 
-This base-2 Kraft equality holds unconditionally — a structural consequence of the contour being a complete partition. Every contour mutation (refinement, restoration, eviction) preserves it. The G-Tree is a valid, complete prefix code over the domain at all times.
+Here $d_i$ is contour word length: receiver depth for a terminal, and receiver depth plus one for a semi-internal's virtual missing-half leaf. Plateau depth remains receiver depth. This base-2 Kraft equality is a structural consequence of the completed contour being a complete partition. Every contour mutation (refinement, restoration, eviction) preserves it. The G-Tree is a valid, complete prefix code over the domain at all times.
 
-**The allocation is rate-distortion, not source coding.** Source coding assigns short codewords to frequent symbols — compression. The G-Tree does the inverse: high-intensity regions receive deep cells (long codes, fine spatial resolution), while low-intensity regions receive shallow cells (short codes, coarse resolution). Precision is allocated _toward_ distributional mass, not away from it. The G-Tree is a description code — it represents a distribution, not compresses a message. This framing is conceptual; this document does not formalise a rate-distortion objective or prove optimality in that sense.
+**Spatial allocation differs from source coding.** Source coding assigns short codewords to frequent symbols — compression. The G-Tree does the inverse: high-intensity regions receive deep cells (long codes, fine spatial resolution), while low-intensity regions receive shallow cells (short codes, coarse resolution). Precision is allocated _toward_ distributional mass, not away from it. The G-Tree is a description code — it represents a distribution, not compresses a message. This framing is conceptual; this document does not formalise a rate-distortion objective or prove optimality in that sense.
 
-**The V-Tree is the significance ordering.** It ranks the G-Tree's decomposition coefficients by competitive importance. The uncle constraint forces a minimum information gain of $\log_2\varphi \approx 0.694$ bits per sampling step, guaranteeing that each step of the V-Tree walk contributes meaningfully to identifying the target entry. The expected cost to reach an entry with weight fraction $w_i$ is at most $\log_\varphi(1/w_i) + O(1)$ steps; the expected sampling cost across the distribution is at most $1.44\thinspace H + O(1)$.
+**The V-Tree is the significance ordering.** It ranks the G-Tree's decomposition coefficients by competitive importance. Under §IDEA M-18.1's coherent exact nonnegative additive-mass premises, a positive entry has depth at most $\log_\varphi(1/w_i)+1$; sampling those same masses gives mean depth at most $1+5H/(3\log_2 3)$ (§IDEA M-18.2). The argument controls the full path, not a minimum information gain at every step.
 
 | Coding-theoretic concept     | G-V Graph mechanism                                   | Owner   |
 | ---------------------------- | ----------------------------------------------------- | ------- |
 | Code structure               | Base-2 Kraft equality (contour partition)             | G-Tree  |
-| Code length                  | G-Tree depth $d_i$ (spatial precision per cell)       | G-Tree  |
-| Allocation direction         | Rate-distortion: precision toward mass                | G-Tree  |
+| Code length                  | Completed contour leaf depth $d_i$; not uniformly receiver depth | G-Tree |
+| Allocation direction         | Precision toward mass                | G-Tree  |
 | Decomposition coefficients   | $g.\text{own}$ at each scale and location             | G-nodes |
 | Significance ordering        | V-Tree depth (competitive rank)                       | V-Tree  |
-| Ordering efficiency          | $\leq 1.44\thinspace H + O(1)$ expected cost                   | V-Tree  |
-| Ordering overhead            | $1/\log_2 \varphi \approx 1.44\times$ Shannon entropy | V-Tree  |
+| Mean sampling depth | $\leq1+5H/(3\log_2 3)$ under §IDEA M-18.2 | V-Tree |
+| Sharp mean coefficient | $5/(3\log_2 3)$; additive one retained | V-Tree |
 | Progressive readout          | Breadth-first V-Tree walk                             | V-Tree  |
 | Dynamic codebook maintenance | Competitive rebalancing (local operations)            | V-Tree  |
 
-The progressive readout of the PEWEI is a traversal of the V-Tree's approximate significance ordering — high-importance coefficients first. The V-Tree determines which coefficients exist, where they approximately rank, and in what order they are emitted, while the G-Tree ensures the underlying spatial code is always complete and always valid. The golden ratio governs how efficiently the significance map adapts to changing data — the cost of maintaining the ranking, not the structure of the code it ranks.
+The progressive readout traverses V-depth layers. The exact additive depth and mean bounds constrain sampling paths, not the weight rank of every emitted entry, truncation quality, or complete update work. The G-tree's completed contour supplies the spatial code.
 
 ---
 
@@ -7417,7 +7377,7 @@ The PEWEI admits a conceptual mapping to the embedded wavelet coding paradigm. T
 | Embedded coding concept                       | PEWEI parallel                                   | Structural difference                                                                                                                                                           |
 | --------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Coefficient tree (parent-child across scales) | G-Tree (dyadic containment)                      | Same structure.                                                                                                                                                                 |
-| Significance ordering across coefficients     | V-Tree depth (competitive ranking)               | Approximate ordering (within $1.44\times$), not exact.                                                                                                                          |
+| Significance ordering across coefficients     | V-Tree depth (competitive ranking)               | V-depth order, with no quantitative rank-approximation guarantee; the entropy bound concerns sampling.                                                                                                                          |
 | Significant coefficient (exceeds threshold)   | Terminal node or promoted phase transition       | G-V threshold is competitive (uncle constraint), not a fixed magnitude test.                                                                                                    |
 | Zerotree (no significant descendants)         | Evicted subtree — contracted, absorbed by parent | G-V decision uses V-Tree depth + structural immunity, not magnitude thresholding.                                                                                               |
 | Significance threshold per pass               | Frozen benchmark $B$ at each phase transition    | **Major difference.** SPIHT uses a single global threshold halved each pass. G-V benchmarks are per-node, per-scale, and spatially adaptive. The G-V system is strictly richer. |
@@ -7693,9 +7653,9 @@ negative rounded residual.
 
 The phase transition nodes provide spatially-varying, scale-varying pre-refinement energy datums without a separate estimation step. Each datum is a direct measurement. Under appropriate noise models (§6.2), these datums serve as self-calibrating noise floors. The interpretation requires a noise model; the datums themselves are unconditional.
 
-### 12.3 Near-Optimal Significance Ordering
+### 12.3 Competitive Ordering and Sampling Depth
 
-Under the exact nonnegative standard model, the V-Tree depth bound places ordering within factor $1.44$ of Shannon entropy. The first $k$ layers of the PEWEI approximately capture high-energy structures for $k$ levels of description. Entries at the same V-depth may have different importances, so no single-entry exact significance ordering follows. Signed values and rounded IEEE decisions do not inherit the exact bound without their additional premises (§IDEA M-18.3).
+Under §IDEA M-18.2's coherent exact nonnegative additive-mass premises, sampling those same masses gives mean depth at most $1+5H/(3\log_2 3)$. The first k layers expose a V-depth prefix, with no quantitative rank or truncation-quality guarantee. Entries at the same V-depth may have different importances, so no single-entry exact significance ordering follows. Signed values and native rounded sampling do not inherit this exact bound without additional premises (§IDEA M-18.2).
 
 ### 12.4 Adaptive Basis
 
@@ -7714,7 +7674,7 @@ The PEWEI contains:
 | Multi-resolution signal estimate   | G-Tree sums on all nodes                     | Wavelet coefficients                                |
 | Approximate significance ordering  | V-Tree layer assignment                      | SPIHT partitioning output (approximately)           |
 | Pre-refinement baselines per scale | Frozen baselines ($g.\text{own}$)            | Separate noise estimation pass (with caveats, §6.3) |
-| Truncation quality                 | Near-optimal layer ordering ($1.44\times$)   | Rate-distortion optimisation (approximately)        |
+| Truncation quality                 | V-layer prefix; no error ratio established   | Rate-distortion optimisation (approximately)        |
 | Sparsity structure                 | Terminal vs. phase transition classification | Zerotree / significance maps (conceptually)         |
 
 All five components are read from existing fields. The extraction cost is one tree traversal. The qualifiers in the right column reflect the structural differences developed in §§5, 6, and 8 — the PEWEI's mechanisms are richer and more adaptive than their standard counterparts, but the correspondence is structural and approximate rather than algebraic and exact.
@@ -7723,7 +7683,7 @@ All five components are read from existing fields. The extraction cost is one tr
 
 ## Chapter 13. The Name
 
-**Progressive.** Truncation at a valid depth yields a domain-covering reconstruction. Emitted totals retain the pro-rating and numerical limits in §10.4. Each layer adds approximately the next-most-significant detail. The exact Standard configuration has the stated information-theoretic ordering bound; signed and rounded governance use their respective qualified contracts.
+**Progressive.** Truncation at a valid depth yields a domain-covering reconstruction. Emitted totals retain the pro-rating and numerical limits in §10.4. Each layer exposes another V-depth, not necessarily the next-largest entries. The coherent exact nonnegative additive model has the pointwise depth bound and, when sampled by those same masses, the mean bound; signed and rounded interfaces retain their respective qualifications.
 
 **Entropic.** Under the exact Standard premises, competitive ordering
 satisfies the $\varphi$-bounded depth inequality. V-Tree depth is the
@@ -7737,141 +7697,12 @@ sampling probabilities do not inherit an exact depth guarantee.
 
 **Image.** A static reading of a living structure. A snapshot. A record of the tree's state of knowledge at one moment, encoding both what was measured and the history of how the measurement process resolved structure.
 
-# Factored Adaptive Joint Indexing via Tensor-Product Z-Curve Composition
+# Multi-dimensional directions
 
-## Setup
+Weighted points arrive in a product of ordered domains. With nonnegative weights and exact accumulation, the basic question is how much mass lies inside a box. An honest answer gives lower and upper bounds that contain the true mass, allowing for location detail the structure has discarded.
 
-Let $\mathcal{G}_x = (G_x, V_x)$ and $\mathcal{G}_y = (G_y, V_y)$ be independent G-V Graphs over $[0, 2^{N_x})$ and $[0, 2^{N_y})$. Let $P_x = \lbrace P_x^0, \ldots, P_x^{p_x - 1}\rbrace$, $P_y = \lbrace P_y^0, \ldots, P_y^{p_y - 1}\rbrace$ be their ordered plateau sets. Construct $\mathcal{G}_z = (G_z, V_z)$ over $[0, 2^{N_z})$ with $N_z = 4\lceil\log_2 M\rceil$ where $M$ is a conservative upper bound on $\max(p_x, p_y)$.
+For a finite product, one approach gives every point its own fixed address on one ordered line. The one-dimensional guarantees then apply to the encoded stream under their original assumptions. To answer box questions, stored mass is interpreted through the original regions represented by the stored cells. The chosen order makes some region shapes cheap to represent and others expensive.
 
-## Double-Referenced Ordinals
+Knowing each axis separately constrains the possible combinations, but generally does not determine them. A view intended to distinguish dependence must retain joint information, rather than only rank the popularity of regions.
 
-For element at position $k$ in a vocabulary of size $p$, define the **rank–co-rank pair**:
-
-$$\hat{k} = (k,\mskip 5mu p - 1 - k)$$
-
-The pair lies on the anti-diagonal $k + (p - 1 - k) = p - 1$. When the vocabulary mutates — insertion or deletion at any position $m$ — every surviving element shifts in at least one component:
-
-| Mutation                    | Positions $< m$              | Positions $> m$              |
-| --------------------------- | ---------------------------- | ---------------------------- |
-| Insert at $m$ ($p \to p+1$) | Rank unchanged, co-rank $+1$ | Rank $+1$, co-rank unchanged |
-| Delete at $m$ ($p \to p-1$) | Rank unchanged, co-rank $-1$ | Rank $-1$, co-rank unchanged |
-
-**Total cascade property.** Every vocabulary change of size 1 shifts every surviving element's double ordinal by $\pm 1$ in exactly one component.
-
-## Joint Index Map
-
-Define the double-ordinal Z-address by 4-fold bit interleaving:
-
-$$\zeta(\hat{k}, \hat{j}) = \bigoplus_{b\thinspace\geq\thinspace 0} \Bigl(k_b \cdot 2^{4b+3} \mskip 5mu+\mskip 5mu (p_x{-}1{-}k)_b \cdot 2^{4b+2} \mskip 5mu+\mskip 5mu j_b \cdot 2^{4b+1} \mskip 5mu+\mskip 5mu (p_y{-}1{-}j)_b \cdot 2^{4b}\Bigr)$$
-
-where subscript $b$ denotes the $b$-th bit. The 4-fold interleave preserves **Z-locality under unit perturbation**: a $\pm 1$ change in any component flips a low-order bit in that component's lane, producing a bounded displacement in Z-space. Frozen entries at pre-mutation addresses and fresh entries at post-mutation addresses occupy proximate dyadic subtrees of $G_z$ and hence proximate $V_z$-tournament neighbourhoods.
-
-## Observation Protocol
-
-On arrival of $(x, y, \Delta)$:
-
-$$\mathcal{G}_x.\text{observe}(x, \Delta) \mskip 5mu\longrightarrow\mskip 5mu k = \text{ord}_x(x),\quad p_x = |P_x|$$
-$$\mathcal{G}_y.\text{observe}(y, \Delta) \mskip 5mu\longrightarrow\mskip 5mu j = \text{ord}_y(y),\quad p_y = |P_y|$$
-$$\mathcal{G}_z.\text{observe}\negthinspace\bigl(\zeta\bigl((k,\thinspace p_x{-}1{-}k),\mskip 5mu (j,\thinspace p_y{-}1{-}j)\bigr),\mskip 5mu \Delta\bigr)$$
-
-where $\text{ord}_x(x)$ returns the ordinal rank of the plateau containing $x$. Each tree is a standard unmodified G-V Graph. Only the routing is novel.
-
-## Marginal Vocabulary Change as Total Benchmark Transfer
-
-When $\mathcal{G}_x$ refines or contracts a plateau, $p_x$ changes by $\pm 1$. By the total cascade property, every double ordinal $\hat{k}$ shifts in one component. Every Z-address $\zeta(\hat{k}, \hat{j})$ moves. Entries in $\mathcal{G}_z$ at pre-mutation addresses cease receiving observations; their importance freezes as competitive benchmarks. Fresh entries accumulate at corrected addresses starting from $\nu$.
-
-This is the catalytic split mechanism (§IDEA M-10.2) operating across trees. The marginals' structural decisions—which regions to refine, which to contract—become the joint tree's admission criteria through ordinal instability alone. No explicit inter-tree communication exists; the competitive mechanism is the transfer channel.
-
-**Semantic coherence.** Under single ordinals, positions below the mutation point are unaffected—creating a joint tree containing entries indexed against mixed vocabulary versions. The rank–co-rank encoding eliminates this: every entry shifts, every entry freezes, and all live post-mutation entries reference the same vocabulary state. The $V_z$-tournament compares commensurable quantities.
-
-**Self-prioritised healing.** Observations concentrate where marginals refined. Post-mutation observations route to corrected Z-addresses. The most actively observed pairings accumulate past their frozen benchmarks first. Cold pairings—already $V_z$-deep—self-evict through the standard mechanism. Healing cost is proportional to actual joint significance, not to cascade scope.
-
-## Properties
-
-| Property                         | Guarantee                                                                                        |
-| -------------------------------- | ------------------------------------------------------------------------------------------------ | ------------- | -------------------------------------------------------------------------------- |
-| Marginal queries                 | $O(N_x)$, $O(N_y)$ — direct single-tree operations                                               |
-| Joint sampling                   | $O(1.44\thinspace H_z + 1)$ expected, $H_z$ = entropy over materialised Z-cells                          |
-| Routing depth in $\mathcal{G}_z$ | $O(\log \max(p_x, p_y))$ — logarithmic in vocabulary size                                        |
-| Benchmark locality               | $\pm 1$ displacement per component $\Rightarrow$ Z-adjacent stale/fresh pairs                    |
-| Vocabulary coherence             | Total cascade $\Rightarrow$ all live entries reference current vocabulary                        |
-| Energy conservation              | Each tree independently maintains $\sum g.\text{sum}$ through all transitions                    |
-| Sparsity                         | $                                                                                                | \mkern1mu G_z | \leq \min(n\char95{\text{obs}},\mskip 5mu p_x \cdot p_y)$; only observed pairings materialise |
-| Benchmark compounding            | Repeated vocabulary changes compound admission thresholds at rate $\Theta(\alpha^k)$             |
-| $d$-dimensional extension        | $d$ marginals, one Z-tree over $2d$-fold rank–co-rank interleave, $N_z = 2d\lceil\log_2 M\rceil$ |
-
-## System
-
-$$\boxed{(x,y,\Delta)} \mskip 5mu\xrightarrow{\mskip 5mu\text{marginals}\mskip 5mu}\mskip 5mu \mathcal{G}_x \otimes \mathcal{G}_y \mskip 5mu\xrightarrow{\mskip 5mu\zeta(\text{rank–co-rank})\mskip 5mu}\mskip 5mu \mathcal{G}_z$$
-
-Three unmodified 1-D G-V Graphs. The marginals learn per-axis feature vocabularies via adaptive plateaus. The joint tree discovers which feature pairings carry significant interaction through competitive ranking over the Z-linearised tensor product of double ordinals. Every marginal vocabulary mutation—refinement or contraction, on either axis—triggers a total cascade: all joint entries freeze as benchmarks, all pairings re-validate against the current vocabulary through native competitive dynamics. The rank–co-rank encoding guarantees totality of the cascade (semantic coherence), minimality of per-entry displacement ($\pm 1$ in one component), and locality of the resulting benchmark relationships (Z-adjacency). The instability of the double-ordinal index is the mechanism by which marginal learning governs joint learning.
-
-# Multi-View Factored 2D Analysis via Hilbert–Z Composition
-
-## Setup
-
-Let $\Omega = [0, 2^{N_x}) \times [0, 2^{N_y})$ be a 2D observation domain. All G-V graphs are unmodified 1D instances per the base specification. Write $P_\mathcal{T}$ for the ordered plateau set of tree $\mathcal{T}$, $|\cdot|$ for its cardinality, and $\text{ord}_\mathcal{T}(x)$ for the ordinal of the plateau containing $x$. For vocabulary size $p$, define the double ordinal $\hat{k} = (k,\mskip 5mu p - 1 - k)$ and the 4-fold Z-interleave $\zeta(\hat{k}, \hat{j})$ as in the base factored construction.
-
-## Architecture
-
-Five 1D G-V graphs in two layers:
-
-**Layer 1 — Three independent views of $\Omega$:**
-
-| Tree            | Domain         | Input                      | Captures                       |
-| --------------- | -------------- | -------------------------- | ------------------------------ |
-| $\mathcal{G}_x$ | $[0, 2^{N_x})$ | $x$-coordinate             | Marginal $x$-structure         |
-| $\mathcal{G}_y$ | $[0, 2^{N_y})$ | $y$-coordinate             | Marginal $y$-structure         |
-| $\mathcal{G}_H$ | $[0, 2^{N_H})$ | $\eta(x,y)$, Hilbert curve | 2D spatial proximity structure |
-
-**Layer 2 — Two interaction-discovery trees over Layer 1 vocabularies:**
-
-| Tree              | Domain                                                 | Input                                                                    | Captures                                      |
-| ----------------- | ------------------------------------------------------ | ------------------------------------------------------------------------ | --------------------------------------------- |
-| $\mathcal{G}_z$   | $[0, 2^{N_z})$, $N_z = 4\lceil\log_2 M_{xy}\rceil$     | $\zeta\bigl(\widehat{\text{ord}_x(x)},\mskip 5mu\widehat{\text{ord}_y(y)}\bigr)$ | Significant axis-aligned feature interactions |
-| $\mathcal{G}_\mu$ | $[0, 2^{N_\mu})$, $N_\mu = 4\lceil\log_2 M_{zH}\rceil$ | $\zeta\bigl(\widehat{\text{ord}_z(z)},\mskip 5mu\widehat{\text{ord}_H(h)}\bigr)$ | Cross-view correspondences                    |
-
-where $M_{xy} \geq \max(|P_x|, |P_y|)$ and $M_{zH} \geq \max(|P_z|, |P_H|)$ are conservative bounds.
-
-## Observation Protocol
-
-On arrival of $(x, y, \Delta) \in \Omega \times \mathbb{R}_{>0}$:
-
-$$\mathcal{G}_x.\text{observe}(x,\mskip 5mu\Delta) \mskip 5mu\longrightarrow\mskip 5mu k = \text{ord}_x(x)$$
-$$\mathcal{G}_y.\text{observe}(y,\mskip 5mu\Delta) \mskip 5mu\longrightarrow\mskip 5mu j = \text{ord}_y(y)$$
-$$\mathcal{G}_H.\text{observe}\bigl(\eta(x,y),\mskip 5mu\Delta\bigr) \mskip 5mu\longrightarrow\mskip 5mu h = \text{ord}_H\bigl(\eta(x,y)\bigr)$$
-$$\mathcal{G}_z.\text{observe}\negthinspace\Bigl(\zeta\bigl(\hat{k},\thinspace\hat{j}\bigr),\mskip 5mu\Delta\Bigr) \mskip 5mu\longrightarrow\mskip 5mu z = \text{ord}_z\negthinspace\Bigl(\zeta\bigl(\hat{k},\thinspace\hat{j}\bigr)\Bigr)$$
-$$\mathcal{G}_\mu.\text{observe}\negthinspace\Bigl(\zeta\bigl(\hat{z},\thinspace\hat{h}\bigr),\mskip 5mu\Delta\Bigr)$$
-
-## Complementarity Theorem (Informal)
-
-The two Layer 1 spatial views have complementary representation costs for geometric primitives in $\Omega$:
-
-| Structure in $\Omega$                | $\mathcal{G}_z$ plateau cells | $\mathcal{G}_H$ plateau clusters        |
-| ------------------------------------ | ----------------------------- | --------------------------------------- | --- | ------------------------------- |
-| Axis-aligned rectangle               | $O(1)$                        | $O(\text{perimeter}/\text{resolution})$ |
-| Rank-1 separable $f(x)g(y)$          | $O(\text{rank})$              | $O(\text{support area})$                |
-| Line at angle $\alpha \neq 0, \pi/2$ | $O(p \cdot                    | \sin 2\alpha                            | )$  | $O(1)$ up to quadrant crossings |
-| Compact convex region                | $O(p_x + p_y)$                | $O(1)$                                  |
-
-$\mathcal{G}_\mu$ discovers which $\mathcal{G}_z$-cells and $\mathcal{G}_H$-clusters co-occur under observation, providing: (i) **connectivity** — multiple $\mathcal{G}_z$-cells mapping to the same $\mathcal{G}_H$-cluster are fragments of one spatial feature; (ii) **decomposition** — each $\mathcal{G}_H$-cluster is annotated with its axis-aligned feature interactions; (iii) **consistency** — significance agreement across views increases confidence.
-
-## Properties
-
-All properties of the base factored construction (vocabulary coherence via total cascade, benchmark locality via Z-adjacency, energy conservation, sparsity, self-prioritised healing) hold at both composition layers. Additionally:
-
-| Property                     | Guarantee                                              |
-| ---------------------------- | ------------------------------------------------------ | ---------------- | ---------------------------- | --- | ----- | --- | --- |
-| Marginal queries             | $O(N_x)$, $O(N_y)$ — direct single-tree access         |
-| 2D spatial sampling          | $O(1.44\thinspace H_H + 1)$ expected via $\mathcal{G}_H$       |
-| Feature-interaction sampling | $O(1.44\thinspace H_z + 1)$ expected via $\mathcal{G}_z$       |
-| Cross-view sampling          | $O(1.44\thinspace H_\mu + 1)$ expected via $\mathcal{G}_\mu$   |
-| Cascade depth                | $\leq 2$ layers: marginal $\to$ interaction $\to$ meta |
-| Materialised joint cells     | $                                                      | \mathcal{G}\char95\mu | \leq \min(n\char95{\text{obs}},\mskip 5mu | P_z | \cdot | P_H | )$  |
-| Per-observation cost         | 5 independent G-V observe calls                        |
-
-## System Diagram
-
-$$\boxed{(x,y,\Delta)} \mskip 5mu\xrightarrow{\mskip 5mu\text{marginals + Hilbert}\mskip 5mu}\mskip 5mu \underbrace{\mathcal{G}_x \otimes \mathcal{G}_y}_{\text{axis features}} \mskip 5mu\Big\Vert\mskip 5mu \underbrace{\mathcal{G}_H}_{\text{spatial features}} \mskip 5mu\xrightarrow{\mskip 5mu\zeta(\text{r-cr})\mskip 5mu}\mskip 5mu \underbrace{\mathcal{G}_z}_{\text{interactions}} \mskip 5mu\Big\Vert\mskip 5mu \mathcal{G}_H \mskip 5mu\xrightarrow{\mskip 5mu\zeta(\text{r-cr})\mskip 5mu}\mskip 5mu \underbrace{\mathcal{G}_\mu}_{\text{cross-view}}$$
-
-Five unmodified 1D G-V graphs. Two complementary spatial decompositions composed via the generic factored pattern. The meta-tree $\mathcal{G}_\mu$ bridges feature-interaction space and physical space through competitive plateau-pair indexing, discovering which axis-aligned interactions correspond to which contiguous spatial structures — and which don't.
+A single total already gives sound bounds, but they may be too wide to help. Under a memory limit, choosing which regions stay finely resolved is a separate problem: which axis to split, where to cut and when to coarsen. Fixed curve orderings, cells formed by independently refining the axes, and several fixed views are candidate approaches. Which choices give useful accuracy and update cost for this structure remains open.
