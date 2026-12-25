@@ -25,7 +25,7 @@
 //!
 //! | Test | Focus |
 //! |------|-------|
-//! | [`fresh_graph_single_plateau`] | new graph has exactly one plateau at depth 0 |
+//! | [`fresh_graph_single_plateau_covers_full_domain`] | new graph has exactly one plateau at depth 0 |
 //! | [`no_split_preserves_single_plateau`] | high split threshold keeps a single plateau |
 //!
 //! ## Worked example
@@ -100,7 +100,7 @@ use support::init_tracing;
 /// A freshly created graph has exactly one plateau covering the
 /// full domain at depth 0.
 #[test]
-fn fresh_graph_single_plateau() {
+fn fresh_graph_single_plateau_covers_full_domain() {
     let _t = init_tracing();
     let owner = support::checked_owner::<u64, u64, 4>(5, 3, None);
     let g = support::ready(&owner);

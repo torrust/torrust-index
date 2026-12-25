@@ -58,7 +58,7 @@
 //!
 //! | Test | Focus |
 //! |------|-------|
-//! | [`observe_triggers_bootstrap_split`] | split through public API |
+//! | [`observe_triggers_three_node_bootstrap_split`] | split through public API |
 //! | [`observe_triggers_catalytic_split`] | deeper split through repeated hotspot |
 //!
 //! ## Plateau (`feature = "dynamic-contour-tracking"`)
@@ -572,7 +572,7 @@ fn preprocessing_contraction_before_catalytic_split() {
 // ── High-level (via observe()) ──────────────────────────────
 
 #[test]
-fn observe_triggers_bootstrap_split() {
+fn observe_triggers_three_node_bootstrap_split() {
     // A single observation above θ should trigger bootstrap split
     // through the public API, producing 3 G-nodes.
     let mut g: GvGraph<u64, u64, 3> = crate::tests::checked_fixture(5, 3, None);
