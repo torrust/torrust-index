@@ -237,9 +237,7 @@ impl JsonWebToken {
     /// * `AuthError::TokenExpired` — the token's `exp` is in the past.
     /// * `AuthError::TokenInvalid` — signature mismatch or malformed token.
     pub fn verify(&self, token: &str) -> Result<SessionClaims, AuthError> {
-        let mut validation = Validation::new(Algorithm::RS256);
-        validation.set_audience(&["session"]);
-        validation.set_issuer(&[ISSUER]);
+        let validation = token_validation("session");
 
         decode::<SessionClaims>(token, &self.decoding_key, &validation)
             .map(|token_data| token_data.claims)
@@ -313,9 +311,7 @@ impl JsonWebToken {
     /// * `AuthError::TokenExpired` — the token's `exp` is in the past.
     /// * `AuthError::TokenInvalid` — bad signature, wrong issuer/audience, or malformed.
     pub fn verify_email_token(&self, token: &str) -> Result<VerifyClaims, AuthError> {
-        let mut validation = Validation::new(Algorithm::RS256);
-        validation.set_audience(&["email-verification"]);
-        validation.set_issuer(&[ISSUER]);
+        let validation = token_validation("email-verification");
 
         decode::<VerifyClaims>(token, &self.decoding_key, &validation)
             .map(|token_data| token_data.claims)
@@ -324,6 +320,17 @@ impl JsonWebToken {
                 _ => AuthError::TokenInvalid,
             })
     }
+}
+
+fn token_validation(audience: &str) -> Validation {
+    let mut validation = Validation::new(Algorithm::RS256);
+    // State the claim contract here instead of inheriting library defaults.
+    validation.set_required_spec_claims(&["exp", "aud", "iss"]);
+    validation.validate_exp = true;
+    validation.leeway = 60;
+    validation.set_audience(&[audience]);
+    validation.set_issuer(&[ISSUER]);
+    validation
 }
 
 /// Compute a deterministic Key ID from the public key PEM.

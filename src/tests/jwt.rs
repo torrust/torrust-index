@@ -25,6 +25,8 @@
 //! - [`verify_rejects_garbage_token`] — random string → `TokenInvalid`.
 //! - [`verify_rejects_tampered_token`] — flipped character →
 //!   `TokenInvalid`.
+//! - [`rsa09_keys_and_jwt11_tokens_remain_compatible`] — old keys and signed
+//!   tokens still load and validate by expiry.
 
 use std::sync::Arc;
 
@@ -38,6 +40,28 @@ use crate::models::user::UserCompact;
 async fn jwt_service() -> JsonWebToken {
     let cfg = Arc::new(Configuration::for_tests());
     JsonWebToken::new(cfg).await
+}
+
+#[tokio::test]
+async fn rsa09_keys_and_jwt11_tokens_remain_compatible() {
+    // Test-only key pair; no deployment uses it. The pair and both tokens were
+    // made before the upgrade, with rsa 0.9.10 and jsonwebtoken 11.1.0. One token
+    // expires in 2100; the other expired in 2020.
+    let cfg = Arc::new(Configuration::for_tests());
+    {
+        let mut settings = cfg.settings.write().await;
+        settings.auth.private_key_pem = Some(include_str!("fixtures/test_only_rsa09_private.pem").to_owned());
+        settings.auth.public_key_pem = Some(include_str!("fixtures/test_only_rsa09_public.pem").to_owned());
+    }
+    let jwt = JsonWebToken::new(cfg).await;
+    let valid = include_str!("fixtures/test_only_jwt11_valid.txt").trim();
+    let expired = include_str!("fixtures/test_only_jwt11_expired.txt").trim();
+    let claims = jwt.verify(valid).expect("previous session token should verify");
+    assert_eq!(claims.sub, 42);
+    assert_eq!(claims.token_gen, 7);
+    assert!(matches!(jwt.verify(expired), Err(AuthError::TokenExpired)));
+    let new_token = jwt.sign(test_user(false), 0).await.unwrap();
+    assert_eq!(jwt.verify(&new_token).unwrap().sub, 42);
 }
 
 fn test_user(is_admin: bool) -> UserCompact {
