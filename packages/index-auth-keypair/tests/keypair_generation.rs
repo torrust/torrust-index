@@ -30,8 +30,8 @@ fn generated_keypair_carries_schema() {
 fn output_contains_valid_pem_keys() {
     let output = generate_keypair().unwrap();
 
-    rsa::RsaPrivateKey::from_pkcs8_pem(&output.private_key_pem).expect("private_key_pem should be valid PKCS#8");
-    rsa::RsaPublicKey::from_public_key_pem(&output.public_key_pem).expect("public_key_pem should be valid SPKI");
+    rsa::PrivateKey::from_pkcs8_pem(&output.private_key_pem).expect("private_key_pem should be valid PKCS#8");
+    rsa::PublicKey::from_public_key_pem(&output.public_key_pem).expect("public_key_pem should be valid SPKI");
 }
 
 #[test]

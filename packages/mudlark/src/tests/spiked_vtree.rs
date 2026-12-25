@@ -43,7 +43,7 @@
 //!
 //! | Test | Focus |
 //! |------|-------|
-//! | [`uniform_tree_has_no_violations`] | uniform intensities produce no violations |
+//! | [`uniform_spiked_vtree_has_no_violations`] | uniform intensities produce no violations |
 //! | [`spiked_tree_produces_violations`] | large intensity contrast yields ≥ 1 violation |
 //! | [`structural_intensities_recomputed_after_spike`] | structural sums match children after spike + recompute |
 
@@ -410,7 +410,7 @@ mod tests {
 
     /// A uniform tree (no spikes) produces no violated nodes.
     #[test]
-    fn uniform_tree_has_no_violations() {
+    fn uniform_spiked_vtree_has_no_violations() {
         let _t = init_tracing();
         let (_, _, violations) = SpikedVTree::balanced(4)
             .base(10u64)

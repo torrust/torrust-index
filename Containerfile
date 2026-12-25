@@ -5,7 +5,7 @@
 ## Builder Image
 FROM rust:trixie AS chef
 WORKDIR /tmp
-RUN curl -L --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/cargo-bins/cargo-binstall/v1.18.1/install-from-binstall-release.sh | bash
+RUN curl -L --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/cargo-bins/cargo-binstall/v1.31.0/install-from-binstall-release.sh | BINSTALL_VERSION=1.31.0 bash
 RUN cargo binstall --no-confirm --locked cargo-chef cargo-nextest
 
 ## Tester Image
@@ -13,7 +13,7 @@ FROM rust:slim-trixie AS tester
 WORKDIR /tmp
 
 RUN apt-get update; apt-get install -y curl jq sqlite3; apt-get autoclean
-RUN curl -L --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/cargo-bins/cargo-binstall/v1.18.1/install-from-binstall-release.sh | bash
+RUN curl -L --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/cargo-bins/cargo-binstall/v1.31.0/install-from-binstall-release.sh | BINSTALL_VERSION=1.31.0 bash
 RUN cargo binstall --no-confirm --locked cargo-nextest imdl
 
 COPY ./share/ /app/share/torrust

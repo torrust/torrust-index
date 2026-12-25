@@ -14,7 +14,8 @@ version = "0.1.0"
 torrust-index-cli-common = { version = "0.1.0", path = "../index-cli-common" }
 
 clap = { version = "4", features = ["derive"] }
-rsa = { version = "0.9", default-features = false, features = ["std", "pem"] }
+rsa = { version = "0.10", default-features = false, features = ["std", "encoding"] }
+rand = { version = "0.10", default-features = false, features = ["sys_rng"] }
 serde = { version = "1", features = ["derive"] }
 tracing = "0.1"
 

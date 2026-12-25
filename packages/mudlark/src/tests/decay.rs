@@ -122,7 +122,7 @@
 //! | Test | Focus |
 //! |------|-------|
 //! | [`decay_updates_plateau_sums`] | plateau sums change after decay |
-//! | [`decay_preserves_plateau_structure`] | plateau keys and depths unchanged |
+//! | [`decay_preserves_populated_plateau_structure`] | plateau keys and depths unchanged |
 //!
 //! ## Decay arithmetic verification (ADR-M-039)
 //!
@@ -712,7 +712,7 @@ fn decay_updates_plateau_sums() {
 
 #[cfg(feature = "dynamic-contour-tracking")]
 #[test]
-fn decay_preserves_plateau_structure() {
+fn decay_preserves_populated_plateau_structure() {
     let mut g = make_populated_graph();
     let keys_before: Vec<_> = g.plateaus().keys().copied().collect();
     let depths_before: Vec<_> = g.plateaus().values().map(|p| p.depth).collect();

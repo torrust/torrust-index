@@ -38,7 +38,7 @@ keywords = ["bittorrent", "file-sharing", "index", "peer-to-peer", "torrent"]
 license = "AGPL-3.0-only"
 publish = true
 repository = "https://github.com/torrust/torrust-index"
-rust-version = "1.90"
+rust-version = "1.92"
 
 [features]
 default = []
@@ -63,11 +63,13 @@ torrust-index-render-text-as-image = { version = "0.1.0", path = "packages/rende
 argon2 = { version = "0.6", features = ["getrandom"] }
 async-trait = "0.1"
 axum = { version = "0.8", features = ["multipart"] }
-axum-server = { version = "0.8", features = ["tls-rustls"] }
+axum-server = { version = "0.9", features = ["tls-rustls"] }
 bytes = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap = { version = "4", features = ["derive", "env"] }
 derive_more = { version = "2", features = ["display"] }
+# Keep the validator on lettre's email_address major: registration validates
+# before the mail builder parses the same address.
 email_address = "0.2"
 figment = { version = "0.10", features = ["env", "test", "toml"] }
 futures-util = "0.3"
@@ -77,7 +79,7 @@ http-body = "1"
 hyper = "1"
 hyper-util = { version = "0.1", features = ["http1", "http2", "tokio"] }
 indexmap = "2"
-jsonwebtoken = { version = "11", features = ["rust_crypto"] }
+jsonwebtoken = { version = "12", features = ["rust_crypto"] }
 lettre = { version = "0.11", features = [
     "builder",
     "file-transport-envelope",
@@ -92,7 +94,7 @@ pbkdf2 = { version = "0.13", features = ["phc"] }
 pin-project-lite = "0.2"
 rand = "0.10"
 regex = "1"
-rsa = { version = "0.9", default-features = false, features = ["std", "pem"] }
+rsa = { version = "0.10", default-features = false, features = ["std", "encoding"] }
 reqwest = { version = "0.13", features = ["json", "multipart", "query"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_bencode = "0.2"
@@ -106,7 +108,7 @@ tera = { version = "2", default-features = false }
 thiserror = "2"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 toml = "1"
-torrust-info-hash = { version = "0.2", features = ["serde"] }
+torrust-info-hash = { version = "0.3", features = ["serde"] }
 tower = { version = "0.5", features = ["timeout"] }
 tower-http = { version = "0.7", features = ["compression-full", "cors", "propagate-header", "request-id", "trace"] }
 tracing = "0.1"
