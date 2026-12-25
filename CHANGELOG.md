@@ -474,6 +474,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The fork coverage upload no longer checks out the pull request's commit or unpacks whole archives from it. It extracts only the report and the pull request number, and its job token is read-only.
 - MySQL compose healthcheck was referencing a non-existent Docker
   secret (`/run/secrets/db-password`); now uses
   `$$MYSQL_ROOT_PASSWORD`.
