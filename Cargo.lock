@@ -5030,7 +5030,7 @@ dependencies = [
  "rand 0.10.5",
  "regex",
  "reqwest",
- "rsa 0.9.10",
+ "rsa 0.10.0",
  "serde",
  "serde_bencode",
  "serde_bytes",
@@ -5062,7 +5062,8 @@ name = "torrust-index-auth-keypair"
 version = "0.1.0"
 dependencies = [
  "clap",
- "rsa 0.9.10",
+ "rand 0.10.5",
+ "rsa 0.10.0",
  "serde",
  "serde_json",
  "torrust-index-cli-common",

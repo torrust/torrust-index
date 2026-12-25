@@ -51,7 +51,7 @@
 use std::sync::Arc;
 
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
-use rsa::RsaPrivateKey;
+use rsa::PrivateKey;
 use rsa::pkcs8::{EncodePrivateKey, EncodePublicKey, LineEnding};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -356,8 +356,8 @@ fn compute_kid(public_key_pem: &[u8]) -> String {
 /// in the `rsa` crate or a system RNG failure).
 async fn generate_ephemeral_key_pair() -> (Vec<u8>, Vec<u8>) {
     tokio::task::spawn_blocking(|| {
-        let mut rng = rsa::rand_core::OsRng;
-        let private_key = RsaPrivateKey::new(&mut rng, 2048).expect("RSA-2048 key generation failed");
+        let mut rng = rand::rngs::SysRng;
+        let private_key = PrivateKey::new(&mut rng, 2048).expect("RSA-2048 key generation failed");
 
         let private_pem = private_key
             .to_pkcs8_pem(LineEnding::LF)

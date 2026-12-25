@@ -3,7 +3,7 @@
 //! Outputs a JSON object with `schema`, `private_key_pem`, and `public_key_pem`
 //! fields to stdout per ADR-T-010. Diagnostics go to stderr via JSON `tracing`.
 
-use rsa::RsaPrivateKey;
+use rsa::PrivateKey;
 use rsa::pkcs8::{EncodePrivateKey, EncodePublicKey, LineEnding};
 use serde::{Deserialize, Serialize};
 
@@ -24,8 +24,8 @@ pub struct KeypairOutput {
 ///
 /// Returns an error string if RSA key generation or PEM export fails.
 pub fn generate_keypair() -> Result<KeypairOutput, String> {
-    let mut rng = rsa::rand_core::OsRng;
-    let private_key = RsaPrivateKey::new(&mut rng, 2048).map_err(|e| format!("RSA key generation failed: {e}"))?;
+    let mut rng = rand::rngs::SysRng;
+    let private_key = PrivateKey::new(&mut rng, 2048).map_err(|e| format!("RSA key generation failed: {e}"))?;
 
     let private_pem = private_key
         .to_pkcs8_pem(LineEnding::LF)

@@ -28,11 +28,11 @@ fn generated_output_carries_schema() {
 #[test]
 fn private_pem_parses() {
     let output = super::generate_keypair().unwrap();
-    rsa::RsaPrivateKey::from_pkcs8_pem(&output.private_key_pem).expect("private key PEM should parse");
+    rsa::PrivateKey::from_pkcs8_pem(&output.private_key_pem).expect("private key PEM should parse");
 }
 
 #[test]
 fn public_pem_parses() {
     let output = super::generate_keypair().unwrap();
-    rsa::RsaPublicKey::from_public_key_pem(&output.public_key_pem).expect("public key PEM should parse");
+    rsa::PublicKey::from_public_key_pem(&output.public_key_pem).expect("public key PEM should parse");
 }
