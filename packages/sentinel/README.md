@@ -27,7 +27,7 @@ This crate follows [Semantic Versioning](https://semver.org/). The public API su
 
 Internal machinery (`pub(crate)` modules, EWMA state, tracker internals, staging, and SVD plumbing) is not part of the public API and may change in any release.
 
-**MSRV:** 1.90 — inherited from the workspace `rust-version` under ADR-T-011 and tested in CI.
+**MSRV:** 1.92 — inherited from the workspace `rust-version` under ADR-T-011 and tested in CI.
 
 ## Installation · `sec:sentinel:readme-installation`
 
