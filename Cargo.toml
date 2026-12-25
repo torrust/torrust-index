@@ -68,6 +68,8 @@ bytes = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap = { version = "4", features = ["derive", "env"] }
 derive_more = { version = "2", features = ["display"] }
+# Keep the validator on lettre's email_address major: registration validates
+# before the mail builder parses the same address.
 email_address = "0.2"
 figment = { version = "0.10", features = ["env", "test", "toml"] }
 futures-util = "0.3"
