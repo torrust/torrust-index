@@ -7203,7 +7203,7 @@ Final layers:
 
 Early layers may be empty — containing only structural scaffolding whose entry-children appear at the next depth. This is normal. The first non-empty layer in a typical tree is layer 1.
 
-Under §18.2's coherent exact nonnegative additive-mass premises, sampling those same masses gives:
+Under §IDEA M-18.2's coherent exact nonnegative additive-mass premises, sampling those same masses gives:
 
 $$E[d]\leq1+\frac{5H}{3\log_2 3}.$$
 
@@ -7219,7 +7219,7 @@ A PEWEI supports reconstruction at any truncation depth, but reconstruction is n
 
 - **Each layer exposes another V-depth.** Its entries need not be the next largest by weight. A layer can make additional spatial detail available when the required ancestor context is present; the sampling theorem supplies no rank or reconstruction-error guarantee.
 
-- **The exact additive model has a depth bound.** Under §18.1's premises, each positive entry obeys its pointwise weight/depth inequality. This does not order all entries by weight or prove a best k-term approximation. The mean bound of §18.2 additionally samples those same masses; native rounded probabilities need their own error account.
+- **The exact additive model has a depth bound.** Under §IDEA M-18.1's premises, each positive entry obeys its pointwise weight/depth inequality. This does not order all entries by weight or prove a best k-term approximation. The mean bound of §IDEA M-18.2 additionally samples those same masses; native rounded probabilities need their own error account.
 
 ```
 Truncate at layer 0:
@@ -7352,7 +7352,7 @@ Here $d_i$ is contour word length: receiver depth for a terminal, and receiver d
 
 **Spatial allocation differs from source coding.** Source coding assigns short codewords to frequent symbols — compression. The G-Tree does the inverse: high-intensity regions receive deep cells (long codes, fine spatial resolution), while low-intensity regions receive shallow cells (short codes, coarse resolution). Precision is allocated _toward_ distributional mass, not away from it. The G-Tree is a description code — it represents a distribution, not compresses a message. This framing is conceptual; this document does not formalise a rate-distortion objective or prove optimality in that sense.
 
-**The V-Tree is the significance ordering.** It ranks the G-Tree's decomposition coefficients by competitive importance. Under §18.1's coherent exact nonnegative additive-mass premises, a positive entry has depth at most $\log_\varphi(1/w_i)+1$; sampling those same masses gives mean depth at most $1+5H/(3\log_2 3)$ (§18.2). The argument controls the full path, not a minimum information gain at every step.
+**The V-Tree is the significance ordering.** It ranks the G-Tree's decomposition coefficients by competitive importance. Under §IDEA M-18.1's coherent exact nonnegative additive-mass premises, a positive entry has depth at most $\log_\varphi(1/w_i)+1$; sampling those same masses gives mean depth at most $1+5H/(3\log_2 3)$ (§IDEA M-18.2). The argument controls the full path, not a minimum information gain at every step.
 
 | Coding-theoretic concept     | G-V Graph mechanism                                   | Owner   |
 | ---------------------------- | ----------------------------------------------------- | ------- |
@@ -7361,7 +7361,7 @@ Here $d_i$ is contour word length: receiver depth for a terminal, and receiver d
 | Allocation direction         | Precision toward mass                | G-Tree  |
 | Decomposition coefficients   | $g.\text{own}$ at each scale and location             | G-nodes |
 | Significance ordering        | V-Tree depth (competitive rank)                       | V-Tree  |
-| Mean sampling depth | $\leq1+5H/(3\log_2 3)$ under §18.2 | V-Tree |
+| Mean sampling depth | $\leq1+5H/(3\log_2 3)$ under §IDEA M-18.2 | V-Tree |
 | Sharp mean coefficient | $5/(3\log_2 3)$; additive one retained | V-Tree |
 | Progressive readout          | Breadth-first V-Tree walk                             | V-Tree  |
 | Dynamic codebook maintenance | Competitive rebalancing (local operations)            | V-Tree  |
@@ -7655,7 +7655,7 @@ The phase transition nodes provide spatially-varying, scale-varying pre-refineme
 
 ### 12.3 Competitive Ordering and Sampling Depth
 
-Under §18.2's coherent exact nonnegative additive-mass premises, sampling those same masses gives mean depth at most $1+5H/(3\log_2 3)$. The first k layers expose a V-depth prefix, with no quantitative rank or truncation-quality guarantee. Entries at the same V-depth may have different importances, so no single-entry exact significance ordering follows. Signed values and native rounded sampling do not inherit this exact bound without additional premises (§18.2).
+Under §IDEA M-18.2's coherent exact nonnegative additive-mass premises, sampling those same masses gives mean depth at most $1+5H/(3\log_2 3)$. The first k layers expose a V-depth prefix, with no quantitative rank or truncation-quality guarantee. Entries at the same V-depth may have different importances, so no single-entry exact significance ordering follows. Signed values and native rounded sampling do not inherit this exact bound without additional premises (§IDEA M-18.2).
 
 ### 12.4 Adaptive Basis
 
