@@ -223,7 +223,7 @@ impl Index {
             self.torrent_info_hash_repository
                 .add_info_hash_to_canonical_info_hash_group(original_info_hash, canonical_info_hash)
                 .await?;
-            return Err(TorrentError::CanonicalInfoHashAlreadyExists);
+            return Err(TorrentError::CanonicalInfoHashAlreadyExists(*canonical_info_hash));
         }
 
         // No other torrent with the same canonical infohash has been uploaded before

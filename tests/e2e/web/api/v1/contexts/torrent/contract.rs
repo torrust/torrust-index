@@ -621,6 +621,7 @@ mod for_authenticated_users {
     mod uploading_a_torrent {
 
         use torrust_index::web::api;
+        use torrust_index::web::api::server::v1::responses::ErrorResponseData;
         use uuid::Uuid;
 
         use crate::common::asserts::assert_json_error_response;
@@ -924,9 +925,13 @@ mod for_authenticated_users {
             let first_torrent = TestTorrent::with_custom_info_dict_field(id1, "data", "custom 01");
             let first_torrent_title = first_torrent.index_info.title.clone();
             let form: UploadTorrentMultipartForm = first_torrent.index_info.into();
-            let _response = client
+            let first_response = client
                 .upload_torrent(form.try_into().expect("multipart form should be valid"))
                 .await;
+            assert_eq!(first_response.status, 200);
+
+            let uploaded_torrent: UploadedTorrentResponse = serde_json::from_str(&first_response.body).unwrap();
+            let existing_info_hash = uploaded_torrent.data.canonical_info_hash;
 
             // Upload the second torrent with the same canonical info-hash as the first one.
             // We need to change the title otherwise the torrent will be rejected
@@ -940,6 +945,12 @@ mod for_authenticated_users {
                 .await;
 
             assert_eq!(response.status, 409);
+
+            let error_response: ErrorResponseData = serde_json::from_str(&response.body).unwrap();
+            assert_eq!(
+                error_response.error,
+                format!("A torrent with the same canonical infohash already exists in our database: {existing_info_hash}.")
+            );
         }
     }
 
