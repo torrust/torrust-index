@@ -1027,11 +1027,11 @@ fn step_8_subtree_decay(g: &mut GraphOwner<u64, u64, 3>) {
 /// adapts to whatever the temporal filter produces (§IDEA M-14,
 /// §IDEA M-1.7.1).
 ///
-/// The PEWEI's total energy equals the G-root sum (§PEWEI M-12.1):
-/// `root_total = G_root.sum` (by G-I1 for a coherent exact image).
-/// This is the single-entry accounting principle (§IDEA M-1.6.4) —
-/// each observation updates exactly one V-entry, so the total is
-/// always conserved.
+/// Extraction copies the G-root sum into `root_total` (§PEWEI M-12.1).
+/// For this complete coherent exact image, G-I1 makes the independent
+/// visible-payload fold equal that header. This is the single-entry
+/// accounting principle
+/// (§IDEA M-1.6.4): each observation updates exactly one V-entry.
 fn step_9_final_pewei(g: &GvGraph<u64, u64, 3>) {
     heading("Step 9: Final PEWEI — Post-Decay Significance Ordering");
     println!("  (§PEWEI M-2, §PEWEI M-12.5 — Dynamic Origin, Static Output)");
@@ -1088,7 +1088,12 @@ fn step_9_final_pewei(g: &GvGraph<u64, u64, 3>) {
     assert!(rl_in_top, "RL [4,6) should dominate the shallowest entry layer");
 
     // Total energy conservation (§PEWEI M-12.1).
-    assert_eq!(pewei.root_total, total, "PEWEI total must equal G-root sum");
+    assert_eq!(pewei.root_total, total, "PEWEI header must equal G-root sum");
+    assert_eq!(
+        pewei.try_visible_energy(),
+        Ok(pewei.root_total),
+        "visible payload must account for the header"
+    );
 
     println!();
     println!("The post-decay significance ordering:");

@@ -886,6 +886,9 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
         if self.geometry_version != 2 {
             return Err(GeometryError::new("unsupported geometry version"));
         }
+        if V::DOMAIN == ValueDomain::NonNegative && self.root_total.partial_cmp(&V::zero()).is_none() {
+            return Err(GeometryError::new("root total is unordered in a nonnegative domain"));
+        }
         if self.domain_bits > C::BITS {
             return Err(GeometryError::new("domain resolution exceeds coordinate resolution"));
         }
@@ -918,6 +921,14 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
             return Err(GeometryError::new("root record differs from root total"));
         }
         for entry in seen.iter() {
+            if V::DOMAIN == ValueDomain::NonNegative
+                && [Some(entry.total), entry.baseline, entry.children_total]
+                    .into_iter()
+                    .flatten()
+                    .any(|value| value.partial_cmp(&V::zero()).is_none())
+            {
+                return Err(GeometryError::new("record value is unordered in a nonnegative domain"));
+            }
             let mut ancestor_start = C::zero();
             for ancestor_depth in 0..entry.depth {
                 match find_image_entry(seen, ancestor_depth, ancestor_start) {

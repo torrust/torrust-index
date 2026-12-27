@@ -214,6 +214,7 @@ g.decay(left, 0.1, 0.0).unwrap();  // attenuation=0.1, uniform across depths (q=
 // Right side now dominates the tournament; energy is still conserved
 let pewei = g.ready().unwrap().extract();
 assert_eq!(pewei.root_total, g.ready().unwrap().total_sum());
+assert_eq!(pewei.try_visible_energy(), Ok(pewei.root_total));
 ```
 
 Decay doesn't destroy spatial structure — the same contour cells

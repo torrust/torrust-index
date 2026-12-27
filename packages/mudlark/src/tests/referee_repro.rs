@@ -8,6 +8,9 @@
 //! | Claim | Test | Expected behaviour |
 //! | --- | --- | --- |
 //! | Rootless prefix | [`rootless_prefix_reconstructs_root_total`] | a shallow full-image view conserves the root total |
+//! | Policy fold | [`undeclared_addition_exact_policy_compares_layer_order`] | the exact policy compares the designated layer fold without an addition law |
+//! | Unordered header | [`nonnegative_rootless_nan_header_is_invalid`] | unordered nonnegative assignment refuses while the signed domain retains it |
+//! | Unordered record | [`nonnegative_partial_nan_terminal_is_invalid`] | an unordered terminal cannot pass nonnegative image assessment |
 //! | Extraction cutoff | [`empty_extraction_cutoff_reconstructs_root_total`] | an empty first layer carries the root total |
 //! | Visible orphan | [`orphan_entry_waits_for_parent`] | a visible child is ignored until its parent appears |
 //! | Detached validation | [`one_child_total_gap_is_rejected`] | a complete image cannot hide a total gap |
@@ -30,6 +33,180 @@
 
 use crate::pewei::{Layer, Pewei, Terminal, Transition};
 use crate::{Endpoint, GvGraph, Rng};
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, PartialOrd)]
+struct NonAssociative(i64);
+
+impl crate::Accumulator for NonAssociative {
+    type Consistency = crate::Exact;
+    type Addition = crate::Unspecified;
+    type Difference = crate::Unspecified;
+    // Signed domain avoids claiming the Standard exact nonnegative laws.
+    const DOMAIN: crate::ValueDomain = crate::ValueDomain::Signed;
+
+    fn zero() -> Self {
+        Self(0)
+    }
+    fn add(self, other: Self) -> Self {
+        self.checked_add(other).expect("represented test sum")
+    }
+    fn checked_add(self, other: Self) -> Option<Self> {
+        self.0
+            .checked_add(other.0)?
+            .checked_add(i64::from(self.0 > 5 && other.0 > 5))
+            .map(Self)
+    }
+    fn sub(self, other: Self) -> Self {
+        self.checked_sub(other).expect("represented test difference")
+    }
+    fn checked_sub(self, other: Self) -> Option<Self> {
+        self.0.checked_sub(other.0).map(Self)
+    }
+}
+
+#[test]
+fn undeclared_addition_exact_policy_compares_layer_order() {
+    let image = Pewei::<u64, NonAssociative> {
+        domain_start: 0,
+        domain_end: Endpoint::Value(2),
+        domain_bits: 1,
+        geometry_version: 2,
+        root_total: NonAssociative(13),
+        v_depth_limit: None,
+        layers: vec![
+            Layer {
+                transitions: vec![Transition {
+                    start: 0,
+                    end: Endpoint::Value(2),
+                    baseline: NonAssociative(3),
+                    total: NonAssociative(13),
+                    children_total: NonAssociative(10),
+                    depth: 0,
+                    v_depth: 0,
+                }],
+                terminals: vec![],
+            },
+            Layer {
+                transitions: vec![],
+                terminals: vec![
+                    Terminal {
+                        start: 0,
+                        end: Endpoint::Value(1),
+                        intensity: NonAssociative(3),
+                        depth: 1,
+                        v_depth: 1,
+                    },
+                    Terminal {
+                        start: 1,
+                        end: Endpoint::Value(2),
+                        intensity: NonAssociative(7),
+                        depth: 1,
+                        v_depth: 1,
+                    },
+                ],
+            },
+        ],
+    };
+    assert_eq!(image.try_visible_energy(), Ok(NonAssociative(14)));
+    let crate::ImageValidation::Invalid(error) = image.assess_validity() else {
+        panic!("Exact policy must compare the designated layer-order fold");
+    };
+    assert!(error.to_string().contains("C16"), "the complete-fold check must name C16");
+}
+
+#[test]
+fn nonnegative_partial_nan_terminal_is_invalid() {
+    let mut image = Pewei::<u64, f64> {
+        domain_start: 0,
+        domain_end: Endpoint::Value(2),
+        domain_bits: 1,
+        geometry_version: 2,
+        root_total: 10.0,
+        v_depth_limit: Some(1),
+        layers: vec![
+            Layer {
+                transitions: vec![Transition {
+                    start: 0,
+                    end: Endpoint::Value(2),
+                    baseline: 0.0,
+                    total: 10.0,
+                    children_total: 10.0,
+                    depth: 0,
+                    v_depth: 0,
+                }],
+                terminals: vec![],
+            },
+            Layer {
+                transitions: vec![],
+                terminals: vec![Terminal {
+                    start: 0,
+                    end: Endpoint::Value(1),
+                    intensity: f64::NAN,
+                    depth: 1,
+                    v_depth: 1,
+                }],
+            },
+        ],
+    };
+    assert!(
+        matches!(image.assess_validity(), crate::ImageValidation::Invalid(_)),
+        "unordered terminal must invalidate nonnegative image"
+    );
+    for acceptance in [
+        crate::ValidationAcceptance::RequireValid,
+        crate::ValidationAcceptance::AcceptValidOrIndeterminate,
+    ] {
+        assert!(matches!(
+            image.try_reconstruct(1, acceptance),
+            Err(crate::pewei::ReconstructionError::InvalidGeometry(_))
+        ));
+    }
+    image.layers[1].terminals[0].intensity = 1.0;
+    image.layers[0].transitions[0].baseline = f64::NAN;
+    assert!(matches!(image.assess_validity(), crate::ImageValidation::Invalid(_)));
+    image.layers[0].transitions[0].baseline = 0.0;
+    image.layers[0].transitions[0].children_total = f64::NAN;
+    assert!(matches!(image.assess_validity(), crate::ImageValidation::Invalid(_)));
+}
+
+#[test]
+fn nonnegative_rootless_nan_header_is_invalid() {
+    let image = Pewei::<u64, f64> {
+        domain_start: 0,
+        domain_end: Endpoint::Value(2),
+        domain_bits: 1,
+        geometry_version: 2,
+        root_total: f64::NAN,
+        v_depth_limit: Some(0),
+        layers: vec![],
+    };
+    assert!(
+        matches!(image.assess_validity(), crate::ImageValidation::Invalid(_)),
+        "unordered nonnegative header must be invalid"
+    );
+    for acceptance in [
+        crate::ValidationAcceptance::RequireValid,
+        crate::ValidationAcceptance::AcceptValidOrIndeterminate,
+    ] {
+        assert!(matches!(
+            image.try_reconstruct(0, acceptance),
+            Err(crate::pewei::ReconstructionError::InvalidGeometry(_))
+        ));
+    }
+    let signed = Pewei::<u64, crate::SignedF64> {
+        domain_start: 0,
+        domain_end: Endpoint::Value(2),
+        domain_bits: 1,
+        geometry_version: 2,
+        root_total: crate::SignedF64(f64::NAN),
+        v_depth_limit: Some(0),
+        layers: vec![],
+    };
+    assert!(
+        matches!(signed.assess_validity(), crate::ImageValidation::Valid(_)),
+        "signed header retains its domain policy"
+    );
+}
 
 #[test]
 fn unrepresentable_visible_fold_is_indeterminate() {

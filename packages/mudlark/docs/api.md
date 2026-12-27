@@ -379,7 +379,11 @@ Methods: `layer_count() -> usize` ($O(1)$),
 `try_visible_energy() -> Result<V, ReconstructionError>` checks the fold of
 stored visible payloads, including entries without visible spatial parents.
 The independent `root_total` field holds the extracted G-root total even when
-no layer is visible. `assess_validity() -> ImageValidation` checks geometry and
+no layer is visible. An unordered `root_total` or record value in a
+nonnegative domain is invalid geometry, including for a rootless partial
+image. Signed-domain headers are not checked for order here; an ordered
+negative header reaches reconstruction's domain-specific emission rule.
+`assess_validity() -> ImageValidation` checks geometry and
 the available numerical relations, returning Valid, Invalid or Indeterminate.
 `ImageValidationError` distinguishes invalid from indeterminate acceptance
 failures; a strict reconstruction reports the latter as
@@ -418,7 +422,11 @@ children together. An unavailable step refuses the image through
 `GeometryError`. For declared exact addition, assessment also compares
 checked baseline and child contributions with each both-visible stored
 total; an unavailable required local fold refuses assessment. Other carriers receive no
-exact-total certificate. Assessment does not certify arithmetic history.
+exact-total certificate. An `Exact` comparison policy with undeclared
+addition still compares the designated complete layer fold with `root_total`
+natively. A mismatch is invalid even when it comes only from fold order;
+a carrier whose sums depend on grouping should select `Opaque`. Assessment
+does not certify arithmetic history.
 A serde round trip preserves
 the scalar fields but cannot recreate the graph's private certificate.
 JSON can change the last digit of a float and cannot carry a nonfinite value.

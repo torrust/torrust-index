@@ -324,8 +324,10 @@ fn extract_multi_observation_tree() {
     );
     assert!(p.node_count() >= 5, "50 spread observations should produce many nodes");
 
-    // Energy conservation still holds.
+    // The header copies the root, while the visible payload independently
+    // accounts for the complete image's mass.
     assert_eq!(p.root_total, g.total_sum());
+    assert_eq!(p.try_visible_energy(), Ok(p.root_total));
 
     // All nodes have valid regions.
     for layer in &p.layers {
