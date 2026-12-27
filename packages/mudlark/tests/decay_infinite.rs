@@ -283,8 +283,14 @@ fn infinite_uniform_f64_extract_succeeds() {
 
     let pewei = support::ready(&g).extract();
     assert!(!pewei.layers.is_empty(), "PEWEI should have layers");
-    pewei.validate().expect("IEEE float subtraction accepts infinite energy");
-    let spans = pewei.reconstruct(pewei.layer_count().saturating_sub(1));
+    let _report = pewei
+        .assess_validity()
+        .accept_valid_or_indeterminate()
+        .expect("IEEE float subtraction accepts infinite energy");
+    let spans = pewei.reconstruct(
+        pewei.layer_count().saturating_sub(1),
+        torrust_mudlark::ValidationAcceptance::AcceptValidOrIndeterminate,
+    );
     assert_eq!(spans.first().expect("reconstruction covers the domain").start, 0.0);
     assert_invariants(support::ready(&g));
 }

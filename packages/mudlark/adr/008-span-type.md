@@ -222,3 +222,7 @@ Rationale:
 
 - PEWEI output types (`Transition`, `Terminal`) can be
   constructed directly from `Node` and `Cell` snapshots respectively.
+
+## Selected 2.0 amendment
+
+The scalar node view names the stored-total-minus-own calculation `Node::residual_refinement()`. The former `refinement()` name is removed. This residual can differ from `Transition.children_total`, which is folded from immediate stored child totals during image extraction. Earlier references above retain the original API decision context.

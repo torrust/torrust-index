@@ -162,7 +162,7 @@ use super::{
 /// > (§IDEA M-8.8) considers subtraction an independent opt-in
 /// > capability — the core observation/split/rebalance cycle needs
 /// > only `zero` + `add`.  This implementation bundles `sub` into
-/// > `Accumulator` for ergonomics: scalar `Node::refinement()`,
+/// > `Accumulator` for ergonomics: scalar `Node::residual_refinement()`,
 /// > reconstruction with hidden operands, and range queries use subtraction,
 /// > while graph extraction folds current child sums for refinement.
 /// > The fallible hidden-operand path uses `checked_sub`; every built-in type

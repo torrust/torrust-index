@@ -48,6 +48,12 @@ impl<C: Coordinate, V: Accumulator + Weighable, const N: u32> GvGraph<C, V, N> {
     /// negative or unordered prospective own value before writing it; a
     /// negative delta that leaves a nonnegative own value is admitted.
     /// Signed built-in carriers do not expose this method.
+    /// With the standard random adapter, each choice is made from a finite
+    /// binary64 draw grid and rounded cumulative weights. A positive child
+    /// can therefore have zero selection probability: at weights `2^53`
+    /// and `1`, the unit child receives no draw interval. Custom RNGs supply
+    /// their own draw law. The method does not promise positive support or
+    /// a relative-error bound for every represented weight.
     ///
     /// Under exact nonnegative proportional weights and the V-tree uncle
     /// constraint, expected node visits are at most `H/log₂φ + O(1)`, where

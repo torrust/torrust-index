@@ -26,6 +26,7 @@ pub mod plan_builders;
 pub mod plateau;
 pub mod rebalance;
 pub mod rebalance_stress;
+pub mod referee_repro;
 #[cfg(feature = "dynamic-contour-tracking")]
 pub mod semi_internal_plateau;
 pub mod spiked_vtree;

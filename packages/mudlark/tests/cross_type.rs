@@ -270,7 +270,10 @@ fn f32_f32_extract_and_reconstruct() {
     let pewei = support::ready(&g).extract();
     assert!(pewei.layer_count() >= 1);
 
-    let spans = pewei.reconstruct(pewei.layer_count().saturating_sub(1));
+    let spans = pewei.reconstruct(
+        pewei.layer_count().saturating_sub(1),
+        torrust_mudlark::ValidationAcceptance::AcceptValidOrIndeterminate,
+    );
 
     // Partition check: spans tile [0, 256).
     assert!((spans.first().unwrap().start - 0.0f32).abs() < f32::EPSILON);

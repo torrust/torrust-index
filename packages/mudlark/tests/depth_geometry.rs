@@ -177,7 +177,10 @@ fn split_wide_graph_keeps_exact_bounds_across_read_surfaces() {
     assert_eq!(cell.end, <u128 as Coordinate>::cell_end(cell.start, cell.depth, 128));
 
     let image = graph.extract();
-    image.validate().expect("split graph extracts valid geometry");
+    let _report = image
+        .assess_validity()
+        .accept_valid_or_indeterminate()
+        .expect("split graph extracts valid geometry");
     assert!(
         image
             .layers

@@ -6,7 +6,7 @@
 //! Verify that `GvGraph::extract()` produces a correct PEWEI snapshot:
 //! domain bounds, layer structure, field correctness for transitions
 //! and terminals, energy conservation (G-I1), and agreement with
-//! `total_energy()`. Also checks that `extract()` is read-only and
+//! `root_total`. Also checks that `extract()` is read-only and
 //! that invariants hold before and after extraction.
 //!
 //! # Test index
@@ -40,15 +40,15 @@
 //! | Test | Focus |
 //! |------|-------|
 //! | [`extract_energy_conservation`] | sum of g.own values equals G-root sum (G-I1) |
-//! | [`extract_total_energy_matches_manual_sum`] | `Pewei::total_energy()` agrees with manual sum |
-//! | [`extract_total_energy_matches_graph_total_sum`] | `total_energy()` equals `GvGraph::total_sum()` |
+//! | [`extract_total_energy_matches_manual_sum`] | `Pewei::root_total` agrees with manual sum |
+//! | [`extract_total_energy_matches_graph_total_sum`] | `root_total` equals `GvGraph::total_sum()` |
 //!
 //! ## Domain tiling
 //!
 //! | Test | Focus |
 //! |------|-------|
 //! | [`extract_reconstruct_partitions_domain`] | reconstruction tiles domain without gaps/overlaps |
-//! | [`extract_reconstruct_energy_conserved`] | reconstruction span sum equals `total_energy()` |
+//! | [`extract_reconstruct_energy_conserved`] | reconstruction span sum equals `root_total` |
 //!
 //! ## Invariant preservation
 //!
@@ -150,7 +150,7 @@ fn extract_transitions_have_correct_fields() {
 
     for layer in &p.layers {
         for tr in &layer.transitions {
-            assert_eq!(tr.refinement, Accumulator::sub(tr.total, tr.baseline));
+            assert_eq!(tr.children_total, Accumulator::sub(tr.total, tr.baseline));
             assert!(tr.total >= tr.baseline);
             assert!(torrust_mudlark::Endpoint::Value(tr.start) < tr.end);
         }
@@ -204,7 +204,7 @@ fn extract_semi_internal_classified_as_transition() {
     assert!(!transitions.is_empty(), "tree with splits must have at least one transition");
     // Every transition must have valid refinement.
     for tr in &transitions {
-        assert_eq!(tr.refinement, Accumulator::sub(tr.total, tr.baseline));
+        assert_eq!(tr.children_total, Accumulator::sub(tr.total, tr.baseline));
     }
 }
 
@@ -248,7 +248,7 @@ fn extract_total_energy_matches_manual_sum() {
                 .chain(l.terminals.iter().map(|t| t.intensity))
         })
         .sum();
-    assert_eq!(p.total_energy(), manual_sum, "total_energy() must agree with manual sum");
+    assert_eq!(p.root_total, manual_sum, "root_total must agree with manual sum");
 }
 
 #[test]
@@ -256,9 +256,9 @@ fn extract_total_energy_matches_graph_total_sum() {
     let g = build_range_tree();
     let p = g.extract();
     assert_eq!(
-        p.total_energy(),
+        p.root_total,
         g.total_sum(),
-        "Pewei::total_energy() must equal GvGraph::total_sum()"
+        "Pewei::root_total must equal GvGraph::total_sum()"
     );
 }
 
@@ -268,7 +268,10 @@ fn extract_total_energy_matches_graph_total_sum() {
 fn extract_reconstruct_partitions_domain() {
     let g = build_range_tree();
     let p = g.extract();
-    let spans = p.reconstruct(p.layer_count().saturating_sub(1));
+    let spans = p.reconstruct(
+        p.layer_count().saturating_sub(1),
+        torrust_mudlark::ValidationAcceptance::AcceptValidOrIndeterminate,
+    );
 
     // Spans must tile [0, 256) with no gaps and no overlaps.
     assert_eq!(spans.first().unwrap().start, 0u64);
@@ -286,10 +289,13 @@ fn extract_reconstruct_partitions_domain() {
 fn extract_reconstruct_energy_conserved() {
     let g = build_range_tree();
     let p = g.extract();
-    let spans = p.reconstruct(p.layer_count().saturating_sub(1));
+    let spans = p.reconstruct(
+        p.layer_count().saturating_sub(1),
+        torrust_mudlark::ValidationAcceptance::AcceptValidOrIndeterminate,
+    );
 
     let span_sum: u64 = spans.iter().map(|s| s.intensity).sum();
-    assert_eq!(span_sum, p.total_energy());
+    assert_eq!(span_sum, p.root_total);
 }
 
 // ── Invariant preservation ──────────────────────────────────────
@@ -318,8 +324,10 @@ fn extract_multi_observation_tree() {
     );
     assert!(p.node_count() >= 5, "50 spread observations should produce many nodes");
 
-    // Energy conservation still holds.
-    assert_eq!(p.total_energy(), g.total_sum());
+    // The header copies the root, while the visible payload independently
+    // accounts for the complete image's mass.
+    assert_eq!(p.root_total, g.total_sum());
+    assert_eq!(p.try_visible_energy(), Ok(p.root_total));
 
     // All nodes have valid regions.
     for layer in &p.layers {

@@ -52,7 +52,10 @@ fn graph_reconstruction_refuses_after_interrupted_commit() {
     let payload = interrupted.expect_err("injected interruption");
     assert_eq!(panic_text(&*payload), "interrupted before rebalance");
     assert!(needs_revalidation(&graph));
-    assert_eq!(graph.try_reconstruct(8), Err(ReconstructionError::GraphNeedsRevalidation));
+    assert_eq!(
+        graph.try_reconstruct(8, crate::ValidationAcceptance::AcceptValidOrIndeterminate),
+        Err(ReconstructionError::GraphNeedsRevalidation)
+    );
     let reused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(220, 0.0)));
     let payload = reused.expect_err("interrupted graph must refuse reuse");
     assert_eq!(panic_text(&*payload), "graph mutation refused: interrupted commit");
@@ -63,7 +66,10 @@ fn graph_reconstruction_refuses_after_interrupted_commit() {
     let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exact.observe(42, 1)));
     let payload = interrupted.expect_err("injected interruption");
     assert_eq!(panic_text(&*payload), "interrupted before rebalance");
-    assert_eq!(exact.try_reconstruct(8), Err(ReconstructionError::GraphNeedsRevalidation));
+    assert_eq!(
+        exact.try_reconstruct(8, crate::ValidationAcceptance::AcceptValidOrIndeterminate),
+        Err(ReconstructionError::GraphNeedsRevalidation)
+    );
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -172,8 +178,11 @@ fn bounded_reconstruction_extracts_only_requested_layers() {
     let limited = graph.extract_internal::<true>(1).unwrap();
     assert_eq!(limited.image.layers, full.image.layers[..limited.image.layers.len()]);
     assert_eq!(limited.image.v_depth_limit, Some(1));
-    assert!(limited.image.validate().is_ok());
-    assert_eq!(limited.try_reconstruct(1), full.try_reconstruct(1));
+    assert!(limited.image.assess_validity().accept_valid_or_indeterminate().is_ok());
+    assert_eq!(
+        limited.try_reconstruct(1, crate::ValidationAcceptance::AcceptValidOrIndeterminate),
+        full.try_reconstruct(1, crate::ValidationAcceptance::AcceptValidOrIndeterminate)
+    );
 }
 
 fn local_upper(value: f64) -> f64 {
@@ -304,7 +313,8 @@ fn rounded_image(left_visible: bool) -> Pewei<u64, f32> {
         domain_end: Endpoint::Value(256),
         domain_bits: 8,
         geometry_version: 2,
-        v_depth_limit: None,
+        root_total: 1.0,
+        v_depth_limit: Some(1),
         layers: vec![
             Layer {
                 transitions: vec![Transition {
@@ -312,7 +322,7 @@ fn rounded_image(left_visible: bool) -> Pewei<u64, f32> {
                     end: Endpoint::Value(256),
                     baseline: 2f32.powi(-24),
                     total: 1.0,
-                    refinement: 1.0 - 2f32.powi(-24),
+                    children_total: 1.0 - 2f32.powi(-24),
                     depth: 0,
                     v_depth: 0,
                 }],
@@ -372,7 +382,9 @@ fn rounded_residuals_use_bound_in_both_orientations() {
         f64::from(smallest) / 2.0,
     ));
     for left_visible in [true, false] {
-        let spans = bounded_image(left_visible).try_reconstruct(1).unwrap();
+        let spans = bounded_image(left_visible)
+            .try_reconstruct(1, crate::ValidationAcceptance::AcceptValidOrIndeterminate)
+            .unwrap();
         assert_eq!(spans.len(), 2);
         let hidden = if left_visible { &spans[1] } else { &spans[0] };
         assert_eq!(hidden.intensity, 0.0);
@@ -417,19 +429,26 @@ fn rounded_residuals_use_bound_in_both_orientations() {
 #[test]
 fn scalar_and_corrupt_bounds_refuse() {
     let image = rounded_image(true);
-    assert_eq!(image.try_reconstruct(1), Err(ReconstructionError::NegativeWithoutEvidence));
+    assert_eq!(
+        image.try_reconstruct(1, crate::ValidationAcceptance::AcceptValidOrIndeterminate),
+        Err(ReconstructionError::NegativeWithoutEvidence)
+    );
     let mut snapshot = bounded_image(true);
     snapshot.image.layers[0].transitions[0].total = 0.5;
-    assert_eq!(snapshot.try_reconstruct(1), Err(ReconstructionError::InvalidEvidenceBinding));
+    assert_eq!(
+        snapshot.try_reconstruct(1, crate::ValidationAcceptance::AcceptValidOrIndeterminate),
+        Err(ReconstructionError::InvalidEvidenceBinding)
+    );
     let mut wrong_domain = bounded_image(true);
     wrong_domain.image.domain_bits = 7;
     assert_eq!(
-        wrong_domain.try_reconstruct(1),
+        wrong_domain.try_reconstruct(1, crate::ValidationAcceptance::AcceptValidOrIndeterminate),
         Err(ReconstructionError::InvalidEvidenceBinding)
     );
 
     let mut corrupted_image = rounded_image(true);
     corrupted_image.layers[0].transitions[0].total = 0.5;
+    corrupted_image.root_total = 0.5;
     let original = Tracked::leaf_for_test(2f32.powi(-24)).add(Tracked::leaf_for_test(1.0));
     let corrupted = BoundSnapshot::new(
         corrupted_image,
@@ -445,25 +464,33 @@ fn scalar_and_corrupt_bounds_refuse() {
         ],
         Some(crate::traits::consistency::fresh_float_evidence()),
     );
-    assert_eq!(corrupted.try_reconstruct(1), Err(ReconstructionError::NegativeBeyondBound));
+    assert_eq!(
+        corrupted.try_reconstruct(1, crate::ValidationAcceptance::AcceptValidOrIndeterminate),
+        Err(ReconstructionError::NegativeBeyondBound)
+    );
 
     let mut unavailable = bounded_image(true);
     unavailable.layers[0].transitions[0] = Tracked::stored_for_test(1.0, crate::traits::consistency::unavailable_radius::<f32>());
     assert_eq!(
-        unavailable.try_reconstruct(1),
+        unavailable.try_reconstruct(1, crate::ValidationAcceptance::AcceptValidOrIndeterminate),
         Err(ReconstructionError::NegativeWithoutEvidence)
     );
 
     let mut invalid_domain = crate::traits::consistency::fresh_float_evidence();
     invalid_domain.domain_ok = false;
     assert_eq!(
-        bounded_image_with_evidence(true, invalid_domain).try_reconstruct(1),
+        bounded_image_with_evidence(true, invalid_domain)
+            .try_reconstruct(1, crate::ValidationAcceptance::AcceptValidOrIndeterminate),
         Err(ReconstructionError::NegativeWithoutEvidence)
     );
 
     let mut exhausted = crate::traits::consistency::fresh_float_evidence();
     exhausted.count = None;
-    assert!(bounded_image_with_evidence(true, exhausted).try_reconstruct(1).is_ok());
+    assert!(
+        bounded_image_with_evidence(true, exhausted)
+            .try_reconstruct(1, crate::ValidationAcceptance::AcceptValidOrIndeterminate)
+            .is_ok()
+    );
 }
 
 #[test]
@@ -473,7 +500,8 @@ fn signed_residuals_survive_without_evidence() {
         domain_end: Endpoint::Value(256),
         domain_bits: 8,
         geometry_version: 2,
-        v_depth_limit: None,
+        root_total: SignedF32::default(),
+        v_depth_limit: Some(1),
         layers: vec![
             Layer {
                 transitions: vec![Transition {
@@ -481,7 +509,7 @@ fn signed_residuals_survive_without_evidence() {
                     end: Endpoint::Value(256),
                     baseline: SignedF32(0.0),
                     total: SignedF32(0.0),
-                    refinement: SignedF32(0.0),
+                    children_total: SignedF32(0.0),
                     depth: 0,
                     v_depth: 0,
                 }],
@@ -499,7 +527,9 @@ fn signed_residuals_survive_without_evidence() {
             },
         ],
     };
-    let spans = image.try_reconstruct(1).unwrap();
+    let spans = image
+        .try_reconstruct(1, crate::ValidationAcceptance::AcceptValidOrIndeterminate)
+        .unwrap();
     assert_eq!(spans[1].intensity, SignedF32(-1.0));
 }
 
@@ -552,7 +582,8 @@ fn exact_image<const SIGNED: bool>() -> Pewei<u64, ExactInt<SIGNED>> {
         domain_end: Endpoint::Value(256),
         domain_bits: 8,
         geometry_version: 2,
-        v_depth_limit: None,
+        root_total: ExactInt::default(),
+        v_depth_limit: Some(1),
         layers: vec![
             Layer {
                 transitions: vec![Transition {
@@ -560,7 +591,7 @@ fn exact_image<const SIGNED: bool>() -> Pewei<u64, ExactInt<SIGNED>> {
                     end: Endpoint::Value(256),
                     baseline: ExactInt(0),
                     total: ExactInt(0),
-                    refinement: ExactInt(0),
+                    children_total: ExactInt(0),
                     depth: 0,
                     v_depth: 0,
                 }],
@@ -583,15 +614,17 @@ fn exact_image<const SIGNED: bool>() -> Pewei<u64, ExactInt<SIGNED>> {
 #[test]
 fn exact_domains_keep_or_refuse_residuals() {
     assert_eq!(
-        exact_image::<false>().try_reconstruct(1),
+        exact_image::<false>().try_reconstruct(1, crate::ValidationAcceptance::AcceptValidOrIndeterminate),
         Err(ReconstructionError::NegativeExact)
     );
-    let spans = exact_image::<true>().try_reconstruct(1).unwrap();
+    let spans = exact_image::<true>()
+        .try_reconstruct(1, crate::ValidationAcceptance::AcceptValidOrIndeterminate)
+        .unwrap();
     assert_eq!(spans[1].intensity, ExactInt(-1));
 }
 
 #[test]
 #[should_panic(expected = "PEWEI reconstruction refused an invalid or uncertified span")]
 fn scalar_convenience_panics_on_uncertified_residual() {
-    drop(rounded_image(true).reconstruct(1));
+    drop(rounded_image(true).reconstruct(1, crate::ValidationAcceptance::AcceptValidOrIndeterminate));
 }

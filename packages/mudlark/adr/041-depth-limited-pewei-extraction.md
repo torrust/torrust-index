@@ -1,7 +1,7 @@
 # ADR-M-041: Depth-Limited PEWEI Extraction
 
 **Status:** Decided — implemented  
-**Spec divergence:** Earlier sections preserve implementation and decision context. Depth-limited extraction is a ready graph read through immutable owner access; an interrupted owner has no extraction capability.
+**Spec divergence:** Earlier sections preserve implementation and decision context. The selected 2.0 amendment below governs image totals and reconstruction. Depth-limited extraction is a ready graph read through immutable owner access; an interrupted owner has no extraction capability.
 
 **Date:** 2026-04-07  
 **Updated:** 2026-12-06
@@ -346,3 +346,5 @@ never worse than the full BFS.
 ## Selected 2.0 amendment
 
 Geometry and full/truncated extraction equivalence remain. Both reconstruction paths use the conserving integer partition. Extraction reads an immutable graph borrowed from a ready owner; degraded ownership grants no graph read.
+
+A depth-limited image retains the independent `root_total` copied from the G-root even when its visible layers are empty. The removed `total_energy()` accessor is not a partial-energy reading; `try_visible_energy()` folds only the stored payloads. Reconstruction takes an explicit validity acceptance choice and seeds its coarse span with `root_total`. The historical “energy is partial” and unchanged-signature bullets above describe the earlier interface, not the selected one.

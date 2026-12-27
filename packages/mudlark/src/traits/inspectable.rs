@@ -84,7 +84,7 @@ use super::Accumulator;
 /// let pewei = g.ready().unwrap().extract();
 /// assert!(pewei.layer_count() > 0);
 ///
-/// // Stream V-Tree layers (BFS significance order).
+/// // Stream V-Tree layers in breadth-first order by depth.
 /// let nodes: Vec<_> = g.ready().unwrap().layers().collect();
 /// assert!(!nodes.is_empty());
 /// ```

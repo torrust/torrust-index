@@ -412,3 +412,5 @@ moderate phase — comparable to a single Phase 4 step.
 ## Selected 2.0 amendment
 
 The selected public surface uses checked limits, effective-ceiling/source readout, a ready owner and an explicitly degraded owner. Mutations consume or retain ownership through typed outcomes; ready-only reads cannot be called on degraded state. `degrade` consumes ready ownership. No recovery-on-reuse accessor remains.
+
+The scalar node view calls its stored-total-minus-own operation `residual_refinement()`. Progressive images expose an independent `root_total`, `Transition.children_total` and explicit three-way `assess_validity()`; old image total accessors and `validate()` are removed. Reconstruction requires a caller-selected `ValidationAcceptance`. Earlier public-name listings remain as history of the prior surface.

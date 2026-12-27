@@ -3459,14 +3459,17 @@ fn abandoned_scope_and_earlier_clone_are_independent() {
     graph.observe(42, 10);
     let mut earlier = graph.clone();
     let image = graph.extract();
-    let detached_before = image.reconstruct(8);
+    let detached_before = image.reconstruct(8, crate::ValidationAcceptance::AcceptValidOrIndeterminate);
     crate::graph_budget::PANIC_BEFORE_REBALANCE.with(|flag| flag.set(true));
     let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| graph.observe(42, 1)));
     let payload = interrupted.expect_err("injected interruption");
     assert_eq!(panic_text(&*payload), "interrupted before rebalance");
     earlier.observe(200, 1);
     assert_eq!(earlier.commit_state, crate::graph::CommitState::Ready);
-    assert_eq!(image.reconstruct(8), detached_before);
+    assert_eq!(
+        image.reconstruct(8, crate::ValidationAcceptance::AcceptValidOrIndeterminate),
+        detached_before
+    );
     assert_commit_refusal(|| graph.observe(200, 1));
 
     let mut abandoned: GvGraph<u64, f64, 8> = checked_fixture(5.0, 3, None);
@@ -6218,7 +6221,7 @@ fn profile_exact_extraction() {
         owner.observe(step % 256, 6).expect("profile observation");
     }
     let image = owner.ready().expect("ready profile graph").extract();
-    let reconstructed = image.reconstruct(8);
+    let reconstructed = image.reconstruct(8, crate::ValidationAcceptance::AcceptValidOrIndeterminate);
     std::hint::black_box((owner, image, reconstructed));
 }
 
@@ -6232,7 +6235,7 @@ fn profile_exact_bound_reconstruction() {
     let reconstructed = owner
         .ready()
         .expect("ready profile graph")
-        .try_reconstruct(8)
+        .try_reconstruct(8, crate::ValidationAcceptance::AcceptValidOrIndeterminate)
         .expect("profile reconstruction");
     std::hint::black_box((owner, reconstructed));
 }
@@ -6255,7 +6258,7 @@ fn profile_float_extraction() {
         owner.observe(step % 256, 6.0).expect("profile observation");
     }
     let image = owner.ready().expect("ready profile graph").extract();
-    let reconstructed = image.reconstruct(8);
+    let reconstructed = image.reconstruct(8, crate::ValidationAcceptance::AcceptValidOrIndeterminate);
     std::hint::black_box((owner, image, reconstructed));
 }
 
@@ -6269,7 +6272,7 @@ fn profile_float_bound_reconstruction() {
     let reconstructed = owner
         .ready()
         .expect("ready profile graph")
-        .try_reconstruct(8)
+        .try_reconstruct(8, crate::ValidationAcceptance::AcceptValidOrIndeterminate)
         .expect("profile reconstruction");
     std::hint::black_box((owner, reconstructed));
 }

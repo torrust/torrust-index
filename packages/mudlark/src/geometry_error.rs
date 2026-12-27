@@ -11,7 +11,7 @@
 /// let graph = GraphOwner::<u8, u64, 8>::from_checked(CheckedConfig::<u8, u64, 8>::new(SplitThreshold::new(5).unwrap(), CreationDepth::new(3), None, None).unwrap());
 /// let mut image = graph.ready().unwrap().extract();
 /// image.geometry_version = 1;
-/// let error: GeometryError = image.validate().unwrap_err();
+/// let error: GeometryError = image.assess_validity().accept_valid_or_indeterminate().unwrap_err();
 /// assert!(error.to_string().contains("version"));
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]

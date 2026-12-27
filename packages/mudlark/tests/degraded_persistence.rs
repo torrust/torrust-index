@@ -155,7 +155,7 @@ fn interrupted_owner_exports_only_degraded_storage() {
     assert!(contraction.removed > 0, "policy contraction removed no terminal");
     assert_eq!(owner.ready().expect("ready after contraction").node_count(), 1);
     let image = owner.ready().expect("ready after contraction").extract();
-    assert_eq!(image.total_energy(), 5, "extraction lost the observed value");
+    assert_eq!(image.root_total, 5, "extraction lost the observed value");
     assert_eq!(
         owner.extend_observations([(1.0, 5u64), (f64::NAN, 1u64)]),
         Err(OwnerMutationError::Interrupted(RepairFailure::Validation {

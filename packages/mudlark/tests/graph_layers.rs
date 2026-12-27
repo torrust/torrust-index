@@ -391,7 +391,7 @@ fn layers_width() {
 fn layers_refinement() {
     let g = build_range_tree();
     for (_layer, node) in g.layers() {
-        let refinement = node.refinement();
+        let refinement = node.residual_refinement();
         assert_eq!(
             refinement,
             Accumulator::sub(node.sum, node.own),

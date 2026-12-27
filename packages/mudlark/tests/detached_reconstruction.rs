@@ -21,7 +21,8 @@ fn literal_image() -> Pewei<u64, f32> {
         domain_end: Endpoint::Value(256),
         domain_bits: 8,
         geometry_version: 2,
-        v_depth_limit: None,
+        root_total: 1.0,
+        v_depth_limit: Some(1),
         layers: vec![
             Layer {
                 transitions: vec![Transition {
@@ -29,7 +30,7 @@ fn literal_image() -> Pewei<u64, f32> {
                     end: Endpoint::Value(256),
                     baseline: 2f32.powi(-24),
                     total: 1.0,
-                    refinement: 1.0 - 2f32.powi(-24),
+                    children_total: 1.0 - 2f32.powi(-24),
                     depth: 0,
                     v_depth: 0,
                 }],
@@ -53,7 +54,10 @@ fn literal_image() -> Pewei<u64, f32> {
 fn literal_image_keeps_equality_and_fallible_scalar_behavior() {
     let image = literal_image();
     assert_eq!(image, image.clone());
-    assert_eq!(image.try_reconstruct(1), Err(ReconstructionError::NegativeWithoutEvidence));
+    assert_eq!(
+        image.try_reconstruct(1, torrust_mudlark::ValidationAcceptance::AcceptValidOrIndeterminate),
+        Err(ReconstructionError::NegativeWithoutEvidence)
+    );
 }
 
 #[test]
@@ -119,12 +123,15 @@ fn graph_reconstruction_uses_private_evidence() {
             if has_parent
                 && has_child(child.start)
                 && !has_child(right.start)
-                && scalar.try_reconstruct(limit) == Err(ReconstructionError::NegativeWithoutEvidence)
-                && support::ready(&trial).try_reconstruct(limit).is_ok_and(|spans| {
-                    spans
-                        .iter()
-                        .any(|span| span.start == right.start && span.end == right.end && span.intensity == 0.0)
-                })
+                && scalar.try_reconstruct(limit, torrust_mudlark::ValidationAcceptance::AcceptValidOrIndeterminate)
+                    == Err(ReconstructionError::NegativeWithoutEvidence)
+                && support::ready(&trial)
+                    .try_reconstruct(limit, torrust_mudlark::ValidationAcceptance::AcceptValidOrIndeterminate)
+                    .is_ok_and(|spans| {
+                        spans
+                            .iter()
+                            .any(|span| span.start == right.start && span.end == right.end && span.intensity == 0.0)
+                    })
             {
                 witnessed = true;
                 break 'candidate;
@@ -141,5 +148,8 @@ fn serde_round_trip_keeps_wire_shape_but_loses_evidence() {
     let encoded = serde_json::to_string(&image).unwrap();
     let restored: Pewei<u64, f32> = serde_json::from_str(&encoded).unwrap();
     assert_eq!(restored, image);
-    assert_eq!(restored.try_reconstruct(1), Err(ReconstructionError::NegativeWithoutEvidence));
+    assert_eq!(
+        restored.try_reconstruct(1, torrust_mudlark::ValidationAcceptance::AcceptValidOrIndeterminate),
+        Err(ReconstructionError::NegativeWithoutEvidence)
+    );
 }

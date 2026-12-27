@@ -4,7 +4,7 @@
 
 The selected plain-count relation needs $H\geq2N+1$ for an operating target $N$; admission checks the effective ceiling at creation, while maintenance restores the derived target before ready publication. A policy input alone derives $H=2Q+1$; an explicit input overrides its numeric ceiling but does not erase the policy. Limit publication records the source, binding status and current tuple separately from initial configuration. The budget and maintenance paths below implement these responsibilities through the committed limit state and the owning mutation scope. The current bulk insertion path completes each inner observation's existing work before requesting the next item and publishes common readiness only after the whole iterator succeeds.
 
-Explicit hard-limit construction reports a visible addressability clamp before installation. Reconstruction partitions nonnegative integer background into complementary geometric halves to conserve represented mass for additive-consistent images with representable totals, while floating subdivision retains rounded halves and private evidence. Image validation checks both-visible totals under declared exact addition; rounded and undeclared carriers receive no exact-total certificate. Checked image totals, reconstruction additions and extraction child folds refuse unrepresentable performed arithmetic through their documented interfaces. Contour plateau and cross energy use a query-supplied sufficient overlap carrier distinct from the ledger; carrier-free calls leave both fields uncomputed.
+Explicit hard-limit construction reports a visible addressability clamp before installation. Reconstruction partitions nonnegative integer background into complementary geometric halves to conserve represented mass for additive-consistent images with representable totals, while floating subdivision retains rounded halves and private evidence. Image assessment distinguishes valid, invalid and indeterminate results. Checked visible-payload folds, reconstruction additions and extraction child folds refuse unrepresentable performed arithmetic through their documented interfaces. Contour plateau and cross energy use a query-supplied sufficient overlap carrier distinct from the ledger; carrier-free calls leave both fields uncomputed.
 
 How the formal specification (`idea.md`) maps to Rust modules,
 types, and operations.
@@ -530,11 +530,12 @@ Each V-entry is classified by backing G-node state:
 
 - `Terminal` — leaf G-node (no G-children).
 - `Transition` — internal or semi-internal G-node. Stores
-  `baseline` (g.own), `total` (g.sum), and scalar `refinement`
+  `baseline` (g.own), `total` (g.sum), and scalar `children_total`
   (the fold of current G-child sums). `snr()` returns `Option<f64>`.
 
-Empty / zero-intensity trees emit 1 layer with 1 zero-intensity
-terminal. All types serde-gated. Implementation lives in
+The image carries the G-root's stored `root_total` independently of
+its layers. A cutoff can emit no records while retaining a nonzero total.
+All types serde-gated. Implementation lives in
 `graph_extract.rs` (ADR-M-030).
 
 `extract_to(max_v_depth)` limits the BFS to V-Tree depths
@@ -546,9 +547,12 @@ truncation occurred). `layers_to(K)` is the streaming counterpart.
 
 ### 11.2 Reconstruction — `Pewei::reconstruct` (ADR-M-023)
 
-Top-down recursive descent producing `Vec<Span<C, V>>` from a
-truncated `Pewei`. Visible layers contribute spans; invisible
-remainder energy is assigned to the corresponding hidden span.
+Top-down recursive descent producing `Vec<Span<C, V>>` from an
+explicitly accepted `Pewei`. Visible layers contribute spans; invisible
+remainder energy is assigned to the corresponding hidden span, seeded by
+the independent root total. Each reconstruction entry point requires a
+`ValidationAcceptance` argument; a strict call refuses an indeterminate
+assessment, while either choice refuses invalid geometry.
 Expanded nonnegative integer background is divided into complementary left and right parts, assigning an odd remainder to the geometric right. Floating halves remain rounded. A nonexpanded cell is not partitioned. The implementation uses a bandwidth-optimised `RegionLookup` with SoA depth-bucketed layout.
 
 ## 12. Temporal decay — `decay.rs` (ADR-M-024)

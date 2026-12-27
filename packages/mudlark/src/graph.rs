@@ -196,7 +196,7 @@ pub fn uniform_contour_depth_of<C: Coordinate, V: Accumulator>(gnodes: &Arena<GN
 /// |--------|-------|--------------------------|
 /// | [`observe()`](crate::GraphOwner::observe) | **Expose** | Photon strike — accumulate intensity at a spatial cell; subdivide when the cell exceeds the split threshold |
 /// | [`decay()`](crate::GraphOwner::decay) | **Regress** | Latent image regression — attenuate intensity; coarse structure persists, fine detail fades first (requires `V:` [`Attenuatable`](crate::Attenuatable)) |
-/// | [`extract()`](Self::extract) | **Print** | Contact print — produce a detached, significance-ordered [`Pewei`](crate::Pewei) snapshot the caller owns |
+/// | [`extract()`](Self::extract) | **Print** | Contact print — produce a detached [`Pewei`](crate::Pewei) snapshot in V-depth layer order that the caller owns |
 ///
 /// Read-only operations leave the negative unchanged:
 ///
@@ -246,7 +246,7 @@ pub fn uniform_contour_depth_of<C: Coordinate, V: Accumulator>(gnodes: &Arena<GN
 /// let plateaus = g.ready().unwrap().plateaus();
 /// assert!(plateaus.len() >= 1);
 ///
-/// // PEWEI extraction (significance-ordered snapshot).
+/// // PEWEI extraction (V-depth layer order).
 /// let pewei = g.ready().unwrap().extract();
 /// assert!(pewei.layer_count() >= 1);
 /// assert_eq!(g.ready().unwrap().total_sum(), 20);
@@ -273,7 +273,7 @@ pub fn uniform_contour_depth_of<C: Coordinate, V: Accumulator>(gnodes: &Arena<GN
 /// g.decay(root, 0.5, 0.0).unwrap();
 /// assert!(g.ready().unwrap().total_sum() < after_expose, "decay reduced intensity");
 ///
-/// // ③ Print — detached significance-ordered snapshot.
+/// // ③ Print — detached snapshot in V-depth layer order.
 /// let pewei = g.ready().unwrap().extract();
 /// assert!(pewei.layer_count() >= 1);
 /// ```

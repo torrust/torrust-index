@@ -172,7 +172,7 @@
 //! | Step | Function                             | What it teaches                                                   |
 //! |------|--------------------------------------|-------------------------------------------------------------------|
 //! | 14   | [`step_14_reconstruct_partitions`]   | Spans tile `[0, 8)` with no gaps or overlaps                     |
-//! | 15   | [`step_15_reconstruct_energy`]       | Span sum equals `total_energy()` for represented integers           |
+//! | 15   | [`step_15_reconstruct_energy`]       | Span sum equals `root_total` for represented integers           |
 //! | 16   | [`step_16_reconstruct_truncation`]   | Fewer layers → fewer spans, energy still conserved                |
 //!
 //! ## Budget-Limited Operation (§IDEA M-12, §IDEA M-7.4)
@@ -1073,7 +1073,7 @@ fn step_14_reconstruct_partitions(g: &GvGraph<u64, u64, 3>) {
 
     let pewei = g.extract();
     let max_layer = pewei.layer_count().saturating_sub(1);
-    let spans = pewei.reconstruct(max_layer);
+    let spans = pewei.reconstruct(max_layer, torrust_mudlark::ValidationAcceptance::AcceptValidOrIndeterminate);
 
     // Domain boundaries.
     assert_eq!(spans.first().unwrap().start, 0u64, "starts at domain origin");
@@ -1108,7 +1108,7 @@ fn step_14_reconstruct_partitions(g: &GvGraph<u64, u64, 3>) {
 }
 
 /// The sum of reconstruction span intensities must equal the PEWEI's
-/// `total_energy()` — energy conservation (§PEWEI M-12.1).
+/// `root_total` — represented energy conservation (§PEWEI M-12.1).
 ///
 /// Integer baselines are divided into complementary geometric parts,
 /// preserving represented mass when totals are representable.
@@ -1118,16 +1118,16 @@ fn step_15_reconstruct_energy(g: &GvGraph<u64, u64, 3>) {
 
     let pewei = g.extract();
     let max_layer = pewei.layer_count().saturating_sub(1);
-    let spans = pewei.reconstruct(max_layer);
+    let spans = pewei.reconstruct(max_layer, torrust_mudlark::ValidationAcceptance::AcceptValidOrIndeterminate);
 
     let span_sum: u64 = spans.iter().map(|s| s.intensity).sum();
-    let total = pewei.total_energy();
+    let total = pewei.root_total;
 
     assert_eq!(span_sum, total);
 
     println!();
     println!("Energy conservation:");
-    println!("  total_energy() = {total}");
+    println!("  root_total = {total}");
     println!("  Σ span intensities = {span_sum}");
     println!("  difference = {}  ✓", total.abs_diff(span_sum));
     println!();
@@ -1153,8 +1153,8 @@ fn step_16_reconstruct_truncation(g: &GvGraph<u64, u64, 3>) {
     let pewei = g.extract();
     let max_layer = pewei.layer_count().saturating_sub(1);
 
-    let full_spans = pewei.reconstruct(max_layer);
-    let trunc_spans = pewei.reconstruct(2); // only first 3 layers (0, 1, 2)
+    let full_spans = pewei.reconstruct(max_layer, torrust_mudlark::ValidationAcceptance::AcceptValidOrIndeterminate);
+    let trunc_spans = pewei.reconstruct(2, torrust_mudlark::ValidationAcceptance::AcceptValidOrIndeterminate); // only first 3 layers (0, 1, 2)
 
     // Truncated version has fewer or equal spans — less resolution.
     assert!(
@@ -1177,7 +1177,7 @@ fn step_16_reconstruct_truncation(g: &GvGraph<u64, u64, 3>) {
 
     // Truncation preserves represented integer energy.
     let trunc_sum: u64 = trunc_spans.iter().map(|s| s.intensity).sum();
-    let total = pewei.total_energy();
+    let total = pewei.root_total;
     assert_eq!(trunc_sum, total);
 
     println!();

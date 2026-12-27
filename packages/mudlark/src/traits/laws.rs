@@ -17,6 +17,8 @@ mod private {
     }
 
     pub trait DifferenceReplacement {
+        const EXACT: bool;
+
         fn checked_replacement<V: Accumulator<Difference = Self>>(prior: V, old: V, new: V) -> Option<V>
         where
             Self: Sized;
@@ -160,12 +162,16 @@ impl private::AdditionReplacement for ExactCancellativeAddition {
 }
 
 impl private::DifferenceReplacement for Unspecified {
+    const EXACT: bool = false;
+
     fn checked_replacement<V: Accumulator<Difference = Self>>(_: V, _: V, _: V) -> Option<V> {
         None
     }
 }
 
 impl private::DifferenceReplacement for ExactRepresentedDifference {
+    const EXACT: bool = true;
+
     fn checked_replacement<V: Accumulator<Difference = Self>>(prior: V, old: V, new: V) -> Option<V> {
         prior.checked_sub(old)?.checked_add(new)
     }
@@ -180,6 +186,11 @@ impl DifferenceLaw for ExactRepresentedDifference {}
 /// policy does not supply this arithmetic premise.
 pub const fn exact_addition_declared<V: Accumulator>() -> bool {
     <V::Addition as private::AdditionReplacement>::EXACT
+}
+
+/// Whether checked subtraction declares the represented exact-difference law.
+pub const fn exact_difference_declared<V: Accumulator>() -> bool {
+    <V::Difference as private::DifferenceReplacement>::EXACT
 }
 
 /// Attempt an exact stored replacement when both laws are declared.

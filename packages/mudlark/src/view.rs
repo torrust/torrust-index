@@ -16,7 +16,7 @@
 //!
 //! Most users will work primarily with [`Cell`] from point queries
 //! and sampling. [`Node`] appears when iterating the full tree in
-//! significance order via [`layers()`](crate::GvGraph::layers), and
+//! V-tree depth order via [`layers()`](crate::GvGraph::layers), and
 //! [`Span`] serves as the common denominator when you need only
 //! geometry + intensity.
 
@@ -251,8 +251,8 @@ impl<C: Coordinate, V: Accumulator> Cell<C, V> {
 /// both `own` (direct accumulation) and `sum` (own + children's
 /// sums), together with the node's categorical [`GState`]. Nodes
 /// are yielded by [`GvGraph::layers()`](crate::GvGraph::layers),
-/// which walks the V-Tree in significance order — highest-energy
-/// nodes first.
+/// which walks the V-Tree by depth. A layer does not rank its nodes
+/// by energy.
 ///
 /// # Examples
 ///
@@ -404,15 +404,15 @@ impl<C: Coordinate, V: Accumulator> Node<C, V> {
     /// for (_layer, node) in g.ready().unwrap().layers() {
     ///     if node.is_terminal() {
     ///         // Leaves have no children, so refinement is zero.
-    ///         assert_eq!(node.refinement(), 0);
+    ///         assert_eq!(node.residual_refinement(), 0);
     ///     }
     ///     // For any node: refinement + own == sum.
-    ///     assert_eq!(node.refinement() + node.own, node.sum);
+    ///     assert_eq!(node.residual_refinement() + node.own, node.sum);
     /// }
     /// ```
     #[inline]
     #[must_use]
-    pub fn refinement(&self) -> V {
+    pub fn residual_refinement(&self) -> V {
         V::sub(self.sum, self.own)
     }
 

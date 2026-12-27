@@ -78,7 +78,8 @@ giving each public type exactly one canonical path.
 pub use contour_range::{BasisElement, ContourRange, ContourRangeEnergy};
 pub use gnode::GState;
 pub use handle::GNodeId;
-pub use pewei::{Layer, Pewei, Terminal, Transition};
+pub use pewei::{ImageValidation, ImageValidationError, Layer, Pewei,
+                Terminal, Transition, ValidationAcceptance};
 pub use plateau::{BasisEdge, Plateau};
 pub use view::{Cell, Node, Span};
 
@@ -87,6 +88,7 @@ pub use endpoint::Endpoint;
 pub use extent::Extent;
 pub use geometry_error::GeometryError;
 pub use pewei::ReconstructionError;
+pub use invariants::{InvariantReport, ValidationStatus};
 
 // Surface 2 — Film (opaque operational types).
 pub use config::{AddressableCapacity, BindingSource, CapacitySource, CheckedConfig,
@@ -105,7 +107,7 @@ pub use traits::{Accumulator, AdditionLaw, Attenuatable, BoundedShare, Coordinat
                  Observation, Opaque, Proratable, Rng, RoundedOverlapCarrier,
                  ScalableObservation, SignedF32, SignedF64, SpatialRead, SpatialWrite,
                  TemporalDecay, Unspecified, ValueDomain, Weighable, WeightedSampler};
-pub use invariants::{ConsistencyFinding, ConsistencyOutcome, InvariantReport};
+pub use invariants::{ConsistencyFinding, ConsistencyOutcome};
 
 // #[doc(hidden)] — available but not part of the primary API surface.
 // pub use graph::GNodeChildren;
@@ -320,7 +322,7 @@ pub struct Node<C: Coordinate, V: Accumulator> {
 ```
 
 Methods: `to_span() -> Span` (uses `sum`), `to_cell() -> Option<Cell>`,
-`is_terminal() -> bool`, `refinement() -> V` (`sum - own`), `width() -> Extent<C>`,
+`is_terminal() -> bool`, `residual_refinement() -> V` (`sum - own`), `width() -> Extent<C>`,
 `is_root() -> bool` (`parent.is_none()`).
 
 `to_cell()` returns `Some` only for `Terminal` nodes; `SemiInternal`
@@ -356,7 +358,7 @@ The full developed image, detached from the negative.
 
 #### `Pewei<C, V>` — `Clone`
 
-Full significance-ordered extraction. Self-contained: no references
+V-depth-ordered extraction. Self-contained: no references
 back to the graph.
 
 ```rust
@@ -365,61 +367,42 @@ pub struct Pewei<C: Coordinate, V: Accumulator> {
     pub domain_end: Endpoint<C>,
     pub domain_bits: u32,
     pub geometry_version: u32,
-    pub layers: Vec<Layer<C, V>>,
+    pub root_total: V,
     /// `None` = full extraction; `Some(k)` = depth-limited to BFS depth ≤ k.
     pub v_depth_limit: Option<u32>,
+    pub layers: Vec<Layer<C, V>>,
 }
 ```
 
 Methods: `layer_count() -> usize` ($O(1)$),
 `node_count() -> usize` ($O(L)$ where $L$ = `layer_count()`),
-`try_total_energy() -> Result<V, ReconstructionError>` and
-`total_energy() -> V` ($O(n)$ where $n$ = `node_count()`), and
-`validate() -> Result<(), GeometryError>` (checks the entire image).
-For a depth-limited extraction (`v_depth_limit.is_some()`),
-both total-energy methods fold only the visible layers. The fallible
-method reports an unrepresentable performed addition; `total_energy()`
-delegates to it and panics with `Pewei::total_energy(): unrepresentable detached addition` on refusal.
-
-> **Design note — `total_energy()` is $O(n)$, not $O(1)$.**
-> Most `Pewei` accessors are $O(1)$; `total_energy()` (and
-> `node_count()`) walk every layer. Since `Pewei` is immutable after
-> extraction, a cached `total_energy` field computed once during
-> `extract()` — which already pays the $O(L + S)$ BFS cost and has
-> the G-root `.sum` at hand — would make readback $O(1)$ for free.
->
-> We deliberately leave the cache out for now:
->
-> 1. **No hot caller.** `total_energy()` is used in assertions and
->    diagnostics, never in a tight loop. The actual hot path
->    (`reconstruct`) does its own internal traversal and never calls
->    `total_energy()`.
-> 2. **Public fields.** `Pewei`'s fields are `pub` and the struct is
->    constructible by tests and by serde `Deserialize`. A cached
->    field must either be kept in sync (error-prone with public
->    construction) or hidden behind a constructor that recomputes it
->    — adding API surface for no current consumer.
-> 3. **Derived equality.** The struct derives `PartialEq`, and `Eq` when its values support it. A
->    cached energy field would either participate in equality
->    (redundant — it's a function of `layers`) or require a manual
->    `PartialEq` impl to exclude it. Both are worse than the status
->    quo for a struct this simple.
-> 4. **$n$ is small.** Bounded eviction (`budget`) caps node count at
->    the configured budget (often low hundreds). Even without a
->    budget, the G-Tree depth is ≤ $N$ (a const generic, typically
->    8–16), so node count is bounded by $2^N - 1$. The walk is
->    sequential, cache-friendly, and branch-free.
->
-> If a future consumer needs repeated $O(1)$ energy queries — e.g. a
-> normalisation pass that divides every span intensity by total energy
-> — the right fix is to call `total_energy()` once, bind the result,
-> and pass it through, not to complicate the struct.
+`try_visible_energy() -> Result<V, ReconstructionError>` checks the fold of
+stored visible payloads, including entries without visible spatial parents.
+The independent `root_total` field holds the extracted G-root total even when
+no layer is visible. An unordered `root_total` or record value in a
+nonnegative domain is invalid geometry, including for a rootless partial
+image. Signed-domain headers are not checked for order here; an ordered
+negative header reaches reconstruction's domain-specific emission rule.
+`assess_validity() -> ImageValidation` checks geometry and
+the available numerical relations, returning Valid, Invalid or Indeterminate.
+`ImageValidationError` distinguishes invalid from indeterminate acceptance
+failures; a strict reconstruction reports the latter as
+`ReconstructionError::IndeterminateValidation`. An `InvariantReport` exposes
+its `ValidationStatus` and the numerical findings. C16 checks complete-image
+conservation, C17 checks exact local relations, and C18 checks represented
+nonnegative frontiers against their limits. An unavailable comparison remains
+indeterminate unless an independent exact prefix already disproves the limit.
+Geometry version 2 requires `root_total`; images missing it fail loading.
+Call `require_valid()` on that result for strict acceptance or
+`accept_valid_or_indeterminate()` to accept numerical uncertainty explicitly.
+Loading an image makes the latter choice and does not recreate private
+arithmetic evidence.
 
 Methods (require `V: Proratable`):
-`try_reconstruct(max_layer: usize) -> Result<Vec<Span<C, V>>, ReconstructionError>`;
-`reconstruct(max_layer: usize) -> Vec<Span<C, V>>` delegates and panics
+`try_reconstruct(max_layer: usize, acceptance: ValidationAcceptance) -> Result<Vec<Span<C, V>>, ReconstructionError>`;
+`reconstruct(max_layer: usize, acceptance: ValidationAcceptance) -> Vec<Span<C, V>>` delegates and panics
 on refusal. A scalar image has no arithmetic certificate, so a negative
-nonnegative-domain rounded residual is refused. `GvGraph::try_reconstruct(max_layer)`
+nonnegative-domain rounded residual is refused. `GvGraph::try_reconstruct(max_layer, acceptance)`
 builds an internal bound snapshot and applies the same layer truncation.
 The internal graph-backed reconstruction check retains `GraphNeedsRevalidation` for an interrupted graph, before extraction or traversal. The compatibility name does not provide a recovery operation. Public callers can borrow a `GvGraph` only while its owner is ready; degraded ownership exposes no graph-backed reconstruction method or 2.0 restoration transition.
 It silently clamps a negative residual only within its certified bound
@@ -430,15 +413,20 @@ geometric halves; floating subdivision retains rounded halves and private
 evidence. A failed selected partition reports `UnrepresentablePartition`.
 Performed image totals, reconstruction additions and extraction child folds
 use checked arithmetic. Floating arithmetic may round at each step.
-Reconstruction partitions the domain; cost: $O(n \log n + K)$ where
-$n$ = visible PEWEI nodes at layers $\leq$ `max_layer` and
-$K$ = output span count). Validation independently checks subtraction of
+Reconstruction partitions the domain. Assessment reads the full stored image
+before applying `max_layer`; its cost depends on all stored entries, while
+descent depends on the entries visible at the requested cutoff and the output
+span count. Assessment independently checks subtraction of
 each visible child from the post-baseline remainder, as well as both
 children together. An unavailable step refuses the image through
-`GeometryError`. For declared exact addition, validation also compares
+`GeometryError`. For declared exact addition, assessment also compares
 checked baseline and child contributions with each both-visible stored
-total; an unavailable fold refuses validation. Other carriers receive no
-exact-total certificate. Validation does not certify arithmetic history.
+total; an unavailable required local fold refuses assessment. Other carriers receive no
+exact-total certificate. An `Exact` comparison policy with undeclared
+addition still compares the designated complete layer fold with `root_total`
+natively. A mismatch is invalid even when it comes only from fold order;
+a carrier whose sums depend on grouping should select `Opaque`. Assessment
+does not certify arithmetic history.
 A serde round trip preserves
 the scalar fields but cannot recreate the graph's private certificate.
 JSON can change the last digit of a float and cannot carry a nonfinite value.
@@ -490,37 +478,37 @@ pub struct Transition<C: Coordinate, V: Accumulator> {
     pub end: Endpoint<C>,
     pub baseline: V,     // g.own
     pub total: V,        // g.sum
-    pub refinement: V,   // folded current child contribution in a graph extraction
+    pub children_total: V, // folded current child contribution in a graph extraction
     pub depth: u32,      // G-Tree depth
     pub v_depth: u32,    // V-Tree depth at extraction time
 }
 ```
 
 Methods: `width() -> Extent<C>`, available for every `V: Accumulator`, and
-`snr() -> Option<f64>` (`refinement / baseline`, `None` when baseline is zero),
+`snr() -> Option<f64>` (`children_total / baseline`, `None` unless the baseline weight is positive),
 which requires `V: Weighable`.
 
-> **`Transition.refinement` — stored vs. derived (§THEORY M-8.2).**
+> **`Transition.children_total` — stored child fold (§THEORY M-8.2).**
 >
-> In exact arithmetic, refinement is the child contribution $R=S-B$.
+> In exact arithmetic, the child contribution is $R=S-B$.
 > The struct stores it as a field (DC-021-2 Option C). Graph extraction
-> folds the current child sums for the scalar refinement. The image does
+> folds the current child sums for `children_total`. The image does
 > not carry that fold's evidence. Rounded `total − baseline` can have
 > different scalar bits.
 >
 > **`baseline` and `total` are authoritative.** The PEWEI reconstruction
-> code (`descend`) reads only those two fields; it never touches
-> `refinement`. The sole consumer of the stored `refinement` is
-> `snr()`, which trusts the field without re-deriving. A caller-built
-> field that does not represent its intended child contribution can
-> therefore give an incorrect ratio without affecting reconstruction.
+> code (`descend`) reads those two fields to form spans; it does not use
+> `children_total` as a span intensity. Assessment also reads
+> `children_total`: for declared exact addition, an incorrect child fold
+> can refuse the image before reconstruction. The ratio reader `snr()`
+> uses the stored child fold.
 >
-> **Consistency is a caller obligation.** The struct has all-`pub`
-> fields and (with the `serde` feature) a derived `Deserialize` impl,
-> so nothing prevents constructing an inconsistent value via struct
-> literal or deserialisation. The library cannot infer the original child
-> fold from `baseline` and `total` alone. The trade-off is justified by three
-> facts:
+> **Consistency is checked on use.** The struct has all-`pub`
+> fields, so a caller can construct an inconsistent value via a struct
+> literal. Deserialization and reconstruction assess the image; numerical
+> uncertainty remains explicit. The library cannot infer the original child
+> fold from `baseline` and `total` alone. Public fields retain three useful
+> properties:
 >
 > 1. `Transition` is `Copy` — once constructed it cannot be mutated
 >    field-by-field, so inconsistency can only arise at creation time,
@@ -531,13 +519,13 @@ which requires `V: Weighable`.
 >    destructuring, pattern matching, and the lightweight data-record
 >    ergonomics that make the PEWEI output pleasant to consume.
 >
-> Compare the detached `NodeView::refinement()` method: its value holds
+> Compare the detached `Node::residual_refinement()` method: its value holds
 > only `own` and `sum`, so it still subtracts them. The rounded result
 > can differ from a graph-extracted transition's child fold.
 >
 > **Practical guidance for downstream code.** If you construct
 > `Transition` values by hand (tests, synthetic benchmarks, custom
-> deserialisation), set `refinement` to the intended child contribution.
+> deserialisation), set `children_total` to the intended child contribution.
 > When only `total` and `baseline` are known, subtraction is a detached
 > approximation and can be unrepresentable for a custom carrier.
 
@@ -816,7 +804,7 @@ The `serde` feature enables serialization.
 
 #### `GeometryError`
 
-`GeometryError` is the opaque error from `Pewei::validate` and the
+`GeometryError` is the opaque error carried by an invalid image assessment and the
 payload of `ReconstructionError::InvalidGeometry`. It has no
 public constructor or fields. It implements `Debug`, `Clone`, `PartialEq`,
 `Eq`, `Display` and `std::error::Error`; its text is diagnostic, not a
@@ -831,7 +819,8 @@ failure or an internal reconstructed span depth that cannot fit `u32`;
 `UnrepresentableSubtraction` denotes a checked subtraction that
 cannot be represented; `UnrepresentablePartition` denotes an unavailable
 selected half-partition; `UnrepresentableAddition` denotes a performed
-detached addition that cannot be represented. `NegativeExact`, `NegativeBeyondBound` and
+detached addition that cannot be represented. `IndeterminateValidation`
+refuses strict reconstruction when the assessment cannot establish validity. `NegativeExact`, `NegativeBeyondBound` and
 `NegativeWithoutEvidence` distinguish the three nonnegative-domain
 refusals; `InvalidEvidenceBinding` guards the private graph-backed image
 against a mismatched snapshot. Match with a wildcard arm for future
@@ -1117,6 +1106,12 @@ pub fn sample(&self, rng: &mut impl Rng) -> Option<Cell<C, V>>;
 
 Weighted random walk from the V-Tree root. Returns `None` if total
 intensity is zero.
+With the standard random adapter, each local draw lies on a finite
+binary64 grid and is compared strictly with rounded cumulative weights.
+The positive unit sibling of a child weighted `2^53` has no draw interval;
+positive support and small relative error are not guaranteed. Infinite
+cached child weights share selection among themselves and exclude finite
+siblings. A custom RNG supplies its own draw law.
 
 The landing V-entry is typically a terminal G-node, but may be
 semi-internal or internal (with frozen pre-split intensity — see
@@ -1148,7 +1143,7 @@ pub fn extract(&self) -> Pewei<C, V>;
 pub fn extract_to(&self, max_v_depth: u32) -> Pewei<C, V>;
 ```
 
-BFS walk of the V-Tree producing a significance-ordered, layered
+BFS walk of the V-Tree producing a V-depth-ordered, layered
 snapshot. V-entries backed by terminals become `Terminal` values;
 entries backed by internal or semi-internal G-nodes become
 `Transition` values. V-structural nodes are scaffolding and are not

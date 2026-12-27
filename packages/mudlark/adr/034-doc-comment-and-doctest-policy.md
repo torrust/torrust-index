@@ -391,3 +391,5 @@ implementation backlog.
 ## Selected 2.0 amendment
 
 Executable README and source examples use checked configuration and owning mutation calls, including explicit degraded outcomes. Historical graph mutation excerpts in the API reference are marked as retired; its detailed method descriptions now cover checked construction and owning mutation while this documentation policy remains in force.
+
+The earlier checklist row for `Pewei::total_energy` is historical: the accessor is removed. `Pewei::try_visible_energy`, `assess_validity` and reconstruction with explicit acceptance carry the corresponding public documentation and executable examples.

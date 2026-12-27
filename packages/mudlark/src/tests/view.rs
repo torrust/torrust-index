@@ -49,7 +49,7 @@
 //! | [`node_copy_semantics`] | `Copy` derive |
 //! | [`node_f64_types`] | all accessors with `<f64, f64>` |
 //!
-//! ## `Node::refinement` (unit)
+//! ## `Node::residual_refinement` (unit)
 //!
 //! | Test | Focus |
 //! |------|-------|
@@ -372,7 +372,7 @@ fn node_f64_types() {
     assert!((span.intensity - 4.5).abs() < f64::EPSILON);
 }
 
-// ── Node::refinement tests ──────────────────────────────────
+// ── Node::residual_refinement tests ──────────────────────────────────
 
 #[test]
 fn node_refinement_internal() {
@@ -386,7 +386,7 @@ fn node_refinement_internal() {
         gnode_id: GNodeId::from_parts(0, 0),
         parent: None,
     };
-    assert_eq!(node.refinement(), 20); // 25 - 5
+    assert_eq!(node.residual_refinement(), 20); // 25 - 5
 }
 
 #[test]
@@ -401,7 +401,7 @@ fn node_refinement_terminal_is_zero() {
         gnode_id: GNodeId::from_parts(0, 0),
         parent: None,
     };
-    assert_eq!(node.refinement(), 0);
+    assert_eq!(node.residual_refinement(), 0);
 }
 
 #[test]
@@ -416,7 +416,7 @@ fn node_refinement_f64() {
         gnode_id: GNodeId::from_parts(0, 0),
         parent: None,
     };
-    assert!((node.refinement() - 3.0).abs() < f64::EPSILON);
+    assert!((node.residual_refinement() - 3.0).abs() < f64::EPSILON);
 }
 
 // ── Graph integration (via GraphCreator) ────────────────────
@@ -462,7 +462,7 @@ fn layers_terminals_have_zero_refinement() {
     for (_, node) in g.layers() {
         if node.is_terminal() {
             assert_eq!(
-                node.refinement(),
+                node.residual_refinement(),
                 0,
                 "terminal at [{}, {:?}) depth {} should have zero refinement",
                 node.start,
@@ -472,7 +472,7 @@ fn layers_terminals_have_zero_refinement() {
             assert_eq!(node.own, node.sum);
         }
         // Invariant: refinement + own == sum.
-        assert_eq!(node.refinement() + node.own, node.sum);
+        assert_eq!(node.residual_refinement() + node.own, node.sum);
     }
 }
 

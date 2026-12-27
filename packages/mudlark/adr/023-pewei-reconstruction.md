@@ -5,7 +5,7 @@
 **Date:** 2026-02-26
 **Updated:** 2026-12-06
 
-**Spec divergence:** None for the integer partition; expanded integer backgrounds use complementary geometric parts in both reconstruction paths. Checked image totals, performed reconstruction additions and extraction child folds refuse unrepresentable arithmetic. Floating subdivision retains rounded halves. The scalar image layout is unchanged. The original algorithm listing predates tagged endpoints and describes reconstruction steps, not the current public field types.
+**Spec divergence:** The selected 2.0 amendment below governs the image header and acceptance API. The integer partition uses complementary geometric parts in both reconstruction paths; floating subdivision retains rounded halves. The original algorithm listing predates tagged endpoints and describes reconstruction steps, not the current public field types.
 
 **Phase:** 4 (Output)
 
@@ -391,3 +391,7 @@ The fallible image-total, reconstruction and extraction paths check performed ad
   by `(g_depth, start)` with a Structure-of-Arrays layout, built
   once per `reconstruct()` call. Cost: $O(n \log n)$ build
   (sort per depth bucket) + $O(n)$ traversal.
+
+## Selected 2.0 amendment
+
+Each image carries a required `root_total` copied from the spatial root independently of its layers. Descent starts with zero inherited background and that total, so a shallow or rootless prefix retains the represented mass. Both fallible reconstruction entry points require `ValidationAcceptance`, and the convenience wrapper takes the same argument. `Pewei::assess_validity()` distinguishes valid, invalid and indeterminate images; `Pewei::validate()`, `total_energy()` and `try_total_energy()` are removed. `try_visible_energy()` remains a checked diagnostic over stored payloads, not the reconstructed total. The historical method signatures and unchanged-layout statement above describe the earlier interface.

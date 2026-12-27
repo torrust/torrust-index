@@ -977,3 +977,5 @@ in their body text.
 The target surface separates checked configuration, operation-refining properties and the contour overlap carrier. A ready Film owner is graph capability; a degraded owner is retained state and its archive is inert data. Detached snapshot Serde is not raw graph persistence.
 
 Owner readouts (`ReadyLimitSnapshot`, `LimitChangeReport`, `MutationDiagnostics`) are Surface 1 Prints but carry no Serde derives. The `serde` feature covers the snapshot, bound, value and handle types named in the crate's feature table; the earlier blanket sentence in §1.5 does not apply to owner readouts.
+
+The selected Print image carries `root_total` independently of its layers and names the transition child fold `children_total`. The scalar node view names its separate total-minus-own operation `residual_refinement()`. `assess_validity()` returns valid, invalid or indeterminate; reconstruction requires explicit acceptance. Earlier method lists in this record describe the preceding surface.

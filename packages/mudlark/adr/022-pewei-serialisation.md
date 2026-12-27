@@ -112,3 +112,7 @@ need serialisation support must opt in explicitly:
 - The `dynamic-contour-tracking`, `rand`, and `serde` features are
   independent and composable. `serde` is opt-in; the other two are
   default-on.
+
+## Selected 2.0 amendment
+
+The unreleased geometry-version-2 wire image requires `root_total` between `geometry_version` and `v_depth_limit` in positional serialization; maps use that field name. Missing totals fail deserialization rather than defaulting to zero. The transition field is `children_total`, replacing `refinement`. Loading assesses the scalar image and explicitly accepts Valid or Indeterminate, refusing Invalid; it does not recreate private arithmetic evidence. Earlier unreleased literals and serialized fixtures must supply the required field, with no geometry-version-3 migration.

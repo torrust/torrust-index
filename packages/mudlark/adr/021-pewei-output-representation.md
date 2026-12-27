@@ -228,3 +228,7 @@ lose the child's energy contribution.
   and `Terminal` are separate structs, not aliases for `Node<C,V>`
   or `Cell<C,V>` — they carry PEWEI-specific fields (`v_depth`,
   `refinement`) and belong to the Prints surface (ADR-M-032).
+
+## Selected 2.0 amendment
+
+`Pewei` carries the spatial root's stored `root_total` as a required field, including when a cutoff emits no entries. `Transition.children_total` stores the checked immediate-child sum in extraction order; it replaces the old `refinement` field. `snr()` uses this child fold and the positive baseline. A rounded parent residual computed from `total - baseline` may differ from that fold. Image layers follow V-tree depth and do not guarantee decreasing scalar significance. The earlier field listing and derived-subtraction explanation above remain as decision history.

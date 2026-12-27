@@ -31,7 +31,7 @@ thread_local! {
 impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N> {
     // ── PEWEI Extraction (Phase 4, Step 3 — ADR-M-021) ───────────
 
-    /// Extract a PEWEI snapshot: a significance-ordered, layered
+    /// Extract a PEWEI snapshot: a V-depth-ordered, layered
     /// representation of the current G-V Tree state.
     ///
     /// Performs a breadth-first walk of the V-Tree. Each V-entry is
@@ -64,9 +64,9 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// g.observe(42, 10u64).unwrap();
     /// let pewei = g.ready().unwrap().extract();
     /// assert!(pewei.layer_count() >= 1);
-    /// assert!(pewei.total_energy() >= 10);
+    /// assert!(pewei.root_total >= 10);
     ///
-    /// // Layers are significance-ordered: iterate from dominant to fine.
+    /// // Layers follow V-Tree depth; this does not rank entries by value.
     /// for layer in &pewei.layers {
     ///     for t in &layer.terminals {
     ///         assert!(t.end.contains_from(t.start, t.start));
@@ -84,9 +84,8 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// Layers beyond `v_depth_limit` are absent from the result.
     /// Pass `u32::MAX` for a full extraction.
     ///
-    /// `total_energy()` on a depth-limited PEWEI returns only
-    /// the energy of the visible layers — energy in deeper layers
-    /// is simply absent from the snapshot.
+    /// `root_total` retains the stored G-root total at every cutoff.
+    /// `try_visible_energy()` folds only the records emitted into the image.
     ///
     /// # Examples
     ///
@@ -99,7 +98,7 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// let full = g.ready().unwrap().extract();
     /// let limited = g.ready().unwrap().extract_to(0);
     /// assert!(limited.layer_count() <= full.layer_count());
-    /// assert!(limited.total_energy() <= full.total_energy());
+    /// assert_eq!(limited.root_total, full.root_total);
     /// assert_eq!(limited.v_depth_limit, Some(0));
     /// assert!(full.v_depth_limit.is_none());
     /// ```
@@ -128,6 +127,8 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
 
         let domain_start = C::zero();
         let domain_end = C::domain_end(N);
+        let root_pair = self.gnodes.get(self.g_root.index()).sum_pair();
+        let root_total = root_pair.parts().0;
 
         let Some(v_root) = self.v_root else {
             return Ok(BoundSnapshot::new(
@@ -136,12 +137,14 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
                     domain_end,
                     domain_bits: N,
                     geometry_version: 2,
+                    root_total,
                     layers: vec![],
                     v_depth_limit: None,
                 },
                 Vec::new(),
                 WITH_BOUNDS.then(|| self.consistency_evidence.clone()),
-            ));
+            )
+            .with_root_pair(root_pair));
         };
 
         // BFS queue: (VSlotPointer, bfs_depth).
@@ -178,12 +181,12 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
                     match g.state() {
                         GState::Terminal => {
                             if WITH_BOUNDS {
-                                bound_layers[bfs_depth as usize].terminals.push(g.own_pair());
+                                bound_layers[bfs_depth as usize].terminals.push(g.sum_pair());
                             }
                             layer.terminals.push(Terminal {
                                 start: g.lo,
                                 end: g.end(N),
-                                intensity: g.own_value(),
+                                intensity: g.sum_value(),
                                 depth: g_depth,
                                 v_depth: bfs_depth,
                             });
@@ -218,12 +221,14 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
                 domain_end,
                 domain_bits: N,
                 geometry_version: 2,
+                root_total,
                 layers,
                 v_depth_limit: if truncated { Some(v_depth_limit) } else { None },
             },
             bound_layers,
             WITH_BOUNDS.then(|| self.consistency_evidence.clone()),
-        ))
+        )
+        .with_root_pair(root_pair))
     }
 
     /// Reconstruct directly from a graph-backed private bound snapshot.
@@ -234,8 +239,13 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     ///
     /// Returns a reconstruction error if detached geometry or arithmetic is
     /// invalid, evidence is mismatched, a nonnegative residual cannot be
-    /// certified as rounding noise, or the graph has an interrupted commit.
-    pub fn try_reconstruct(&self, max_layer: usize) -> Result<Vec<crate::view::Span<C, V>>, crate::pewei::ReconstructionError>
+    /// certified as rounding noise, strict acceptance cannot establish a
+    /// required relation, or the graph has an interrupted commit.
+    pub fn try_reconstruct(
+        &self,
+        max_layer: usize,
+        acceptance: crate::pewei::ValidationAcceptance,
+    ) -> Result<Vec<crate::view::Span<C, V>>, crate::pewei::ReconstructionError>
     where
         V: Proratable,
     {
@@ -243,7 +253,8 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
             return Err(crate::pewei::ReconstructionError::GraphNeedsRevalidation);
         }
         let depth_limit = u32::try_from(max_layer).unwrap_or(u32::MAX);
-        self.extract_internal::<true>(depth_limit)?.try_reconstruct(max_layer)
+        self.extract_internal::<true>(depth_limit)?
+            .try_reconstruct(max_layer, acceptance)
     }
 
     /// Lazy V-Tree BFS iterator yielding `(layer_index, Node<C, V>)`.
@@ -253,8 +264,8 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     /// skipped), but yields [`Node`](crate::view::Node) view types
     /// without building the full owned `Pewei` snapshot.
     ///
-    /// Layer index is the V-Tree BFS depth — nodes at layer 0 are
-    /// the most significant. Callers can distinguish terminals from
+    /// Layer index is the V-Tree BFS depth; it does not rank nodes by
+    /// value. Callers can distinguish terminals from
     /// transitions via [`Node::state`](crate::view::Node::state) or
     /// [`Node::to_cell()`](crate::view::Node::to_cell).
     ///
@@ -318,7 +329,7 @@ fn transition_from_node<C: Coordinate, V: Accumulator, const N: u32, const WITH_
     depth: u32,
     v_depth: u32,
 ) -> Result<crate::pewei::Transition<C, V>, crate::pewei::ReconstructionError> {
-    let refinement = if WITH_BOUNDS {
+    let children_total = if WITH_BOUNDS {
         let child = |id: Option<GSlotPointer>| {
             id.map_or_else(crate::traits::consistency::Tracked::zero, |id| {
                 gnodes.get(id.index()).sum_pair()
@@ -338,7 +349,7 @@ fn transition_from_node<C: Coordinate, V: Accumulator, const N: u32, const WITH_
         end: node.end(N),
         baseline: node.own_value(),
         total: node.sum_value(),
-        refinement,
+        children_total,
         depth,
         v_depth,
     })

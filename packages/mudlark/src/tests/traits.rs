@@ -255,6 +255,7 @@ fn declared_arithmetic_laws_select_replacement() {
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, PartialOrd)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub(super) struct SparseExact(pub(super) u8);
 
 fn sparse_represented(value: u8) -> bool {

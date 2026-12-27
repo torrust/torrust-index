@@ -13,7 +13,7 @@ pointer width and integer alignment.
 
 An adaptive spatial index that reallocates resolution toward observed
 significance, backed by two interlocking trees — one spatial, one
-significance-ordered. For coherent exact nonnegative additive weights of
+competitive. Extracted image layers follow value-tree depth. For coherent exact nonnegative additive weights of
 positive total in a V-tree satisfying the uncle constraint, sampling entries
 by those same weights takes at most $5H/(3\log_2 3)+O(1)$ expected node visits, where $H$ is
 Shannon entropy. The structure also supports adaptive resolution and
@@ -160,9 +160,9 @@ assert_eq!(plateaus.len(), 1);  // uniform after the third observation
 assert_eq!(g.ready().unwrap().range_sum(..), 33);        // full domain
 assert_eq!(g.ready().unwrap().range_sum(0u64..4), 20);   // left half only
 
-// Significance-ordered snapshot (PEWEI) — energy is conserved
+// V-depth-ordered snapshot (PEWEI) — the root total is retained
 let pewei = g.ready().unwrap().extract();
-assert_eq!(pewei.total_energy(), g.ready().unwrap().total_sum());
+assert_eq!(pewei.root_total, g.ready().unwrap().total_sum());
 ```
 
 **Proportional sampling** draws from the V-Tree tournament. For coherent
@@ -213,7 +213,8 @@ g.decay(left, 0.1, 0.0).unwrap();  // attenuation=0.1, uniform across depths (q=
 
 // Right side now dominates the tournament; energy is still conserved
 let pewei = g.ready().unwrap().extract();
-assert_eq!(pewei.total_energy(), g.ready().unwrap().total_sum());
+assert_eq!(pewei.root_total, g.ready().unwrap().total_sum());
+assert_eq!(pewei.try_visible_energy(), Ok(pewei.root_total));
 ```
 
 Decay doesn't destroy spatial structure — the same contour cells
@@ -341,22 +342,22 @@ larger — see §CR M-13.6 for the full analysis.
 
 ### Progressive reconstruction
 
-`Pewei::reconstruct()` converts a truncated PEWEI back into a spatial
+`Pewei::reconstruct()` converts a PEWEI prefix back into a spatial
 intensity function. Reconstruction is **additive**: each phase
 transition's baseline persists as uniform background beneath finer
 detail — it is supplemented, not overwritten. The output tiles the
 domain with no gaps:
 
 ```rust
-# use torrust_mudlark::{CheckedConfig, GraphOwner, SplitThreshold, CreationDepth};
+# use torrust_mudlark::{CheckedConfig, GraphOwner, SplitThreshold, CreationDepth, ValidationAcceptance};
 # let config = CheckedConfig::<u64, u64, 3>::new(SplitThreshold::new(5u64).unwrap(), CreationDepth::new(3), None, None).unwrap();
 # let mut g = GraphOwner::<u64, u64, 3>::from_checked(config);
 # g.extend_observations([(3, 10u64), (3, 15), (6, 8), (5, 20), (1, 6)]).unwrap();
 let pewei = g.ready().unwrap().extract();
 let all = pewei.layer_count().saturating_sub(1);
 
-let full   = pewei.reconstruct(all);  // every layer visible
-let coarse = pewei.reconstruct(2);    // first 3 layers only
+let full   = pewei.reconstruct(all, ValidationAcceptance::RequireValid);  // every layer visible
+let coarse = pewei.reconstruct(2, ValidationAcceptance::RequireValid);    // first 3 layers only
 
 // Both tile [0, 8) perfectly — no gaps, no overlaps
 assert_eq!(full.first().unwrap().start, 0u64);
@@ -367,9 +368,15 @@ for w in full.windows(2) { assert_eq!(w[0].end, torrust_mudlark::Endpoint::Value
 assert!(coarse.len() <= full.len());
 ```
 
+Each image carries the G-root's stored `root_total`, even when a depth
+cutoff emits no records. `assess_validity()` distinguishes valid, invalid
+and numerically indeterminate images. Reconstruction requires an explicit
+`ValidationAcceptance`; `RequireValid` refuses indeterminacy, while
+`AcceptValidOrIndeterminate` permits it without certifying conservation.
+
 Each additional layer refines the estimate by splitting coarse spans
 into sub-regions with confirmed structure. Truncating earlier produces
-a coarser but valid reconstruction — unresolved regions carry their
+a coarser reconstruction when the chosen acceptance permits it — unresolved regions carry their
 parent's total, uniformly distributed.
 
 For additive-consistent nonnegative integer images with representable totals, expanded background is split into complementary geometric halves; an odd unit goes right. Validation checks both-visible total identity when the carrier declares exact addition. Rounded and undeclared carriers receive checked subtraction without an exact-total certificate. Floating halves remain rounded and use private evidence. Checked image totals, reconstruction additions and extraction child folds refuse unrepresentable performed arithmetic through their documented interfaces.
@@ -515,7 +522,7 @@ significance ordering (V-Tree) —
 principles.
 
 **PEWEI** (Progressive Entropic-Wavelet Exposure Image) — the extracted
-significance-ordered snapshot of the live index.
+V-depth-ordered snapshot of the live index.
 
 ## Public API surface
 

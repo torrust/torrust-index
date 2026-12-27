@@ -193,6 +193,7 @@ mod laws;
 pub use laws::checked_replacement;
 pub use laws::{
     AdditionLaw, DifferenceLaw, ExactCancellativeAddition, ExactRepresentedDifference, Unspecified, exact_addition_declared,
+    exact_difference_declared,
 };
 
 pub mod consistency;

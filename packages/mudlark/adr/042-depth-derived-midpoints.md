@@ -222,3 +222,5 @@ Full-width unsigned graphs become exact dyadic partitions including their top po
 ## Selected 2.0 amendment
 
 Depth-derived geometry and detached PEWEI validation remain. Configuration and operation/property distinctions migrate with the owning API. “No exact-image API” remains true for ready continuation: the degraded-only archive is retained state, not a ready graph or restoration format.
+
+Detached validation is exposed as `Pewei::assess_validity()` with valid, invalid and indeterminate outcomes; `Pewei::validate()` is removed. Serde loading explicitly accepts valid or indeterminate assessments, while each reconstruction entry point requires a `ValidationAcceptance` argument. Version 2 gains the required `root_total` field; the older full-width refusal remains. Earlier descriptions of a binary validation result or unchanged reconstruction signature are historical.

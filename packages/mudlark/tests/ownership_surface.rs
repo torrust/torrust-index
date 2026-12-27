@@ -197,7 +197,7 @@ fn ready_snapshot_and_detached_image_remain_independent() {
     let degraded = graph.degrade();
     assert_eq!(degraded.cause(), DegradationCause::Requested);
     assert_eq!(snapshot.total_sum(), 5);
-    assert_eq!(image.total_energy(), 5);
+    assert_eq!(image.root_total, 5);
 }
 
 #[test]
