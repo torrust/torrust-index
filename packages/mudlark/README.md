@@ -691,6 +691,7 @@ stopping argument.
 | [docs/performance.md](docs/performance.md)   | Benchmark results and performance analysis                                   |
 | [docs/testing.md](docs/testing.md)           | Test suite breakdown and running guide                                       |
 | [docs/theory.md](docs/theory.md)             | Coding-theoretic foundation — the architecture derived from first principles |
+| [docs/research.md](docs/research.md)         | Unadopted research directions and their open obligations                     |
 | [adr/](adr/)                                 | Architecture decision records                                                |
 | [CHANGELOG.md](CHANGELOG.md)                 | Release history                                                              |
 
