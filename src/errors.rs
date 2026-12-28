@@ -2,6 +2,7 @@ use std::borrow::Cow;
 
 use hyper::StatusCode;
 use thiserror::Error;
+use torrust_info_hash::InfoHash;
 use tracing::error;
 
 use crate::databases::database;
@@ -284,8 +285,8 @@ pub enum TorrentError {
     #[error("This torrent already exists in our database.")]
     InfoHashAlreadyExists,
 
-    #[error("A torrent with the same canonical infohash already exists in our database.")]
-    CanonicalInfoHashAlreadyExists,
+    #[error("A torrent with the same canonical infohash already exists in our database: {0}.")]
+    CanonicalInfoHashAlreadyExists(InfoHash),
 
     #[error("A torrent with the same original infohash already exists in our database.")]
     OriginalInfoHashAlreadyExists,
@@ -343,7 +344,7 @@ impl TorrentError {
             | Self::InvalidTag
             | Self::InfoHashAlreadyExists
             | Self::TorrentTitleAlreadyExists => StatusCode::BAD_REQUEST,
-            Self::CanonicalInfoHashAlreadyExists | Self::OriginalInfoHashAlreadyExists => StatusCode::CONFLICT,
+            Self::CanonicalInfoHashAlreadyExists(_) | Self::OriginalInfoHashAlreadyExists => StatusCode::CONFLICT,
             Self::TorrentNotFound | Self::TorrentNotFoundInTracker => StatusCode::NOT_FOUND,
             Self::TrackerOffline => StatusCode::SERVICE_UNAVAILABLE,
             Self::UnauthorizedAction => StatusCode::FORBIDDEN,

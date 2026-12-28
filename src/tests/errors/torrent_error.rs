@@ -1,14 +1,22 @@
 //! `TorrentError` status-code, display, and `From` impl tests (§T-006 §1–3).
 
 use std::io;
+use std::str::FromStr;
 
 use hyper::StatusCode;
+use torrust_info_hash::InfoHash;
 
 use crate::databases::database;
 use crate::errors::{AuthError, TorrentError};
 use crate::models::torrent::MetadataError;
 use crate::tracker::service::TrackerAPIError;
 use crate::utils::parse_torrent::DecodeTorrentFileError;
+
+const EXISTING_INFO_HASH_HEX: &str = "79fa9e4a2927804fe4feab488a76c8c2d3d1cdca";
+
+fn existing_info_hash() -> InfoHash {
+    InfoHash::from_str(EXISTING_INFO_HASH_HEX).expect("valid info-hash fixture")
+}
 
 // ── §1 Status-code mapping ──────────────────────────────────────────
 
@@ -61,7 +69,7 @@ fn info_hash_already_exists_returns_bad_request() {
 #[test]
 fn canonical_info_hash_already_exists_returns_conflict() {
     assert_eq!(
-        TorrentError::CanonicalInfoHashAlreadyExists.status_code(),
+        TorrentError::CanonicalInfoHashAlreadyExists(existing_info_hash()).status_code(),
         StatusCode::CONFLICT
     );
 }
@@ -212,8 +220,8 @@ fn display_info_hash_already_exists() {
 #[test]
 fn display_canonical_info_hash_already_exists() {
     assert_eq!(
-        TorrentError::CanonicalInfoHashAlreadyExists.to_string(),
-        "A torrent with the same canonical infohash already exists in our database."
+        TorrentError::CanonicalInfoHashAlreadyExists(existing_info_hash()).to_string(),
+        "A torrent with the same canonical infohash already exists in our database: 79fa9e4a2927804fe4feab488a76c8c2d3d1cdca."
     );
 }
 
