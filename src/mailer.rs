@@ -1,4 +1,5 @@
 use std::io::ErrorKind;
+use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
 use lettre::message::{MessageBuilder, MultiPart, SinglePart};
@@ -36,12 +37,18 @@ pub(crate) enum MailTemplateError {
 }
 
 fn build_templates() -> Result<Tera, MailTemplateError> {
+    build_templates_from_path(Path::new("templates/verify.html"))
+}
+
+/// Builds the template set, using the file at `path` as the override when it
+/// exists and the compiled-in default otherwise.
+pub(crate) fn build_templates_from_path(path: &Path) -> Result<Tera, MailTemplateError> {
     let mut tera = Tera::default();
 
     // Allow deployers to override the template by placing a file at
     // `templates/verify.html` relative to the working directory.
     // Falls back to the compiled-in default when the file is absent.
-    let template = match std::fs::read_to_string("templates/verify.html") {
+    let template = match std::fs::read_to_string(path) {
         Ok(contents) => contents,
         Err(err) if err.kind() == ErrorKind::NotFound => VERIFY_EMAIL_DEFAULT.to_string(),
         Err(source) => return Err(MailTemplateError::ReadOverride { source }),
