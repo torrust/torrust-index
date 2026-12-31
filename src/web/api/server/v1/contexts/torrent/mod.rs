@@ -153,6 +153,7 @@
 //!     "file_size": 172204,
 //!     "seeders": 0,
 //!     "leechers": 0,
+//!     "completed": 0,
 //!     "files": [
 //!       {
 //!         "path": [
@@ -237,7 +238,8 @@
 //!         "date_uploaded": "2023-05-25 11:33:02",
 //!         "file_size": 172204,
 //!         "seeders": 0,
-//!         "leechers": 0
+//!         "leechers": 0,
+//!         "completed": 0
 //!       }
 //!     ]
 //!   }
@@ -304,6 +306,7 @@
 //!     "file_size": 172204,
 //!     "seeders": 0,
 //!     "leechers": 0,
+//!     "completed": 0,
 //!     "files": [],
 //!     "trackers": [],
 //!     "magnet_link": ""

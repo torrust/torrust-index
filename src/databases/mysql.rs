@@ -626,7 +626,8 @@ impl Database for Mysql {
             tt.created_by,
             tt.`encoding`,
             CAST(COALESCE(sum(ts.seeders),0) as signed) as seeders,
-            CAST(COALESCE(sum(ts.leechers),0) as signed) as leechers
+            CAST(COALESCE(sum(ts.leechers),0) as signed) as leechers,
+            CAST(COALESCE(sum(ts.completed),0) as signed) as completed
             FROM torrust_torrents tt
             {category_filter_query}
             {tag_filter_query}
@@ -1074,7 +1075,8 @@ impl Database for Mysql {
             tt.created_by,
             tt.`encoding`,
             CAST(COALESCE(sum(ts.seeders),0) as signed) as seeders,
-            CAST(COALESCE(sum(ts.leechers),0) as signed) as leechers
+            CAST(COALESCE(sum(ts.leechers),0) as signed) as leechers,
+            CAST(COALESCE(sum(ts.completed),0) as signed) as completed
             FROM torrust_torrents tt
             INNER JOIN torrust_user_profiles tp ON tt.uploader_id = tp.user_id
             INNER JOIN torrust_torrent_info ti ON tt.torrent_id = ti.torrent_id
@@ -1106,7 +1108,8 @@ impl Database for Mysql {
             tt.created_by,
             tt.`encoding`,
             CAST(COALESCE(sum(ts.seeders),0) as signed) as seeders,
-            CAST(COALESCE(sum(ts.leechers),0) as signed) as leechers
+            CAST(COALESCE(sum(ts.leechers),0) as signed) as leechers,
+            CAST(COALESCE(sum(ts.completed),0) as signed) as completed
             FROM torrust_torrents tt
             INNER JOIN torrust_user_profiles tp ON tt.uploader_id = tp.user_id
             INNER JOIN torrust_torrent_info ti ON tt.torrent_id = ti.torrent_id
@@ -1318,12 +1321,14 @@ impl Database for Mysql {
         tracker_url: &Url,
         seeders: i64,
         leechers: i64,
+        completed: i64,
     ) -> Result<(), database::Error> {
-        query("REPLACE INTO torrust_torrent_tracker_stats (torrent_id, tracker_url, seeders, leechers, updated_at) VALUES (?, ?, ?, ?, ?)")
+        query("REPLACE INTO torrust_torrent_tracker_stats (torrent_id, tracker_url, seeders, leechers, completed, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
             .bind(torrent_id)
             .bind(tracker_url.to_string())
             .bind(seeders)
             .bind(leechers)
+            .bind(completed)
             .bind(datetime_now())
             .execute(&self.pool)
             .await

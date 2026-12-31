@@ -176,6 +176,7 @@ mod for_guests {
             file_size: test_torrent.file_info.content_size,
             seeders: 0,
             leechers: 0,
+            completed: 0,
             files: vec![File {
                 path: vec![test_torrent.file_info.files[0].clone()],
                 // Using one file torrent for testing: content_size = first file size

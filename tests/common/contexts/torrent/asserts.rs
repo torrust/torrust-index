@@ -20,6 +20,7 @@ pub fn assert_expected_torrent_details(torrent: &TorrentDetails, expected_torren
         ("file_size", torrent.file_size == expected_torrent.file_size),
         ("seeders", torrent.seeders == expected_torrent.seeders),
         ("leechers", torrent.leechers == expected_torrent.leechers),
+        ("completed", torrent.completed == expected_torrent.completed),
         ("files", torrent.files == expected_torrent.files),
         ("trackers", torrent.trackers == expected_torrent.trackers),
         ("magnet_link", torrent.magnet_link == expected_torrent.magnet_link),

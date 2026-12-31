@@ -501,7 +501,7 @@ impl Index {
 
         torrent_response.magnet_link = magnet;
 
-        // Get realtime seeders and leechers
+        // Get realtime seeders, leechers and completed downloads
         if let Ok(torrent_info) = self
             .tracker_statistics_importer
             .import_torrent_statistics(torrent_response.torrent_id, &torrent_response.info_hash)
@@ -509,6 +509,7 @@ impl Index {
         {
             torrent_response.seeders = torrent_info.seeders;
             torrent_response.leechers = torrent_info.leechers;
+            torrent_response.completed = torrent_info.completed;
         }
 
         torrent_response.tags = self.torrent_tag_repository.get_tags_for_torrent(&torrent_id).await?;

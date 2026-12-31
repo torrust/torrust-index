@@ -1,6 +1,6 @@
 //! Import Tracker Statistics command.
 //!
-//! It imports the number of seeders and leechers for all torrents from the linked tracker.
+//! It imports the number of seeders, leechers and completed downloads for all torrents from the linked tracker.
 //!
 //! You can execute it with:
 //!

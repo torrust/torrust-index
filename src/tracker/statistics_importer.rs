@@ -115,7 +115,7 @@ impl StatisticsImporter {
                     // No stats for this torrent in the tracker
                     drop(
                         self.database
-                            .update_tracker_info(torrent.torrent_id, &self.tracker_url, 0, 0)
+                            .update_tracker_info(torrent.torrent_id, &self.tracker_url, 0, 0, 0)
                             .await,
                     );
                 }
@@ -128,6 +128,7 @@ impl StatisticsImporter {
                                 &self.tracker_url,
                                 torrent_info.seeders,
                                 torrent_info.leechers,
+                                torrent_info.completed,
                             )
                             .await,
                     );
@@ -149,13 +150,23 @@ impl StatisticsImporter {
             Ok(torrent_info) => {
                 drop(
                     self.database
-                        .update_tracker_info(torrent_id, &self.tracker_url, torrent_info.seeders, torrent_info.leechers)
+                        .update_tracker_info(
+                            torrent_id,
+                            &self.tracker_url,
+                            torrent_info.seeders,
+                            torrent_info.leechers,
+                            torrent_info.completed,
+                        )
                         .await,
                 );
                 Ok(torrent_info)
             }
             Err(err) => {
-                drop(self.database.update_tracker_info(torrent_id, &self.tracker_url, 0, 0).await);
+                drop(
+                    self.database
+                        .update_tracker_info(torrent_id, &self.tracker_url, 0, 0, 0)
+                        .await,
+                );
                 Err(err)
             }
         }

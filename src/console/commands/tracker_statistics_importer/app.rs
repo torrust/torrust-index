@@ -1,7 +1,7 @@
 //! It imports statistics for all torrents from the linked tracker.
 //!
-//! It imports the number of seeders and leechers for all torrents from the
-//! associated tracker.
+//! It imports the number of seeders, leechers and completed downloads for all
+//! torrents from the associated tracker.
 //!
 //! You can execute it with:
 //!
