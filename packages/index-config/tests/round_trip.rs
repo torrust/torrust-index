@@ -55,6 +55,7 @@ fn customised_settings_survive_round_trip() {
     original.net.bind_address = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 4242);
     original.api.default_torrent_page_size = 25;
     original.api.max_torrent_page_size = 250;
+    original.api.max_upload_torrent_size = 20_971_520;
     original.website.name = "My Curated Index".to_owned();
 
     let toml = original.to_toml();

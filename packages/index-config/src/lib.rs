@@ -37,6 +37,7 @@ pub type DynError = Arc<dyn std::error::Error + Send + Sync>;
 pub type Settings = v2::Settings;
 
 pub type Api = v2::api::Api;
+pub use v2::api::DEFAULT_MAX_UPLOAD_TORRENT_SIZE;
 
 pub type Registration = v2::registration::Registration;
 pub type Email = v2::registration::Email;

@@ -139,7 +139,7 @@ async fn jwt_service(cfg: Arc<Configuration>) -> JsonWebToken {
 /// `json_web_token` fields are exercised by the extractor; the rest
 /// are constructed with defaults to satisfy the `AppData` struct.
 #[allow(clippy::too_many_lines)]
-async fn test_app_data(db_path: &str) -> Arc<AppData> {
+pub(super) async fn test_app_data(db_path: &str) -> Arc<AppData> {
     let cfg = Arc::new(Configuration::for_tests());
 
     // Point config at the temp database.
@@ -250,7 +250,7 @@ async fn test_app_data(db_path: &str) -> Arc<AppData> {
 }
 
 /// Register a user in the database and return (`user_id`, JWT).
-async fn register_and_sign(app_data: &AppData, username: &str, role: &str) -> (UserId, String) {
+pub(super) async fn register_and_sign(app_data: &AppData, username: &str, role: &str) -> (UserId, String) {
     let user_id = app_data
         .database
         .insert_user_and_get_id(username, &format!("{username}@test.local"), "hashed_pw")

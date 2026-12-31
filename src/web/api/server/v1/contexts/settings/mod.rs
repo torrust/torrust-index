@@ -90,7 +90,8 @@
 //!     },
 //!     "api": {
 //!       "default_torrent_page_size": 10,
-//!       "max_torrent_page_size": 100
+//!       "max_torrent_page_size": 100,
+//!       "max_upload_torrent_size": 10485760
 //!     },
 //!     "registration": {
 //!       "email": {

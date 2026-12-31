@@ -100,10 +100,13 @@ pub struct ImageCache {
     pub user_quota_bytes: usize,
 }
 
+// Field names mirror the API settings JSON keys, which all describe sizes.
+#[allow(clippy::struct_field_names)]
 #[derive(Deserialize, Serialize, PartialEq, Eq, Debug, Clone)]
 pub struct Api {
     pub default_torrent_page_size: u8,
     pub max_torrent_page_size: u8,
+    pub max_upload_torrent_size: usize,
 }
 
 #[derive(Deserialize, Serialize, PartialEq, Eq, Debug, Clone)]
@@ -250,6 +253,7 @@ impl From<DomainApi> for Api {
         Self {
             default_torrent_page_size: api.default_torrent_page_size,
             max_torrent_page_size: api.max_torrent_page_size,
+            max_upload_torrent_size: api.max_upload_torrent_size,
         }
     }
 }
