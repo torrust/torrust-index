@@ -1,5 +1,5 @@
-//! Cronjob to import tracker torrent data and updating seeders and leechers
-//! info.
+//! Cronjob to import tracker torrent data and updating seeders, leechers and
+//! completed downloads info.
 //!
 //! It has two services:
 //!

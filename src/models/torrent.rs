@@ -25,6 +25,7 @@ pub struct TorrentListing {
     pub file_size: i64,
     pub seeders: i64,
     pub leechers: i64,
+    pub completed: i64,
     pub name: String,
     pub comment: Option<String>,
     pub creation_date: Option<i64>,

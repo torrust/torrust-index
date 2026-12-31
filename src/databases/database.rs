@@ -446,8 +446,16 @@ pub trait Database: Sync + Send {
     /// Get tags for `torrent_id`.
     async fn get_tags_for_torrent_id(&self, torrent_id: i64) -> Result<Vec<TorrentTag>, Error>;
 
-    /// Update the seeders and leechers info for a torrent with `torrent_id`, `tracker_url`, `seeders` and `leechers`.
-    async fn update_tracker_info(&self, torrent_id: i64, tracker_url: &Url, seeders: i64, leechers: i64) -> Result<(), Error>;
+    /// Update the seeders, leechers and completed downloads info for a torrent with `torrent_id`, `tracker_url`,
+    /// `seeders`, `leechers` and `completed`.
+    async fn update_tracker_info(
+        &self,
+        torrent_id: i64,
+        tracker_url: &Url,
+        seeders: i64,
+        leechers: i64,
+        completed: i64,
+    ) -> Result<(), Error>;
 
     /// Delete a torrent with `torrent_id`.
     async fn delete_torrent(&self, torrent_id: i64) -> Result<(), Error>;
