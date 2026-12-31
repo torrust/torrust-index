@@ -43,6 +43,10 @@
 //!
 //! It uploads a new torrent to the index.
 //!
+//! The maximum request body size for this endpoint is set by the
+//! `api.max_upload_torrent_size` configuration option, in bytes. It defaults
+//! to 10 MiB (`10485760`).
+//!
 //! **Example request**
 //!
 //! ```bash

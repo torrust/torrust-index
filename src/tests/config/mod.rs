@@ -230,6 +230,28 @@ async fn configuration_should_allow_to_override_the_tracker_api_token_provided_i
 
 #[tokio::test]
 #[allow(clippy::result_large_err)]
+async fn configuration_should_allow_to_override_the_max_upload_torrent_size_provided_in_the_toml_file() {
+    figment::Jail::expect_with(|jail| {
+        jail.create_dir("templates")?;
+        jail.create_file("templates/verify.html", "EMAIL TEMPLATE")?;
+
+        jail.set_env("TORRUST_INDEX_CONFIG_OVERRIDE_API__MAX_UPLOAD_TORRENT_SIZE", "20971520");
+
+        let info = Info {
+            config_toml: Some(default_config_toml()),
+            config_toml_path: String::new(),
+        };
+
+        let settings = Configuration::load_settings(&info).expect("Could not load configuration from file");
+
+        assert_eq!(settings.api.max_upload_torrent_size, 20_971_520);
+
+        Ok(())
+    });
+}
+
+#[tokio::test]
+#[allow(clippy::result_large_err)]
 async fn configuration_should_allow_to_override_the_private_key_path_provided_in_the_toml_file() {
     figment::Jail::expect_with(|jail| {
         jail.create_dir("templates")?;

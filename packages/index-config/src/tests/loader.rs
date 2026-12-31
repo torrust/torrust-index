@@ -5,6 +5,11 @@
 //! | Test                                              | What it proves                                                       |
 //! |---------------------------------------------------|----------------------------------------------------------------------|
 //! | `minimum_valid_toml_loads_with_defaults`          | The shortest legal config produces a fully-populated `Settings`.     |
+//! | `api_max_upload_torrent_size_defaults_to_ten_mebibytes` | The upload limit defaults to 10 MiB.                            |
+//! | `api_max_upload_torrent_size_is_configurable`     | The `[api]` upload limit is read from TOML.                         |
+//! | `zero_api_max_upload_torrent_size_is_accepted`    | A zero upload limit is valid and blocks uploads.                    |
+//! | `negative_api_max_upload_torrent_size_is_rejected` | Negative upload limits fail deserialisation.                       |
+//! | `string_api_max_upload_torrent_size_is_rejected`  | A non-numeric upload limit fails deserialisation.                   |
 //! | `missing_logging_threshold_is_rejected`           | `MissingMandatoryOption("logging.threshold")` fires before defaults. |
 //! | `missing_metadata_schema_version_is_rejected`     | `MissingMandatoryOption("metadata.schema_version")` fires.           |
 //! | `missing_tracker_token_is_rejected`               | Absent `tracker.token` surfaces as a serde missing-field error.      |
@@ -18,6 +23,119 @@
 
 use crate::tests::{MINIMUM_VALID_TOML, info_from, placeholder_settings};
 use crate::{Error, Version, load_settings};
+
+#[test]
+fn api_max_upload_torrent_size_defaults_to_ten_mebibytes() {
+    let settings = load_settings(&info_from(MINIMUM_VALID_TOML)).expect("minimum TOML must load");
+
+    assert_eq!(settings.api.max_upload_torrent_size, 10_485_760);
+}
+
+#[test]
+fn api_max_upload_torrent_size_is_configurable() {
+    let toml = r#"
+[metadata]
+schema_version = "2.0.0"
+
+[logging]
+threshold = "info"
+
+[tracker]
+token = "MyAccessToken"
+
+[database]
+connect_url = "sqlite://data.db?mode=rwc"
+
+[api]
+max_upload_torrent_size = 20971520
+"#;
+    let settings = load_settings(&info_from(toml)).expect("custom upload limit must load");
+
+    assert_eq!(settings.api.max_upload_torrent_size, 20_971_520);
+}
+
+#[test]
+fn zero_api_max_upload_torrent_size_is_accepted() {
+    let toml = r#"
+[metadata]
+schema_version = "2.0.0"
+
+[logging]
+threshold = "info"
+
+[tracker]
+token = "MyAccessToken"
+
+[database]
+connect_url = "sqlite://data.db?mode=rwc"
+
+[api]
+max_upload_torrent_size = 0
+"#;
+    let settings = load_settings(&info_from(toml)).expect("zero upload limit must load");
+
+    assert_eq!(settings.api.max_upload_torrent_size, 0);
+}
+
+#[test]
+fn negative_api_max_upload_torrent_size_is_rejected() {
+    let toml = r#"
+[metadata]
+schema_version = "2.0.0"
+
+[logging]
+threshold = "info"
+
+[tracker]
+token = "MyAccessToken"
+
+[database]
+connect_url = "sqlite://data.db?mode=rwc"
+
+[api]
+max_upload_torrent_size = -1
+"#;
+    match load_settings(&info_from(toml)) {
+        Err(Error::ConfigError { source }) => {
+            let msg = source.to_string();
+            assert!(
+                msg.contains("max_upload_torrent_size"),
+                "expected field name in error, got: {msg}"
+            );
+        }
+        other => panic!("expected ConfigError, got {other:?}"),
+    }
+}
+
+#[test]
+fn string_api_max_upload_torrent_size_is_rejected() {
+    let toml = r#"
+[metadata]
+schema_version = "2.0.0"
+
+[logging]
+threshold = "info"
+
+[tracker]
+token = "MyAccessToken"
+
+[database]
+connect_url = "sqlite://data.db?mode=rwc"
+
+[api]
+max_upload_torrent_size = "10485760"
+"#;
+    match load_settings(&info_from(toml)) {
+        Err(Error::ConfigError { source }) => {
+            let msg = source.to_string();
+            assert!(
+                msg.contains("max_upload_torrent_size"),
+                "expected field name in error, got: {msg}"
+            );
+        }
+        other => panic!("expected ConfigError, got {other:?}"),
+    }
+}
 
 #[test]
 fn minimum_valid_toml_loads_with_defaults() {
