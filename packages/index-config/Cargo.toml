@@ -13,7 +13,7 @@ version = "0.1.0"
 [dependencies]
 camino = { version = "1", features = ["serde"] }
 derive_more = { version = "2", features = ["display"] }
-figment = { version = "0.10", default-features = false, features = ["env", "toml"] }
+figment = { version = "0.11", default-features = false, features = ["env", "toml"] }
 lettre = { version = "0.11", default-features = false, features = ["builder", "serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
