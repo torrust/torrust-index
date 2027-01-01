@@ -103,7 +103,7 @@ jobs:
 
       - id: tools
         name: Install Tools
-        uses: taiki-e/install-action@v2.91.7
+        uses: taiki-e/install-action@v2.91.12
         with:
           tool: cargo-machete
 
